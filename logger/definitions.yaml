@@ -1,0 +1,94 @@
+# Définitions des signaux : la seule source de l'interprétation.
+# Changer une formule → incrémenter « version ». Chaque session enregistre la
+# version et le SHA-256 de ce fichier ; `dcipher redecode` réapplique une
+# version corrigée à une capture brute ancienne.
+#
+# Variables des formules : A, B, C… = octets de données (convention SAE J1979).
+# Signal : obd_pid (mode 01) OU uds_did (service 0x22), bytes, formula, unit,
+# period (secondes entre deux interrogations).
+# Formules OBD : SAE J1979 / ISO 15031-5. Liste réellement supportée : J1.
+
+version: "2026-11-08.2"
+
+ecu:
+  tx_id: 0x7E0    # calculateur moteur, adressage physique (vehicule.md)
+  rx_id: 0x7E8
+  padding: 0x55   # bourrage des trames de requête à 8 octets
+
+poll:
+  min_interval: 0.05   # ≥ 50 ms entre deux requêtes : 20 req/s au plus (départ modéré)
+  timeout: 0.2
+
+signals:
+  - {name: rpm,          label: Engine speed,                     obd_pid: 0x0C, bytes: 2, formula: "(A*256+B)/4",    unit: rpm, period: 0.5}
+  - {name: speed,        label: Vehicle speed,                    obd_pid: 0x0D, bytes: 1, formula: "A",              unit: km/h,   period: 0.5}
+  # Échelle non standard : 0x4F octet D = 255, soit 2550 kPa au maximum, donc 10 kPa par pas (vérifié le
+  # 07/11 sur trajet : 0x0A à 0x10, soit 100 à 160 kPa, et 0x0A = pression atmosphérique au ralenti).
+  - {name: map_kpa,      label: Manifold pressure,        obd_pid: 0x0B, bytes: 1, formula: "A*10",           unit: kPa,    period: 0.5}
+  - {name: map_max_kpa,  label: Manifold pressure, advertised maximum, obd_pid: 0x4F, bytes: 4, formula: "D*10",  unit: kPa,    period: 10.0}
+  - {name: maf,          label: Air flow,                obd_pid: 0x10, bytes: 2, formula: "(A*256+B)/100",  unit: g/s,    period: 0.5}
+  - {name: fuel_rate,    label: Fuel rate,            obd_pid: 0x5E, bytes: 2, formula: "(A*256+B)/20",   unit: L/h,    period: 0.5}
+  - {name: load,         label: Calculated load,            obd_pid: 0x04, bytes: 1, formula: "A*100/255",      unit: "%",    period: 1.0}
+  - {name: pedal,        label: Accelerator pedal D,    obd_pid: 0x49, bytes: 1, formula: "A*100/255",      unit: "%",    period: 1.0, status: reduced_scale}
+  - {name: rail_kpa,     label: Rail pressure,           obd_pid: 0x23, bytes: 2, formula: "(A*256+B)*10",   unit: kPa,    period: 1.0}
+  - {name: coolant,      label: Coolant temperature,          obd_pid: 0x05, bytes: 1, formula: "A-40",           unit: °C,     period: 2.0}
+  - {name: intake_temp,  label: Intake air temperature, obd_pid: 0x0F, bytes: 1, formula: "A-40",          unit: °C,     period: 2.0}
+  # Annoncé par la voiture, jamais lu avant le 07/11 : à comparer à l'eau pour savoir s'il mesure vraiment l'huile.
+  - {name: oil_pid,      label: Oil temperature,        obd_pid: 0x5C, bytes: 1, formula: "A-40",           unit: °C,     period: 5.0, status: unverified}
+  - {name: ambient_temp, label: Ambient temperature,     obd_pid: 0x46, bytes: 1, formula: "A-40",           unit: °C,     period: 10.0}
+  - {name: baro_kpa,     label: Barometric pressure,     obd_pid: 0x33, bytes: 1, formula: "A",              unit: kPa,    period: 10.0}
+  - {name: battery,      label: ECU voltage,        obd_pid: 0x42, bytes: 2, formula: "(A*256+B)/1000", unit: V,      period: 5.0}
+  - {name: fuel_level,   label: Fuel level,        obd_pid: 0x2F, bytes: 1, formula: "A*100/255",      unit: "%",    period: 10.0}
+  # Base DDT, fichier le plus proche EDC17C84_170B_700_7D0… (base-ddt.md). Version 7H00 absente de toutes les bases :
+  # chaque lecture est confrontée à une référence sur la voiture. Résultats du 07/11, trajets 20261107T175332Z et
+  # 20261107T181235Z (base-ddt.md) ; le statut reste tant que la lecture n'a pas de référence.
+  - {name: fuel_qty_mg,  label: Total injected fuel,   uds_did: 0x2806, bytes: 2, formula: "(A*256+B)*0.01", unit: mg/stroke, period: 1.0}
+  - {name: boost_mbar,   label: Boost pressure (DDT), uds_did: 0x2401, bytes: 2, formula: "A*256+B",  unit: mbar,   period: 1.0}
+  - {name: boost_sp_hpa, label: Boost setpoint, uds_did: 0x2402, bytes: 2, formula: "A*256+B",     unit: hPa,    period: 1.0}
+  - {name: torque_nm,    label: Estimated engine torque,       uds_did: 0x2004, bytes: 2, formula: "(A*256+B-12800)/32", unit: Nm, period: 1.0}
+  - {name: map_mbar,     label: Manifold pressure (DDT),    uds_did: 0x240B, bytes: 2, formula: "A*256+B",      unit: mbar,   period: 5.0}
+  - {name: rpm_ddt,      label: Engine speed (DDT),                 uds_did: 0x2002, bytes: 2, formula: "(A*256+B)/4",  unit: rpm, period: 5.0}
+  # « Oil temperature » pour la base, mais suit l'eau à ±0,5 °C du démarrage à froid au plein pied : pas une mesure d'huile.
+  - {name: oil_temp,     label: "DID 2007 temperature (tracks coolant, not oil)", uds_did: 0x2007, bytes: 2, formula: "(A*256+B-2730)/10", unit: °C, period: 5.0, status: refuted}
+  - {name: soot_g,       label: DPF soot mass,  uds_did: 0x242C, bytes: 2, formula: "(A*256+B)/100", unit: g,     period: 10.0, status: unverified}
+  # Toujours 0, à 122 000 km : compteur remis à zéro ou mauvais identifiant, indécidable sans régénération observée.
+  - {name: regen_ok,     label: Successful DPF regenerations,     uds_did: 0x2481, bytes: 1, formula: "A",            unit: "",     period: 10.0, status: unverified}
+
+derived:
+  - {name: boost_kpa, label: Boost pressure (PID), formula: "map_kpa - baro_kpa", unit: kPa}
+  # Relatif à la pression atmosphérique : 0 sans turbo. Précision du mbar, contre 10 kPa pour boost_kpa.
+  - {name: boost_rel_bar, label: Relative boost pressure, formula: "boost_mbar / 1000 - baro_kpa / 100", unit: bar}
+  - {name: boost_sp_rel_bar, label: Relative boost setpoint, formula: "boost_sp_hpa / 1000 - baro_kpa / 100", unit: bar}
+  # Conso instantanée en L/100 km : n'a de sens qu'en roulant (vitesse > 0).
+  - {name: fuel_l100, label: Instant consumption, formula: "fuel_rate * 100 / max(speed, 1)", unit: L/100km}
+  # mg par injection et par cylindre, 4 cylindres et 4 temps, gazole à 0,83 kg/L. Concorde avec l'ordinateur de bord le
+  # 07/11 (0,395 L pour 0,4 L) : référence issue du même calculateur, pas encore de contrôle de plein à plein.
+  - {name: fuel_inj_lh, label: Calculated fuel flow, formula: "fuel_qty_mg * rpm * 120 / 1000000 / 0.83", unit: L/h}
+  - {name: fuel_inj_l100, label: Calculated consumption, formula: "fuel_qty_mg * rpm * 120 / 1000000 / 0.83 * 100 / max(speed, 1)", unit: L/100km}
+  # P (kW) = couple (Nm) × régime (tr/min) × 2π / 60 000, soit / 9549. Couple et régime viennent de la même trame 0x186 :
+  # alignés, 5 Hz, présents aussi en écoute seule. Négative en frein moteur.
+  - {name: power_kw, label: Engine power, formula: "torque_can * rpm_can / 9549", unit: kW}
+
+# Trames diffusées : lues sans requête, y compris en écoute seule. Échantillon à chaque changement.
+broadcast:
+  # 1 = éco, 2 = normal. Aussi en 350 octet 7 bits 7-6 et 5DF octet 1 bits 7-6 (signaux.md).
+  # Lus sans requête : seule source en écoute seule. Échelles vérifiées le 07/11 face aux PIDs et au DID 2004 (trames.md).
+  - {name: rpm_can, label: Engine speed (CAN), can_id: 0x186, bytes: 2, formula: "(A*256+B)/8", unit: rpm, min_period: 0.2}
+  - {name: torque_can, label: Engine torque (CAN), can_id: 0x186, bytes: 4, formula: "(C*16+(D>>4)-800)*0.5", unit: Nm, min_period: 0.2}
+  - {name: speed_can, label: Vehicle speed (CAN), can_id: 0x354, bytes: 2, formula: "(A*256+B)*0.01", unit: km/h, min_period: 0.2}
+  - {name: coolant_can, label: Coolant temperature (CAN), can_id: 0x5DA, bytes: 1, formula: "A-40", unit: °C}
+  - {name: ambient_can, label: Ambient temperature (CAN), can_id: 0x3B7, bytes: 1, formula: "A-40", unit: °C}
+  - {name: eco_mode, label: Eco mode, can_id: 0x5DE, bytes: 8, formula: "H & 3", unit: "1=eco 2=normal"}
+  # Position réelle de la pédale : 0 relâchée, 250 à fond (test du 07/11). Le PID 0x49 n'atteint que 18 %.
+  - {name: pedal_pct, label: Actual pedal, can_id: 0x186, bytes: 6, formula: "F*0.4", unit: "%", min_period: 0.1}
+  # Compteur de carburant injecté, modulo 256, remis à 0 moteur coupé, 0 en coupure d'injection. 1 compte = 0,081 mL
+  # environ (4 916 comptes pour 0,4 L de trip_fuel_l le 07/11, signaux.md).
+  - {name: fuel_counter, label: Fuel counter, can_id: 0x66A, bytes: 4, formula: "D", unit: counts}
+  # Ordinateur de bord, depuis le dernier top départ : comparé à l'écran le 07/11 (6,5 L/100, 520 km, 34,2 L).
+  - {name: trip_l100, label: Trip average consumption, can_id: 0x646, bytes: 2, formula: "B*0.1", unit: L/100km}
+  - {name: trip_km, label: Trip distance, can_id: 0x646, bytes: 4, formula: "(C*256+D)*0.2", unit: km}
+  - {name: trip_fuel_l, label: Trip fuel, can_id: 0x646, bytes: 6, formula: "((E*256+F) & 0x1FFF)*0.1", unit: L}
+  # Totalisateur : 28 bits depuis l'octet 2, 0,01 km. 122 145,08 lu pour 122 146 au compteur le 07/11 (trames.md).
+  - {name: odometer, label: Odometer, can_id: 0x5D7, bytes: 6, formula: "((C<<20)|(D<<12)|(E<<4)|(F>>4))*0.01", unit: km, min_period: 5}
+  # Minutes qui tournent contact coupé : sert à dater les trajets de la carte (ingest.py, trames.md).
+  - {name: vehicle_minutes, label: Vehicle minute counter, can_id: 0x350, bytes: 4, formula: "(B<<16)|(C<<8)|D", unit: min, min_period: 30}

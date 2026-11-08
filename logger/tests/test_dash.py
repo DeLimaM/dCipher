@@ -1,0 +1,887 @@
+"""Tableau de bord : calculs, lecture des sessions, serveur. Aucun bus, aucun navigateur."""
+
+import gzip
+import http.client
+import json
+import math
+import os
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from ecu_logger import cli, dash
+from ecu_logger.dash import (
+    HOLD_CAP_SECONDS,
+    RATE_SIGNAL,
+    CounterRate,
+    ResponseCache,
+    SessionStore,
+    bands,
+    cap_for,
+    compute_kpis,
+    counter_total,
+    downsample,
+    heatmap,
+    hold_column,
+    make_payload,
+    make_server,
+    on_change_names,
+    pedal_curves,
+    weighted_stats,
+)
+from ecu_logger.decoder import Event, Sample
+from ecu_logger.definitions import load
+from ecu_logger.storage import SessionDb
+
+REELLES = Path(__file__).resolve().parents[1] / "definitions.yaml"
+T0 = 1_000_000.0
+
+
+def session(path, defs, rows, *, events=(), ended=True, mode="poll", wal_old=True):
+    db = SessionDb(path, defs, iface="can0", mode=mode, raw_file=None, tool_version="t", started_utc=None)
+    db.add([Sample(T0 + t, name, value) for t, name, value in rows], [Event(T0 + t, k, d) for t, k, d in events])
+    db.commit()
+    if ended:
+        db.close()
+    return db
+
+
+TRAJET = [
+    *[(float(t), "rpm", 800.0 + t * 10) for t in range(0, 61)],
+    *[(float(t), "speed", 0.0 if t < 10 else 36.0) for t in range(0, 61)],
+    *[(float(t), "load", 0.0 if 40 <= t < 50 else 30.0) for t in range(0, 61)],
+    *[(float(t), "boost_kpa", 5.0) for t in range(0, 61)],
+    *[(float(t), "boost_rel_bar", 0.5) for t in range(0, 61)],
+    *[(float(t), "boost_mbar", 1500.0) for t in range(0, 61)],
+    *[(float(t), "map_kpa", 150.0) for t in range(0, 61)],
+    *[(float(t), "coolant", 60.0 + t / 10) for t in range(0, 61)],
+    *[(float(t), "torque_nm", 40.0) for t in range(0, 61)],
+    *[(float(t), "fuel_inj_lh", 3.6) for t in range(0, 61)],
+    (0.0, "eco_mode", 1.0),
+    (0.0, "pedal_pct", 0.0),
+    (20.0, "pedal_pct", 50.0),
+    (0.0, "trip_km", 100.0),
+    (60.0, "trip_km", 100.6),
+    (0.0, "trip_fuel_l", 5.0),
+    (60.0, "trip_fuel_l", 5.1),
+    *[(float(t), "fuel_counter", float(t * 2 % 256)) for t in range(0, 61)],
+]
+
+
+@pytest.fixture
+def defs():
+    return load(REELLES)
+
+
+@pytest.fixture
+def racine(tmp_path, defs):
+    session(tmp_path / "20261107T100000Z.sqlite", defs, TRAJET, events=[(5, "miss", "rpm"), (6, "miss", "rpm")])
+    session(tmp_path / "20261107T100000Z.redecode.sqlite", defs, TRAJET, mode="redecode")
+    session(tmp_path / "20261107T090000Z.sqlite", defs, TRAJET[:40])
+    session(tmp_path / "20261107T080000Z.sqlite", defs, [])
+    (tmp_path / "20261107T070000Z.sqlite").write_bytes(b"pas une base")
+    return tmp_path
+
+
+@pytest.fixture
+def store(racine, defs):
+    return SessionStore(racine, defs)
+
+
+@pytest.fixture
+def serveur(store):
+    server = make_server(store, "127.0.0.1", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server
+    server.shutdown()
+    server.server_close()
+    thread.join(5)
+
+
+def get(server, path, host=None, address="127.0.0.1"):
+    conn = http.client.HTTPConnection(address, server.server_address[1], timeout=5)
+    conn.request("GET", path, headers={"Host": host} if host else {})
+    response = conn.getresponse()
+    body = response.read()
+    conn.close()
+    return response.status, body, response.getheader("Content-Type", "")
+
+
+def get_json(server, path):
+    status, body, _ = get(server, path)
+    assert status == 200, body
+    return json.loads(body)
+
+
+# ------------------------------------------------------------------ calculs ----
+
+
+def test_stats_ponderees_par_le_temps():
+    # 10 s à 0 puis 30 s à 100 : la moyenne simple dirait 50.
+    stats = weighted_stats([0.0, 10.0], [0.0, 100.0], 0.0, 40.0)
+    assert stats["mean"] == pytest.approx(75.0)
+    assert (stats["min"], stats["max"], stats["median"], stats["count"]) == (0.0, 100.0, 100.0, 2)
+    assert stats["stddev"] == pytest.approx(math.sqrt(0.25 * 75**2 + 0.75 * 25**2))
+    assert stats["p05"] == 0.0 and stats["p95"] == 100.0
+
+
+def test_stats_min_max_incluent_la_derniere_mesure():
+    stats = weighted_stats([0.0, 10.0], [5.0, 99.0], 0.0, 10.0)
+    assert stats["max"] == 99.0 and stats["mean"] == 5.0
+
+
+def test_stats_portion_garde_la_valeur_en_cours_au_debut():
+    stats = weighted_stats([0.0, 100.0], [7.0, 9.0], 20.0, 30.0)
+    assert stats["mean"] == 7.0 and stats["count"] == 0
+
+
+def test_stats_valeur_non_prolongee_au_dela_du_plafond():
+    stats = weighted_stats([0.0, 1000.0], [5.0, 9.0], 0.0, 1001.0)
+    assert stats["covered_s"] == HOLD_CAP_SECONDS + 1
+
+
+def test_stats_signal_a_changement_prolonge():
+    stats = weighted_stats([0.0], [1.0], 0.0, 500.0, math.inf)
+    assert stats["covered_s"] == 500.0
+
+
+@pytest.mark.parametrize(
+    ("ts", "vs", "debut", "fin"),
+    [([], [], 0.0, 1.0), ([0.0], [1.0], 5.0, 5.0), ([100.0], [1.0], 0.0, 50.0)],
+)
+def test_stats_sans_donnee(ts, vs, debut, fin):
+    assert weighted_stats(ts, vs, debut, fin) is None
+
+
+def test_reechantillonnage_garde_la_derniere_valeur_avec_plafond():
+    assert hold_column([1.0, 3.0], [10.0, 30.0], 0.0, 5) == [None, 10.0, 10.0, 30.0, 30.0]
+    assert hold_column([0.0], [1.0], 0.0, 3, step=20.0) == [1.0, 1.0, None]
+    assert hold_column([0.0], [1.0], 0.0, 3, step=20.0, cap=math.inf) == [1.0, 1.0, 1.0]
+
+
+def test_taux_du_compteur():
+    rate = CounterRate()
+    out = []
+    for i in range(30):
+        out += rate.feed(i * 0.5, float(i % 256))
+    assert out[-1][1] == pytest.approx(2.0, abs=0.25)
+
+
+def test_taux_du_compteur_passe_a_zero_en_coupure_et_ignore_la_remise_a_zero():
+    rate = CounterRate()
+    rate.feed(0.0, 100.0)
+    rate.feed(0.5, 101.0)
+    apres_trou = rate.feed(10.0, 102.0)
+    assert (1.5, 0.0) in apres_trou and (9.9, 0.0) in apres_trou
+    remise = rate.feed(11.5, 0.0)  # 102 → 0 : remise à zéro, pas 154 comptes
+    assert remise[-1][1] < 2.0
+
+
+def test_total_du_compteur_gere_le_modulo_et_la_remise_a_zero():
+    assert counter_total([250.0, 255.0, 3.0]) == 9.0
+    assert counter_total([100.0, 0.0, 2.0]) == 2.0
+
+
+def test_bandes():
+    resultat = bands([0.0, 500.0, 900.0, 900.0, None, 99999.0], (0, 800, 1200))
+    assert [b["seconds"] for b in resultat] == [2, 2]
+    assert resultat[0]["share"] == 0.5 and resultat[0]["label"] == "0–800"
+    assert bands([95.0], (0, 50, 101))[1]["label"] == "50–100"
+    assert bands([], (0, 1))[0]["share"] == 0
+
+
+def test_carte_de_chaleur():
+    carte = heatmap([1000.0, 1000.0, 100.0, None, 99999.0], [10.0, 10.0, 50.0, 1.0, 30.0], "Couple")
+    assert carte["max"] == 2 and carte["y_min"] == 10.0
+    assert carte["cells"][0][4] == 2 and carte["cells"][-1][-1] == 1
+    assert heatmap([100.0], [1.0], "x") is None
+    assert heatmap([1000.0], [5.0], "x")["max"] == 1  # une seule valeur en y
+
+
+def test_reduction_garde_les_extremes():
+    ts = [float(i) for i in range(1000)]
+    vs = [0.0] * 1000
+    vs[500] = 99.0
+    petit_t, petit_v = downsample(ts, vs, 50)
+    assert len(petit_t) <= 60 and 99.0 in petit_v
+    assert petit_t == sorted(petit_t)
+    assert downsample(ts[:5], vs[:5], 50) == (ts[:5], vs[:5])
+
+
+def series_of(rows):
+    out = {}
+    for t, name, value in rows:
+        out.setdefault(name, ([], []))
+        out[name][0].append(T0 + t)
+        out[name][1].append(value)
+    return out
+
+
+def test_indicateurs_du_trajet():
+    changes = frozenset({"eco_mode", "pedal_pct", "trip_km", "trip_fuel_l", "fuel_counter"})
+    k = compute_kpis(series_of(TRAJET), T0, T0 + 60, changes)
+    assert k["duration_s"] == 60 and k["moving_s"] == 50 and k["idle_s"] == 10
+    assert k["distance_km"] == pytest.approx(0.5)
+    assert k["avg_speed_moving"] == pytest.approx(36.0)
+    assert k["cut_s"] == 10
+    assert k["fuel_calc_l"] == pytest.approx(0.06)
+    assert k["l100_calc"] == pytest.approx(12.0)
+    assert k["trip_km_delta"] == 0.0  # grille à 1 Hz : la mesure de t = 60 s tombe hors de la portion
+    assert k["eco_share"] == 1.0
+    assert k["counter_counts"] == 120.0
+
+
+def test_carburant_du_compteur_si_la_quantite_n_est_pas_lue():
+    rows = [(float(t), "speed", 36.0) for t in range(0, 101)] + [
+        (float(t), "fuel_counter", t * 2.0) for t in range(0, 101)
+    ]
+    k = compute_kpis(series_of(rows), T0, T0 + 100, frozenset({"fuel_counter"}))
+    assert k["fuel_source"] == "counter" and k["fuel_calc_l"] == pytest.approx(200 * 0.081 / 1000)
+    assert k["l100_calc"] == pytest.approx(100 * 0.0162 / 1.0)
+
+
+def test_resume_de_trajet_dans_la_liste(tmp_path, defs):
+    froid = [(0.0, "eco_mode", 1.0), (5.0, "eco_mode", 2.0), (0.0, "coolant", 24.0), (1.0, "coolant", 25.0)]
+    route = [(float(t), "speed", 72.0) for t in range(0, 61)] + [(float(t), "fuel_inj_lh", 7.2) for t in range(0, 61)]
+    session(tmp_path / "20261107T100000Z.sqlite", defs, froid + route)
+    session(
+        tmp_path / "20261107T110000Z.sqlite", defs, [(0.0, "speed", 0.0), (1.0, "speed", 0.0), (0.0, "eco_mode", 2.0)]
+    )
+    session(tmp_path / "20261107T120000Z.sqlite", defs, [])
+    magasin = SessionStore(tmp_path, defs)
+    trajet = magasin.find("20261107T100000Z")
+    assert trajet["kind"] == "trip" and trajet["distance_km"] == pytest.approx(1.2)
+    assert trajet["top_speed"] == 72.0 and trajet["eco"] == "mixed" and trajet["coolant_start"] == 24.0
+    assert trajet["l100"] == pytest.approx(10.0)
+    arret = magasin.find("20261107T110000Z")
+    assert arret["kind"] == "stopped" and arret["eco"] == "normal" and arret["l100"] is None
+    vide = magasin.find("20261107T120000Z")
+    assert vide["kind"] == "empty" and vide["eco"] is None and vide["coolant_start"] is None
+
+
+def test_indicateurs_sans_donnees():
+    k = compute_kpis({}, T0, T0 + 10)
+    assert k["avg_speed_moving"] is None and k["l100_calc"] is None and k["eco_share"] is None
+    assert k["counter_counts"] is None and k["trip_km_delta"] is None and k["fuel_calc_l"] is None
+
+
+def test_coupure_detectee_par_la_quantite_si_disponible():
+    rows = [(float(t), "rpm", 1500.0) for t in range(10)] + [(float(t), "fuel_qty_mg", 0.0) for t in range(5)]
+    rows += [(float(t), "fuel_qty_mg", 8.0) for t in range(5, 10)] + [(float(t), "load", 50.0) for t in range(10)]
+    assert compute_kpis(series_of(rows), T0, T0 + 10)["cut_s"] == 5
+
+
+def test_courbes_par_pedale():
+    courbes = pedal_curves(series_of(TRAJET), T0, T0 + 60, frozenset({"pedal_pct"}))
+    assert set(courbes) >= {"torque", "boost", "fuel_lh", "rpm"}
+    assert {p["mean"] for p in courbes["boost"] if p["mean"] is not None} == {0.5}  # relatif, en bar
+    remplies = [p for p in courbes["torque"] if p["mean"] is not None]
+    assert {p["pedal"] for p in remplies} == {2.5, 55.0} and remplies[0]["mean"] == 40.0
+    assert pedal_curves({"rpm": ([T0], [800.0])}, T0, T0 + 5) == {}
+    assert pedal_curves({"pedal_pct": ([T0], [10.0])}, T0, T0 + 5) == {}
+
+
+def test_signaux_a_changement():
+    catalog = {"a": {"source": "can:5DE:H & 3"}, "b": {"source": "01:0C"}, "c": {}}
+    noms = on_change_names(catalog)
+    assert noms == {"a"}
+    assert cap_for("a", noms) == math.inf and cap_for("b", noms) == HOLD_CAP_SECONDS
+
+
+# ----------------------------------------------------- définitions ↔ interface ----
+
+
+def test_chaque_signal_a_sa_place_dans_l_interface(defs):
+    tous = {x.name for x in (*defs.signals, *defs.derived, *defs.broadcast)}
+    sources = {src["s"] for m in dash.MEASURES for src in m["sources"]}
+    assert tous - sources - dash.DIAGNOSTIC_ONLY == set()
+    assert tous >= dash.DIAGNOSTIC_ONLY and (sources - {RATE_SIGNAL}) <= tous
+
+
+def test_un_panneau_a_une_seule_unite_un_seul_type_et_quatre_courbes_au_plus():
+    identifiants = [p["id"] for p in dash.PANELS]
+    assert len(identifiants) == len(set(identifiants))
+    for panel in dash.PANELS:
+        mesures = [dash.MEASURE_BY_ID[s["m"]] for s in panel["series"]]
+        assert 1 <= len(mesures) <= 4
+        assert {m["unit"] for m in mesures} == {panel["unit"]} and {m["type"] for m in mesures} == {panel["type"]}
+
+
+def test_statuts_apres_les_trajets_du_07_11(defs):
+    statuts = defs.statuses()
+    assert (
+        statuts["soot_g"] == "unverified" and statuts["regen_ok"] == "unverified" and statuts["oil_pid"] == "unverified"
+    )
+    assert statuts["oil_temp"] == "refuted"
+    for valide in ("fuel_qty_mg", "fuel_inj_lh", "torque_nm", "boost_mbar", "fuel_counter", "speed"):
+        assert valide not in statuts
+
+
+def test_le_did_2007_n_est_plus_presente_comme_de_l_huile():
+    huile = dash.MEASURE_BY_ID["oil"]
+    assert [s["s"] for s in huile["sources"]] == ["oil_pid"]
+    assert "oil_temp" in dash.DIAGNOSTIC_ONLY
+
+
+def test_22bd_n_est_plus_interroge_et_5c_l_est(defs):
+    assert "eco_request" not in {s.name for s in defs.signals}
+    assert defs.signal_for(0x01, 0x5C).name == "oil_pid"
+
+
+def test_debit_du_compteur_converti_en_litres_par_heure():
+    source = next(s for s in dash.MEASURE_BY_ID["fuel_lh"]["sources"] if s["s"] == RATE_SIGNAL)
+    assert source["k"] == pytest.approx(0.2916)
+
+
+def test_une_mesure_prend_sa_premiere_source_presente():
+    mesure = dash.MEASURE_BY_ID["boost"]
+    assert dash.source_of(mesure, {"boost_kpa": ([1.0], [50.0])})["s"] == "boost_kpa"
+    assert (
+        dash.source_of(mesure, {"boost_kpa": ([1.0], [50.0]), "boost_rel_bar": ([1.0], [0.5])})["s"] == "boost_rel_bar"
+    )
+    assert dash.source_of(mesure, {"boost_rel_bar": ([], [])}) is None
+
+
+def test_la_pression_d_admission_affichee_est_relative(defs):
+    for mesure in ("boost", "boost_sp"):
+        for source in dash.MEASURE_BY_ID[mesure]["sources"]:
+            assert source["s"] in {"boost_rel_bar", "boost_sp_rel_bar", "boost_kpa"}
+    derives = {d.name: d.formula for d in defs.derived}
+    assert derives["boost_rel_bar"]({"boost_mbar": 2365.0, "baro_kpa": 99.0}) == pytest.approx(1.375)
+    assert derives["boost_sp_rel_bar"]({"boost_sp_hpa": 990.0, "baro_kpa": 99.0}) == pytest.approx(0.0)
+
+
+def test_une_unite_par_type_de_mesure():
+    unites: dict[str, set[str]] = {}
+    for mesure in dash.MEASURES:
+        unites.setdefault(mesure["type"], set()).add(mesure["unit"])
+    assert unites["pressure"] == {"bar"} and unites["temperature"] == {"°C"} and unites["pedal"] == {"%"}
+
+
+def test_tuiles_et_panneaux_designent_des_mesures_existantes():
+    for tuile in dash.TILES:
+        assert tuile in dash.MEASURE_BY_ID
+    assert set(dash.COCKPIT) <= {p["id"] for p in dash.PANELS}
+
+
+# ----------------------------------------------------------------- sessions ----
+
+
+def test_liste_prefere_le_recalcul_et_ignore_les_bases_illisibles(store):
+    sessions = store.list_sessions()
+    assert [s["id"] for s in sessions][0:1] and "20261107T070000Z" not in {s["id"] for s in sessions}
+    principal = store.find("20261107T100000Z")
+    assert principal["file"].endswith(".redecode.sqlite") and principal["redecoded"]
+    assert store.find("20261107T080000Z")["samples"] == 0
+    assert store.find("inconnu") is None
+    assert not principal["live"] and not principal["interrupted"] and not principal["stale_defs"]
+
+
+def test_liste_dossier_absent(tmp_path, defs):
+    assert SessionStore(tmp_path / "absent", defs).list_sessions() == []
+
+
+def test_definitions_anciennes_signalees(racine, defs):
+    db = sqlite3.connect(racine / "20261107T090000Z.sqlite")
+    db.execute("UPDATE session SET defs_version = 'vieux'")
+    db.commit()
+    db.close()
+    assert SessionStore(racine, defs).find("20261107T090000Z")["stale_defs"]
+
+
+def test_session_sans_definitions_chargees(racine):
+    magasin = SessionStore(racine)
+    info = magasin.find("20261107T100000Z")
+    assert not info["stale_defs"]
+    assert magasin.session_data(info)["catalog"][RATE_SIGNAL]["status"] == ""
+
+
+def test_session_en_cours_puis_interrompue(tmp_path, defs):
+    db = session(tmp_path / "20261107T110000Z.sqlite", defs, TRAJET[:10], ended=False)
+    magasin = SessionStore(tmp_path, defs)
+    assert magasin.find("20261107T110000Z")["live"]
+    vieux = time.time() - 1000
+    for nom in os.listdir(tmp_path):
+        os.utime(tmp_path / nom, (vieux, vieux))
+    info = SessionStore(tmp_path, defs).find("20261107T110000Z")
+    assert info["interrupted"] and not info["live"]
+    db.close()
+
+
+def test_en_cours_prioritaire_sur_un_ancien_recalcul(tmp_path, defs):
+    session(tmp_path / "20261107T110000Z.redecode.sqlite", defs, TRAJET[:5], mode="redecode")
+    db = session(tmp_path / "20261107T110000Z.sqlite", defs, TRAJET[:10], ended=False)
+    assert SessionStore(tmp_path, defs).find("20261107T110000Z")["file"] == "20261107T110000Z.sqlite"
+    db.close()
+
+
+def test_cache_de_description_pour_session_finie(store):
+    assert store.find("20261107T100000Z") is store.find("20261107T100000Z")
+
+
+def test_ouverture_en_lecture_seule(racine):
+    with dash.open_readonly(racine / "20261107T090000Z.sqlite") as db, pytest.raises(sqlite3.OperationalError):
+        db.execute("DELETE FROM sample")
+
+
+def test_journal_brut_indique(racine, defs):
+    (racine / "20261107T090000Z.log").write_text("")
+    magasin = SessionStore(racine, defs)
+    assert magasin.find("20261107T090000Z")["raw_path"].endswith(".log")
+    assert magasin.find("20261107T100000Z")["raw_path"] is None
+
+
+# ------------------------------------------------------------------- serveur ----
+
+
+@pytest.mark.parametrize("chemin", ["/", "/app.js", "/video.js", "/style.css", "/uPlot.iife.min.js", "/uPlot.min.css"])
+def test_fichiers_de_l_interface(serveur, chemin):
+    status, body, _ = get(serveur, chemin)
+    assert status == 200 and body
+
+
+def test_interface_sans_ressource_externe():
+    """Dans la voiture, pas de réseau : tout doit être servi localement."""
+    page = (dash.STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    code = (dash.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    video = (dash.STATIC_DIR / "video.js").read_text(encoding="utf-8")
+    for texte in (page, code, video):
+        assert "http://" not in texte and "https://" not in texte
+    assert "/video.js" in page
+
+
+def test_chemin_hors_interface_refuse(serveur):
+    assert get(serveur, "/../definitions.yaml")[0] == 404
+    assert get(serveur, "/dash.py")[0] == 404
+
+
+def test_hote_etranger_refuse(serveur):
+    status, _, _ = get(serveur, "/api/sessions", host="evil.example")
+    assert status == 403
+    assert get(serveur, "/api/sessions", host="localhost:8765")[0] == 200
+
+
+def test_ecoute_tailscale_ne_repond_qu_aux_noms_donnes(store):
+    server = make_server(store, "127.0.0.2", 0, ("nas.exemple.ts.net",))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert get(server, "/api/sessions", host="nas.exemple.ts.net:30130", address="127.0.0.2")[0] == 200
+        assert get(server, "/api/sessions", host="127.0.0.2:30130", address="127.0.0.2")[0] == 200
+        assert get(server, "/api/sessions", host="pirate.example:30130", address="127.0.0.2")[0] == 403
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_ecoute_sur_autre_adresse_ne_filtre_pas(store):
+    server = make_server(store, "0.0.0.0", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert get(server, "/api/sessions", host="192.168.1.20:8765")[0] == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_api_sessions(serveur):
+    data = get_json(serveur, "/api/sessions")
+    assert data["defs_version"] and data["panels"] and data["tiles"] and data["measures"] and data["cockpit"]
+    assert "20261107T100000Z" in {x["id"] for x in data["sessions"]}
+
+
+def test_api_donnees(serveur):
+    data = get_json(serveur, "/api/session/20261107T100000Z/data")
+    assert data["t0"] == T0 and data["signals"]["rpm"]["t"][1] == 1.0
+    assert data["signals"]["rpm"]["v"][0] == 800.0
+    assert RATE_SIGNAL in data["signals"]
+    assert data["catalog"]["soot_g"]["status"] == "unverified"
+    assert data["last_rowid"] > 0
+
+
+def test_api_statistiques_entiere_et_portion(serveur):
+    entiere = get_json(serveur, "/api/session/20261107T100000Z/stats")
+    assert entiere["kpis"]["duration_s"] == 60
+    lignes = {r["id"]: r for r in entiere["table"]}
+    assert lignes["rpm"]["max"] == 1400.0 and lignes["rpm"]["unit"] == "rpm" and lignes["rpm"]["type"] == "rpm"
+    assert lignes["boost"]["mean"] == pytest.approx(0.5) and lignes["boost"]["unit"] == "bar"
+    assert lignes["boost"]["name"] == "boost_rel_bar"  # et une seule ligne, pas aussi map_kpa ni boost_kpa
+    assert lignes["pedal"]["covered_s"] == 60.0  # signal à changement : tenu jusqu'au bout
+    assert "eco" not in lignes
+    assert sum(b["seconds"] for b in entiere["histograms"]["speed"]["bands"]) == 60
+    assert entiere["heatmap"]["y_label"] == "Torque (Nm)"
+    assert sum(b["seconds"] for b in entiere["histograms"]["boost"]["bands"]) == 60
+    assert entiere["histograms"]["boost"]["bands"][3]["label"] == "0.4–0.6"
+    portion = get_json(serveur, "/api/session/20261107T100000Z/stats?from=20&to=30")
+    assert portion["kpis"]["duration_s"] == 10 and portion["from"] == 20.0
+    assert {r["id"]: r for r in portion["table"]}["rpm"]["max"] == 1100.0
+
+
+@pytest.mark.parametrize("requete", ["from=abc", "to=nan", "from=-5&to=1e9", "from=30&to=20"])
+def test_api_statistiques_bornes_invalides_tolerees(serveur, requete):
+    assert get(serveur, f"/api/session/20261107T100000Z/stats?{requete}")[0] == 200
+
+
+def test_api_statistiques_session_vide(serveur):
+    data = get_json(serveur, "/api/session/20261107T080000Z/stats")
+    assert data["table"] == [] and data["heatmap"] is None and data["kpis"]["duration_s"] == 0
+
+
+def test_api_evenements_viennent_de_la_session_d_origine(serveur):
+    data = get_json(serveur, "/api/session/20261107T100000Z/events")
+    assert data["counts"]["miss"] == 2
+    lignes = {s["name"]: s for s in data["signals"]}
+    assert lignes["rpm"]["misses"] == 2 and lignes["rpm"]["rate"] == pytest.approx(61 / 60)
+    assert lignes["eco_mode"]["rate"] is None
+    assert data["events"][0]["kind"] == "miss"
+
+
+def test_les_libelles_viennent_des_definitions_actuelles(tmp_path, defs):
+    chemin = tmp_path / "20261107T100000Z.sqlite"
+    session(chemin, defs, [(0.0, "rpm", 800.0)])
+    db = sqlite3.connect(chemin)
+    db.execute("UPDATE signal SET label = 'Régime', unit = 'tr/min' WHERE name = 'rpm'")
+    db.execute("INSERT INTO signal VALUES ('ancien', 'Ancien signal', 'x', '01:00')")
+    db.commit()
+    db.close()
+    magasin = SessionStore(tmp_path, defs)
+    catalogue = magasin.session_data(magasin.find("20261107T100000Z"))["catalog"]
+    assert catalogue["rpm"]["label"] == "Engine speed" and catalogue["rpm"]["unit"] == "rpm"
+    assert catalogue["ancien"]["label"] == "Ancien signal"  # retiré des définitions : on garde ce qui est connu
+
+
+def test_api_comparer(serveur):
+    data = get_json(serveur, "/api/compare?a=20261107T100000Z&b=20261107T090000Z")
+    assert data["a"]["kpis"]["duration_s"] == 60
+    assert data["a"]["stats"]["rpm"]["max"] == 1400.0 and "torque" in data["a"]["curves"]
+    assert data["a"]["stats"]["boost"]["unit"] == "bar"
+    assert data["b"]["session"]["id"] == "20261107T090000Z"
+
+
+@pytest.mark.parametrize(
+    "chemin",
+    ["/api/session/inconnu/data", "/api/compare?a=x&b=y", "/api/compare", "/api/inconnu", "/api/session/x/autre"],
+)
+def test_api_introuvable(serveur, chemin):
+    assert get(serveur, chemin)[0] == 404
+
+
+def test_direct_envoie_les_nouvelles_lignes_puis_la_fin(tmp_path, defs):
+    db = session(
+        tmp_path / "20261107T120000Z.sqlite", defs, [(0.0, "rpm", 800.0), (0.0, "fuel_counter", 10.0)], ended=False
+    )
+    magasin = SessionStore(tmp_path, defs)
+    server = dash.ThreadingHTTPServer(("127.0.0.1", 0), dash.make_handler(magasin, set(), poll=0.05))
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/api/session/20261107T120000Z/live?after=0")
+        response = conn.getresponse()
+        assert response.getheader("Content-Type").startswith("text/event-stream")
+        premiere = response.readline()
+        assert premiere.startswith(b"data: ")
+        lignes = json.loads(premiere[6:])
+        assert [s[1] for s in lignes["samples"]] == ["rpm", "fuel_counter"]
+        assert lignes["rowid"] == 2
+        response.readline()
+        db.add([Sample(T0 + 1.5, "fuel_counter", 12.0), Sample(T0 + 1.5, "speed", 30.0)], [])
+        db.commit()
+        suite = json.loads(response.readline()[6:])
+        noms = [s[1] for s in suite["samples"]]
+        assert "speed" in noms and RATE_SIGNAL in noms
+        response.readline()
+        db.close()
+        assert response.readline() == b"event: ended\n"
+        conn.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_direct_entretient_la_connexion_et_supporte_la_deconnexion(tmp_path, defs, monkeypatch):
+    db = session(tmp_path / "20261107T120000Z.sqlite", defs, [], ended=False)
+    magasin = SessionStore(tmp_path, defs)
+    horloge = iter(range(0, 10000, 10))
+    monkeypatch.setattr(dash.time, "monotonic", lambda: float(next(horloge)))
+    server = dash.ThreadingHTTPServer(("127.0.0.1", 0), dash.make_handler(magasin, set(), poll=0.01))
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/api/session/20261107T120000Z/live")
+        response = conn.getresponse()
+        assert response.readline().startswith(b":")
+        conn.close()
+        time.sleep(0.1)  # le serveur écrit dans une connexion fermée : il doit s'arrêter sans erreur
+    finally:
+        db.close()
+        server.shutdown()
+        server.server_close()
+
+
+# ---------------------------------------------------------------------- CLI ----
+
+
+def test_commande_dash(monkeypatch, tmp_path, capsys):
+    arrete = []
+
+    class FauxServeur:
+        server_address = ("127.0.0.1", 8765)
+
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+        def server_close(self):
+            arrete.append(True)
+
+    monkeypatch.setattr(cli, "make_server", lambda *args, **kwargs: FauxServeur())
+    assert cli.main(["dash", "--out", str(tmp_path)]) == 0
+    assert "http://127.0.0.1:8765/" in capsys.readouterr().out and arrete
+
+
+def test_commande_dash_sans_interface(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(cli, "STATIC_DIR", tmp_path)
+    assert cli.main(["dash", "--out", str(tmp_path)]) == 2
+    assert "interface" in capsys.readouterr().err
+
+
+def test_redecode_ecraser(tmp_path, capsys):
+    brut = tmp_path / "s.log"
+    brut.write_text("(1000000.000000) can0 5DE#0000000000000041\n")
+    cible = tmp_path / "s.redecode.sqlite"
+    assert cli.main(["redecode", str(brut)]) == 0
+    assert cli.main(["redecode", str(brut)]) == 2  # sans l'option : refus
+    assert cli.main(["redecode", "--overwrite", str(brut)]) == 0
+    assert cible.exists()
+    capsys.readouterr()
+
+
+def test_redecode_ecraser_refuse_une_session_d_origine(tmp_path, capsys):
+    brut = tmp_path / "s.log"
+    brut.write_text("(1000000.000000) can0 5DE#0000000000000041\n")
+    origine = tmp_path / "s.sqlite"
+    origine.write_text("précieux")
+    assert cli.main(["redecode", "--overwrite", str(brut), "--out", str(origine)]) == 2
+    assert origine.read_text() == "précieux"
+    assert "--overwrite" in capsys.readouterr().err
+
+
+def test_puissance_en_chevaux_et_tableau_de_bord():
+    mesure = dash.MEASURE_BY_ID["power"]
+    assert mesure["unit"] == "hp" and mesure["sources"] == [{"s": "power_kw", "k": dash.KW_TO_METRIC_HP}]
+    assert 66 * mesure["sources"][0]["k"] == pytest.approx(90, abs=0.5)  # fiche du moteur : 66 kW, 90 ch
+    assert dash.COCKPIT[:4] == ("speed", "rpm", "pedal", "boost") and {"torque", "power"} <= set(dash.COCKPIT)
+    assert len(dash.COCKPIT) % 3 == 0  # rangées pleines sur 3 colonnes
+
+
+def test_titre_de_la_page():
+    assert "<title>dCipher</title>" in (dash.STATIC_DIR / "index.html").read_text(encoding="utf-8")
+
+
+def test_bibliotheques_embarquees_avec_licence():
+    assert "MIT License" in (dash.STATIC_DIR / "uPlot.LICENSE").read_text(encoding="utf-8")
+
+
+def test_pid_49_reserve_au_diagnostic():
+    assert "pedal" in dash.DIAGNOSTIC_ONLY
+    assert "pedal" not in {src["s"] for m in dash.MEASURES for src in m["sources"]}
+
+
+# ------------------------------------------------------- cache et compression ----
+
+SESSION_ID = "20261107T100000Z"
+DONNEES = f"/api/session/{SESSION_ID}/data"
+
+
+def demande(server, chemin, **entetes):
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+    conn.request("GET", chemin, headers={k.replace("_", "-"): v for k, v in entetes.items()})
+    response = conn.getresponse()
+    corps = response.read()
+    conn.close()
+    return response, corps
+
+
+def compter_lectures(monkeypatch):
+    appels = []
+    lire = SessionStore._read_series
+    monkeypatch.setattr(
+        SessionStore, "_read_series", lambda self, info: appels.append(info["file"]) or lire(self, info)
+    )
+    return appels
+
+
+@pytest.mark.parametrize("chemin", ["/app.js", "/style.css", DONNEES, "/api/sessions"])
+def test_compression_si_le_navigateur_l_accepte(serveur, chemin):
+    brut, attendu = demande(serveur, chemin)
+    assert brut.getheader("Content-Encoding") is None and brut.getheader("Vary") == "Accept-Encoding"
+    compresse, corps = demande(serveur, chemin, Accept_Encoding="gzip, deflate")
+    assert compresse.getheader("Content-Encoding") == "gzip" and len(corps) < len(attendu)
+    assert gzip.decompress(corps) == attendu
+    assert compresse.getheader("ETag") != brut.getheader("ETag")  # deux représentations, deux empreintes
+
+
+def test_petite_reponse_non_compressee(serveur):
+    reponse, corps = demande(serveur, "/api/session/inconnue/data", Accept_Encoding="gzip")
+    assert reponse.status == 404 and reponse.getheader("Content-Encoding") is None and json.loads(corps)
+
+
+@pytest.mark.parametrize("encodage", ["identity", "gzip"])
+@pytest.mark.parametrize("chemin", ["/app.js", DONNEES])
+def test_navigateur_a_jour_recoit_304(serveur, chemin, encodage):
+    premiere, _ = demande(serveur, chemin, Accept_Encoding=encodage)
+    assert premiere.getheader("Cache-Control") == "no-cache"
+    reponse, corps = demande(serveur, chemin, Accept_Encoding=encodage, If_None_Match=premiere.getheader("ETag"))
+    assert reponse.status == 304 and corps == b"" and reponse.getheader("ETag") == premiere.getheader("ETag")
+
+
+def test_empreinte_perimee_renvoie_le_contenu(serveur):
+    reponse, corps = demande(serveur, "/app.js", If_None_Match='"autre"')
+    assert reponse.status == 200 and corps
+
+
+def test_erreur_jamais_en_304(serveur):
+    premiere, _ = demande(serveur, "/api/session/inconnue/data")
+    reponse, _ = demande(serveur, "/api/session/inconnue/data", If_None_Match=premiere.getheader("ETag"))
+    assert reponse.status == 404
+
+
+def test_trajet_termine_calcule_une_seule_fois(serveur, monkeypatch):
+    appels = compter_lectures(monkeypatch)
+    premier = demande(serveur, DONNEES)[1]
+    assert demande(serveur, DONNEES)[1] == premier
+    assert demande(serveur, f"/api/session/{SESSION_ID}/stats")[0].status == 200  # mêmes mesures : déjà en mémoire
+    assert len(appels) == 1
+
+
+def test_stats_par_portion_gardees_separement(serveur):
+    entier = get_json(serveur, f"/api/session/{SESSION_ID}/stats")
+    portion = get_json(serveur, f"/api/session/{SESSION_ID}/stats?from=10&to=20")
+    assert entier["to"] != portion["to"]
+    assert get_json(serveur, f"/api/session/{SESSION_ID}/stats?from=10&to=20") == portion
+
+
+def test_trajet_recalcule_jamais_servi_depuis_l_ancien_cache(tmp_path, defs):
+    chemin = tmp_path / "20261107T100000Z.redecode.sqlite"
+    session(chemin, defs, TRAJET[:40], mode="redecode")
+    magasin = SessionStore(tmp_path, defs)
+    server = make_server(magasin, "127.0.0.1", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        avant = get_json(server, f"/api/session/{SESSION_ID}/data")
+        for fichier in tmp_path.glob("*.sqlite*"):
+            fichier.unlink()
+        session(chemin, defs, TRAJET, mode="redecode")
+        apres = get_json(server, f"/api/session/{SESSION_ID}/data")
+        assert apres["session"]["samples"] > avant["session"]["samples"]
+        assert apres["session"]["stamp"] != avant["session"]["stamp"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+def test_trajet_en_direct_jamais_garde(tmp_path, defs, monkeypatch):
+    session(tmp_path / "20261107T100000Z.sqlite", defs, TRAJET, ended=False)
+    magasin = SessionStore(tmp_path, defs)
+    info = magasin.find(SESSION_ID)
+    assert info["live"]
+    appels = compter_lectures(monkeypatch)
+    magasin.load_series(info)
+    magasin.load_series(info)
+    assert len(appels) == 2
+    server = make_server(magasin, "127.0.0.1", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert get_json(server, f"/api/session/{SESSION_ID}/data")["session"]["live"]
+        assert len(appels) == 3
+        get_json(server, f"/api/session/{SESSION_ID}/data")
+        assert len(appels) == 4
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+def test_comparaison_gardee(serveur, monkeypatch):
+    chemin = "/api/compare?a=20261107T100000Z&b=20261107T090000Z"
+    assert get_json(serveur, chemin) == get_json(serveur, chemin)
+    appels = compter_lectures(monkeypatch)
+    get_json(serveur, chemin)
+    assert appels == []
+
+
+def test_mesures_en_memoire_bornees(store, monkeypatch):
+    monkeypatch.setattr(dash, "MAX_CACHED_SERIES", 1)
+    premier, second = store.find("20261107T100000Z"), store.find("20261107T090000Z")
+    appels = compter_lectures(monkeypatch)
+    store.load_series(premier)
+    store.load_series(premier)  # le plus récent reste
+    assert len(appels) == 1
+    store.load_series(second)
+    store.load_series(premier)  # le premier a été retiré
+    assert len(appels) == 3
+
+
+def test_cache_de_reponses_borne_en_octets():
+    cache = ResponseCache(max_bytes=300)
+    calculs = []
+
+    def corps(nom):
+        calculs.append(nom)
+        return nom.encode() * 50  # 50 à 100 octets : sous le seuil de compression
+
+    cache.fetch(("a",), lambda: corps("a"))
+    cache.fetch(("b",), lambda: corps("b"))
+    cache.fetch(("a",), lambda: corps("a"))  # déjà là : devient le plus récent
+    assert calculs == ["a", "b"] and cache.size == 100
+    cache.fetch(("gros",), lambda: b"x" * 280)
+    assert cache.size <= 300
+    cache.fetch(("a",), lambda: corps("a"))
+    assert calculs == ["a", "b", "a"]  # retiré par manque de place
+
+
+def test_reponse_trop_grosse_pour_le_cache_servie_quand_meme():
+    cache = ResponseCache(max_bytes=10)
+    assert cache.fetch(("x",), lambda: b"y" * 50).body == b"y" * 50
+    assert cache.size == 0
+
+
+def test_calcul_concurrent_ne_fausse_pas_la_taille():
+    cache = ResponseCache()
+    cache.fetch(("a",), lambda: cache.fetch(("a",), lambda: b"x" * 10).body)
+    assert cache.size == 10
+
+
+def test_fichier_statique_relu_s_il_change(serveur, tmp_path, monkeypatch):
+    (tmp_path / "app.js").write_text("premier")
+    monkeypatch.setattr(dash, "STATIC_DIR", tmp_path)
+    assert demande(serveur, "/app.js")[1] == b"premier"
+    (tmp_path / "app.js").write_text("nouveau contenu")
+    assert demande(serveur, "/app.js")[1] == b"nouveau contenu"
+
+
+def test_gros_fichier_compresse_une_fois():
+    charge = make_payload(b"a" * 5000, 6)
+    assert charge.gz is not None and len(charge.gz) < 5000 and charge.size == 5000 + len(charge.gz)
+    assert make_payload(b"a" * 5000, None).gz is None
+    assert make_payload(b"a" * 10, 6).gz is None
+    assert make_payload(b"a", 6).etag == make_payload(b"a", None).etag != make_payload(b"b", 6).etag
+
+
+def test_barre_de_lecture_garde_sa_colonne_centrale():
+    """Un trait de 1 px réparti sur deux colonnes voit sa crête varier du simple au double : il pulse."""
+    feuille = (dash.STATIC_DIR / "style.css").read_text(encoding="utf-8")
+    regle = feuille[feuille.index(".playhead {") :].split("}", 1)[0]
+    assert "width: 3px" in regle and "rgb(244, 244, 242) 1px 2px" in regle
+    assert "var(--a, 1)) 1px" in regle and "var(--b, 0)) 2px" in regle

@@ -1,0 +1,355 @@
+"""État de la carte sur le tableau de bord, et heure absolue d'un trajet."""
+
+import http.client
+import json
+import threading
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from test_ingest import NOW, TOKEN, TRAJET, appel, event, frame, trip_bytes
+
+from ecu_logger import boardstatus, cli
+from ecu_logger.boardstatus import age_text, read_status, summarize
+from ecu_logger.dash import STATIC_DIR, SessionStore, make_server
+from ecu_logger.definitions import load
+from ecu_logger.ingest import TripStore, make_ingest_server, trip_start
+from ecu_logger.tripfile import MIN_ANCHOR_MS, parse_trip
+
+REELLES = Path(__file__).resolve().parents[1] / "definitions.yaml"
+RECU = datetime.fromtimestamp(NOW, UTC).isoformat()
+HEURE_MS = 1_790_000_000_000
+
+
+def etat(**champs):
+    return {"received": RECU, "pending": 0, **champs}
+
+
+def repere(delai, unix_ms):
+    return event(delai, 5, unix_ms.to_bytes(8, "little"))
+
+
+# ------------------------------------------------------- résumé d'état ----
+
+
+def test_jamais_de_contact():
+    assert summarize(None, NOW) == {"state": "never", "label": "Board: no contact yet", "age": "", "facts": []}
+
+
+def test_tout_est_envoye():
+    resume = summarize(etat(trips=2, uploads_ok=2, rssi=-41, mode="listen", firmware="auto-1", defs="d"), NOW + 720)
+    assert (resume["state"], resume["label"], resume["age"]) == ("ok", "Board: all sent", "12 min ago")
+    faits = {f["label"]: f["value"] for f in resume["facts"]}
+    assert faits["Wi-Fi signal"] == "-41 dBm" and faits["Uploads since start"] == "2 ok, 0 failed"
+    assert faits["Firmware"] == "auto-1 (d)" and faits["Last error"] == "none"
+
+
+@pytest.mark.parametrize(("attente", "texte"), [(1, "1 trip waiting"), (3, "3 trips waiting")])
+def test_trajets_en_attente(attente, texte):
+    resume = summarize(etat(pending=attente), NOW)
+    assert resume["state"] == "waiting" and resume["label"] == f"Board: {texte}"
+
+
+def test_envoi_en_cours():
+    resume = summarize(etat(state="uploading", upload_done=1, upload_total=3, pending=2), NOW + 5)
+    assert resume["state"] == "uploading" and resume["label"] == "Board: uploading 2/3"
+    assert summarize(etat(state="uploading"), NOW)["label"] == "Board: uploading"
+    assert summarize(etat(state="uploading", upload_done=3, upload_total=3), NOW)["label"] == "Board: uploading 3/3"
+
+
+def test_envoi_coupe_ne_reste_pas_affiche_en_cours():
+    resume = summarize(etat(state="uploading", upload_done=0, upload_total=2, pending=2), NOW + 500)
+    assert resume["state"] == "waiting"
+    assert summarize(etat(state="uploading", received="pas une date"), NOW)["state"] == "ok"
+
+
+@pytest.mark.parametrize(
+    ("champ", "texte"),
+    [
+        ("write_errors", "flash write errors"),
+        ("overwritten", "trips overwritten"),
+        ("bus_off", "CAN bus-off"),
+        ("rx_dropped", "frames dropped"),
+    ],
+)
+def test_alertes(champ, texte):
+    resume = summarize(etat(pending=4, **{champ: 2}), NOW)
+    assert resume["state"] == "alert" and resume["label"] == f"Board: {texte}"
+    assert [f["alert"] for f in resume["facts"] if f.get("alert")] == [True]
+
+
+def test_ancienne_erreur_sans_consequence_n_alerte_pas():
+    """La carte garde sa dernière erreur (« Wi-Fi injoignable ») même une fois l'envoi réussi."""
+    resume = summarize(etat(last_error="Wi-Fi injoignable"), NOW)
+    assert resume["state"] == "ok"
+    assert {f["label"]: f["value"] for f in resume["facts"]}["Last error"] == "Wi-Fi injoignable"
+
+
+def test_champs_absents_ou_faux():
+    resume = summarize({"pending": "x", "rssi": "y", "trips": True, "received": 12}, NOW)
+    assert resume["state"] == "ok" and resume["age"] == "unknown"
+    assert {f["label"]: f["value"] for f in resume["facts"]}["Wi-Fi signal"] == "–"
+
+
+@pytest.mark.parametrize(
+    ("secondes", "texte"),
+    [
+        (None, "unknown"),
+        (5, "just now"),
+        (60, "1 min ago"),
+        (3599, "59 min ago"),
+        (7200, "2 h ago"),
+        (172800, "2 d ago"),
+    ],
+)
+def test_anciennete(secondes, texte):
+    assert age_text(secondes) == texte
+
+
+def test_date_dans_le_futur():
+    assert summarize(etat(), NOW - 100)["age"] == "just now"
+
+
+@pytest.mark.parametrize("contenu", ["pas du json", "[1, 2]"])
+def test_fichier_illisible(tmp_path, contenu):
+    chemin = tmp_path / "device.json"
+    chemin.write_text(contenu)
+    assert read_status(chemin) is None
+
+
+def test_fichier_absent(tmp_path):
+    assert read_status(tmp_path / "absent") is None
+
+
+# ------------------------------------------------- tableau de bord ----
+
+
+def demande(server, chemin):
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+    conn.request("GET", chemin)
+    reponse = conn.getresponse()
+    corps = reponse.read()
+    conn.close()
+    return reponse.status, corps
+
+
+@pytest.fixture
+def lancer(tmp_path):
+    serveurs = []
+
+    def demarrer(statut):
+        server = make_server(SessionStore(tmp_path, load(REELLES)), "127.0.0.1", 0, board_status=statut)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        serveurs.append(server)
+        return server
+
+    yield demarrer
+    for server in serveurs:
+        server.shutdown()
+        server.server_close()
+
+
+def test_route_seulement_si_configuree(lancer, tmp_path):
+    assert demande(lancer(None), "/api/board")[0] == 404
+    chemin = tmp_path / "device.json"
+    server = lancer(chemin)
+    assert json.loads(demande(server, "/api/board")[1])["state"] == "never"
+    chemin.write_text(json.dumps({"received": datetime.now(UTC).isoformat(), "pending": 2}))
+    resume = json.loads(demande(server, "/api/board")[1])
+    assert resume["state"] == "waiting" and resume["age"] == "just now"
+
+
+def test_interface_chargee(lancer):
+    server = lancer(None)
+    assert '<script src="/board.js"></script>' in demande(server, "/")[1].decode()
+    statut, corps = demande(server, "/board.js")
+    assert statut == 200 and corps == (STATIC_DIR / "board.js").read_bytes()
+    assert b"innerHTML" not in corps  # le contenu vient du réseau
+
+
+def test_option_de_la_commande(monkeypatch, tmp_path):
+    vu = {}
+
+    class FauxServeur:
+        server_address = ("127.0.0.1", 8765)
+
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+        def server_close(self):
+            pass
+
+    def fabrique(*_, **options):
+        vu.update(options)
+        return FauxServeur()
+
+    monkeypatch.setattr(cli, "make_server", fabrique)
+    assert cli.main(["dash", "--out", str(tmp_path), "--board-status", str(tmp_path / "d.json")]) == 0
+    assert vu["board_status"] == tmp_path / "d.json"
+
+
+# --------------------------------------------------- heure absolue ----
+
+
+def test_repere_donne_l_heure_du_debut():
+    trip = parse_trip(
+        trip_bytes(frame(0, 0x354, b"\x01\x02") + repere(5000, HEURE_MS) + frame(1000, 0x354, b"\x03\x04"))
+    )
+    assert trip.anchored_start == (HEURE_MS - 5000) / 1000
+
+
+def test_repere_prime_sur_le_redemarrage():
+    trip = parse_trip(trip_bytes(repere(0, HEURE_MS) + TRAJET, boot=1))
+    assert trip_start(trip, 99, 1000, NOW)[:2] == (HEURE_MS / 1000, False)
+
+
+def test_le_premier_repere_valable_est_retenu():
+    corps = (
+        event(0, 5, b"\x01") + repere(0, MIN_ANCHOR_MS - 1) + repere(100, HEURE_MS) + repere(100, HEURE_MS + 999_000)
+    )
+    assert parse_trip(trip_bytes(corps)).anchored_start == (HEURE_MS - 100) / 1000
+
+
+def test_sans_repere_valable():
+    assert parse_trip(trip_bytes(TRAJET)).anchored_start is None
+    assert parse_trip(trip_bytes(repere(0, 5))).anchored_start is None
+
+
+def test_repere_dans_le_futur_ignore():
+    futur = int((NOW + 86_400) * 1000)
+    trip = parse_trip(trip_bytes(repere(0, futur) + TRAJET, boot=8))
+    assert trip_start(trip, 8, 61000, NOW)[1] is False and trip_start(trip, 8, 61000, NOW)[0] < NOW
+    assert trip_start(trip, 9, 61000, NOW)[1] is True
+
+
+def test_repere_absent_des_evenements_de_la_session(tmp_path):
+    magasin = TripStore(tmp_path, load(REELLES))
+    resultat = magasin.store(trip_bytes(repere(0, HEURE_MS) + TRAJET, boot=1), 2, 1000, now=NOW)
+    assert not resultat.approximate_time
+    assert resultat.session_id == datetime.fromtimestamp(HEURE_MS / 1000, UTC).strftime("%Y%m%dT%H%M%SZ")
+    lecteur = SessionStore(tmp_path / "sessions", load(REELLES))
+    comptes = lecteur.session_events(lecteur.find(resultat.session_id))["counts"]
+    assert "time_anchor" not in comptes and comptes["rx_overrun"] == 1
+
+
+def test_sante_donne_l_heure(tmp_path):
+    server = make_ingest_server(TripStore(tmp_path, load(REELLES)), TOKEN, "127.0.0.1", 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        code, reponse = appel(server, "GET", "/api/health", token="sans importance")
+        assert code == 200 and reponse["ok"] is True
+        assert abs(reponse["now_ms"] / 1000 - time.time()) < 5
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_module_documente_les_champs_de_l_envoi():
+    assert "upload_total" in boardstatus.__doc__
+
+
+# ------------------------------------------- compteur de minutes du véhicule ----
+
+COMPTEUR = 5_484_112  # lu dans une vraie trame de la capture du 08/11 : C753AE5014989485
+OFFSET = 1_465_097_376.7
+QUAND = OFFSET + COMPTEUR * 60
+
+
+def trame_350(delai=0, minutes=COMPTEUR):
+    return frame(delai, 0x350, b"\xc7" + minutes.to_bytes(3, "big") + bytes.fromhex("14989485"))
+
+
+def test_releve_du_compteur_sur_une_vraie_trame():
+    trip = parse_trip(trip_bytes(frame(0, 0x354, b"\x01\x02") + frame(5000, 0x350, bytes.fromhex("C753AE5014989485"))))
+    assert trip.clock_reading == (5000, COMPTEUR)
+    assert parse_trip(trip_bytes(frame(0, 0x350, b"\x01\x02"))).clock_reading is None  # trame trop courte
+    assert parse_trip(trip_bytes(TRAJET)).clock_reading is None
+
+
+def test_date_tiree_du_compteur_apres_redemarrage():
+    trip = parse_trip(trip_bytes(frame(0, 0x354, b"\x01\x02") + trame_350(30_000), boot=1))
+    resultat = trip_start(trip, 99, 1000, QUAND + 86_400, OFFSET)
+    assert resultat == (QUAND - 30, False, "vehicle_clock")
+
+
+def test_ordre_des_sources():
+    corps = repere(0, int(QUAND * 1000)) + trame_350() + TRAJET
+    assert trip_start(parse_trip(trip_bytes(corps, boot=1)), 99, 1000, QUAND + 9, OFFSET).source == "anchor"
+    corps = trame_350() + TRAJET
+    assert trip_start(parse_trip(trip_bytes(corps, boot=7)), 7, 61000, QUAND + 9, OFFSET).source == "same_boot"
+    assert trip_start(parse_trip(trip_bytes(corps, boot=1)), 99, 1, QUAND + 9, OFFSET).source == "vehicle_clock"
+    assert trip_start(parse_trip(trip_bytes(corps, boot=1)), 99, 1, QUAND + 9, None).source == "reception"
+
+
+@pytest.mark.parametrize("ecart", [3 * 365 * 86_400.0, -86_400.0])
+def test_compteur_invraisemblable_ignore(ecart):
+    """Compteur remis à zéro, ou calage périmé : mieux vaut « heure approchée » qu'une fausse date."""
+    trip = parse_trip(trip_bytes(trame_350() + TRAJET, boot=1))
+    assert trip_start(trip, 99, 1, QUAND + ecart, OFFSET)[1:] == (True, "reception")
+
+
+@pytest.fixture
+def magasin(tmp_path):
+    return TripStore(tmp_path, load(REELLES))
+
+
+def test_trajet_hors_wifi_date_par_le_compteur(magasin, tmp_path):
+    magasin.set_clock_offset(OFFSET)
+    resultat = magasin.store(trip_bytes(trame_350(0) + TRAJET, boot=1), 99, 1, now=QUAND + 3600)
+    assert not resultat.approximate_time
+    assert resultat.session_id == datetime.fromtimestamp(QUAND, UTC).strftime("%Y%m%dT%H%M%SZ")
+    lecteur = SessionStore(tmp_path / "sessions", load(REELLES))
+    comptes = lecteur.session_events(lecteur.find(resultat.session_id))["counts"]
+    assert comptes["time_vehicle_clock"] == 1 and "time_approx" not in comptes
+
+
+def test_deux_trajets_hors_wifi_gardent_leur_ordre(magasin):
+    magasin.set_clock_offset(OFFSET)
+    ancien = magasin.store(trip_bytes(trame_350(0, COMPTEUR) + TRAJET, boot=1), 99, 1, now=QUAND + 7200)
+    recent = magasin.store(trip_bytes(trame_350(0, COMPTEUR + 40) + TRAJET, boot=2), 99, 1, now=QUAND + 7200)
+    assert ancien.session_id < recent.session_id
+
+
+def test_calage_par_un_trajet_bien_date(magasin):
+    assert magasin.clock_offset() == pytest.approx(OFFSET)  # valeur de départ, mesurée sur les captures
+    heure = int((QUAND + 17) * 1000)
+    magasin.store(trip_bytes(repere(0, heure) + trame_350(0) + TRAJET, boot=1), 99, 1, now=QUAND + 3600)
+    assert magasin.clock_offset() == pytest.approx(OFFSET + 17)
+
+
+def test_un_vieux_trajet_ne_recule_pas_le_calage(magasin):
+    magasin.store(trip_bytes(repere(0, int(QUAND * 1000)) + trame_350(0) + TRAJET, boot=1), 99, 1, now=QUAND + 9)
+    ancien = COMPTEUR - 1000
+    corps = repere(0, int((OFFSET + ancien * 60 + 30) * 1000)) + trame_350(0, ancien) + TRAJET
+    magasin.store(trip_bytes(corps, boot=2), 99, 1, now=QUAND + 9)
+    assert magasin.clock_offset() == pytest.approx(OFFSET)
+
+
+def test_compteur_remis_a_zero_recale_quand_meme(magasin):
+    magasin.store(trip_bytes(repere(0, int(QUAND * 1000)) + trame_350(0) + TRAJET, boot=1), 99, 1, now=QUAND + 9)
+    corps = repere(0, int(QUAND * 1000)) + trame_350(0, 50) + TRAJET
+    magasin.store(trip_bytes(corps, boot=2), 99, 1, now=QUAND + 9)
+    assert magasin.clock_offset() == pytest.approx(QUAND - 50 * 60)
+
+
+def test_sans_compteur_rien_a_caler(magasin):
+    magasin.store(trip_bytes(repere(0, int(QUAND * 1000)) + TRAJET, boot=1), 99, 1, now=QUAND + 9)
+    assert not (magasin.status / "clock.json").exists()
+
+
+@pytest.mark.parametrize("contenu", ["pas du json", "{}", '{"offset_s": "x"}'])
+def test_calage_illisible(magasin, contenu):
+    (magasin.status / "clock.json").write_text(contenu)
+    assert magasin.clock_offset() == pytest.approx(OFFSET)
+    assert magasin._stored_clock_minutes() == 0
+
+
+def test_totalisateur_et_compteur_decodes_sur_une_vraie_capture():
+    defs = load(REELLES)
+    odometre = next(b for b in defs.broadcast_for(0x5D7) if b.name == "odometer")
+    minutes = next(b for b in defs.broadcast_for(0x350) if b.name == "vehicle_minutes")
+    octets = dict(zip("ABCDEFGH", bytes.fromhex("00000BA6BE800000"), strict=True))
+    assert odometre.formula(octets) == pytest.approx(122173.20)
+    octets = dict(zip("ABCDEFGH", bytes.fromhex("C753AE5014989485"), strict=True))
+    assert minutes.formula(octets) == COMPTEUR

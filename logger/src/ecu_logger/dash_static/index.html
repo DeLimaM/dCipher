@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>dCipher</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/uPlot.min.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <span class="brand">dCipher</span>
+  <div class="trip-nav">
+    <button id="older" class="icon" title="Previous trip" aria-label="Previous trip">‹</button>
+    <button id="picker" class="trip-button" title="Choose a trip (/ key)" aria-haspopup="dialog">
+      <span id="pickerlabel">No trip</span>
+      <span id="pickerfacts" class="muted"></span>
+      <span class="caret" aria-hidden="true">▾</span>
+    </button>
+    <button id="newer" class="icon" title="Next trip" aria-label="Next trip">›</button>
+  </div>
+  <span id="badge" class="badge" hidden></span>
+  <button id="golive" class="btn" hidden>Go live</button>
+  <nav class="tabs" id="tabs" role="tablist">
+    <button role="tab" data-tab="dashboard">Dashboard</button>
+    <button role="tab" data-tab="charts">Charts</button>
+    <button role="tab" data-tab="stats">Stats</button>
+    <button role="tab" data-tab="compare">Compare</button>
+    <button role="tab" data-tab="diagnostics">Diagnostics</button>
+  </nav>
+  <button id="exportvideo" class="btn" hidden>Video</button>
+  <button id="board" class="btn board" hidden aria-haspopup="dialog" title="Recording board status">
+    <span id="boarddot" class="board-dot" aria-hidden="true"></span>
+    <span id="boardlabel"></span>
+    <span id="boardage" class="muted"></span>
+  </button>
+</header>
+
+<main id="view"></main>
+
+<footer class="transport" id="transport" hidden>
+  <button id="play" class="btn play" title="Play or pause (space)"></button>
+  <span id="clock" class="clock"></span>
+  <div class="scrub">
+    <canvas id="overview" aria-hidden="true"></canvas>
+    <div id="selband" class="selband" hidden></div>
+    <input type="range" id="scrub" min="0" max="1" step="0.1" value="0" aria-label="Position in the trip">
+  </div>
+  <div class="seg" id="speeds" role="group" aria-label="Playback speed"></div>
+  <label class="check"><input type="checkbox" id="loop"> Loop</label>
+  <span id="selinfo" class="muted"></span>
+  <button id="selclear" class="btn" hidden>Whole trip</button>
+</footer>
+
+<div id="tip" class="tip" hidden></div>
+<dialog id="tripdialog" class="drawer" aria-label="Choose a trip"><div id="tripbody" class="drawer-body"></div></dialog>
+<dialog id="videodialog"><div id="videobody"></div></dialog>
+<dialog id="boarddialog" aria-label="Recording board"><div id="boardbody"></div></dialog>
+<script src="/uPlot.iife.min.js"></script>
+<script src="/app.js"></script>
+<script src="/video.js"></script>
+<script src="/board.js"></script>
+</body>
+</html>

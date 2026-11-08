@@ -1,0 +1,35 @@
+# Tests hôte du cœur slcan (gcc + gcov), sans ESP-IDF.
+# Les objets vont hors de Nextcloud.
+BUILD ?= $(HOME)/.cache/voiture-ecu/firmware-host-tests
+SRC := ../../components/slcan/slcan.c
+TRIP := ../../components/tripcore/tripcore.c
+NET := ../../components/tripcore/tripnet.c
+USB := ../../components/tripcore/tripusb.c
+CFLAGS := -std=c11 -Wall -Wextra -Werror -Wconversion -Wno-sign-conversion -O0 -g --coverage \
+          -fsanitize=address,undefined -I$(abspath ../../components/slcan/include) \
+          -I$(abspath ../../components/tripcore/include)
+
+.PHONY: test clean
+test: $(BUILD)/test_slcan $(BUILD)/test_tripcore
+	cd $(BUILD) && ./test_slcan
+	cd $(BUILD) && gcov -b test_slcan-slcan.gcda | grep -A4 "File .*slcan.c'"
+	cd $(BUILD) && ./test_tripcore
+	cd $(BUILD) && gcov -b test_tripcore-tripcore.gcda | grep -A4 "File .*tripcore.c'"
+	cd $(BUILD) && gcov -b test_tripcore-tripnet.gcda | grep -A4 "File .*tripnet.c'"
+	cd $(BUILD) && gcov -b test_tripcore-tripusb.gcda | grep -A4 "File .*tripusb.c'"
+
+$(BUILD)/test_tripcore: test_tripcore.c $(TRIP) $(NET) $(USB) $(SRC) ../../components/tripcore/include/tripcore.h \
+                        ../../components/tripcore/include/tripusb.h \
+                        ../../components/tripcore/include/tripnet.h \
+                        ../../components/tripcore/include/poll_table.h
+	mkdir -p $(BUILD)
+	rm -f $(BUILD)/test_tripcore-*.gcda
+	cd $(BUILD) && $(CC) $(CFLAGS) $(abspath $(TRIP)) $(abspath $(NET)) $(abspath $(USB)) $(abspath $(SRC)) $(abspath test_tripcore.c) -o test_tripcore
+
+$(BUILD)/test_slcan: test_slcan.c $(SRC) ../../components/slcan/include/slcan.h
+	mkdir -p $(BUILD)
+	rm -f $(BUILD)/test_slcan-*.gcda
+	cd $(BUILD) && $(CC) $(CFLAGS) $(abspath $(SRC)) $(abspath test_slcan.c) -o test_slcan
+
+clean:
+	rm -rf $(BUILD)

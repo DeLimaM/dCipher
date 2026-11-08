@@ -1,0 +1,674 @@
+/*
+ * Enregistreur autonome : la carte, seule sur la prise OBD, enregistre chaque trajet en flash et envoie au NAS
+ * les trajets terminés dès qu'un Wi-Fi connu est visible, moteur tournant compris : le courant peut être coupé à tout moment.
+ *
+ * Sécurité, en plus de la garde du pont (slcan_tx_allowed, appliquée à chaque trame par can_transmit) :
+ * - par défaut, écoute seule : le TWAI est ouvert sans broche TX ; interroger demande poll=1 en NVS ;
+ * - on n'interroge que moteur tournant (régime diffusé ≥ 300 tr/min), contrôleur en erreur active ;
+ * - une requête à la fois, 50 ms au moins entre deux, la table générée depuis definitions.yaml ;
+ * - un refus du service (NRC 0x11, vu à la coupure du contact) arrête tout jusqu'au trajet suivant ;
+ * - le Wi-Fi ne touche jamais au CAN : il partage seulement le journal, sous verrou, secteur par secteur.
+ */
+#include "auto_mode.h"
+
+#include <inttypes.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "can_node.h"
+#include "driver/gpio.h"
+#include "esp_event.h"
+#include "esp_http_client.h"
+#include "esp_netif.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "poll_table.h"
+#include "psa/crypto.h"
+#include "ring_flash.h"
+#include "tripcore.h"
+
+#define WIFI_TIMEOUT_MS 15000
+#define NET_TICK_MS 1000u
+#define SCAN_MAX_AP 32
+#define BENCH_TRIP_MS 90000u
+/* LED verte « RS485 » : anode au 3V3, cathode sur TXD1 (schéma lu le 08/11). 0 l'allume. Le port RS485 ne sert pas :
+ * RS485_EN reste à 0, le transceiver n'émet jamais. */
+#define LED_GPIO GPIO_NUM_17
+#define RS485_EN_GPIO GPIO_NUM_21
+#define LED_TICK_MS 25
+
+static auto_config_t s_cfg;
+static tc_ring_t s_ring;
+static SemaphoreHandle_t s_ring_lock;
+static uint32_t s_boot_id;
+static volatile bool s_in_trip;
+static atomic_bool s_trip_closed;
+static atomic_bool s_time_known;
+static uint64_t s_time_offset_ms; /* écrit une seule fois, avant s_time_known */
+static atomic_uint s_wifi_seen_ms; /* dernier passage d'un réseau connu, 0 : jamais */
+static atomic_uint s_led_pattern;
+static atomic_uint s_led_start_ms;
+static EventGroupHandle_t s_wifi_events;
+#define WIFI_GOT_IP BIT0
+#define WIFI_FAILED BIT1
+
+/* Compteurs envoyés au NAS avec l'état de la carte (aucune console sur ce montage). */
+static struct {
+    uint32_t frames, kept, trips, rx_dropped, upload_ok, upload_fail, bus_off;
+    char last_error[64];
+} s_stats;
+static tc_poll_t s_poll;
+
+static uint64_t now_ms(void)
+{
+    return (uint64_t)(esp_timer_get_time() / 1000);
+}
+
+static void note_error(const char *msg)
+{
+    snprintf(s_stats.last_error, sizeof(s_stats.last_error), "%s", msg);
+}
+
+/* ------------------------------------------------------------ réglages ---- */
+
+static void read_str(nvs_handle_t h, const char *key, char *out, size_t size)
+{
+    size_t len = size;
+    if (nvs_get_str(h, key, out, &len) != ESP_OK) {
+        out[0] = '\0';
+    }
+}
+
+void auto_config_load(auto_config_t *cfg)
+{
+    memset(cfg, 0, sizeof(*cfg));
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        nvs_flash_erase();
+        nvs_flash_init();
+    }
+    nvs_handle_t h;
+    if (nvs_open("voiture", NVS_READONLY, &h) != ESP_OK) {
+        return; /* pas encore réglée : enregistre, n'envoie pas, n'émet pas */
+    }
+    for (size_t i = 0; i < TN_MAX_NETWORKS; i++) {
+        char ssid_key[8] = "ssid", pass_key[8] = "pass"; /* le premier réseau garde les clés d'origine */
+        if (i > 0) {
+            snprintf(ssid_key, sizeof(ssid_key), "ssid%u", (unsigned)i);
+            snprintf(pass_key, sizeof(pass_key), "pass%u", (unsigned)i);
+        }
+        auto_network_t *net = &cfg->net[cfg->net_count];
+        read_str(h, ssid_key, net->ssid, sizeof(net->ssid));
+        read_str(h, pass_key, net->pass, sizeof(net->pass));
+        if (net->ssid[0] != '\0') {
+            cfg->net_count++;
+        }
+    }
+    read_str(h, "url", cfg->url, sizeof(cfg->url));
+    read_str(h, "token", cfg->token, sizeof(cfg->token));
+    uint8_t v = 0;
+    cfg->poll = nvs_get_u8(h, "poll", &v) == ESP_OK && v == 1;
+    v = 0;
+    cfg->bench = nvs_get_u8(h, "bench", &v) == ESP_OK && v == 1;
+    nvs_close(h);
+}
+
+/* -------------------------------------------------------------- flash ---- */
+
+static bool ring_init(void)
+{
+    if (!ring_flash_mount(&s_ring)) {
+        note_error("partition trips absente");
+        return false;
+    }
+    return true;
+}
+
+/* ------------------------------------------------------- enregistrement ---- */
+
+typedef struct {
+    tc_filter_t filter;
+    tc_trip_t trip;
+    uint64_t last_record_ms;
+    uint32_t dropped_seen;
+    uint32_t overwritten_seen;
+    bool bus_off_noted;
+    bool anchor_written;
+} logger_t;
+
+static void append(logger_t *l, const uint8_t *rec, size_t len)
+{
+    xSemaphoreTake(s_ring_lock, portMAX_DELAY);
+    tc_ring_append(&s_ring, rec, len);
+    xSemaphoreGive(s_ring_lock);
+}
+
+static uint32_t delay_since(logger_t *l, uint64_t t)
+{
+    uint64_t d = t > l->last_record_ms ? t - l->last_record_ms : 0;
+    l->last_record_ms = t;
+    return d > UINT32_MAX ? UINT32_MAX : (uint32_t)d;
+}
+
+static void record_event(logger_t *l, uint64_t t, uint16_t type, const void *payload, uint8_t len)
+{
+    uint8_t rec[TC_RECORD_MAX];
+    append(l, rec, tc_encode_event(rec, delay_since(l, t), type, payload, len));
+}
+
+static void trip_begin(logger_t *l, uint64_t t)
+{
+    uint8_t header[TC_HEADER_SIZE];
+    xSemaphoreTake(s_ring_lock, portMAX_DELAY);
+    tc_ring_begin(&s_ring);
+    tc_encode_header(header, s_cfg.poll ? TC_MODE_POLL : TC_MODE_LISTEN, s_boot_id, s_ring.session, t,
+                     FW_VERSION " " TC_DEFS_VERSION);
+    tc_ring_append(&s_ring, header, sizeof(header));
+    xSemaphoreGive(s_ring_lock);
+    l->last_record_ms = t;
+    l->dropped_seen = can_rx_dropped();
+    l->overwritten_seen = s_ring.overwritten;
+    l->bus_off_noted = false;
+    l->anchor_written = false;
+    tc_filter_reset(&l->filter);
+    tc_poll_reset(&s_poll, t);
+    s_stats.trips++;
+    s_in_trip = true;
+}
+
+static void trip_end(void)
+{
+    xSemaphoreTake(s_ring_lock, portMAX_DELAY);
+    tc_ring_end(&s_ring);
+    xSemaphoreGive(s_ring_lock);
+    s_in_trip = false;
+    atomic_store(&s_trip_closed, true);
+}
+
+static void handle_frame(logger_t *l, const tc_frame_t *f, uint64_t t)
+{
+    s_stats.frames++;
+    if (tc_trip_frame(&l->trip, f, t) == TC_TRIP_STARTED) {
+        trip_begin(l, t);
+    }
+    if (!l->trip.in_trip) {
+        return;
+    }
+    if (s_cfg.poll) {
+        int dropped;
+        tc_poll_response(&s_poll, f, t, &dropped);
+        if (dropped >= 0) {
+            uint8_t p[3] = {s_poll.table[dropped].service, (uint8_t)(s_poll.table[dropped].ident >> 8),
+                            (uint8_t)s_poll.table[dropped].ident};
+            record_event(l, t, TC_EV_SIGNAL_DROPPED, p, sizeof(p));
+        }
+    }
+    if (tc_filter_keep(&l->filter, f, t)) {
+        uint8_t rec[TC_RECORD_MAX];
+        append(l, rec, tc_encode_frame(rec, delay_since(l, t), f));
+        s_stats.kept++;
+    }
+}
+
+static void poll_step(logger_t *l, uint64_t t)
+{
+    if (!s_cfg.poll || s_cfg.bench || !l->trip.in_trip || !l->trip.running) {
+        return;
+    }
+    if (can_bus_off()) {
+        if (!l->bus_off_noted) {
+            l->bus_off_noted = true;
+            s_stats.bus_off++;
+            record_event(l, t, TC_EV_BUS_OFF, NULL, 0); /* plus aucune émission jusqu'au redémarrage */
+        }
+        return;
+    }
+    if (!can_error_active()) {
+        return; /* erreurs sur le bus : on se tait, on écoute toujours */
+    }
+    tc_frame_t req;
+    int dropped;
+    if (tc_poll_next(&s_poll, t, &req, &dropped)) {
+        slcan_frame_t f = {.id = req.id, .dlc = req.dlc};
+        memcpy(f.data, req.data, sizeof(f.data));
+        if (!can_transmit(&f)) {
+            note_error("requête non émise");
+        }
+    }
+    if (dropped >= 0) {
+        uint8_t p[3] = {s_poll.table[dropped].service, (uint8_t)(s_poll.table[dropped].ident >> 8),
+                        (uint8_t)s_poll.table[dropped].ident};
+        record_event(l, t, TC_EV_SIGNAL_DROPPED, p, sizeof(p));
+    }
+    can_retry_pending();
+}
+
+/* La carte n'a pas d'horloge : dès que le NAS a donné l'heure, le trajet en cours en garde la trace. */
+static void write_time_anchor(logger_t *l, uint64_t t)
+{
+    if (l->trip.in_trip && !l->anchor_written && atomic_load(&s_time_known)) {
+        uint8_t rec[TC_RECORD_MAX];
+        append(l, rec, tc_encode_time_anchor(rec, delay_since(l, t), t + s_time_offset_ms));
+        l->anchor_written = true;
+    }
+}
+
+static void housekeeping(logger_t *l, uint64_t t)
+{
+    write_time_anchor(l, t);
+    uint32_t seen = atomic_load(&s_wifi_seen_ms);
+    tc_trip_set_wifi_near(&l->trip, seen != 0 && (uint32_t)t - seen < TN_SEEN_VALID_MS);
+    if (l->trip.in_trip) {
+        uint32_t dropped = can_rx_dropped();
+        if (dropped != l->dropped_seen) {
+            uint32_t n = dropped - l->dropped_seen;
+            l->dropped_seen = dropped;
+            s_stats.rx_dropped += n;
+            record_event(l, t, TC_EV_RX_OVERRUN, &n, sizeof(n));
+        }
+        if (s_ring.overwritten != l->overwritten_seen) {
+            uint32_t n = s_ring.overwritten - l->overwritten_seen;
+            l->overwritten_seen = s_ring.overwritten;
+            record_event(l, t, TC_EV_RING_OVERWRITE, &n, sizeof(n));
+        }
+    }
+    if (tc_trip_tick(&l->trip, t) == TC_TRIP_ENDED) {
+        trip_end();
+    }
+}
+
+/* Banc : un trajet de 90 s fabriqué ici, sans jamais ouvrir le CAN. */
+static bool bench_frame(uint64_t start, uint64_t t, tc_frame_t *f)
+{
+    static uint64_t next;
+    if (t < start || t > start + BENCH_TRIP_MS || t < next) {
+        return false;
+    }
+    next = t + 10;
+    uint32_t phase = (uint32_t)((t - start) / 10) % 5;
+    uint32_t rpm = 800 + (uint32_t)((t - start) % 20000) / 10;
+    memset(f, 0, sizeof(*f));
+    if (phase == 0) {
+        *f = (tc_frame_t){.id = 0x186, .dlc = 8, .data = {(uint8_t)((rpm * 8) >> 8), (uint8_t)(rpm * 8)}};
+    } else if (phase == 1) {
+        uint32_t kmh = (uint32_t)((t - start) / 1000) * 100;
+        *f = (tc_frame_t){.id = 0x354, .dlc = 2, .data = {(uint8_t)(kmh >> 8), (uint8_t)kmh}};
+    } else if (phase == 2) {
+        *f = (tc_frame_t){.id = 0x66A, .dlc = 8, .data = {5, 0xFE, 0, (uint8_t)((t - start) / 200)}};
+    } else if (phase == 3) { /* compteur de minutes du véhicule : valeur fixe, connue de l'essai */
+        *f = (tc_frame_t){.id = 0x350, .dlc = 8, .data = {0xC7, 0x53, 0xAF, (uint8_t)((t - start) / 60000)}};
+    } else { /* totalisateur : 122 173,20 km */
+        *f = (tc_frame_t){.id = 0x5D7, .dlc = 8, .data = {0, 0, 0x0B, 0xA6, 0xBE, 0x80}};
+    }
+    return true;
+}
+
+static void logger_task(void *arg)
+{
+    (void)arg;
+    static logger_t l;
+    tc_filter_init(&l.filter, TC_KEEP_TABLE, sizeof(TC_KEEP_TABLE) / sizeof(TC_KEEP_TABLE[0]));
+    tc_trip_init(&l.trip);
+    tc_poll_init(&s_poll, TC_POLL_TABLE, sizeof(TC_POLL_TABLE) / sizeof(TC_POLL_TABLE[0]));
+    uint64_t bench_start = now_ms() + 1000; /* avant le Wi-Fi, comme un moteur déjà tournant */
+    if (!s_cfg.bench && !can_open(s_cfg.poll ? SLCAN_MODE_NORMAL : SLCAN_MODE_LISTEN_ONLY)) {
+        note_error("ouverture du CAN impossible");
+    }
+    rx_item_t item;
+    for (;;) {
+        uint64_t t;
+        if (s_cfg.bench) {
+            tc_frame_t f;
+            vTaskDelay(1);
+            t = now_ms();
+            if (bench_frame(bench_start, t, &f)) {
+                handle_frame(&l, &f, t);
+            }
+        } else if (xQueueReceive(can_rx_queue(), &item, pdMS_TO_TICKS(5)) == pdTRUE) {
+            t = now_ms();
+            if (!item.frame.ext && !item.frame.rtr) {
+                tc_frame_t f = {.id = item.frame.id, .dlc = item.frame.dlc};
+                memcpy(f.data, item.frame.data, sizeof(f.data));
+                handle_frame(&l, &f, t);
+            }
+        }
+        t = now_ms();
+        poll_step(&l, t);
+        housekeeping(&l, t);
+    }
+}
+
+/* ---------------------------------------------------------------- LED ---- */
+
+static void led_set(tn_led_t pattern)
+{
+    if (atomic_load(&s_led_pattern) != (unsigned)pattern) {
+        atomic_store(&s_led_start_ms, (uint32_t)now_ms());
+        atomic_store(&s_led_pattern, (unsigned)pattern);
+    }
+}
+
+static void led_idle(bool searching)
+{
+    tn_led_t pattern = (tn_led_t)atomic_load(&s_led_pattern);
+    if (tn_led_finished(pattern, (uint32_t)now_ms() - atomic_load(&s_led_start_ms))) {
+        led_set(searching ? TN_LED_SEARCH : TN_LED_OFF);
+    }
+}
+
+static void led_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        tn_led_t pattern = (tn_led_t)atomic_load(&s_led_pattern);
+        gpio_set_level(LED_GPIO, tn_led_on(pattern, (uint32_t)now_ms() - atomic_load(&s_led_start_ms)) ? 0 : 1);
+        vTaskDelay(pdMS_TO_TICKS(LED_TICK_MS));
+    }
+}
+
+static void led_init(void)
+{
+    gpio_reset_pin(RS485_EN_GPIO);
+    gpio_set_level(RS485_EN_GPIO, 0);
+    gpio_set_direction(RS485_EN_GPIO, GPIO_MODE_OUTPUT);
+    gpio_reset_pin(LED_GPIO);
+    gpio_set_level(LED_GPIO, 1);
+    gpio_set_direction(LED_GPIO, GPIO_MODE_OUTPUT);
+}
+
+/* -------------------------------------------------------------- Wi-Fi ---- */
+
+static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    (void)arg;
+    (void)data;
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        xEventGroupSetBits(s_wifi_events, WIFI_FAILED);
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        xEventGroupSetBits(s_wifi_events, WIFI_GOT_IP);
+    }
+}
+
+static void wifi_init(void)
+{
+    s_wifi_events = xEventGroupCreate();
+    esp_netif_init();
+    esp_event_loop_create_default();
+    esp_netif_create_default_wifi_sta();
+    wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
+    esp_wifi_init(&init);
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, wifi_event, NULL);
+    esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event, NULL);
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    esp_wifi_start();
+}
+
+/* Indice du réseau connu le plus fort, -1 si aucun n'est visible. */
+static int scan_best(const char *const *known)
+{
+    static wifi_ap_record_t records[SCAN_MAX_AP];
+    static tn_ap_t aps[SCAN_MAX_AP];
+    wifi_scan_config_t scan = {.show_hidden = false};
+    uint16_t count = SCAN_MAX_AP;
+    if (esp_wifi_scan_start(&scan, true) != ESP_OK || esp_wifi_scan_get_ap_records(&count, records) != ESP_OK) {
+        return -1;
+    }
+    for (uint16_t i = 0; i < count; i++) {
+        memcpy(aps[i].ssid, records[i].ssid, TN_SSID_SIZE);
+        aps[i].ssid[TN_SSID_SIZE - 1] = '\0';
+        aps[i].rssi = records[i].rssi;
+    }
+    return tn_pick_network(known, s_cfg.net_count, aps, count);
+}
+
+static bool wifi_connect(const auto_network_t *net)
+{
+    wifi_config_t wc = {0};
+    /* Champs Wi-Fi sans zéro final obligatoire : copie bornée, pas de snprintf. */
+    memcpy(wc.sta.ssid, net->ssid, strnlen(net->ssid, sizeof(wc.sta.ssid)));
+    memcpy(wc.sta.password, net->pass, strnlen(net->pass, sizeof(wc.sta.password)));
+    xEventGroupClearBits(s_wifi_events, WIFI_GOT_IP | WIFI_FAILED);
+    esp_wifi_set_config(WIFI_IF_STA, &wc);
+    if (esp_wifi_connect() != ESP_OK) {
+        return false;
+    }
+    EventBits_t bits =
+        xEventGroupWaitBits(s_wifi_events, WIFI_GOT_IP | WIFI_FAILED, pdFALSE, pdFALSE, pdMS_TO_TICKS(WIFI_TIMEOUT_MS));
+    return (bits & WIFI_GOT_IP) != 0;
+}
+
+/* -------------------------------------------------------------- envoi ---- */
+
+static uint8_t s_sector[TC_SECTOR_PAYLOAD]; /* tâche réseau seulement */
+
+/* Le verrou ne couvre qu'un secteur : l'enregistrement en cours n'attend jamais plus d'une lecture. */
+static bool ring_sector(const tc_pending_t *p, uint32_t k, uint32_t *len)
+{
+    xSemaphoreTake(s_ring_lock, portMAX_DELAY);
+    bool ok = tc_ring_read_sector(&s_ring, p, k, s_sector, len);
+    xSemaphoreGive(s_ring_lock);
+    return ok;
+}
+
+
+static esp_http_client_handle_t client_for(const char *path, esp_http_client_method_t method)
+{
+    char url[256];
+    snprintf(url, sizeof(url), "%s%s", s_cfg.url, path);
+    esp_http_client_config_t hc = {.url = url, .method = method, .timeout_ms = 15000};
+    esp_http_client_handle_t c = esp_http_client_init(&hc);
+    if (c != NULL) {
+        char auth[100];
+        snprintf(auth, sizeof(auth), "Bearer %s", s_cfg.token);
+        esp_http_client_set_header(c, "Authorization", auth);
+    }
+    return c;
+}
+
+/* Vérifie que le NAS répond, et lui prend l'heure une fois par démarrage. */
+static bool sync_time(void)
+{
+    char reply[160] = {0};
+    esp_http_client_handle_t c = client_for("/api/health", HTTP_METHOD_GET);
+    if (c == NULL) {
+        return false;
+    }
+    bool ok = esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 &&
+              esp_http_client_get_status_code(c) == 200;
+    uint64_t unix_ms;
+    if (ok && esp_http_client_read(c, reply, sizeof(reply) - 1) > 0 && tn_parse_now_ms(reply, &unix_ms) &&
+        !atomic_load(&s_time_known)) {
+        s_time_offset_ms = unix_ms - now_ms();
+        atomic_store(&s_time_known, true);
+    }
+    esp_http_client_close(c);
+    esp_http_client_cleanup(c);
+    return ok;
+}
+
+/* Le NAS répond avec l'empreinte reçue : la carte n'efface qu'après l'avoir vue. */
+static bool upload_one(const tc_pending_t *p)
+{
+    char hex[65], path[160], reply[512] = {0};
+    if (!ring_flash_sha256(&s_ring, p, s_ring_lock, hex)) {
+        note_error("trajet illisible en flash");
+        return false;
+    }
+    snprintf(path, sizeof(path), "/api/trip?sha256=%s&boot=%" PRIu32 "&uptime_ms=%" PRIu64, hex, s_boot_id, now_ms());
+    esp_http_client_handle_t c = client_for(path, HTTP_METHOD_PUT);
+    if (c == NULL) {
+        return false;
+    }
+    bool ok = esp_http_client_open(c, (int)p->bytes) == ESP_OK;
+    for (uint32_t k = 0; ok && k < p->sectors; k++) {
+        uint32_t len;
+        ok = ring_sector(p, k, &len) && esp_http_client_write(c, (const char *)s_sector, (int)len) == (int)len;
+    }
+    if (ok) {
+        ok = esp_http_client_fetch_headers(c) >= 0 && esp_http_client_get_status_code(c) == 200;
+        int got = ok ? esp_http_client_read(c, reply, sizeof(reply) - 1) : 0;
+        ok = ok && got > 0 && strstr(reply, hex) != NULL;
+    }
+    esp_http_client_close(c);
+    esp_http_client_cleanup(c);
+    if (ok) {
+        xSemaphoreTake(s_ring_lock, portMAX_DELAY);
+        ok = tc_ring_mark_uploaded(&s_ring, p);
+        xSemaphoreGive(s_ring_lock);
+    }
+    if (!ok) {
+        note_error("envoi refusé ou coupé");
+    }
+    return ok;
+}
+
+/* `progress` : champs JSON de l'envoi en cours (voir boardstatus.py), vide sinon. */
+static void post_status(uint32_t pending, const char *progress)
+{
+    char body[896];
+    int rssi = 0;
+    esp_wifi_sta_get_rssi(&rssi);
+    int n = snprintf(body, sizeof(body),
+                     "{\"firmware\":\"%s\",\"defs\":\"%s\",\"boot\":%" PRIu32 ",\"uptime_ms\":%" PRIu64
+                     ",\"mode\":\"%s\",\"frames\":%" PRIu32 ",\"kept\":%" PRIu32 ",\"trips\":%" PRIu32
+                     ",\"rx_dropped\":%" PRIu32 ",\"bus_off\":%" PRIu32 ",\"pending\":%" PRIu32
+                     ",\"ring_sectors\":%" PRIu32 ",\"overwritten\":%" PRIu32 ",\"write_errors\":%" PRIu32
+                     ",\"uploads_ok\":%" PRIu32 ",\"uploads_failed\":%" PRIu32 ",\"poll\":{\"requests\":%" PRIu32
+                     ",\"answers\":%" PRIu32 ",\"timeouts\":%" PRIu32 ",\"refused\":%" PRIu32
+                     "},\"rssi\":%d,\"time_known\":%s,\"last_error\":\"%s\"%s}",
+                     FW_VERSION, TC_DEFS_VERSION, s_boot_id, now_ms(),
+                     s_cfg.bench ? "bench" : s_cfg.poll ? "poll" : "listen", s_stats.frames, s_stats.kept,
+                     s_stats.trips, s_stats.rx_dropped, s_stats.bus_off, pending, s_ring.sectors, s_ring.overwritten,
+                     s_ring.write_errors, s_stats.upload_ok, s_stats.upload_fail, s_poll.requests, s_poll.answers,
+                     s_poll.timeouts, s_poll.refused, rssi, atomic_load(&s_time_known) ? "true" : "false",
+                     s_stats.last_error, progress);
+    esp_http_client_handle_t c = client_for("/api/device", HTTP_METHOD_POST);
+    if (c == NULL) {
+        return;
+    }
+    esp_http_client_set_header(c, "Content-Type", "application/json");
+    esp_http_client_set_post_field(c, body, n);
+    esp_http_client_perform(c);
+    esp_http_client_cleanup(c);
+}
+
+/*
+ * Lecture des seuls en-têtes de secteur, sans le verrou : balayer le journal entier le garderait ~100 ms, assez pour
+ * faire déborder la réception. Sûr : l'en-tête est écrit en dernier, un secteur est donc valide ou ignoré.
+ */
+static uint32_t pending_count(void)
+{
+    return tc_ring_pending_count(&s_ring);
+}
+
+/* Une connexion : heure, trajets en attente, état. Faux si le réseau ou le NAS a manqué. */
+static bool net_session(const auto_network_t *net, uint32_t pending)
+{
+    if (pending > 0) {
+        led_set(TN_LED_UPLOAD);
+    }
+    bool ok = wifi_connect(net);
+    if (!ok) {
+        note_error("Wi-Fi injoignable");
+    } else if (!(ok = sync_time())) {
+        note_error("NAS injoignable");
+    }
+    uint32_t done = 0, total = pending;
+    tc_pending_t p;
+    bool have = ok && pending > 0 && tc_ring_next_pending(&s_ring, &p);
+    while (ok && have) {
+        char progress[80];
+        snprintf(progress, sizeof(progress), ",\"state\":\"uploading\",\"upload_done\":%" PRIu32 ",\"upload_total\":%" PRIu32,
+                 done, total);
+        post_status(total - done, progress);
+        ok = upload_one(&p);
+        ok ? s_stats.upload_ok++ : s_stats.upload_fail++;
+        done += ok ? 1u : 0u;
+        have = ok && tc_ring_next_pending(&s_ring, &p);
+    }
+    if (ok) {
+        post_status(pending_count(), "");
+    }
+    esp_wifi_disconnect();
+    if (pending > 0) {
+        led_set(ok ? TN_LED_DONE : TN_LED_FAILED);
+    }
+    return ok;
+}
+
+static void net_task(void *arg)
+{
+    (void)arg;
+    wifi_init();
+    const char *known[TN_MAX_NETWORKS];
+    for (size_t i = 0; i < s_cfg.net_count; i++) {
+        known[i] = s_cfg.net[i].ssid;
+    }
+    tn_t net;
+    tn_init(&net);
+    bool status_due = true; /* un état après chaque démarrage, même sans trajet */
+    bool configured = s_cfg.net_count > 0 && s_cfg.url[0] != '\0';
+    uint32_t pending = pending_count();
+    uint64_t counted_at = now_ms();
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(NET_TICK_MS));
+        uint64_t t = now_ms();
+        bool closed = atomic_exchange(&s_trip_closed, false);
+        if (closed) {
+            tn_scan_request(&net);
+        }
+        if (closed || t - counted_at >= TN_SCAN_INTERVAL_MS) {
+            pending = pending_count();
+            counted_at = t;
+        }
+        tn_inputs_t in = {
+            .pending = pending,
+            .in_trip = s_in_trip,
+            .time_known = atomic_load(&s_time_known),
+            .status_due = status_due,
+            .configured = configured,
+        };
+        led_idle(configured && pending > 0);
+        if (!tn_scan_due(&net, &in, t)) {
+            continue;
+        }
+        int best = scan_best(known);
+        tn_scan_done(&net, now_ms());
+        if (best < 0) {
+            continue;
+        }
+        atomic_store(&s_wifi_seen_ms, (uint32_t)now_ms() | 1u);
+        if (!tn_wants_connection(&in)) {
+            continue;
+        }
+        if (net_session(&s_cfg.net[best], pending)) {
+            status_due = false;
+        }
+        pending = pending_count();
+        counted_at = now_ms();
+    }
+}
+
+void auto_mode_start(const auto_config_t *cfg)
+{
+    s_cfg = *cfg;
+    s_boot_id = esp_random();
+    s_ring_lock = xSemaphoreCreateMutex();
+    psa_crypto_init();
+    led_init();
+    if (!ring_init()) {
+        note_error("journal flash indisponible");
+    }
+    xTaskCreatePinnedToCore(logger_task, "logger", 6144, NULL, 6, NULL, 1);
+    xTaskCreatePinnedToCore(net_task, "net", 8192, NULL, 4, NULL, 0);
+    xTaskCreatePinnedToCore(led_task, "led", 2048, NULL, 2, NULL, 0);
+}

@@ -1,0 +1,50 @@
+# Custom App TrueNAS « dcipher » (app.create, custom_compose_config). Données : dataset apps/dCipher.
+# Réseau hôte, comme radarr/sonarr : chaque service n'écoute que sur une adresse, sans redirection de port.
+services:
+  dash:
+    image: dcipher:2026-11-08.1
+    pull_policy: never
+    network_mode: host
+    restart: unless-stopped
+    user: "568:568"
+    read_only: true
+    # Vidéos : encodées par l'iGPU. 107 = groupe render de l'hôte (propriétaire de renderD128).
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128
+    group_add:
+      - "107"
+    tmpfs:
+      - /tmp
+    environment:
+      HOME: /tmp
+      XDG_CACHE_HOME: /tmp
+      PYTHONPATH: /src/src  # le code vient du dataset, l'image n'apporte que Python, ffmpeg et les pilotes
+    # Joignable par l'IP Tailscale et l'IP locale du NAS. Écoute sur toutes les interfaces, pas sur chaque adresse :
+    # le démarrage ne dépend pas de Tailscale. Le filtre --allowed-host refuse tout autre nom ou adresse.
+    command: ["dcipher", "dash", "--defs", "/src/definitions.yaml", "--out", "/data/sessions",
+              "--host", "0.0.0.0", "--port", "30130",
+              "--allowed-host", "100.99.89.56", "--allowed-host", "192.168.1.161",
+              "--allowed-host", "dcipher.mdelima.fr",
+              "--video-cache", "/cache", "--video-cache-gb", "8", "--video-cache-days", "30",
+              "--board-status", "/data/status/device.json"]
+    volumes:
+      - /mnt/apps/dCipher/data/sessions:/data/sessions:ro
+      - /mnt/apps/dCipher/data/status:/data/status:ro
+      - /mnt/apps/dCipher/cache/video:/cache
+      - /mnt/apps/dCipher/src:/src:ro
+  ingest:
+    image: dcipher:2026-11-08.1
+    pull_policy: never
+    network_mode: host
+    restart: unless-stopped
+    user: "568:568"
+    read_only: true
+    environment:
+      PYTHONPATH: /src/src
+    # Toutes les interfaces, comme dash : LAN pour la carte, Tailscale pour la synchro du laptop. Jeton obligatoire.
+    command: ["dcipher", "ingest", "--defs", "/src/definitions.yaml", "--root", "/data",
+              "--token-file", "/run/secrets/ingest-token", "--host", "0.0.0.0", "--port", "30131"]
+    volumes:
+      - /mnt/apps/dCipher/data:/data
+      - /mnt/apps/dCipher/config/ingest-token:/run/secrets/ingest-token:ro
+      - /mnt/apps/dCipher/src:/src:ro

@@ -1,0 +1,223 @@
+import socket
+import sqlite3
+import threading
+
+import can
+import pytest
+from conftest import segment
+
+from ecu_logger import cli
+from ecu_logger.definitions import parse
+from ecu_logger.poller import PollStats, SignalStats
+from ecu_logger.sim import SimulatedEcu
+from ecu_logger.storage import RawFrame, RawLog
+
+
+def test_check_emission_allowed():
+    cli.check_emission_allowed("vcan0", "vcan", False, False)
+    cli.check_emission_allowed("can0", "can", True, False)  # écoute seule
+    cli.check_emission_allowed("can0", "can", False, True)  # lancé explicitement
+    with pytest.raises(cli.CliError, match="--transmit-on-real-bus"):
+        cli.check_emission_allowed("can0", "can", False, False)
+
+
+def test_record_refuses_real_bus(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(cli, "iface_kind", lambda iface: "can")
+    assert cli.main(["record", "--iface", "can0", "--out", str(tmp_path)]) == 2
+    assert "--transmit-on-real-bus" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
+def _raw_session(path, ts0=1730000000.0):
+    ecu = SimulatedEcu()
+    log = RawLog(path)
+    t = ts0
+    for req in [b"\x09\x02", b"\x01\x0c", b"\x01\x0d", b"\x01\x0b", b"\x01\x33", b"\x01\x5e"]:
+        for f in segment(req):
+            log.write(RawFrame(t, "vcan0", 0x7E0, False, False, f))
+        for f in segment(ecu.respond(req, 3.0)):
+            t += 0.001
+            log.write(RawFrame(t, "vcan0", 0x7E8, False, False, f))
+    log.close()
+
+
+def test_redecode(tmp_path, capsys):
+    raw = tmp_path / "s.log"
+    _raw_session(raw)
+    assert cli.main(["redecode", str(raw)]) == 0
+    out = tmp_path / "s.redecode.sqlite"
+    assert "decoded" in capsys.readouterr().out
+    con = sqlite3.connect(out)
+    signals = {s for (s,) in con.execute("SELECT DISTINCT signal FROM sample")}
+    assert {"rpm", "speed", "map_kpa", "baro_kpa", "boost_kpa", "fuel_rate", "fuel_l100"} <= signals
+    assert con.execute("SELECT vin, mode, started_utc FROM session").fetchone() == (
+        "SIMULATEUR0000001",
+        "redecode",
+        "2024-10-27T03:33:20.000+00:00",
+    )
+    # une seconde fois : le fichier existe déjà → erreur propre
+    assert cli.main(["redecode", str(raw)]) == 2
+
+
+def test_redecode_empty(tmp_path, capsys):
+    (tmp_path / "vide.log").write_text("rien\n")
+    assert cli.main(["redecode", str(tmp_path / "vide.log")]) == 2
+    assert "no readable frame" in capsys.readouterr().err
+
+
+class FakeEcuLink:
+    """Socket ISO-TP simulée : répond comme le simulateur et publie les trames
+    correspondantes sur un bus virtuel python-can, comme le ferait le noyau."""
+
+    def __init__(self, channel):
+        self.tester, self.ecu_side = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.bus = can.Bus(interface="virtual", channel=channel)
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _publish(self, can_id, payload):
+        for f in segment(payload):
+            self.bus.send(can.Message(arbitration_id=can_id, is_extended_id=False, data=f))
+
+    def _run(self):
+        ecu = SimulatedEcu()
+        self.ecu_side.settimeout(0.05)
+        while not self.stop.is_set():
+            try:
+                req = self.ecu_side.recv(4095)
+            except TimeoutError:
+                continue
+            if not req:
+                return
+            self._publish(0x7E0, req)
+            resp = ecu.respond(req, 2.0)
+            self._publish(0x7E8, resp)
+            self.ecu_side.send(resp)
+
+    def close(self):
+        self.stop.set()
+        self.thread.join()
+        self.bus.shutdown()
+        self.ecu_side.close()
+
+
+def test_record_with_simulated_ecu(monkeypatch, tmp_path, capsys):
+    channel = f"test-{id(tmp_path)}"
+    link = FakeEcuLink(channel)
+    real_bus = can.Bus
+    monkeypatch.setattr(cli, "iface_kind", lambda iface: "vcan")
+    monkeypatch.setattr(cli, "open_isotp_socket", lambda *a: link.tester)
+    monkeypatch.setattr(cli.can, "Bus", lambda **kw: real_bus(interface="virtual", channel=channel))
+    monkeypatch.setattr(cli.signal, "signal", lambda *a: None)
+    try:
+        assert cli.main(["record", "--out", str(tmp_path), "--duration", "1.5"]) == 0
+    finally:
+        link.close()
+    out = capsys.readouterr().out
+    assert "rpm" in out and "missed 0/" in out
+    db = next(tmp_path.glob("*.sqlite"))
+    con = sqlite3.connect(db)
+    assert con.execute("SELECT vin, mode FROM session").fetchone() == ("SIMULATEUR0000001", "poll")
+    assert con.execute("SELECT COUNT(*) FROM sample WHERE signal = 'rpm'").fetchone()[0] >= 2
+    raw = next(tmp_path.glob("*.log"))
+    assert raw.read_text().count("vcan0 7E0#") >= 10
+
+
+def test_record_listen_only(monkeypatch, tmp_path, capsys):
+    channel = f"listen-{id(tmp_path)}"
+    real_bus = can.Bus
+    monkeypatch.setattr(cli, "iface_kind", lambda iface: "can")
+    monkeypatch.setattr(cli.can, "Bus", lambda **kw: real_bus(interface="virtual", channel=channel))
+    monkeypatch.setattr(cli.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(cli, "open_isotp_socket", lambda *a: pytest.fail("aucune émission en écoute seule"))
+    sender = real_bus(interface="virtual", channel=channel)
+    timer = threading.Timer(
+        0.3, lambda: sender.send(can.Message(arbitration_id=0x123, is_extended_id=False, data=b"\x01"))
+    )
+    timer.start()
+    assert cli.main(["record", "--iface", "can0", "--listen-only", "--out", str(tmp_path), "--duration", "0.8"]) == 0
+    timer.join()
+    sender.shutdown()
+    assert "frames: 1" in capsys.readouterr().out
+    assert "can0 123#01" in next(tmp_path.glob("*.log")).read_text()
+
+
+def test_sim_command(monkeypatch, capsys):
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    c, d = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    monkeypatch.setattr(cli, "open_sim_sockets", lambda iface: (a, c))
+    monkeypatch.setattr(cli.signal, "signal", lambda *a: None)
+    b.send(b"\x01\x05")
+    assert cli.main(["sim", "--duration", "0.3"]) == 0
+    assert b.recv(100) == b"\x41\x05\x3c"
+    assert "requests handled: 1" in capsys.readouterr().out
+    b.close()
+    d.close()
+
+
+def test_sim_refused(capsys, monkeypatch):
+    monkeypatch.setattr("ecu_logger.sim.iface_kind", lambda iface: "can")
+    assert cli.main(["sim", "--iface", "can0"]) == 2
+    assert "vcan only" in capsys.readouterr().err
+
+
+def test_stop_on_signals_handler(monkeypatch):
+    handlers = {}
+    monkeypatch.setattr(cli.signal, "signal", handlers.__setitem__)
+    stop = threading.Event()
+    cli._stop_on_signals(stop)
+    handlers[cli.signal.SIGTERM](cli.signal.SIGTERM, None)
+    assert stop.is_set()
+
+
+def test_identify_with_simulated_ecu(monkeypatch, tmp_path, capsys):
+    channel = f"ident-{id(tmp_path)}"
+    link = FakeEcuLink(channel)
+    real_bus = can.Bus
+    monkeypatch.setattr(cli, "iface_kind", lambda iface: "vcan")
+    monkeypatch.setattr(cli, "open_isotp_socket", lambda *a: link.tester)
+    monkeypatch.setattr(cli.can, "Bus", lambda **kw: real_bus(interface="virtual", channel=channel))
+    monkeypatch.setattr(cli.signal, "signal", lambda *a: None)
+    try:
+        assert cli.main(["identify", "--out", str(tmp_path)]) == 0
+    finally:
+        link.close()
+    out = capsys.readouterr().out
+    assert "(identify)" in out and "== Identification ==" in out
+    assert "F187 VehicleManufacturerSparePartNumber" in out and "SIM-0000000000" in out
+    assert "refused NRC 31" in out
+    assert "/s  missed" not in out  # pas de boucle d'interrogation
+    con = sqlite3.connect(next(tmp_path.glob("*.sqlite")))
+    assert con.execute("SELECT mode, vin FROM session").fetchone() == ("identify", "SIMULATEUR0000001")
+    kinds = {k for (k,) in con.execute("SELECT kind FROM event")}
+    assert {"vin", "calid", "ecu_name", "supported_pids", "uds_id", "uds_scan"} <= kinds
+    assert con.execute("SELECT COUNT(*) FROM sample").fetchone()[0] == 0
+
+
+def test_identify_refuses_real_bus(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(cli, "iface_kind", lambda iface: "can")
+    monkeypatch.setattr(cli, "open_isotp_socket", lambda *a: pytest.fail("aucune émission sans l'option"))
+    assert cli.main(["identify", "--iface", "can0", "--out", str(tmp_path)]) == 2
+    assert "--transmit-on-real-bus" in capsys.readouterr().err
+
+
+def test_resume_affiche_les_refus(capsys):
+    defs = parse(
+        'version: "1"\necu: {tx_id: 0x7E0, rx_id: 0x7E8}\n'
+        "signals:\n  - {name: a, uds_did: 0x2001, bytes: 1, formula: A}\n"
+        "  - {name: b, obd_pid: 0x0C, bytes: 1, formula: A}\n"
+    )
+    stats = PollStats(
+        per_signal={"a": SignalStats(requests=3, refused=3), "b": SignalStats(requests=2, answers=2)},
+        started=0.0,
+        ended=1.0,
+    )
+
+    class Rien:
+        frames = samples = events = error_frames = 0
+
+    cli._print_summary(defs, Rien(), Rien(), stats)
+    sortie = capsys.readouterr().out
+    assert "missed 0/3  refused 3" in sortie
+    assert "missed 0/2\n" in sortie

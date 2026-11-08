@@ -1,0 +1,23 @@
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Firmware (ESP-IDF) : build hors du dépôt par idf.sh, réglages générés
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+
+# Données et secrets : jamais dans le dépôt
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.env
+board-nvs.bin
+data/
+sessions/

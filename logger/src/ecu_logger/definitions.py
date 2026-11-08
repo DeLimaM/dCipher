@@ -1,0 +1,254 @@
+"""Chargement et validation du fichier de définitions (definitions.yaml)."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .formula import Formula, FormulaError
+from .whitelist import ForbiddenRequest, check_request, check_tx_id
+
+OBD_CURRENT_DATA = 0x01
+UDS_READ_DID = 0x22
+RESPONSE_IDS = range(0x7E8, 0x7F0)
+
+
+class DefinitionError(ValueError):
+    """Fichier de définitions invalide."""
+
+
+@dataclass(frozen=True)
+class Signal:
+    name: str
+    label: str
+    unit: str
+    service: int  # 0x01 (PID OBD) ou 0x22 (identifiant UDS)
+    ident: int
+    nbytes: int
+    formula: Formula
+    period: float
+    status: str = ""  # unverified, refuted… ; vide : comparé à une référence
+
+    @property
+    def request(self) -> bytes:
+        if self.service == OBD_CURRENT_DATA:
+            return bytes([OBD_CURRENT_DATA, self.ident])
+        return bytes([UDS_READ_DID, self.ident >> 8, self.ident & 0xFF])
+
+
+@dataclass(frozen=True)
+class Derived:
+    name: str
+    label: str
+    unit: str
+    formula: Formula
+    status: str = ""
+
+
+@dataclass(frozen=True)
+class Broadcast:
+    """Valeur lue dans une trame diffusée sur le bus, sans requête."""
+
+    name: str
+    label: str
+    unit: str
+    can_id: int
+    nbytes: int
+    formula: Formula
+    status: str = ""
+    min_period: float = 0.0  # secondes entre deux échantillons : ces trames peuvent arriver à 100 Hz
+
+
+@dataclass(frozen=True)
+class Definitions:
+    version: str
+    sha256: str
+    tx_id: int
+    rx_id: int
+    padding: int | None
+    min_interval: float
+    timeout: float
+    signals: tuple[Signal, ...]
+    derived: tuple[Derived, ...]
+    broadcast: tuple[Broadcast, ...]
+    _by_key: dict[tuple[int, int], Signal] = field(repr=False, compare=False)
+    _by_can_id: dict[int, tuple[Broadcast, ...]] = field(repr=False, compare=False)
+
+    def signal_for(self, service: int, ident: int) -> Signal | None:
+        return self._by_key.get((service, ident))
+
+    def broadcast_for(self, can_id: int) -> tuple[Broadcast, ...]:
+        return self._by_can_id.get(can_id, ())
+
+    def statuses(self) -> dict[str, str]:
+        return {x.name: x.status for x in (*self.signals, *self.derived, *self.broadcast) if x.status}
+
+
+def _int(entry: dict[str, Any], key: str, lo: int, hi: int, where: str) -> int:
+    value = entry.get(key)
+    if not isinstance(value, int) or isinstance(value, bool) or not lo <= value <= hi:
+        raise DefinitionError(f"{where} : « {key} » must be an integer between {lo:#x} and {hi:#x}")
+    return value
+
+
+def _positive(entry: dict[str, Any], key: str, default: float, where: str) -> float:
+    value = entry.get(key, default)
+    if not isinstance(value, int | float) or isinstance(value, bool) or value <= 0:
+        raise DefinitionError(f"{where} : « {key} » must be a number > 0")
+    return float(value)
+
+
+def _formula(text: Any, where: str) -> Formula:
+    if not isinstance(text, str):
+        raise DefinitionError(f"{where} : missing formula")
+    try:
+        return Formula(text)
+    except FormulaError as exc:
+        raise DefinitionError(f"{where} : {exc}") from exc
+
+
+def _signal(entry: dict[str, Any], index: int) -> Signal:
+    where = f"signal #{index + 1}"
+    name = entry.get("name")
+    if not isinstance(name, str) or not name.isidentifier():
+        raise DefinitionError(f"{where} : « name » must be an identifier (letters, digits, _)")
+    where = f"signal {name}"
+    if ("obd_pid" in entry) == ("uds_did" in entry):
+        raise DefinitionError(f"{where} : give obd_pid OR uds_did")
+    if "obd_pid" in entry:
+        service, ident = OBD_CURRENT_DATA, _int(entry, "obd_pid", 0x01, 0xFF, where)
+        if ident % 0x20 == 0:
+            raise DefinitionError(f"{where} : PID 0x{ident:02X} is a supported-PIDs mask")
+    else:
+        service, ident = UDS_READ_DID, _int(entry, "uds_did", 0x0000, 0xFFFF, where)
+    nbytes = _int(entry, "bytes", 1, 8, where)
+    formula = _formula(entry.get("formula"), where)
+    allowed = {chr(ord("A") + i) for i in range(nbytes)}
+    if not formula.names <= allowed:
+        raise DefinitionError(f"{where} : variables {sorted(formula.names - allowed)} outside the {nbytes} bytes")
+    signal = Signal(
+        name=name,
+        label=str(entry.get("label", name)),
+        unit=str(entry.get("unit", "")),
+        service=service,
+        ident=ident,
+        nbytes=nbytes,
+        formula=formula,
+        period=_positive(entry, "period", 1.0, where),
+        status=str(entry.get("status", "")),
+    )
+    try:
+        check_request(signal.request)
+    except ForbiddenRequest as exc:  # pragma: no cover - services fixés ci-dessus
+        raise DefinitionError(f"{where} : {exc}") from exc
+    return signal
+
+
+def _broadcast_period(entry: dict[str, Any], where: str) -> float:
+    period = entry.get("min_period", 0.0)
+    if isinstance(period, bool) or not isinstance(period, int | float) or period < 0:
+        raise DefinitionError(f"{where} : « min_period » must be a number >= 0")
+    return float(period)
+
+
+def _broadcast(entry: dict[str, Any], index: int) -> Broadcast:
+    where = f"broadcast frame #{index + 1}"
+    name = entry.get("name")
+    if not isinstance(name, str) or not name.isidentifier():
+        raise DefinitionError(f"{where} : « name » invalid")
+    where = f"broadcast frame {name}"
+    can_id = _int(entry, "can_id", 0, 0x7FF, where)
+    if can_id in RESPONSE_IDS:
+        raise DefinitionError(f"{where} : 0x{can_id:03X} is reserved for diagnostic responses")
+    nbytes = _int(entry, "bytes", 1, 8, where)
+    formula = _formula(entry.get("formula"), where)
+    allowed = {chr(ord("A") + i) for i in range(nbytes)}
+    if not formula.names <= allowed:
+        raise DefinitionError(f"{where} : variables {sorted(formula.names - allowed)} outside the {nbytes} bytes")
+    return Broadcast(
+        name,
+        str(entry.get("label", name)),
+        str(entry.get("unit", "")),
+        can_id,
+        nbytes,
+        formula,
+        str(entry.get("status", "")),
+        _broadcast_period(entry, where),
+    )
+
+
+def parse(text: str) -> Definitions:
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise DefinitionError(f"invalid YAML: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise DefinitionError("the file must be a YAML mapping")
+    version = doc.get("version")
+    if not isinstance(version, str | int):
+        raise DefinitionError("« version » missing")
+    ecu = doc.get("ecu") or {}
+    tx_id = _int(ecu, "tx_id", 0, 0x7FF, "ecu")
+    try:
+        check_tx_id(tx_id)
+    except ForbiddenRequest as exc:
+        raise DefinitionError(f"ecu : {exc}") from exc
+    rx_id = _int(ecu, "rx_id", RESPONSE_IDS.start, RESPONSE_IDS.stop - 1, "ecu")
+    padding = ecu.get("padding")
+    if padding is not None:
+        padding = _int(ecu, "padding", 0, 0xFF, "ecu")
+    poll = doc.get("poll") or {}
+
+    signals = tuple(_signal(e, i) for i, e in enumerate(doc.get("signals") or []))
+    names = [s.name for s in signals]
+    by_key: dict[tuple[int, int], Signal] = {}
+    for s in signals:
+        if (s.service, s.ident) in by_key:
+            raise DefinitionError(f"signal {s.name} : source already used by {by_key[(s.service, s.ident)].name}")
+        by_key[(s.service, s.ident)] = s
+
+    # Avant les dérivés : un dérivé peut lire une trame diffusée.
+    broadcast = tuple(_broadcast(e, i) for i, e in enumerate(doc.get("broadcast") or []))
+    names.extend(b.name for b in broadcast)
+
+    derived: list[Derived] = []
+    for i, e in enumerate(doc.get("derived") or []):
+        name = e.get("name")
+        if not isinstance(name, str) or not name.isidentifier():
+            raise DefinitionError(f"derived #{i + 1} : « name » invalid")
+        formula = _formula(e.get("formula"), f"derived {name}")
+        unknown = formula.names - set(names)
+        if unknown:
+            raise DefinitionError(f"derived {name} : unknown signals {sorted(unknown)}")
+        derived.append(
+            Derived(name, str(e.get("label", name)), str(e.get("unit", "")), formula, str(e.get("status", "")))
+        )
+        names.append(name)
+    by_can_id: dict[int, tuple[Broadcast, ...]] = {}
+    for b in broadcast:
+        by_can_id[b.can_id] = (*by_can_id.get(b.can_id, ()), b)
+    if len(set(names)) != len(names):
+        raise DefinitionError("duplicate signal names")
+
+    return Definitions(
+        version=str(version),
+        sha256=hashlib.sha256(text.encode()).hexdigest(),
+        tx_id=tx_id,
+        rx_id=rx_id,
+        padding=padding,
+        min_interval=_positive(poll, "min_interval", 0.05, "poll"),
+        timeout=_positive(poll, "timeout", 0.2, "poll"),
+        signals=signals,
+        derived=tuple(derived),
+        broadcast=broadcast,
+        _by_key=by_key,
+        _by_can_id=by_can_id,
+    )
+
+
+def load(path: Path) -> Definitions:
+    return parse(path.read_text(encoding="utf-8"))
