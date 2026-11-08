@@ -5,6 +5,7 @@ import http.client
 import json
 import math
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -447,11 +448,18 @@ def test_fichiers_de_l_interface(serveur, chemin):
 def test_interface_sans_ressource_externe():
     """Dans la voiture, pas de réseau : tout doit être servi localement."""
     page = (webserver.STATIC_DIR / "index.html").read_text(encoding="utf-8")
-    code = (webserver.STATIC_DIR / "app.js").read_text(encoding="utf-8")
-    video = (webserver.STATIC_DIR / "video.js").read_text(encoding="utf-8")
-    for texte in (page, code, video):
+    scripts = [p.read_text(encoding="utf-8") for p in webserver.STATIC_DIR.glob("*.js") if "uPlot" not in p.name]
+    assert len(scripts) >= 11
+    for texte in (page, *scripts):
         assert "http://" not in texte and "https://" not in texte
-    assert "/video.js" in page
+
+
+def test_chaque_script_de_la_page_est_servi():
+    page = (webserver.STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    for chemin in re.findall(r'<script src="([^"]+)"', page):
+        assert chemin in webserver.STATIC_FILES
+        assert (webserver.STATIC_DIR / webserver.STATIC_FILES[chemin][0]).is_file()
+    assert page.index('"/base.js"') < page.index('"/app.js"') < page.index('"/video.js"')
 
 
 def test_chemin_hors_interface_refuse(serveur):

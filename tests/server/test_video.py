@@ -692,4 +692,4 @@ def test_barre_de_progression_dessinee_sur_une_piste_sombre():
 def test_bouton_cache_tant_que_le_serveur_ne_l_annonce_pas():
     page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     assert '<button id="exportvideo" class="btn" hidden>' in page
-    assert '$("exportvideo").hidden = !S.meta.video' in (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert '$("exportvideo").hidden = !S.meta.video' in (STATIC_DIR / "trips.js").read_text(encoding="utf-8")

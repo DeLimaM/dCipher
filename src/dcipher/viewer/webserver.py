@@ -43,6 +43,14 @@ STATIC_DIR = Path(__file__).resolve().parent / "web"
 
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/base.js": ("base.js", "text/javascript; charset=utf-8"),
+    "/charts.js": ("charts.js", "text/javascript; charset=utf-8"),
+    "/cockpit.js": ("cockpit.js", "text/javascript; charset=utf-8"),
+    "/stats.js": ("stats.js", "text/javascript; charset=utf-8"),
+    "/compare.js": ("compare.js", "text/javascript; charset=utf-8"),
+    "/diagnostics.js": ("diagnostics.js", "text/javascript; charset=utf-8"),
+    "/view.js": ("view.js", "text/javascript; charset=utf-8"),
+    "/trips.js": ("trips.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/uPlot.iife.min.js": ("uPlot.iife.min.js", "text/javascript; charset=utf-8"),
