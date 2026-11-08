@@ -1,0 +1,27 @@
+"""Enregistreur branché sur le bus : chaque trame reçue par python-can va à `FrameRecorder`."""
+
+from __future__ import annotations
+
+import can
+
+from ..core.decoder import Event
+from ..core.frames import FrameRecorder
+from ..core.storage import RawFrame
+
+
+class Recorder(FrameRecorder, can.Listener):
+    def on_message_received(self, msg: can.Message) -> None:
+        if msg.is_error_frame:
+            self.error_frames += 1
+            self.db.add((), [Event(msg.timestamp, "error_frame", f"{msg.arbitration_id:08X}")])
+            return
+        self.handle(
+            RawFrame(
+                ts=msg.timestamp,
+                iface=self.iface,
+                can_id=msg.arbitration_id,
+                ext=msg.is_extended_id,
+                rtr=msg.is_remote_frame,
+                data=bytes(msg.data),
+            )
+        )

@@ -9,7 +9,7 @@ indicateurs du firmware (commande F), que can0 ne remonte pas.
 À lancer par moi, jamais par Claude, can0 démonté :
 
     sudo banc/pont.sh down
-    logger/.venv/bin/python banc/sonde_emission.py --transmit-on-real-bus
+    .venv/bin/python banc/sonde_emission.py --transmit-on-real-bus
 
 Le pont est refermé à la fin dans tous les cas.
 """
@@ -25,7 +25,7 @@ from pathlib import Path
 
 import serial
 
-from ecu_logger.whitelist import check_request, check_tx_id
+from dcipher.core.whitelist import check_request, check_tx_id
 
 REQUETES = ((0x7DF, bytes([0x01, 0x00])), (0x7E0, bytes([0x01, 0x00])))
 PADDING = 0x55

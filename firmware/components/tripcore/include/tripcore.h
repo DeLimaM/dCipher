@@ -5,7 +5,7 @@
  * - découpage en trajets d'après le régime diffusé ;
  * - interrogation en lecture seule (OBD 01, UDS 22), une requête à la fois.
  *
- * Format d'un trajet : lu par logger/src/ecu_logger/tripfile.py. Les deux doivent changer ensemble.
+ * Format d'un trajet : lu par src/dcipher/core/tripfile.py. Les deux doivent changer ensemble.
  */
 #pragma once
 

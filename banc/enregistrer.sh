@@ -8,7 +8,7 @@ set -uo pipefail
 ici="$(cd "$(dirname "$0")" && pwd)"
 pont="${ENREG_PONT:-$ici/pont.sh}"
 logger="${ENREG_LOGGER:-$ici/../.venv/bin/dcipher}"
-[ -x "$logger" ] || [ -n "${ENREG_LOGGER:-}" ] || logger="$ici/../.venv/bin/ecu-logger" # venv pas encore réinstallé
+
 [ "$#" -eq 0 ] || exec "$logger" "$@"
 tty_sys="${ENREG_TTY_SYS:-/sys/class/tty}"
 essais="${ENREG_ESSAIS:-150}" # 2 s entre chaque essai : la carte peut être branchée après le lancement

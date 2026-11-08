@@ -1,6 +1,6 @@
 /*
  * Commandes de service par USB, en mode pont, canal CAN fermé : état de la carte, liste et lecture des trajets, accusé.
- * Aucun chemin vers le bus. C pur, testé sur l'hôte ; lu par logger/src/ecu_logger/board.py. Les deux doivent changer ensemble.
+ * Aucun chemin vers le bus. C pur, testé sur l'hôte ; lu par src/dcipher/sync/board.py. Les deux doivent changer ensemble.
  *
  *   XI                        → XI <firmware> <définitions> <en attente> <secteurs> <écrasés> <erreurs d'écriture>
  *   XL                        → XL <trajet> <secteurs> <octets> (une ligne par trajet), puis XLE <nombre>

@@ -1,0 +1,238 @@
+"""Réception des trajets : ceux de la carte (`/api/trip`) et les fichiers de session du laptop (`/api/session-file`).
+
+Pour la carte : garde le fichier reçu, puis produit `.log` et `.sqlite`. Pour le laptop (`sync.py`) : copie telle
+quelle, écrite au fil de l'eau sur le disque. Derrière un jeton. Seul ce service écrit dans le dossier des trajets ;
+le tableau de bord n'y a qu'un accès en lecture. Aucun chemin vers le bus : personne ne lui commande rien.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import shutil
+import time
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+from ..core.tripstore import (
+    BAD_HASH,
+    CONFLICT,
+    CUT,
+    READ_CHUNK,
+    SESSION_FILE,
+    SHA256_HEX,
+    TripStore,
+)
+
+MAX_TRIP_BYTES = 32 * 1024 * 1024  # plus que le journal de la carte : au-delà, ce n'est pas un trajet
+
+
+MAX_STATUS_BYTES = 8192
+
+
+MAX_SESSION_FILE_BYTES = 8 * 1024**3  # bus entier : ~205 Mo/h, soit bien plus qu'une journée de conduite
+
+
+SESSION_FILE_PATH = re.compile(r"/api/session-file/([^/]+)")
+
+
+def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = "ecu-ingest"
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _json(self, value: dict[str, Any], status: HTTPStatus = HTTPStatus.OK) -> None:
+            body = json.dumps(value).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _refuse(self, status: HTTPStatus, error: str) -> None:
+            self.close_connection = True  # le corps éventuel n'est pas lu : la connexion n'est pas réutilisable
+            self._json({"error": error}, status)
+
+        def _authorized(self) -> bool:
+            given = self.headers.get("Authorization", "")
+            return hmac.compare_digest(given.encode(), f"Bearer {token}".encode())
+
+        def _length(self, limit: int) -> int | None:
+            try:
+                length = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                self._refuse(HTTPStatus.LENGTH_REQUIRED, "taille requise")
+                return None
+            if not 0 < length <= limit:
+                self._refuse(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "taille refusée")
+                return None
+            return length
+
+        def _body(self, length: int) -> bytes | None:
+            chunks, left = [], length
+            while left:
+                chunk = self.rfile.read(min(left, READ_CHUNK))
+                if not chunk:
+                    self.close_connection = True
+                    return None
+                chunks.append(chunk)
+                left -= len(chunk)
+            return b"".join(chunks)
+
+        def _send_session_file(self, name: str) -> None:
+            path = store.sessions / name
+            if not SESSION_FILE.fullmatch(name):
+                self._refuse(HTTPStatus.BAD_REQUEST, "nom refusé")
+                return
+            if not path.is_file():
+                self._refuse(HTTPStatus.NOT_FOUND, "introuvable")
+                return
+            with path.open("rb") as fh:
+                info = os.fstat(fh.fileno())
+                digest = hashlib.file_digest(fh, "sha256").hexdigest()
+                fh.seek(0)
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(info.st_size))
+                self.send_header("X-Content-SHA256", digest)
+                self.send_header("X-Mtime-Ns", str(info.st_mtime_ns))
+                self.end_headers()
+                try:
+                    shutil.copyfileobj(fh, self.wfile, READ_CHUNK)
+                except (BrokenPipeError, ConnectionResetError):
+                    self.close_connection = True  # le laptop a coupé : il recommencera
+
+        def do_GET(self) -> None:
+            path = urlsplit(self.path).path
+            if path == "/api/health":
+                # L'horloge de la carte vient d'ici ; le laptop y reprend le calage du compteur du véhicule.
+                self._json({"ok": True, "now_ms": int(time.time() * 1000), "clock_offset_s": store.clock_offset()})
+                return
+            file_match = SESSION_FILE_PATH.fullmatch(path)
+            if path not in ("/api/sessions", "/api/trip-status") and file_match is None:
+                self._refuse(HTTPStatus.NOT_FOUND, "introuvable")
+            elif not self._authorized():
+                self._refuse(HTTPStatus.UNAUTHORIZED, "jeton refusé")
+            elif file_match is not None:
+                self._send_session_file(file_match.group(1))
+            elif path == "/api/trip-status":
+                self._trip_status(parse_qs(urlsplit(self.path).query).get("sha256", [""])[0])
+            else:
+                self._json({"files": store.list_files()})
+
+        def _trip_status(self, sha: str) -> None:
+            if not SHA256_HEX.match(sha):
+                self._refuse(HTTPStatus.BAD_REQUEST, "sha256 requis")
+            else:
+                # Un fichier illisible mis de côté n'est pas un trajet détenu : la carte doit le garder.
+                session = store.known_trip(sha)
+                known = session is not None and not session.startswith("rejected-")
+                self._json({"known": known, "session": session if known else None})
+
+        def _put_session_file(self, name: str, query: dict[str, list[str]]) -> None:
+            sha = query.get("sha256", [""])[0]
+            try:
+                mtime_ns = int(query.get("mtime_ns", [""])[0])
+            except ValueError:
+                self._refuse(HTTPStatus.BAD_REQUEST, "mtime_ns requis")
+                return
+            if not SESSION_FILE.fullmatch(name) or not SHA256_HEX.match(sha) or mtime_ns < 0:
+                self._refuse(HTTPStatus.BAD_REQUEST, "nom, sha256 ou mtime_ns refusé")
+                return
+            length = self._length(MAX_SESSION_FILE_BYTES)
+            if length is None:
+                return
+            outcome = store.receive_file(name, self.rfile, length, sha, mtime_ns)
+            print(f"ingest: {name} {length} octets : {outcome}", flush=True)
+            if outcome == CUT:
+                self.close_connection = True  # coupure pendant l'envoi : rien de gardé, le laptop recommencera
+            elif outcome == BAD_HASH:
+                self._json({"error": "empreinte fausse"}, HTTPStatus.UNPROCESSABLE_ENTITY)
+            elif outcome == CONFLICT:
+                self._json({"error": "fichier différent déjà présent"}, HTTPStatus.CONFLICT)
+            else:
+                self._json({"sha256": sha, "outcome": outcome})
+
+        def do_PUT(self) -> None:
+            url = urlsplit(self.path)
+            file_match = SESSION_FILE_PATH.fullmatch(url.path)
+            if url.path != "/api/trip" and file_match is None:
+                self._refuse(HTTPStatus.NOT_FOUND, "introuvable")
+                return
+            if not self._authorized():
+                self._refuse(HTTPStatus.UNAUTHORIZED, "jeton refusé")
+                return
+            query = parse_qs(url.query)
+            if file_match is not None:
+                self._put_session_file(file_match.group(1), query)
+                return
+            sha = query.get("sha256", [""])[0]
+            try:
+                boot_id = int(query.get("boot", [""])[0])
+                uptime_ms = int(query.get("uptime_ms", [""])[0])
+            except ValueError:
+                self._refuse(HTTPStatus.BAD_REQUEST, "boot et uptime_ms requis")
+                return
+            if not SHA256_HEX.match(sha):
+                self._refuse(HTTPStatus.BAD_REQUEST, "sha256 requis")
+                return
+            length = self._length(MAX_TRIP_BYTES)
+            if length is None:
+                return
+            body = self._body(length)
+            if body is None:
+                return  # coupure pendant l'envoi : rien de gardé, la carte recommencera
+            if hashlib.sha256(body).hexdigest() != sha:
+                self._json({"error": "empreinte fausse"}, HTTPStatus.UNPROCESSABLE_ENTITY)
+                return
+            stored = store.store(body, boot_id, uptime_ms)
+            print(f"ingest: {stored.session_id} {length} octets décodé={stored.decoded}", flush=True)
+            # La carte n'efface son exemplaire qu'à la vue de cette empreinte.
+            self._json(
+                {
+                    "sha256": sha,
+                    "session": stored.session_id,
+                    "decoded": stored.decoded,
+                    "duplicate": stored.duplicate,
+                    "approximate_time": stored.approximate_time,
+                }
+            )
+
+        def do_POST(self) -> None:
+            if urlsplit(self.path).path != "/api/device":
+                self._refuse(HTTPStatus.NOT_FOUND, "introuvable")
+                return
+            if not self._authorized():
+                self._refuse(HTTPStatus.UNAUTHORIZED, "jeton refusé")
+                return
+            length = self._length(MAX_STATUS_BYTES)
+            if length is None:
+                return
+            body = self._body(length)
+            if body is None:
+                return
+            try:
+                status = json.loads(body)
+            except ValueError:
+                status = None
+            if not isinstance(status, dict):
+                self._json({"error": "JSON attendu"}, HTTPStatus.BAD_REQUEST)
+                return
+            store.save_status(status)
+            self._json({"ok": True})
+
+    return Handler
+
+
+def make_ingest_server(store: TripStore, token: str, host: str, port: int) -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer((host, port), make_handler(store, token))
+    server.daemon_threads = True
+    return server

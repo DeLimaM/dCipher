@@ -1,4 +1,4 @@
-/* Généré par tools/gen_tables.py depuis logger/definitions.yaml : ne pas modifier à la main. */
+/* Généré par tools/gen_tables.py depuis definitions.yaml : ne pas modifier à la main. */
 #pragma once
 
 #include "tripcore.h"

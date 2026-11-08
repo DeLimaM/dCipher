@@ -10,7 +10,7 @@ Condition (vérifiée le 07/11) : sans bus, il faut 120 Ω entre H et L, donc le
 ligne revient trop lentement au niveau récessif. À ROUVRIR avant la voiture.
 
 Usage (venv du logger, pyserial) :
-    logger/.venv/bin/python firmware/test/banc_autotest.py --sans-voiture /dev/ttyACM0
+    .venv/bin/python firmware/test/banc_autotest.py --sans-voiture /dev/ttyACM0
 """
 
 from __future__ import annotations

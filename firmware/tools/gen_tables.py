@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Tables du firmware tirées de logger/definitions.yaml : requêtes à envoyer, trames diffusées à garder.
+"""Tables du firmware tirées de definitions.yaml : requêtes à envoyer, trames diffusées à garder.
 
 Le fichier de définitions reste la seule source : `poll_table.h` est généré, et un test du logger
-(`test_firmware_tables.py`) échoue s'il n'est plus à jour. Régénérer : `logger/.venv/bin/python tools/gen_tables.py`.
+(`test_firmware_tables.py`) échoue s'il n'est plus à jour. Régénérer : `.venv/bin/python tools/gen_tables.py`.
 """
 
 from __future__ import annotations
@@ -12,18 +12,18 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-DEFS = ROOT / "logger" / "definitions.yaml"
+DEFS = ROOT / "definitions.yaml"
 OUT = HERE.parent / "components" / "tripcore" / "include" / "poll_table.h"
 
 
 def render(defs_path: Path = DEFS) -> str:
-    if str(ROOT / "logger" / "src") not in sys.path:
-        sys.path.insert(0, str(ROOT / "logger" / "src"))
-    from ecu_logger.definitions import UDS_READ_DID, load  # noqa: PLC0415 : chemin du logger posé juste avant
+    if str(ROOT / "src") not in sys.path:
+        sys.path.insert(0, str(ROOT / "src"))
+    from dcipher.core.definitions import UDS_READ_DID, load  # noqa: PLC0415 : chemin du logger posé juste avant
 
     defs = load(defs_path)
     lines = [
-        "/* Généré par tools/gen_tables.py depuis logger/definitions.yaml : ne pas modifier à la main. */",
+        "/* Généré par tools/gen_tables.py depuis definitions.yaml : ne pas modifier à la main. */",
         "#pragma once",
         "",
         '#include "tripcore.h"',

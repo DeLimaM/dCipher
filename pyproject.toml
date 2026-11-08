@@ -1,0 +1,42 @@
+[project]
+name = "dcipher"
+version = "0.1.0"
+description = "dCipher : lecture, enregistrement et visualisation des données moteur (lecture seule)"
+requires-python = ">=3.12"
+dependencies = ["pyyaml>=6"]
+
+[project.optional-dependencies]
+logger = ["python-can>=4.4"]
+dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "cairocffi>=1.7", "python-can>=4.4"]
+video = ["cairocffi>=1.7"]
+banc = ["pyserial>=3.5"]
+
+[project.scripts]
+dcipher = "dcipher.cli:main"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"dcipher.viewer" = ["web/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--cov=dcipher --cov-branch --cov-report=term-missing --cov-fail-under=90"
+cache_dir = "$HOME/.cache/voiture-ecu/pytest"
+
+[tool.coverage.run]
+data_file = "$HOME/.cache/voiture-ecu/coverage"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+cache-dir = "~/.cache/voiture-ecu/ruff"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PL"]
+ignore = ["PLR2004", "PLR0913", "PLR0917", "PLR0912", "PLR0911", "RUF001", "RUF002", "RUF003"]
