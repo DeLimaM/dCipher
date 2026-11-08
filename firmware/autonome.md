@@ -5,7 +5,7 @@ Partie de `README.md`, séparée le 08/11 pour la taille.
 ## Commandes de service USB (`components/tripcore/tripusb.c`, 08/11)
 
 Mode pont, canal CAN **fermé** (sinon BELL) ; aucun chemin vers le bus. Lignes commençant par `X`, seules autorisées à dépasser 32 caractères : `XI` état, `XL` trajets en attente, `XR <trajet> <k>` secteur en hexa avec CRC32, `XA <trajet> <sha256>` accusé.
-La carte recalcule l'empreinte avant de marquer le trajet envoyé. Journal monté à la première commande (`board_service.c`, `ring_flash.c`). Côté laptop : `dcipher board` (`../logger/synchro.md`).
+La carte recalcule l'empreinte avant de marquer le trajet envoyé. Journal monté à la première commande (`board_service.c`, `ring_flash.c`). Côté laptop : `dcipher board` (`../docs/synchro.md`).
 
 ## Enregistrement autonome (écrit le 07/11/2026)
 
@@ -38,7 +38,7 @@ Choix au démarrage (`app_main`) : **ordinateur détecté sur l'USB** en 1,5 s (
   invisible sur 14 Ko, mais elle aurait bloqué l'enregistrement sur un vrai trajet. Balayage des en-têtes sans verrou (`pending_count`).
 - LED verte « RS485 » (GPIO17, 0 = allumée ; GPIO21 maintenu à 0) : lente = recherche avec trajets en attente, rapide = envoi, fixe 5 s = fini, 3 impulsions = échec, éteinte sinon. Enregistreur seulement, jamais en mode pont.
 - Heure : pas d'horloge réglée (le PCF85063 de la carte n'est pas utilisé). À chaque démarrage, `GET /api/health` donne l'heure et un repère `TC_EV_TIME_ANCHOR` est écrit dans le trajet en cours :
-  l'heure reste exacte après une coupure. Trajet entièrement hors Wi-Fi : daté par le compteur de minutes du véhicule (trame `350`, gardée toutes les 30 s), voir `../logger/synchro.md`.
+  l'heure reste exacte après une coupure. Trajet entièrement hors Wi-Fi : daté par le compteur de minutes du véhicule (trame `350`, gardée toutes les 30 s), voir `../docs/synchro.md`.
 - Réception CAN en IRAM (`CONFIG_TWAI_ISR_CACHE_SAFE`) : elle continue pendant les écritures en flash (vérifié
   à l'édition des liens : rappels en 0x4037…, `__umoddi3` en ROM).
 
@@ -47,7 +47,7 @@ Réglage : `tools/provision.py` (Wi-Fi, réseaux en plus `WIFI_SSID_1` à `_3`, 
 Câblage en autonome : bornier 7–36 V sur la broche 16 (+12 V) et la 4 (masse), **USB débranché**.
 Tests hôte : `make -C test/host` (tripcore : 154 vérifications, 99 % des lignes).
 
-### Installation (décisions du 07/11 et du 08/11, `../plan-upload.md`)
+### Installation (décisions du 07/11 et du 08/11, notes du projet, `plan-upload.md`)
 
 - **Installation temporaire** jusqu'au WiCAN : ne pas sur-investir, la réception sur le NAS est ce qui resservira.
 - **Alimentation par l'allume-cigare** (adaptateur USB 5 V, pas le bornier) : la carte démarre en autonome (pas de

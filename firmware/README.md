@@ -4,6 +4,8 @@ Carte Waveshare ESP32-S3-RS485-CAN. ESP-IDF **v6.0.3**, nouveau pilote TWAI
 (`esp_twai_onchip.h`), USB-Serial-JTAG natif. Côté Linux : `/dev/ttyACM0`,
 puis `slcand` → `can0`.
 
+Schémas des tâches et du protocole : [`../docs/architecture.md`](../docs/architecture.md#13-firmware), [`../docs/protocoles.md`](../docs/protocoles.md#8-slcan).
+
 ## Brochage (vérifié le 03/11/2026)
 
 | Signal | GPIO | Source |

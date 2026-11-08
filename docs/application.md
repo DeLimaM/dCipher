@@ -1,6 +1,6 @@
 # dCipher : commandes, tableau de bord, vidéo
 
-Vue d'ensemble des modules, installation, tests : `README.md` à la racine. Transport ISO-TP : module noyau `can-isotp`
+Vue d'ensemble des modules, installation, tests : `README.md` à la racine. Schémas : [`architecture.md`](architecture.md), [`protocoles.md`](protocoles.md). Transport ISO-TP : module noyau `can-isotp`
 (socket Python native, pas de bibliothèque).
 
 ## Enregistrement

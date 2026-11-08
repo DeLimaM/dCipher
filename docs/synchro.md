@@ -1,6 +1,6 @@
 # Synchro, carte en USB, réception sur le NAS
 
-Code : `sync/` (synchro, carte par USB), `viewer/boardstatus.py`, `server/ingest.py`, `core/tripstore.py`.
+Schémas des échanges : [`protocoles.md`](protocoles.md), sections 12 à 15. Code : `sync/` (synchro, carte par USB), `viewer/boardstatus.py`, `server/ingest.py`, `core/tripstore.py`.
 
 ## Carte branchée en USB (`dcipher board`, 08/11)
 

@@ -11,6 +11,8 @@ bord. Envoi par la carte vérifié le 08/11 en mode `BENCH` (`firmware/autonome.
 `apps`, synchro Hetzner, pas d'authentification pour l'instant (l'accès est limité par nginx et les ACL Tailscale). Image construite sur le NAS le 08/11 ; paquet vérifié par une installation neuve, chaîne carte → réception → tableau de bord vérifiée
 sur le trajet du 07/11 (`journal.md`).
 
+Schéma des conteneurs et des montages : [`docs/architecture.md`](../../docs/architecture.md#3-déploiement-sur-le-nas).
+
 ## Où sont les données
 
 Dataset **`apps/dCipher`** (SSD, lz4), choisi plutôt que `library` : petits fichiers SQLite lus souvent, et
