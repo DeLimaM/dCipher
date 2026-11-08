@@ -1,6 +1,6 @@
 # Synchro, carte en USB, réception sur le NAS
 
-Partie de `README.md`, séparée le 08/11 pour la taille. Code : `sync.py`, `board.py`, `boardstatus.py`, `ingest.py`.
+Code : `sync/` (synchro, carte par USB), `viewer/boardstatus.py`, `server/ingest.py`, `core/tripstore.py`.
 
 ## Carte branchée en USB (`dcipher board`, 08/11)
 
@@ -47,7 +47,7 @@ trajets écrasés, bus-off, trames perdues), trajets en attente, tout envoyé. `
 
 ## Réception des trajets de la carte (`dcipher ingest`, 07/11)
 
-`ingest.py` : `PUT /api/trip?sha256=…&boot=…&uptime_ms=…` avec un jeton, corps au format `tripfile.py` (écrit par
+`server/ingest.py` : `PUT /api/trip?sha256=…&boot=…&uptime_ms=…` avec un jeton, corps au format `tripfile.py` (écrit par
 `firmware/components/tripcore`). Garde le fichier reçu (`.bin`), puis produit `.log` (candump) et `.sqlite` (même
 décodage que `redecode`), journal SQLite en `DELETE` pour la lecture seule. Renvoi du même fichier : reconnu par son
 empreinte, pas de doublon. Fichier illisible : gardé dans `rejected/`, accusé quand même (la carte libère sa flash).

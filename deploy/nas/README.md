@@ -21,7 +21,7 @@ Renommer le dataset exige `force: true` dans `pool.dataset.rename` : vérifier d
 
 ```
 /mnt/apps/dCipher/
-├── src/               copie de logger/ pour construire l'image (pas de .venv)
+├── src/               copie du dépôt : le code exécuté (pas de .venv ni de .git)
 ├── config/
 │   └── ingest-token   jeton partagé avec la carte (32 caractères au moins)
 ├── cache/video/       vidéos générées : 8 Go et 30 jours au plus, régénérables, hors sauvegarde
@@ -64,12 +64,12 @@ nginx (reverse proxy) et les ACL Tailscale limitent l'accès. Derrière nginx, l
    `chmod -R a+rX /app` du Dockerfile est indispensable (sans lui, *vu le 08/11* : `Permission denied` sur
    `/app/definitions.yaml`, conteneurs arrêtés aussitôt, app `STOPPED`).
    ```sh
-   rsync -a --delete --chmod=D770,F660 --no-owner --no-group --exclude .venv --exclude '__pycache__' --exclude '*.egg-info' logger/ nas:/mnt/apps/dCipher/src/
-   ssh -t nas sudo docker build -t dcipher:2026-11-08.1 /mnt/apps/dCipher/src
+   rsync -a --delete --chmod=D770,F660 --no-owner --no-group --exclude .git --exclude .venv --exclude '__pycache__' --exclude '*.egg-info' ./ nas:/mnt/apps/dCipher/src/   # depuis la racine du dépôt
+   ssh -t nas sudo docker build -f /mnt/apps/dCipher/src/deploy/nas/Dockerfile -t dcipher:2026-11-08.1 /mnt/apps/dCipher/src
    ```
 4. Application : `midclt call app.create` avec `custom_app: true`, `app_name: dcipher` (TrueNAS et Docker refusent les majuscules) et le contenu de
    `compose.yaml` (`custom_compose_config_string`). `pull_policy: never` : l'image est locale.
-5. Trajets du laptop : **`dcipher sync` depuis le 08/11** (`logger/synchro.md`), propriétaire et droits corrects sans `chown`. Reste, à la main, sans les `-wal`/`-shm` (le tableau de bord ouvre en `immutable` sur le montage en lecture seule et
+5. Trajets du laptop : **`dcipher sync` depuis le 08/11** (`docs/synchro.md`), propriétaire et droits corrects sans `chown`. Reste, à la main, sans les `-wal`/`-shm` (le tableau de bord ouvre en `immutable` sur le montage en lecture seule et
    ignorerait un WAL : vérifier qu'ils sont vides avant) :
    `rsync -a --chmod=D770,F660 --no-owner --no-group --exclude '*-wal' --exclude '*-shm' ~/.local/share/voiture-ecu/sessions/ nas:/mnt/apps/dCipher/data/sessions/`, puis le `chown` de l'étape 2.
 6. Contrôles : `curl http://192.168.1.161:30131/api/health` depuis le LAN, le tableau de bord depuis le tailnet.
@@ -78,6 +78,7 @@ nginx (reverse proxy) et les ACL Tailscale limitent l'accès. Derrière nginx, l
 
 **Mise à jour du code, sans sudo** (depuis le 08/11) : le code et `definitions.yaml` sont lus dans `/mnt/apps/dCipher/src`, monté
 en lecture seule (`PYTHONPATH=/src/src`). Il suffit du `rsync` de l'étape 3, du `chown` de l'étape 2, puis de `app.redeploy`.
+Les conteneurs lancent `python -m dcipher.cli` : l'image `2026-11-08.1` a été construite avant la refonte et son script `dcipher` pointe vers l'ancien paquet. Une reconstruction le corrigera et retirera python-can, inutile ici.
 
 **Nouvelle image, sudo** : seulement si le Dockerfile ou les dépendances changent (`pyproject.toml`, ffmpeg, pilotes). Étape 3, puis
 changer le tag dans `compose.yaml` et `app.update`. Le tag reste `2026-11-08.1` tant que l'image ne change pas, même si les définitions évoluent.

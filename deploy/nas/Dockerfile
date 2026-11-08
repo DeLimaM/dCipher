@@ -1,5 +1,5 @@
 # Image du NAS : tableau de bord (lecture seule) et réception des trajets de la carte. Aucun accès au bus.
-# Construite depuis logger/ : docker build -t dcipher:<version> logger/
+# Depuis la racine du dépôt : docker build -f deploy/nas/Dockerfile -t dcipher:<version> .
 FROM python:3.12-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app

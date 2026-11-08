@@ -26,7 +26,7 @@ sautées avant, 9 après (*mesuré avec un budget de 4, porté à 6 ensuite*). D
 | Ouvrir un trajet, ensuite | 300 ms | 7 ms |
 | Volume transféré | 1 396 Ko | 385 Ko |
 | Statistiques, 1ʳᵉ fois / ensuite | 190 ms / 190 ms | 76 ms / 8 ms |
-| `app.js` déjà connu du navigateur | 58 Ko | 304 en 6 ms |
+| `app.js` (alors 58 Ko, un seul fichier) déjà connu du navigateur | 58 Ko | 304 en 6 ms |
 
 ## Ce qui a été fait, et pourquoi
 
@@ -35,7 +35,7 @@ sautées avant, 9 après (*mesuré avec un budget de 4, porté à 6 ensuite*). D
 - **Tuiles et barre de lecture** : tailles lues avant d'écrire, textes écrits seulement s'ils changent, pied de page suivi par `ResizeObserver`.
 - **Courbes du tableau de bord** : redessinées dès qu'elles ont bougé d'un pixel, plus toutes les 250 ms. L'intervalle (33 à 250 ms) vaut 6 fois la durée de
   l'image qui suit le dessin. Mesurer le seul JS ne suffit pas : à ×8 sous CPU ralenti, cela faisait sauter 65 images sur 536.
-- **`ResponseCache`** (`dash.py`) : trajets terminés, 128 Mo au plus, clé = fichier + version (`stamp`), donc jamais servi après un `redecode --overwrite`.
+- **`ResponseCache`** (`viewer/webserver.py`) : trajets terminés, 128 Mo au plus, clé = fichier + version (`stamp`), donc jamais servi après un `redecode --overwrite`.
   Les 4 derniers trajets gardent leurs mesures en mémoire pour les statistiques d'une portion. Rien de tout ça pour un trajet en direct.
 - **gzip et ETag** sur tout (`no-cache` : toujours revérifié, jamais périmé, y compris après un déploiement).
 - **Navigation** : trajets voisins préchargés au repos, le dernier clic l'emporte quel que soit l'ordre des réponses, poll suspendu quand l'onglet est caché.

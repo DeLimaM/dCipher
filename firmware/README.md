@@ -61,7 +61,7 @@ make -C test/host                       # tests hôte (sans ESP-IDF)
 ./idf.sh set-target esp32s3             # une fois
 ./idf.sh build
 ./idf.sh -p /dev/ttyACM0 flash          # carte branchée en USB-C, SANS bus CAN
-../logger/.venv/bin/python test/banc_autotest.py --sans-voiture /dev/ttyACM0
+../.venv/bin/python test/banc_autotest.py --sans-voiture /dev/ttyACM0
 ```
 
 Autotest : cavalier 120R **fermé**, à rouvrir avant la voiture (*vérifié le 07/11* :
