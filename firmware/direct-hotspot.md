@@ -47,6 +47,8 @@ Sans la voiture : `BENCH=1`, carte sur un chargeur (90 s de bus simulé, partent
 - **Approbation** : le tailnet exige d'approuver les machines. `provision.py --flash` efface l'identité de la carte : il faut une clé **pré-approuvée**, sinon elle attend une approbation. La clé actuelle n'a **pas de tag** (`Tags` vide) : l'ACL par tag ne s'applique pas à cette machine, et elle voit les 19 pairs.
 - Console de diagnostic : build séparé avec `CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y` et journaux INFO, lus sur `/dev/ttyACM0` en `BENCH=1`.
 
+- **`BENCH=1` fausse le calage horaire** : son compteur `350` simulé recale `status/clock.json` (+28 h le 09/11). Les captures et trajets de ces essais ont été supprimés le 09/11 (NAS et laptop) et `clock.json` remis à sa valeur d'avant (`offset_s` 1465097370.833, `minutes` 5485750). À refaire après tout nouvel essai `BENCH=1`.
+
 ## Points de conception
 
 - Build : ESP-IDF lit `main/CMakeLists.txt` une première fois dans un `cmake -P` à part pour les `REQUIRES`, sans le cache ni les variables du projet : la présence du composant s'y teste sur le fichier. MicroLink exige `CONFIG_MBEDTLS_CHACHAPOLY_C` et `CONFIG_MBEDTLS_CHACHA20_C`.
