@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from ..core.tripfile import TripFormatError
 from ..core.tripstore import (
     BAD_HASH,
     CONFLICT,
@@ -35,7 +36,16 @@ MAX_TRIP_BYTES = 32 * 1024 * 1024  # plus que le journal de la carte : au-delà,
 MAX_STATUS_BYTES = 8192
 
 
+MAX_LIVE_CHUNK_BYTES = 64 * 1024  # bien plus qu'un rattrapage d'un coup : la carte envoie par blocs de quelques Ko
+
+
 MAX_SESSION_FILE_BYTES = 8 * 1024**3  # bus entier : ~205 Mo/h, soit bien plus qu'une journée de conduite
+
+
+SETTLE_TICK_SECONDS = 15.0
+
+
+LIVE_FIELDS = ("boot", "session", "offset", "uptime_ms")
 
 
 SESSION_FILE_PATH = re.compile(r"/api/session-file/([^/]+)")
@@ -193,7 +203,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
             if hashlib.sha256(body).hexdigest() != sha:
                 self._json({"error": "empreinte fausse"}, HTTPStatus.UNPROCESSABLE_ENTITY)
                 return
-            stored = store.store(body, boot_id, uptime_ms)
+            stored = store.store(body, boot_id, uptime_ms, settle=False)
             print(f"ingest: {stored.session_id} {length} octets décodé={stored.decoded}", flush=True)
             # La carte n'efface son exemplaire qu'à la vue de cette empreinte.
             self._json(
@@ -206,12 +216,42 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 }
             )
 
+        def _post_live(self, query: dict[str, list[str]]) -> None:
+            try:
+                boot, session, offset, uptime_ms = (int(query.get(k, [""])[0]) for k in LIVE_FIELDS)
+            except ValueError:
+                self._refuse(HTTPStatus.BAD_REQUEST, "boot, session, offset et uptime_ms requis")
+                return
+            if min(boot, session, offset, uptime_ms) < 0:
+                self._refuse(HTTPStatus.BAD_REQUEST, "valeur négative")
+                return
+            length = self._length(MAX_LIVE_CHUNK_BYTES)
+            if length is None:
+                return
+            body = self._body(length)
+            if body is None:
+                return  # coupure pendant l'envoi : rien de gardé, la carte reprend au dernier offset confirmé
+            try:
+                result = store.captures.append(boot, session, offset, body, uptime_ms)
+            except TripFormatError as exc:
+                self._json({"error": str(exc)}, HTTPStatus.UNPROCESSABLE_ENTITY)
+                return
+            # 409 : la carte et le NAS ne sont pas au même endroit, la réponse dit où reprendre.
+            self._json(
+                {"offset": result.offset, "session": result.session_id},
+                HTTPStatus.OK if result.accepted else HTTPStatus.CONFLICT,
+            )
+
         def do_POST(self) -> None:
-            if urlsplit(self.path).path != "/api/device":
+            url = urlsplit(self.path)
+            if url.path not in ("/api/device", "/api/trip/live"):
                 self._refuse(HTTPStatus.NOT_FOUND, "introuvable")
                 return
             if not self._authorized():
                 self._refuse(HTTPStatus.UNAUTHORIZED, "jeton refusé")
+                return
+            if url.path == "/api/trip/live":
+                self._post_live(parse_qs(url.query))
                 return
             length = self._length(MAX_STATUS_BYTES)
             if length is None:
@@ -232,7 +272,26 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
+class IngestServer(ThreadingHTTPServer):
+    """Referme les trajets dont plus rien n'arrive : la carte peut avoir perdu le courant sans prévenir."""
+
+    daemon_threads = True
+
+    def __init__(self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler], store: TripStore) -> None:
+        super().__init__(address, handler)
+        self.store = store
+        self._settled_at = 0.0
+
+    def service_actions(self) -> None:
+        now = time.monotonic()
+        if now - self._settled_at < SETTLE_TICK_SECONDS:
+            return
+        self._settled_at = now
+        try:
+            self.store.captures.settle()
+        except Exception as exc:
+            print(f"ingest: fin de trajet impossible : {exc}", flush=True)
+
+
 def make_ingest_server(store: TripStore, token: str, host: str, port: int) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer((host, port), make_handler(store, token))
-    server.daemon_threads = True
-    return server
+    return IngestServer((host, port), make_handler(store, token), store)

@@ -1,7 +1,8 @@
 """État de la carte pour le tableau de bord : résumé calculé ici, l'interface ne fait que l'afficher.
 
 Source : `device.json`, écrit par `ingest` à chaque `POST /api/device`. Pendant un envoi, la carte ajoute `state` à
-"uploading", `upload_done` et `upload_total`. Le contenu vient du réseau : tout champ peut manquer ou être faux.
+"uploading", `upload_done` et `upload_total` ; pendant l'envoi au fil de l'eau, `state` à "live".
+Le contenu vient du réseau : tout champ peut manquer ou être faux.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from typing import Any
 
 UPLOAD_STALE_SECONDS = 120.0  # coupure pendant un envoi : la carte n'a pas pu dire qu'il était fini
 MINUTE, HOUR, DAY = 60, 3600, 86400
-NEVER, UPLOADING, ALERT, WAITING, OK = "never", "uploading", "alert", "waiting", "ok"
+NEVER, UPLOADING, LIVE, ALERT, WAITING, OK = "never", "uploading", "live", "alert", "waiting", "ok"
 # Par gravité : la première présente donne son nom à l'alerte.
 ALERTS = (
     ("write_errors", "flash write errors", "Flash write errors"),
@@ -59,6 +60,8 @@ def _state(status: dict[str, Any], age: float | None) -> tuple[str, str]:
     if status.get("state") == "uploading" and age is not None and age < UPLOAD_STALE_SECONDS:
         done, total = _count(status, "upload_done"), _count(status, "upload_total")
         return UPLOADING, f"Board: uploading {min(done + 1, total)}/{total}" if total else "Board: uploading"
+    if status.get("state") == "live" and age is not None and age < UPLOAD_STALE_SECONDS:
+        return LIVE, "Board: streaming"
     for key, short, _ in ALERTS:
         if _count(status, key):
             return ALERT, f"Board: {short}"

@@ -54,9 +54,21 @@ MAX_CACHED_SERIES = 4  # trajets gardés en mémoire pour les statistiques d'une
 TRIP_MIN_KM = 0.2  # en dessous : essai à l'arrêt ou manœuvre, pas un trajet
 
 
+def _uses_wal(path: Path) -> bool:
+    """Octet 18 de l'en-tête SQLite : 2 pour le WAL, 1 pour le journal classique."""
+    try:
+        with path.open("rb") as fh:
+            fh.seek(18)
+            return fh.read(1) != b"\x01"
+    except OSError:
+        return True
+
+
 def open_readonly(path: Path) -> sqlite3.Connection:
-    # Montage en lecture seule (NAS) : SQLite ne peut y poser ni verrou ni fichier -shm, et rien n'y change.
-    immutable = "" if os.access(path.parent, os.W_OK) else "&immutable=1"
+    # Montage en lecture seule (NAS) : SQLite n'y peut pas créer le -shm d'une base en WAL, qui est donc figée.
+    # Une base en journal classique (direct reçu par le NAS) se lit normalement : les verrous y fonctionnent.
+    frozen = not os.access(path.parent, os.W_OK) and _uses_wal(path)
+    immutable = "&immutable=1" if frozen else ""
     return sqlite3.connect(
         f"file:{quote(str(path))}?mode=ro{immutable}", uri=True, timeout=2.0, check_same_thread=False
     )

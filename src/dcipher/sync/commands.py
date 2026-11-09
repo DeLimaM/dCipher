@@ -4,13 +4,10 @@ from __future__ import annotations
 
 import argparse
 import sys
-import time
 from pathlib import Path
 
 from ..core.cli_support import DEFAULT_DEFS, DEFAULT_OUT, CliError
-from ..core.definitions import load
-from ..core.tripstore import TripStore
-from .board import Board, BoardError, BoardTrip, import_trip, open_port, sha256_of
+from .board import Board, BoardError, open_port, sha256_of
 from .sync import (
     BOTH,
     DEFAULT_ENV,
@@ -18,7 +15,6 @@ from .sync import (
     PUSH,
     Nas,
     SyncBusy,
-    SyncConfig,
     SyncError,
     Unreachable,
     load_sync_config,
@@ -52,26 +48,10 @@ def cmd_sync(args: argparse.Namespace) -> int:
     return 0 if report.ok else EXIT_SYNC_INCOMPLETE
 
 
-def _local_store(args: argparse.Namespace) -> TripStore:
-    args.out.mkdir(parents=True, exist_ok=True)
-    return TripStore(args.out.parent, load(args.defs), args.out)
-
-
-def _board_import(store: TripStore, trip: BoardTrip, body: bytes) -> bool:
-    stored = import_trip(store, body)
-    state = "already imported" if stored.duplicate else "imported"
-    if stored.session_id.startswith("rejected-"):
-        print(f"trip {trip.session}: unreadable, set aside in {store.rejected}")
-        return False
-    approx = " (approximate time)" if stored.approximate_time else ""
-    print(f"trip {trip.session}: {state} as {stored.session_id}{approx}", flush=True)
-    return True
-
-
 def cmd_board_status(board: Board, args: argparse.Namespace) -> int:
     info = board.info()
     print(f"firmware {info.firmware}, definitions {info.defs}")
-    print(f"trips waiting: {info.pending}")
+    print(f"captures waiting: {info.pending}")
     print(f"journal: {info.sectors} sectors, {info.overwritten} overwritten, {info.write_errors} write errors")
     return 0
 
@@ -79,56 +59,41 @@ def cmd_board_status(board: Board, args: argparse.Namespace) -> int:
 def cmd_board_list(board: Board, args: argparse.Namespace) -> int:
     trips = board.trips()
     for trip in trips:
-        print(f"trip {trip.session}: {trip.size / 1000:.1f} kB, {trip.sectors} sectors")
-    print(f"{len(trips)} trip{'s' if len(trips) != 1 else ''} waiting on the board")
+        print(f"capture {trip.session}: {trip.size / 1000:.1f} kB, {trip.sectors} sectors")
+    print(f"{len(trips)} capture{'s' if len(trips) != 1 else ''} waiting on the board")
     return 0
 
 
 def cmd_board_pull(board: Board, args: argparse.Namespace) -> int:
-    store = _local_store(args)
+    """Copie de sécurité, sans décodage : découper en trajets est l'affaire du NAS."""
+    folder = args.out.parent / "board-captures"
+    folder.mkdir(parents=True, exist_ok=True)
     for trip in board.trips():
-        _board_import(store, trip, board.read_trip(trip))
-    print("the board keeps its trips until the NAS has them: use `dcipher board sync`")
+        body = board.read_trip(trip)
+        path = folder / f"{sha256_of(body)}.bin"
+        path.write_bytes(body)
+        print(f"capture {trip.session}: copied to {path}", flush=True)
+    print("the board keeps its captures until the NAS has them: use `dcipher board sync`")
     return 0
 
 
-def _push_when_free(config: SyncConfig, folder: Path) -> None:
-    """Le timer de synchro peut être en train de tourner : on attend qu'il ait fini."""
-    for attempt in range(SYNC_BUSY_ATTEMPTS):
-        try:
-            run_sync(config, folder, PUSH)
-            return
-        except SyncBusy:
-            if attempt + 1 == SYNC_BUSY_ATTEMPTS:
-                raise
-            time.sleep(SYNC_BUSY_WAIT_SECONDS)
-
-
 def cmd_board_sync(board: Board, args: argparse.Namespace) -> int:
-    config = load_sync_config(args.env)
-    nas, store = Nas(config), _local_store(args)
-    offset = nas.clock_offset()
-    if offset is not None:
-        store.set_clock_offset(offset)
-    waiting: list[tuple[BoardTrip, str]] = []
+    nas = Nas(load_sync_config(args.env))
+    unconfirmed = 0
     for trip in board.trips():
         body = board.read_trip(trip)
         sha = sha256_of(body)
-        if nas.trip_known(sha):  # déjà reçu par le Wi-Fi, accusé perdu : pas de second exemplaire
+        if nas.trip_known(sha):  # déjà reçue par le Wi-Fi, accusé perdu : pas de second exemplaire
             board.ack(trip.session, sha)
-            print(f"trip {trip.session}: already on the NAS, released on the board", flush=True)
-        elif _board_import(store, trip, body):
-            waiting.append((trip, sha))
-    if waiting:
-        _push_when_free(config, args.out)
-    unconfirmed = 0
-    for trip, sha in waiting:
-        if nas.trip_known(sha):
+            print(f"capture {trip.session}: already on the NAS, released on the board", flush=True)
+            continue
+        refused = nas.upload_capture(body, sha)
+        if refused is None and nas.trip_known(sha):
             board.ack(trip.session, sha)
-            print(f"trip {trip.session}: confirmed by the NAS, released on the board", flush=True)
+            print(f"capture {trip.session}: confirmed by the NAS, released on the board", flush=True)
         else:
             unconfirmed += 1
-            print(f"trip {trip.session}: not confirmed by the NAS, kept on the board", flush=True)
+            print(f"capture {trip.session}: {refused or 'not confirmed'} on the NAS, kept on the board", flush=True)
     return EXIT_SYNC_INCOMPLETE if unconfirmed else 0
 
 

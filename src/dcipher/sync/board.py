@@ -1,7 +1,7 @@
-"""La carte branchée en USB : état, liste et import de ses trajets, sans passer par son Wi-Fi.
+"""La carte branchée en USB : état, liste et lecture de ses captures, sans passer par son Wi-Fi.
 
 Parle aux commandes de service de `firmware/components/tripcore/tripusb.c`, canal CAN fermé : rien ne va sur le bus.
-Un trajet n'est effacé de la carte que lorsque le NAS confirme détenir cette empreinte, et la carte la recalcule.
+Une capture n'est effacée de la carte que lorsque le NAS confirme détenir cette empreinte, et la carte la recalcule.
 """
 
 from __future__ import annotations
@@ -10,8 +10,6 @@ import hashlib
 import zlib
 from dataclasses import dataclass
 from typing import Any
-
-from ..core.tripstore import Stored, TripStore
 
 ESPRESSIF_VID = 0x303A
 ANSWER_TIMEOUT = 3.0
@@ -124,8 +122,3 @@ class Board:
 
 def sha256_of(body: bytes) -> str:
     return hashlib.sha256(body).hexdigest()
-
-
-def import_trip(store: TripStore, body: bytes) -> Stored:
-    """Boot 0 : jamais celui du trajet. Sans repère d'heure, le trajet est daté de l'import et marqué approché."""
-    return store.store(body, 0, 0)

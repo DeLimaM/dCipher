@@ -181,10 +181,11 @@ dialog::backdrop { background: rgba(0,0,0,.65); }
 .board-dot { width: 0.9rem; height: 0.9rem; border-radius: 50%; background: var(--muted); flex: none; }
 .board-dot.waiting { background: none; box-shadow: inset 0 0 0 2px var(--ink2); }
 .board-dot.uploading { background: var(--ink); animation: board-pulse 1s ease-in-out infinite; }
+.board-dot.live { background: var(--ink); animation: board-pulse 1s ease-in-out infinite; }
 .board-dot.alert { background: var(--warn); }
 .board-dot.never { background: var(--line); }
 @keyframes board-pulse { 50% { opacity: .25; } }
-@media (prefers-reduced-motion: reduce) { .board-dot.uploading { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .board-dot.uploading, .board-dot.live { animation: none; } }
 .board-head { display: flex; align-items: center; gap: 0.8rem; }
 .board-facts { display: grid; grid-template-columns: auto 1fr; gap: 0.5rem 2rem; margin: 1.4rem 0; }
 .board-facts dt { color: var(--muted); }

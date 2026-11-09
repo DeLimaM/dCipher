@@ -1,4 +1,4 @@
-"""Le dossier des trajets : fichiers reçus, `.log` et `.sqlite` produits, empreintes, heure d'un trajet.
+"""Le dossier des données : captures reçues (`captures.py`), trajets produits, empreintes, heure d'un trajet.
 
 Utilisé par le service de réception du NAS et par l'import USB du laptop. Aucun chemin vers le bus.
 """
@@ -15,17 +15,15 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, BinaryIO, NamedTuple
+from typing import Any, BinaryIO
 
 from .. import __version__
+from .captures import IFACE, CaptureStore
 from .decoder import Event
 from .definitions import Definitions
 from .frames import FrameRecorder
 from .storage import RawFrame, RawLog, SessionDb, utc_iso
-from .tripfile import TIME_ANCHOR, Trip, TripFormatError, parse_trip
-
-IFACE = "esp32"
-
+from .tripfile import TIME_ANCHOR, Trip, TripFormatError, TripTime, encode_trip, parse_trip
 
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 
@@ -77,12 +75,6 @@ def _atomic_bytes(path: Path, data: bytes) -> None:
     temp.replace(path)
 
 
-class TripTime(NamedTuple):
-    start: float
-    approximate: bool
-    source: str
-
-
 def trip_start(trip: Trip, boot_id: int, uptime_ms: int, now: float, clock_offset: float | None = None) -> TripTime:
     """Heure de début, de la source la plus sûre à la moins sûre.
 
@@ -112,12 +104,32 @@ class TripStore:
         self.status = root / "status"
         for folder in (self.sessions, self.rejected, self.index, self.status):
             folder.mkdir(parents=True, exist_ok=True)
+        self.captures = CaptureStore(root / "captures", self.sessions, defs, self._date, self._allocate, self._publish)
+        self.captures.resume()
+
+    def _date(self, trip: Trip, boot_id: int, uptime_ms: int, now: float) -> TripTime:
+        return trip_start(trip, boot_id, uptime_ms, now, self.clock_offset())
+
+    def _allocate(self, start: float) -> str:
+        return self._free_id(start)[0]
+
+    def _publish(self, session_id: str, trip: Trip, time_info: TripTime) -> bool:
+        """Un trajet que le découpage vient de fermer : l'original d'abord, le décodage se refait."""
+        self.calibrate(trip, time_info)
+        _atomic_bytes(self.sessions / f"{session_id}.bin", encode_trip(trip))
+        try:
+            self._decode(session_id, trip, time_info)
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            print(f"ingest: décodage impossible de {session_id} : {exc}", flush=True)
+            return False
+        return True
 
     def _free_id(self, start: float) -> tuple[str, float]:
         """Une seconde de plus si l'identifiant est pris : deux trajets ne s'écrasent jamais."""
         while True:
             session_id = datetime.fromtimestamp(start, UTC).strftime("%Y%m%dT%H%M%SZ")
-            if not (self.sessions / f"{session_id}.bin").exists():
+            taken = any((self.sessions / f"{session_id}{suffix}").exists() for suffix in (".bin", ".sqlite", ".log"))
+            if not taken and session_id not in self.captures.session_ids():
                 return session_id, start
             start += 1.0
 
@@ -180,37 +192,38 @@ class TripStore:
         conn.close()
         temp.replace(base.with_suffix(".sqlite"))
 
-    def store(self, body: bytes, boot_id: int, uptime_ms: int, now: float | None = None) -> Stored:
+    def store(self, body: bytes, boot_id: int, uptime_ms: int, now: float | None = None, settle: bool = True) -> Stored:
+        """Une capture entière. `settle` faux (service de réception) : le trajet ouvert attend une éventuelle suite."""
         digest = hashlib.sha256(body).hexdigest()
         marker = self.index / digest
-        if marker.exists():  # accusé de réception perdu : la carte renvoie le même trajet
+        if marker.exists():  # accusé de réception perdu : la carte renvoie la même capture
             return Stored(marker.read_text(encoding="ascii").strip(), True, duplicate=True)
+        now = time.time() if now is None else now
         try:
             trip = parse_trip(body)
+            time_info = trip_start(trip, boot_id, uptime_ms, now, self.clock_offset())
+            sessions, decoded = self.captures.finish(trip, body, time_info, now)
         except TripFormatError:
             _atomic_bytes(self.rejected / f"{digest}.bin", body)
             marker.write_text(f"rejected-{digest[:12]}\n", encoding="ascii")
             return Stored(f"rejected-{digest[:12]}", False)
-        time_info = trip_start(trip, boot_id, uptime_ms, time.time() if now is None else now, self.clock_offset())
-        self.calibrate(trip, time_info)
-        session_id, start = self._free_id(time_info.start)
-        time_info = time_info._replace(start=start)
-        _atomic_bytes(self.sessions / f"{session_id}.bin", body)  # l'original d'abord : le décodage se refait
-        decoded = True
-        try:
-            self._decode(session_id, trip, time_info)
-        except (sqlite3.Error, OSError, ValueError) as exc:
-            decoded = False
-            print(f"ingest: décodage impossible de {session_id} : {exc}", flush=True)
+        if settle:
+            sessions, decoded = self.captures.flush()
+        session_id = sessions[-1] if sessions else f"capture-{trip.boot_id}-{trip.session}"
         marker.write_text(f"{session_id}\n", encoding="ascii")
         return Stored(session_id, decoded, approximate_time=time_info.approximate)
 
     def list_files(self) -> list[dict[str, Any]]:
         """Inventaire pour la synchro : la taille suffit à comparer des fichiers qui ne changent plus."""
         files = []
+        growing = self.captures.session_ids()  # un trajet ouvert change encore : il sera synchronisé une fois fermé
         with os.scandir(self.sessions) as entries:
             for entry in entries:
-                if SESSION_FILE.fullmatch(entry.name) and entry.is_file():
+                if (
+                    SESSION_FILE.fullmatch(entry.name)
+                    and entry.is_file()
+                    and entry.name.split(".", 1)[0] not in growing
+                ):
                     info = entry.stat()
                     files.append({"name": entry.name, "size": info.st_size, "mtime_ns": info.st_mtime_ns})
         return sorted(files, key=lambda f: f["name"])
