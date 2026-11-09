@@ -45,6 +45,8 @@ typedef struct {
     bool first_pending;    /* le prochain secteur écrit est le premier du trajet */
     uint8_t buf[TC_SECTOR_PAYLOAD];
     uint32_t used;
+    uint32_t live_first;   /* premier secteur du trajet ouvert */
+    uint32_t live_flushed; /* secteurs du trajet ouvert déjà en flash, tous pleins */
     uint32_t overwritten; /* secteurs non envoyés écrasés faute de place */
     uint32_t write_errors;
 } tc_ring_t;
@@ -67,6 +69,12 @@ bool tc_ring_next_pending(const tc_ring_t *r, tc_pending_t *out);
 bool tc_ring_next_pending_after(const tc_ring_t *r, uint32_t after, tc_pending_t *out);
 /* Données du k-ième secteur du trajet, CRC contrôlé. buf : TC_SECTOR_PAYLOAD octets. Coût constant : à appeler pour k croissant. */
 bool tc_ring_read_sector(const tc_ring_t *r, const tc_pending_t *p, uint32_t k, void *buf, uint32_t *len);
+/*
+ * Direct : octets du trajet ouvert à partir de `offset`, jusqu'à la fin du secteur (en flash, ou en mémoire pour le
+ * dernier). buf : TC_SECTOR_PAYLOAD octets. Rend le nombre d'octets, 0 si rien de neuf, -1 si `session` n'est plus le
+ * trajet ouvert, si `offset` dépasse ce qui est écrit, ou si le secteur est illisible.
+ */
+int32_t tc_ring_live_read(const tc_ring_t *r, uint32_t session, uint32_t offset, void *buf);
 bool tc_ring_mark_uploaded(tc_ring_t *r, const tc_pending_t *p);
 uint32_t tc_ring_pending_count(const tc_ring_t *r);
 
@@ -113,24 +121,25 @@ bool tc_filter_keep(tc_filter_t *f, const tc_frame_t *frame, uint64_t now_ms);
 
 #define TC_RPM_ID 0x186u
 #define TC_RPM_RUNNING 300u
-#define TC_STOP_AFTER_MS 120000u /* régime nul 2 min : trajet fini (le start/stop coupe moins longtemps) */
-#define TC_STOP_NEAR_WIFI_MS 5000u /* à portée d'un Wi-Fi connu : on est arrivé, le trajet peut partir avant la clé */
-#define TC_SILENT_AFTER_MS 10000u
+#define TC_SILENT_AFTER_MS 10000u /* bus muet : fin de la capture, pas d'un trajet (c'est le NAS qui les découpe) */
+#define TC_POLL_RESET_AFTER_MS 120000u /* moteur relancé après un si long arrêt : l'interrogation repart de zéro */
 
-typedef enum { TC_TRIP_NONE, TC_TRIP_STARTED, TC_TRIP_ENDED } tc_trip_event_t;
+typedef enum { TC_CAPTURE_NONE, TC_CAPTURE_STARTED, TC_CAPTURE_ENDED } tc_capture_event_t;
 
 typedef struct {
-    bool running;
-    bool in_trip;
+    bool capturing;
+    bool running; /* moteur tournant : ne sert qu'à décider si l'on peut interroger */
+    bool engine_seen;
+    bool engine_restarted;
     uint64_t last_frame_ms;
     uint64_t last_engine_ms;
-    uint32_t stop_after_ms;
-} tc_trip_t;
+} tc_capture_t;
 
-void tc_trip_init(tc_trip_t *t);
-tc_trip_event_t tc_trip_frame(tc_trip_t *t, const tc_frame_t *f, uint64_t now_ms);
-tc_trip_event_t tc_trip_tick(tc_trip_t *t, uint64_t now_ms);
-void tc_trip_set_wifi_near(tc_trip_t *t, bool near);
+void tc_capture_init(tc_capture_t *t);
+tc_capture_event_t tc_capture_frame(tc_capture_t *t, const tc_frame_t *f, uint64_t now_ms);
+tc_capture_event_t tc_capture_tick(tc_capture_t *t, uint64_t now_ms);
+/* Vrai une fois à chaque démarrage du moteur après un long arrêt. */
+bool tc_capture_take_engine_restart(tc_capture_t *t);
 
 /* ------------------------------------------------ interrogation ---- */
 

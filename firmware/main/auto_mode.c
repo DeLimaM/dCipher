@@ -1,12 +1,13 @@
 /*
- * Enregistreur autonome : la carte, seule sur la prise OBD, enregistre chaque trajet en flash et envoie au NAS
- * les trajets terminés dès qu'un Wi-Fi connu est visible, moteur tournant compris : le courant peut être coupé à tout moment.
+ * Enregistreur autonome : la carte, seule sur la prise OBD, n'est qu'un tampon vers le NAS. Tout ce que le bus diffuse
+ * (filtré) va dans la flash, puis part au NAS, dans l'ordre, dès qu'un lien existe : le courant peut être coupé à tout
+ * moment. Découper ces captures en trajets est l'affaire du NAS (core/tripcut.py), jamais de la carte.
  *
  * Sécurité, en plus de la garde du pont (slcan_tx_allowed, appliquée à chaque trame par can_transmit) :
  * - par défaut, écoute seule : le TWAI est ouvert sans broche TX ; interroger demande poll=1 en NVS ;
  * - on n'interroge que moteur tournant (régime diffusé ≥ 300 tr/min), contrôleur en erreur active ;
  * - une requête à la fois, 50 ms au moins entre deux, la table générée depuis definitions.yaml ;
- * - un refus du service (NRC 0x11, vu à la coupure du contact) arrête tout jusqu'au trajet suivant ;
+ * - un refus du service (NRC 0x11, vu à la coupure du contact) arrête tout jusqu'au prochain démarrage du moteur ;
  * - le Wi-Fi ne touche jamais au CAN : il partage seulement le journal, sous verrou, secteur par secteur.
  */
 #include "auto_mode.h"
@@ -33,6 +34,7 @@
 #include "poll_table.h"
 #include "psa/crypto.h"
 #include "ring_flash.h"
+#include "tailnet.h"
 #include "tripcore.h"
 
 #define WIFI_TIMEOUT_MS 15000
@@ -44,16 +46,26 @@
 #define LED_GPIO GPIO_NUM_17
 #define RS485_EN_GPIO GPIO_NUM_21
 #define LED_TICK_MS 25
+/* Au-dessus de toutes les tâches de MicroLink (7 au plus), dont deux tournent sur le même cœur : leur cryptographie
+ * figeait l'enregistreur jusqu'à 1,6 s (mesuré le 09/11). */
+#define LOGGER_PRIORITY 8
+/* Direct par le partage de connexion */
+#define TAILNET_TIMEOUT_MS 45000u
+#define STREAM_STATUS_MS 30000u
+#define LIVE_MAX_FAILS 5u
+#define HOTSPOT_RETRY_MS 120000u /* partage vu mais inutilisable : ne pas bloquer l'envoi par les réseaux connus */
+#define LIVE_HTTP_TIMEOUT_MS 8000
 
 static auto_config_t s_cfg;
 static tc_ring_t s_ring;
 static SemaphoreHandle_t s_ring_lock;
 static uint32_t s_boot_id;
-static volatile bool s_in_trip;
-static atomic_bool s_trip_closed;
+static volatile bool s_capturing;
+static atomic_bool s_capture_closed;
 static atomic_bool s_time_known;
 static uint64_t s_time_offset_ms; /* écrit une seule fois, avant s_time_known */
-static atomic_uint s_wifi_seen_ms; /* dernier passage d'un réseau connu, 0 : jamais */
+static atomic_uint s_capture_started_ms;
+static const char *s_base_url; /* NAS : adresse locale, ou sur le tailnet pendant le partage de connexion */
 static atomic_uint s_led_pattern;
 static atomic_uint s_led_start_ms;
 static EventGroupHandle_t s_wifi_events;
@@ -114,6 +126,10 @@ void auto_config_load(auto_config_t *cfg)
     }
     read_str(h, "url", cfg->url, sizeof(cfg->url));
     read_str(h, "token", cfg->token, sizeof(cfg->token));
+    read_str(h, "hs_ssid", cfg->hotspot.ssid, sizeof(cfg->hotspot.ssid));
+    read_str(h, "hs_pass", cfg->hotspot.pass, sizeof(cfg->hotspot.pass));
+    read_str(h, "ts_key", cfg->ts_key, sizeof(cfg->ts_key));
+    read_str(h, "ts_url", cfg->ts_url, sizeof(cfg->ts_url));
     uint8_t v = 0;
     cfg->poll = nvs_get_u8(h, "poll", &v) == ESP_OK && v == 1;
     v = 0;
@@ -136,7 +152,7 @@ static bool ring_init(void)
 
 typedef struct {
     tc_filter_t filter;
-    tc_trip_t trip;
+    tc_capture_t capture;
     uint64_t last_record_ms;
     uint32_t dropped_seen;
     uint32_t overwritten_seen;
@@ -164,7 +180,7 @@ static void record_event(logger_t *l, uint64_t t, uint16_t type, const void *pay
     append(l, rec, tc_encode_event(rec, delay_since(l, t), type, payload, len));
 }
 
-static void trip_begin(logger_t *l, uint64_t t)
+static void capture_begin(logger_t *l, uint64_t t)
 {
     uint8_t header[TC_HEADER_SIZE];
     xSemaphoreTake(s_ring_lock, portMAX_DELAY);
@@ -181,26 +197,27 @@ static void trip_begin(logger_t *l, uint64_t t)
     tc_filter_reset(&l->filter);
     tc_poll_reset(&s_poll, t);
     s_stats.trips++;
-    s_in_trip = true;
+    atomic_store(&s_capture_started_ms, (uint32_t)t);
+    s_capturing = true;
 }
 
-static void trip_end(void)
+static void capture_end(void)
 {
     xSemaphoreTake(s_ring_lock, portMAX_DELAY);
     tc_ring_end(&s_ring);
     xSemaphoreGive(s_ring_lock);
-    s_in_trip = false;
-    atomic_store(&s_trip_closed, true);
+    s_capturing = false;
+    atomic_store(&s_capture_closed, true);
 }
 
 static void handle_frame(logger_t *l, const tc_frame_t *f, uint64_t t)
 {
     s_stats.frames++;
-    if (tc_trip_frame(&l->trip, f, t) == TC_TRIP_STARTED) {
-        trip_begin(l, t);
+    if (tc_capture_frame(&l->capture, f, t) == TC_CAPTURE_STARTED) {
+        capture_begin(l, t);
     }
-    if (!l->trip.in_trip) {
-        return;
+    if (tc_capture_take_engine_restart(&l->capture)) {
+        tc_poll_reset(&s_poll, t);
     }
     if (s_cfg.poll) {
         int dropped;
@@ -220,7 +237,7 @@ static void handle_frame(logger_t *l, const tc_frame_t *f, uint64_t t)
 
 static void poll_step(logger_t *l, uint64_t t)
 {
-    if (!s_cfg.poll || s_cfg.bench || !l->trip.in_trip || !l->trip.running) {
+    if (!s_cfg.poll || s_cfg.bench || !l->capture.capturing || !l->capture.running) {
         return;
     }
     if (can_bus_off()) {
@@ -251,10 +268,10 @@ static void poll_step(logger_t *l, uint64_t t)
     can_retry_pending();
 }
 
-/* La carte n'a pas d'horloge : dès que le NAS a donné l'heure, le trajet en cours en garde la trace. */
+/* La carte n'a pas d'horloge : dès que le NAS a donné l'heure, la capture en cours en garde la trace. */
 static void write_time_anchor(logger_t *l, uint64_t t)
 {
-    if (l->trip.in_trip && !l->anchor_written && atomic_load(&s_time_known)) {
+    if (l->capture.capturing && !l->anchor_written && atomic_load(&s_time_known)) {
         uint8_t rec[TC_RECORD_MAX];
         append(l, rec, tc_encode_time_anchor(rec, delay_since(l, t), t + s_time_offset_ms));
         l->anchor_written = true;
@@ -264,9 +281,7 @@ static void write_time_anchor(logger_t *l, uint64_t t)
 static void housekeeping(logger_t *l, uint64_t t)
 {
     write_time_anchor(l, t);
-    uint32_t seen = atomic_load(&s_wifi_seen_ms);
-    tc_trip_set_wifi_near(&l->trip, seen != 0 && (uint32_t)t - seen < TN_SEEN_VALID_MS);
-    if (l->trip.in_trip) {
+    if (l->capture.capturing) {
         uint32_t dropped = can_rx_dropped();
         if (dropped != l->dropped_seen) {
             uint32_t n = dropped - l->dropped_seen;
@@ -280,12 +295,12 @@ static void housekeeping(logger_t *l, uint64_t t)
             record_event(l, t, TC_EV_RING_OVERWRITE, &n, sizeof(n));
         }
     }
-    if (tc_trip_tick(&l->trip, t) == TC_TRIP_ENDED) {
-        trip_end();
+    if (tc_capture_tick(&l->capture, t) == TC_CAPTURE_ENDED) {
+        capture_end();
     }
 }
 
-/* Banc : un trajet de 90 s fabriqué ici, sans jamais ouvrir le CAN. */
+/* Banc : 90 s de bus fabriquées ici, sans jamais ouvrir le CAN. */
 static bool bench_frame(uint64_t start, uint64_t t, tc_frame_t *f)
 {
     static uint64_t next;
@@ -316,7 +331,7 @@ static void logger_task(void *arg)
     (void)arg;
     static logger_t l;
     tc_filter_init(&l.filter, TC_KEEP_TABLE, sizeof(TC_KEEP_TABLE) / sizeof(TC_KEEP_TABLE[0]));
-    tc_trip_init(&l.trip);
+    tc_capture_init(&l.capture);
     tc_poll_init(&s_poll, TC_POLL_TABLE, sizeof(TC_POLL_TABLE) / sizeof(TC_POLL_TABLE[0]));
     uint64_t bench_start = now_ms() + 1000; /* avant le Wi-Fi, comme un moteur déjà tournant */
     if (!s_cfg.bench && !can_open(s_cfg.poll ? SLCAN_MODE_NORMAL : SLCAN_MODE_LISTEN_ONLY)) {
@@ -412,13 +427,19 @@ static void wifi_init(void)
     esp_wifi_start();
 }
 
-/* Indice du réseau connu le plus fort, -1 si aucun n'est visible. */
-static int scan_best(const char *const *known)
+static const char *s_known[TN_MAX_NETWORKS];
+static bool s_hotspot_ready;
+static uint64_t s_hotspot_retry_at;
+static bool s_switch_to_hotspot; /* vu pendant une connexion à un réseau connu : à rejoindre sans attendre */
+
+/* Indice du réseau connu le plus fort, -1 si aucun n'est visible. Dit aussi si le partage de connexion est là. */
+static int scan_best(const char *const *known, bool *hotspot)
 {
     static wifi_ap_record_t records[SCAN_MAX_AP];
     static tn_ap_t aps[SCAN_MAX_AP];
     wifi_scan_config_t scan = {.show_hidden = false};
     uint16_t count = SCAN_MAX_AP;
+    *hotspot = false;
     if (esp_wifi_scan_start(&scan, true) != ESP_OK || esp_wifi_scan_get_ap_records(&count, records) != ESP_OK) {
         return -1;
     }
@@ -427,7 +448,18 @@ static int scan_best(const char *const *known)
         aps[i].ssid[TN_SSID_SIZE - 1] = '\0';
         aps[i].rssi = records[i].rssi;
     }
-    return tn_pick_network(known, s_cfg.net_count, aps, count);
+    *hotspot = tn_ap_visible(s_cfg.hotspot.ssid, aps, count);
+    int best = tn_pick_network(known, s_cfg.net_count, aps, count);
+    if (!*hotspot && s_cfg.hotspot.ssid[0] != '\0' && s_capturing) {
+        /* Un iPhone peut ne répondre qu'à une demande qui le nomme (retours d'utilisateurs, à vérifier sur le mien). */
+        wifi_scan_config_t directed = {.ssid = (uint8_t *)s_cfg.hotspot.ssid};
+        uint16_t found = 0;
+        if (esp_wifi_scan_start(&directed, true) == ESP_OK && esp_wifi_scan_get_ap_num(&found) == ESP_OK) {
+            *hotspot = found > 0;
+        }
+        esp_wifi_clear_ap_list();
+    }
+    return best;
 }
 
 static bool wifi_connect(const auto_network_t *net)
@@ -463,7 +495,7 @@ static bool ring_sector(const tc_pending_t *p, uint32_t k, uint32_t *len)
 static esp_http_client_handle_t client_for(const char *path, esp_http_client_method_t method)
 {
     char url[256];
-    snprintf(url, sizeof(url), "%s%s", s_cfg.url, path);
+    snprintf(url, sizeof(url), "%s%s", s_base_url, path);
     esp_http_client_config_t hc = {.url = url, .method = method, .timeout_ms = 15000};
     esp_http_client_handle_t c = esp_http_client_init(&hc);
     if (c != NULL) {
@@ -570,37 +602,203 @@ static uint32_t pending_count(void)
     return tc_ring_pending_count(&s_ring);
 }
 
-/* Une connexion : heure, trajets en attente, état. Faux si le réseau ou le NAS a manqué. */
-static bool net_session(const auto_network_t *net, uint32_t pending)
+/* ------------------------------------------------- direct par le partage ---- */
+
+typedef struct {
+    char text[160];
+    int len;
+} live_reply_t;
+
+static struct {
+    esp_http_client_handle_t client; /* gardé ouvert : une connexion par seconde coûterait trop à travers le relais */
+    live_reply_t reply;
+    uint32_t session, offset;
+    bool refused;
+} s_live;
+
+static esp_err_t live_event(esp_http_client_event_t *e)
 {
-    if (pending > 0) {
+    live_reply_t *r = e->user_data;
+    if (e->event_id == HTTP_EVENT_ON_DATA && r != NULL && r->len + e->data_len < (int)sizeof(r->text)) {
+        memcpy(r->text + r->len, e->data, (size_t)e->data_len);
+        r->len += e->data_len;
+        r->text[r->len] = '\0';
+    }
+    return ESP_OK;
+}
+
+static void live_close(void)
+{
+    if (s_live.client != NULL) {
+        esp_http_client_cleanup(s_live.client);
+        s_live.client = NULL;
+    }
+}
+
+static tn_ack_t live_post(uint32_t session, int len)
+{
+    char url[256];
+    snprintf(url, sizeof(url), "%s/api/trip/live?boot=%" PRIu32 "&session=%" PRIu32 "&offset=%" PRIu32 "&uptime_ms=%" PRIu64,
+             s_base_url, s_boot_id, session, s_live.offset, now_ms());
+    if (s_live.client == NULL) {
+        esp_http_client_config_t hc = {.url = url,
+                                       .method = HTTP_METHOD_POST,
+                                       .timeout_ms = LIVE_HTTP_TIMEOUT_MS,
+                                       .event_handler = live_event,
+                                       .user_data = &s_live.reply,
+                                       .keep_alive_enable = true};
+        s_live.client = esp_http_client_init(&hc);
+        if (s_live.client == NULL) {
+            return TN_ACK_ERROR;
+        }
+        char auth[100];
+        snprintf(auth, sizeof(auth), "Bearer %s", s_cfg.token);
+        esp_http_client_set_header(s_live.client, "Authorization", auth);
+        esp_http_client_set_header(s_live.client, "Content-Type", "application/octet-stream");
+    } else {
+        esp_http_client_set_url(s_live.client, url);
+    }
+    s_live.reply.len = 0;
+    s_live.reply.text[0] = '\0';
+    esp_http_client_set_post_field(s_live.client, (const char *)s_sector, len);
+    if (esp_http_client_perform(s_live.client) != ESP_OK) {
+        live_close(); /* la connexion ne resservira pas */
+        return TN_ACK_ERROR;
+    }
+    return tn_parse_live_ack(esp_http_client_get_status_code(s_live.client), s_live.reply.text, &s_live.offset);
+}
+
+/* Un envoi du trajet ouvert. Faux si le lien a manqué ; *more : du retard à rattraper, ne pas attendre. */
+static bool live_step(bool *more)
+{
+    *more = false;
+    xSemaphoreTake(s_ring_lock, portMAX_DELAY);
+    uint32_t session = s_ring.session;
+    if (session != s_live.session) {
+        s_live.session = session;
+        s_live.offset = 0;
+        s_live.refused = false;
+    }
+    int32_t n = session == 0 || s_live.refused ? 0 : tc_ring_live_read(&s_ring, session, s_live.offset, s_sector);
+    xSemaphoreGive(s_ring_lock);
+    if (n < 0) {
+        note_error("direct : journal illisible");
+        s_live.refused = true; /* le trajet reste entier en flash, il partira à sa fermeture */
+    }
+    if (n <= 0) {
+        return true;
+    }
+    tn_ack_t ack = live_post(session, n);
+    if (ack == TN_ACK_REFUSED) {
+        note_error("direct refusé par le NAS");
+        s_live.refused = true;
+    }
+    *more = ack == TN_ACK_OK && n == (int32_t)TC_SECTOR_PAYLOAD;
+    return ack != TN_ACK_ERROR;
+}
+
+/* Tant que le lien tient : les captures fermées, dans l'ordre, puis celle en cours. Vrai si le lien n'a pas failli. */
+static bool drain(uint32_t pending, bool via_tailnet)
+{
+    uint32_t done = 0, total = pending, fails = 0;
+    uint64_t status_at = 0, hotspot_checked_at = now_ms();
+    while (!(xEventGroupGetBits(s_wifi_events) & WIFI_FAILED) && fails < LIVE_MAX_FAILS) {
+        if (atomic_exchange(&s_capture_closed, false)) {
+            pending = pending_count();
+            total = done + pending;
+        }
+        uint64_t t = now_ms();
+        if (!via_tailnet && s_hotspot_ready && t >= s_hotspot_retry_at) {
+            tn_inputs_t in = {.capturing = s_capturing,
+                              .hotspot_ready = true,
+                              .capture_elapsed_ms = (uint32_t)t - atomic_load(&s_capture_started_ms)};
+            if (tn_hotspot_recheck_due(&in, hotspot_checked_at, t)) {
+                bool hotspot;
+                scan_best(s_known, &hotspot);
+                hotspot_checked_at = now_ms();
+                if (hotspot) { /* le partage passe toujours avant : on le rejoint tout de suite */
+                    s_switch_to_hotspot = true;
+                    return true;
+                }
+            }
+        }
+        bool more = false, ok = true;
+        tc_pending_t p;
+        if (pending > 0 && tc_ring_next_pending(&s_ring, &p)) {
+            char progress[80];
+            snprintf(progress, sizeof(progress), ",\"state\":\"uploading\",\"upload_done\":%" PRIu32 ",\"upload_total\":%" PRIu32,
+                     done, total);
+            led_set(TN_LED_UPLOAD);
+            post_status(total - done, progress);
+            ok = upload_one(&p);
+            ok ? s_stats.upload_ok++ : s_stats.upload_fail++;
+            if (ok) {
+                done++;
+                pending = pending_count();
+                more = true;
+            }
+        } else if (s_capturing) {
+            pending = 0;
+            led_set(TN_LED_LIVE);
+            if (t - status_at >= STREAM_STATUS_MS) {
+                status_at = t;
+                post_status(0, ",\"state\":\"live\"");
+            }
+            ok = live_step(&more);
+        } else {
+            post_status(pending_count(), "");
+            return true;
+        }
+        fails = ok ? 0 : fails + 1;
+        if (!ok && via_tailnet) {
+            tailnet_wake(s_cfg.ts_url); /* tunnel retombé : un simple connect() rendrait EHOSTUNREACH */
+        }
+        if (!more) {
+            vTaskDelay(pdMS_TO_TICKS(TN_LIVE_PERIOD_MS));
+        }
+    }
+    if (fails >= LIVE_MAX_FAILS) {
+        note_error("envoi interrompu");
+        return false;
+    }
+    return true; /* lien perdu : normal en s'éloignant, le journal attend le suivant */
+}
+
+/* Une connexion, au Wi-Fi connu ou au partage (alors par Tailscale). Faux si le réseau ou le NAS a manqué. */
+static bool link_session(const auto_network_t *net, bool via_tailnet, uint32_t pending)
+{
+    bool visible = pending > 0 || via_tailnet;
+    if (visible) {
         led_set(TN_LED_UPLOAD);
     }
     bool ok = wifi_connect(net);
     if (!ok) {
-        note_error("Wi-Fi injoignable");
-    } else if (!(ok = sync_time())) {
+        note_error(via_tailnet ? "partage de connexion injoignable" : "Wi-Fi injoignable");
+    }
+    if (ok && via_tailnet) {
+        ok = tailnet_start(s_cfg.ts_key, s_cfg.ts_url, TAILNET_TIMEOUT_MS);
+        if (ok) {
+            s_base_url = s_cfg.ts_url;
+        } else {
+            note_error(tailnet_error());
+        }
+    }
+    if (ok && !(ok = sync_time())) {
         note_error("NAS injoignable");
     }
-    uint32_t done = 0, total = pending;
-    tc_pending_t p;
-    bool have = ok && pending > 0 && tc_ring_next_pending(&s_ring, &p);
-    while (ok && have) {
-        char progress[80];
-        snprintf(progress, sizeof(progress), ",\"state\":\"uploading\",\"upload_done\":%" PRIu32 ",\"upload_total\":%" PRIu32,
-                 done, total);
-        post_status(total - done, progress);
-        ok = upload_one(&p);
-        ok ? s_stats.upload_ok++ : s_stats.upload_fail++;
-        done += ok ? 1u : 0u;
-        have = ok && tc_ring_next_pending(&s_ring, &p);
-    }
     if (ok) {
-        post_status(pending_count(), "");
+        ok = drain(pending, via_tailnet);
+    }
+    live_close();
+    if (via_tailnet) {
+        tailnet_stop();
+        s_base_url = s_cfg.url;
     }
     esp_wifi_disconnect();
-    if (pending > 0) {
+    if (visible) {
         led_set(ok ? TN_LED_DONE : TN_LED_FAILED);
+    } else {
+        led_set(TN_LED_OFF);
     }
     return ok;
 }
@@ -609,20 +807,22 @@ static void net_task(void *arg)
 {
     (void)arg;
     wifi_init();
-    const char *known[TN_MAX_NETWORKS];
     for (size_t i = 0; i < s_cfg.net_count; i++) {
-        known[i] = s_cfg.net[i].ssid;
+        s_known[i] = s_cfg.net[i].ssid;
     }
     tn_t net;
     tn_init(&net);
     bool status_due = true; /* un état après chaque démarrage, même sans trajet */
     bool configured = s_cfg.net_count > 0 && s_cfg.url[0] != '\0';
+    s_hotspot_ready = configured && tailnet_available() && s_cfg.hotspot.ssid[0] != '\0' && s_cfg.ts_key[0] != '\0' &&
+                         s_cfg.ts_url[0] != '\0';
+    s_base_url = s_cfg.url;
     uint32_t pending = pending_count();
     uint64_t counted_at = now_ms();
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(NET_TICK_MS));
         uint64_t t = now_ms();
-        bool closed = atomic_exchange(&s_trip_closed, false);
+        bool closed = atomic_exchange(&s_capture_closed, false);
         if (closed) {
             tn_scan_request(&net);
         }
@@ -632,26 +832,33 @@ static void net_task(void *arg)
         }
         tn_inputs_t in = {
             .pending = pending,
-            .in_trip = s_in_trip,
+            .capturing = s_capturing,
             .time_known = atomic_load(&s_time_known),
             .status_due = status_due,
             .configured = configured,
+            .hotspot_ready = s_hotspot_ready && t >= s_hotspot_retry_at,
+            .capture_elapsed_ms = (uint32_t)t - atomic_load(&s_capture_started_ms),
         };
         led_idle(configured && pending > 0);
-        if (!tn_scan_due(&net, &in, t)) {
+        bool hotspot = s_switch_to_hotspot;
+        s_switch_to_hotspot = false;
+        int best = -1;
+        if (!hotspot) {
+            if (!tn_scan_due(&net, &in, t)) {
+                continue;
+            }
+            best = scan_best(s_known, &hotspot);
+            tn_scan_done(&net, now_ms());
+        }
+        tn_link_t link = tn_choose_link(&in, hotspot, best);
+        if (link == TN_LINK_NONE) {
             continue;
         }
-        int best = scan_best(known);
-        tn_scan_done(&net, now_ms());
-        if (best < 0) {
-            continue;
-        }
-        atomic_store(&s_wifi_seen_ms, (uint32_t)now_ms() | 1u);
-        if (!tn_wants_connection(&in)) {
-            continue;
-        }
-        if (net_session(&s_cfg.net[best], pending)) {
+        bool via_hotspot = link == TN_LINK_HOTSPOT;
+        if (link_session(via_hotspot ? &s_cfg.hotspot : &s_cfg.net[best], via_hotspot, pending)) {
             status_due = false;
+        } else if (via_hotspot) {
+            s_hotspot_retry_at = now_ms() + HOTSPOT_RETRY_MS;
         }
         pending = pending_count();
         counted_at = now_ms();
@@ -668,7 +875,7 @@ void auto_mode_start(const auto_config_t *cfg)
     if (!ring_init()) {
         note_error("journal flash indisponible");
     }
-    xTaskCreatePinnedToCore(logger_task, "logger", 6144, NULL, 6, NULL, 1);
+    xTaskCreatePinnedToCore(logger_task, "logger", 6144, NULL, LOGGER_PRIORITY, NULL, 1);
     xTaskCreatePinnedToCore(net_task, "net", 8192, NULL, 4, NULL, 0);
     xTaskCreatePinnedToCore(led_task, "led", 2048, NULL, 2, NULL, 0);
 }

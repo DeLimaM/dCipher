@@ -6,7 +6,7 @@
 
 #include "tripnet.h"
 
-#define FW_VERSION "auto-5"
+#define FW_VERSION "auto-11"
 
 typedef struct {
     char ssid[TN_SSID_SIZE];
@@ -19,6 +19,9 @@ typedef struct {
     size_t net_count;
     char url[96];   /* ex. http://192.168.1.161:30131 */
     char token[80];
+    auto_network_t hotspot; /* partage de connexion : passe avant net[], par Tailscale */
+    char ts_key[128];       /* clé d'authentification Tailscale */
+    char ts_url[96];        /* le NAS sur le tailnet, ex. http://100.99.89.56:30131 */
     bool poll;      /* false (défaut) : écoute seule, rien n'est émis sur le bus */
     bool bench;     /* trajet simulé, CAN jamais ouvert : pour éprouver flash, Wi-Fi et envoi sur la table */
 } auto_config_t;

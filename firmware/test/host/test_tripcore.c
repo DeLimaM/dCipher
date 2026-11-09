@@ -269,47 +269,36 @@ static tc_frame_t rpm_frame(unsigned rpm)
     return (tc_frame_t){.id = 0x186, .dlc = 8, .data = {(uint8_t)(raw >> 8), (uint8_t)raw}};
 }
 
-static void test_trips(void)
+static void test_captures(void)
 {
-    tc_trip_t t;
-    tc_trip_init(&t);
+    tc_capture_t t;
+    tc_capture_init(&t);
     tc_frame_t idle = rpm_frame(0), run = rpm_frame(800), noise = {.id = 0x354, .dlc = 2}, short186 = {.id = 0x186};
-    CHECK(tc_trip_frame(&t, &idle, 1000) == TC_TRIP_NONE && tc_trip_tick(&t, 1000) == TC_TRIP_NONE);
-    CHECK(tc_trip_frame(&t, &short186, 1000) == TC_TRIP_NONE);
-    CHECK(tc_trip_frame(&t, &run, 2000) == TC_TRIP_STARTED && t.in_trip);
-    CHECK(tc_trip_frame(&t, &run, 3000) == TC_TRIP_NONE);
-    /* start/stop : moteur coupé 60 s au feu, le trajet continue */
-    for (uint64_t ms = 3000; ms < 63000; ms += 1000) {
-        tc_trip_frame(&t, &idle, ms);
-        CHECK(tc_trip_tick(&t, ms) == TC_TRIP_NONE);
+    CHECK(tc_capture_tick(&t, 1000) == TC_CAPTURE_NONE && !t.capturing);
+    /* La capture démarre à la première trame, quelle qu'elle soit : le moteur n'y est pour rien. */
+    CHECK(tc_capture_frame(&t, &noise, 1000) == TC_CAPTURE_STARTED && t.capturing && !t.running);
+    CHECK(tc_capture_frame(&t, &short186, 1500) == TC_CAPTURE_NONE && !t.running);
+    CHECK(!tc_capture_take_engine_restart(&t));
+    CHECK(tc_capture_frame(&t, &idle, 2000) == TC_CAPTURE_NONE && !tc_capture_take_engine_restart(&t));
+    CHECK(tc_capture_frame(&t, &run, 3000) == TC_CAPTURE_NONE && t.running);
+    CHECK(tc_capture_take_engine_restart(&t) && !tc_capture_take_engine_restart(&t));
+    /* Moteur coupé longtemps : la capture continue, c'est au NAS de voir un trajet fini. */
+    for (uint64_t ms = 3000; ms < 603000; ms += 1000) {
+        tc_capture_frame(&t, &idle, ms);
+        CHECK(tc_capture_tick(&t, ms) == TC_CAPTURE_NONE);
     }
-    tc_trip_frame(&t, &run, 63000);
-    tc_trip_frame(&t, &idle, 64000);
-    tc_trip_frame(&t, &noise, 182000);
-    CHECK(tc_trip_tick(&t, 182999) == TC_TRIP_NONE); /* 2 min après le dernier régime */
-    CHECK(tc_trip_tick(&t, 183000) == TC_TRIP_ENDED && !t.in_trip);
-    /* contact coupé : bus muet, fin au bout de 10 s */
-    tc_trip_frame(&t, &run, 300000);
-    CHECK(tc_trip_tick(&t, 309000) == TC_TRIP_NONE && tc_trip_tick(&t, 310000) == TC_TRIP_ENDED);
-    /* à portée du Wi-Fi connu : fini après 5 s de moteur coupé, comptées depuis le dernier régime */
-    tc_trip_set_wifi_near(&t, true);
-    tc_trip_frame(&t, &run, 400000);
-    tc_trip_frame(&t, &idle, 401000);
-    tc_trip_frame(&t, &noise, 404999);
-    CHECK(tc_trip_tick(&t, 404999) == TC_TRIP_NONE);
-    tc_trip_frame(&t, &noise, 405000);
-    CHECK(tc_trip_tick(&t, 405000) == TC_TRIP_ENDED);
-    /* à portée, arrêt plus court que 5 s : le trajet continue */
-    CHECK(tc_trip_frame(&t, &run, 410000) == TC_TRIP_STARTED);
-    tc_trip_frame(&t, &idle, 411000);
-    CHECK(tc_trip_tick(&t, 414999) == TC_TRIP_NONE);
-    CHECK(tc_trip_frame(&t, &run, 414999) == TC_TRIP_NONE && t.in_trip);
-    /* hors de portée : de nouveau 2 min */
-    tc_trip_set_wifi_near(&t, false);
-    tc_trip_frame(&t, &run, 500000);
-    tc_trip_frame(&t, &idle, 501000);
-    tc_trip_frame(&t, &noise, 520000);
-    CHECK(tc_trip_tick(&t, 520000) == TC_TRIP_NONE);
+    CHECK(t.capturing && !t.running);
+    /* Relancé après un long arrêt : l'interrogation repart. Start/stop : rien. */
+    tc_capture_frame(&t, &run, 603000);
+    CHECK(tc_capture_take_engine_restart(&t));
+    tc_capture_frame(&t, &idle, 604000);
+    tc_capture_frame(&t, &run, 660000);
+    CHECK(!tc_capture_take_engine_restart(&t));
+    /* Bus muet : la capture se ferme. */
+    CHECK(tc_capture_tick(&t, 669999) == TC_CAPTURE_NONE);
+    CHECK(tc_capture_tick(&t, 670000) == TC_CAPTURE_ENDED && !t.capturing && !t.running);
+    CHECK(tc_capture_tick(&t, 680000) == TC_CAPTURE_NONE);
+    CHECK(tc_capture_frame(&t, &noise, 700000) == TC_CAPTURE_STARTED);
 }
 
 static void test_time_anchor(void)
@@ -346,9 +335,9 @@ static void test_net_decisions(void)
     pending.pending = 1;
     status.status_due = true;
     clock.time_known = false;
-    trip.in_trip = true;
+    trip.capturing = true;
     CHECK(tn_wants_connection(&pending) && tn_wants_connection(&status) && tn_wants_connection(&clock));
-    CHECK(!tn_wants_connection(&trip) && tn_scan_due(&n, &trip, 0)); /* cherche sans se connecter */
+    CHECK(tn_wants_connection(&trip) && tn_scan_due(&n, &trip, 0)); /* une capture en cours : tout lien est bon à prendre */
     CHECK(!tn_wants_connection(&off) && !tn_scan_due(&n, &off, 0));
     CHECK(tn_scan_due(&n, &pending, 0));
     tn_scan_done(&n, 1000);
@@ -462,8 +451,124 @@ static void test_usb_service(void)
     free(n.mem);
 }
 
+static void test_live_read(void)
+{
+    nor_t n;
+    tc_ring_t r;
+    tc_flash_t f = nor_new(&n, 16);
+    CHECK(tc_ring_mount(&r, &f));
+    uint8_t buf[TC_SECTOR_PAYLOAD], chunk[100];
+    CHECK(tc_ring_live_read(&r, 1, 0, buf) == -1); /* aucun trajet ouvert */
+    tc_ring_begin(&r);
+    uint32_t session = r.session;
+    CHECK(tc_ring_live_read(&r, session + 1, 0, buf) == -1);
+    CHECK(tc_ring_live_read(&r, session, 0, buf) == 0);
+    /* Trois secteurs et demi d'octets numérotés : relus par le direct, ils doivent revenir dans l'ordre, sans trou. */
+    uint32_t total = TC_SECTOR_PAYLOAD * 3u + TC_SECTOR_PAYLOAD / 2u;
+    for (uint32_t i = 0; i < total; i += sizeof(chunk)) {
+        for (uint32_t k = 0; k < sizeof(chunk); k++) {
+            chunk[k] = (uint8_t)((i + k) % 251u);
+        }
+        CHECK(tc_ring_append(&r, chunk, sizeof(chunk)));
+    }
+    uint32_t written = (total + 99u) / 100u * 100u; /* blocs de 100 octets entiers */
+    uint32_t offset = 0, reads = 0;
+    bool same = true;
+    for (;;) {
+        int32_t got = tc_ring_live_read(&r, session, offset, buf);
+        CHECK(got >= 0);
+        if (got <= 0) {
+            break;
+        }
+        for (int32_t k = 0; k < got; k++) {
+            same = same && buf[k] == (uint8_t)((offset + (uint32_t)k) % 251u);
+        }
+        offset += (uint32_t)got;
+        reads++;
+    }
+    CHECK(same && offset == written && reads == 4);
+    /* Milieu d'un secteur déjà en flash, puis du secteur en mémoire. */
+    CHECK(tc_ring_live_read(&r, session, 10, buf) == (int32_t)(TC_SECTOR_PAYLOAD - 10u) && buf[0] == 10);
+    CHECK(tc_ring_live_read(&r, session, TC_SECTOR_PAYLOAD * 3u + 1u, buf) == (int32_t)(written - TC_SECTOR_PAYLOAD * 3u - 1u));
+    /* Au-delà de ce qui existe : le NAS et la carte ne parlent pas du même trajet. */
+    CHECK(tc_ring_live_read(&r, session, written + 1u, buf) == -1);
+    CHECK(tc_ring_live_read(&r, session, TC_SECTOR_PAYLOAD * 5u, buf) == -1);
+    /* Secteur abîmé : le direct s'arrête, il ne renvoie pas n'importe quoi. */
+    n.mem[r.live_first * TC_SECTOR_SIZE + TC_SECTOR_HEADER] ^= 0xFFu;
+    CHECK(tc_ring_live_read(&r, session, 0, buf) == -1);
+    CHECK(tc_ring_end(&r));
+    CHECK(tc_ring_live_read(&r, session, 0, buf) == -1); /* fermé : le trajet part entier */
+    /* Trajet suivant : les compteurs repartent de zéro. */
+    tc_ring_begin(&r);
+    CHECK(r.live_flushed == 0 && r.live_first == r.head);
+    free(n.mem);
+}
+
+static void test_hotspot_decisions(void)
+{
+    tn_t n;
+    tn_init(&n);
+    tn_inputs_t trip = {.configured = true, .time_known = true, .capturing = true, .hotspot_ready = true};
+    CHECK(tn_scan_interval(&trip) == TN_SCAN_FAST_MS);
+    trip.capture_elapsed_ms = TN_FAST_WINDOW_MS;
+    CHECK(tn_scan_interval(&trip) == TN_SCAN_TRIP_MS);
+    tn_inputs_t no_hotspot = {.configured = true, .time_known = true, .capturing = true};
+    CHECK(tn_scan_interval(&no_hotspot) == TN_SCAN_INTERVAL_MS);
+    tn_inputs_t parked = {.configured = true, .time_known = true, .hotspot_ready = true};
+    CHECK(tn_scan_interval(&parked) == TN_SCAN_INTERVAL_MS);
+    trip.capture_elapsed_ms = 0;
+    tn_scan_done(&n, 1000);
+    CHECK(!tn_scan_due(&n, &trip, 5999) && tn_scan_due(&n, &trip, 6000));
+
+    /* Déjà sur un réseau connu : le partage reste prioritaire, on revérifie à intervalle régulier. */
+    trip.capture_elapsed_ms = 0;
+    CHECK(!tn_hotspot_recheck_due(&trip, 1000, 5999) && tn_hotspot_recheck_due(&trip, 1000, 6000));
+    CHECK(!tn_hotspot_recheck_due(&no_hotspot, 0, 1000000));
+    CHECK(!tn_hotspot_recheck_due(&parked, 0, 1000000));
+
+    tn_ap_t aps[] = {{"voisin", -30}, {"iPhone", -50}};
+    CHECK(tn_ap_visible("iPhone", aps, 2) && !tn_ap_visible("autre", aps, 2));
+    CHECK(!tn_ap_visible("", aps, 2)); /* pas de partage réglé : jamais vu, même face à un réseau masqué */
+    tn_ap_t hidden[] = {{"", -20}};
+    CHECK(!tn_ap_visible("", hidden, 1));
+
+    /* Capture en cours : le partage d'abord, même avec un réseau connu en vue. */
+    CHECK(tn_choose_link(&trip, true, 0) == TN_LINK_HOTSPOT);
+    CHECK(tn_choose_link(&trip, true, -1) == TN_LINK_HOTSPOT);
+    CHECK(tn_choose_link(&trip, false, 0) == TN_LINK_KNOWN); /* même en roulant : le journal se vide dès que possible */
+    CHECK(tn_choose_link(&trip, false, -1) == TN_LINK_NONE);
+    /* Trajet fermé en attente : partage s'il est là, sinon le réseau connu. */
+    tn_inputs_t pending = parked;
+    pending.pending = 1;
+    CHECK(tn_choose_link(&pending, true, 0) == TN_LINK_HOTSPOT);
+    CHECK(tn_choose_link(&pending, false, 2) == TN_LINK_KNOWN);
+    CHECK(tn_choose_link(&pending, false, -1) == TN_LINK_NONE);
+    /* À l'arrêt sans rien à envoyer : on ne réveille rien. */
+    CHECK(tn_choose_link(&parked, true, 0) == TN_LINK_NONE);
+    /* Partage vu, mais Tailscale absent du firmware ou non réglé. */
+    tn_inputs_t unready = pending;
+    unready.hotspot_ready = false;
+    CHECK(tn_choose_link(&unready, true, 1) == TN_LINK_KNOWN);
+    CHECK(tn_choose_link(&unready, true, -1) == TN_LINK_NONE);
+}
+
+static void test_live_ack(void)
+{
+    uint32_t offset = 7;
+    CHECK(tn_parse_live_ack(200, "{\"offset\": 123, \"session\": \"x\"}", &offset) == TN_ACK_OK && offset == 123);
+    CHECK(tn_parse_live_ack(409, "{\"offset\": 40, \"session\": null}", &offset) == TN_ACK_OK && offset == 40);
+    CHECK(tn_parse_live_ack(422, "{\"error\": \"x\"}", &offset) == TN_ACK_REFUSED && offset == 40);
+    CHECK(tn_parse_live_ack(401, "{\"offset\": 9}", &offset) == TN_ACK_ERROR && offset == 40);
+    CHECK(tn_parse_live_ack(200, "", &offset) == TN_ACK_ERROR);
+    CHECK(tn_parse_live_ack(200, "{\"offset\": \"x\"}", &offset) == TN_ACK_ERROR);
+    CHECK(tn_parse_live_ack(200, "{\"offset\": 4294967296}", &offset) == TN_ACK_ERROR && offset == 40);
+    CHECK(tn_parse_live_ack(200, "{\"offset\": 99999999999999999999999}", &offset) == TN_ACK_ERROR);
+}
+
 static void test_led(void)
 {
+    CHECK(tn_led_on(TN_LED_LIVE, 0) && tn_led_on(TN_LED_LIVE, 99) && !tn_led_on(TN_LED_LIVE, 100));
+    CHECK(tn_led_on(TN_LED_LIVE, 1000) && tn_led_finished(TN_LED_LIVE, 0));
     CHECK(!tn_led_on(TN_LED_OFF, 0) && tn_led_finished(TN_LED_OFF, 0));
     CHECK(tn_led_on(TN_LED_SEARCH, 0) && !tn_led_on(TN_LED_SEARCH, 500) && tn_led_on(TN_LED_SEARCH, 1000));
     CHECK(tn_led_on(TN_LED_UPLOAD, 99) && !tn_led_on(TN_LED_UPLOAD, 100) && tn_led_on(TN_LED_UPLOAD, 200));
@@ -586,9 +691,12 @@ int main(void)
     test_ring_basics();
     test_ring_open_trip_not_pending_and_power_cut();
     test_ring_wraps_and_counts_losses();
+    test_live_read();
+    test_hotspot_decisions();
+    test_live_ack();
     test_encoding();
     test_filter();
-    test_trips();
+    test_captures();
     test_time_anchor();
     test_pick_network();
     test_net_decisions();

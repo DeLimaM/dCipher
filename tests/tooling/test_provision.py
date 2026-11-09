@@ -55,3 +55,37 @@ def test_droits_du_fichier(tmp_path):
         provision.read_env(chemin)
     chemin.chmod(0o600)
     assert provision.read_env(chemin) == {"A": "1", "B": "2"}
+
+
+DIRECT = {
+    "HOTSPOT_SSID": "iPhone",
+    "HOTSPOT_PASS": "secret12",
+    "TS_AUTHKEY": "tskey-auth-x",
+    "TS_URL": "http://100.1.2.3:30131",
+}
+
+
+def test_partage_de_connexion_ecrit_ses_quatre_cles():
+    valeurs = {**BASE, **DIRECT}
+    provision.check(valeurs)
+    lignes = {r[0]: r[3] for r in provision.nvs_rows(valeurs)}
+    assert (lignes["hs_ssid"], lignes["hs_pass"], lignes["ts_key"], lignes["ts_url"]) == tuple(DIRECT.values())
+
+
+def test_sans_partage_aucune_cle():
+    assert not {"hs_ssid", "hs_pass", "ts_key", "ts_url"} & {r[0] for r in provision.nvs_rows(BASE)}
+
+
+@pytest.mark.parametrize(
+    ("ajout", "message"),
+    [
+        ({"HOTSPOT_SSID": "iPhone"}, "vont ensemble"),
+        ({**DIRECT, "TS_AUTHKEY": ""}, "vont ensemble"),
+        ({**DIRECT, "HOTSPOT_SSID": "x" * 33}, "trop long"),
+        ({**DIRECT, "TS_AUTHKEY": "k" * 128}, "trop long"),
+        ({**DIRECT, "TS_URL": "https://100.1.2.3"}, "TS_URL"),
+    ],
+)
+def test_partage_mal_regle_refuse(ajout, message):
+    with pytest.raises(SystemExit, match=message):
+        provision.check({**BASE, **ajout})
