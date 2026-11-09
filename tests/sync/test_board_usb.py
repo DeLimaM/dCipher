@@ -1,4 +1,4 @@
-"""Import des trajets par USB : dialogue avec la carte (simulée), import, envoi au NAS, accusé."""
+"""Captures par USB : dialogue avec la carte (simulée), envoi au NAS qui découpe, accusé."""
 
 import hashlib
 import threading
@@ -16,7 +16,7 @@ from dcipher.server.ingest import make_ingest_server
 from dcipher.sync import board as board_module
 from dcipher.sync import commands as sync_commands
 from dcipher.sync.board import Board, BoardError, BoardTrip, open_port
-from dcipher.sync.sync import Nas, SyncConfig, load_sync_config
+from dcipher.sync.sync import Nas, SyncConfig, Unreachable, load_sync_config
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
 PAYLOAD = 4064
@@ -259,25 +259,23 @@ def test_pyserial_absent(monkeypatch):
 
 def test_commandes_status_et_list(carte, tmp_path, nas, capsys):
     assert lance(tmp_path, nas[1], "status") == 0
-    assert "trips waiting: 1" in capsys.readouterr().out
+    assert "captures waiting: 1" in capsys.readouterr().out
     assert lance(tmp_path, nas[1], "list") == 0
-    assert "1 trip waiting" in capsys.readouterr().out
+    assert "1 capture waiting" in capsys.readouterr().out
     carte.trajets[4] = b"x"
     lance(tmp_path, nas[1], "list")
-    assert "2 trips waiting" in capsys.readouterr().out
+    assert "2 captures waiting" in capsys.readouterr().out
     assert not carte.ouverte
 
 
-def test_pull_importe_sans_rien_effacer(carte, tmp_path, nas, capsys):
+def test_pull_copie_sans_rien_effacer_ni_decouper(carte, tmp_path, nas, capsys):
     store, env, _ = nas
     assert lance(tmp_path, env, "pull") == 0
-    sessions = tmp_path / "local" / "sessions"
-    assert len(list(sessions.glob("*.bin"))) == 1 and len(list(sessions.glob("*.sqlite"))) == 1
+    copies = list((tmp_path / "local" / "board-captures").glob("*.bin"))
+    assert [c.read_bytes() for c in copies] == [trajet(1)]
     assert carte.accuses == [] and not list(store.sessions.iterdir())
-    sortie = capsys.readouterr().out
-    assert "approximate time" in sortie
-    assert lance(tmp_path, env, "pull") == 0  # un second import ne double rien
-    assert len(list(sessions.glob("*.bin"))) == 1 and "already imported" in capsys.readouterr().out
+    assert not (tmp_path / "local" / "sessions").exists()
+    assert "use `dcipher board sync`" in capsys.readouterr().out
 
 
 def test_sync_envoie_puis_libere_la_carte(carte, tmp_path, nas, capsys):
@@ -285,17 +283,19 @@ def test_sync_envoie_puis_libere_la_carte(carte, tmp_path, nas, capsys):
     sha = hashlib.sha256(trajet(1)).hexdigest()
     assert lance(tmp_path, env, "sync") == 0
     assert carte.accuses == [3] and not carte.trajets
+    store.captures.flush()  # le NAS garde le trajet ouvert au cas où une suite arriverait
     assert len(list(store.sessions.glob("*.bin"))) == 1
     assert store.known_trip(sha) is not None
     assert "confirmed by the NAS" in capsys.readouterr().out
 
 
 def test_renvoi_par_le_wifi_ne_double_pas(carte, tmp_path, nas):
-    """Importé par le laptop puis envoyé aussi par la carte : le NAS reconnaît l'empreinte."""
+    """Reçue par l'USB puis envoyée aussi par le Wi-Fi : le NAS reconnaît l'empreinte."""
     store, env, _ = nas
     corps = trajet(1)
     assert lance(tmp_path, env, "sync") == 0
     deuxieme = store.store(corps, 1, 1000)
+    store.captures.flush()
     assert deuxieme.duplicate and len(list(store.sessions.glob("*.bin"))) == 1
 
 
@@ -317,31 +317,32 @@ def test_nas_injoignable_la_carte_garde_tout(carte, tmp_path, capsys):
 
 def test_envoi_non_confirme_la_carte_garde(carte, tmp_path, nas, monkeypatch, capsys):
     store, env, _ = nas
-    monkeypatch.setattr(store, "receive_file", lambda *a: "bad_hash")
+    monkeypatch.setattr(store, "known_trip", lambda sha: None)
     assert lance(tmp_path, env, "sync") == sync_commands.EXIT_SYNC_INCOMPLETE
     assert carte.accuses == [] and "kept on the board" in capsys.readouterr().out
 
 
-def test_trajet_illisible_jamais_libere(carte, tmp_path, nas, capsys):
+def test_capture_illisible_jamais_liberee(carte, tmp_path, nas, capsys):
     carte.trajets = {3: b"pas un trajet du tout, vraiment pas, assez long ici"}
-    assert lance(tmp_path, nas[1], "sync") == 0
-    assert carte.accuses == [] and "unreadable" in capsys.readouterr().out
-    assert len(list((tmp_path / "local" / "rejected").iterdir())) == 1
+    assert lance(tmp_path, nas[1], "sync") == sync_commands.EXIT_SYNC_INCOMPLETE
+    assert carte.accuses == [] and "kept on the board" in capsys.readouterr().out
+    assert len(list(nas[0].rejected.iterdir())) == 1
 
 
-def test_synchro_occupee_on_attend(carte, tmp_path, nas, monkeypatch):
-    _, env, _ = nas
-    reel, essais = sync_commands.run_sync, []
+def test_refus_du_nas_garde_la_capture(carte, tmp_path, nas, capsys):
+    env = nas[1]
+    corps = trajet(1)
+    assert Nas(load_sync_config(env)).upload_capture(corps, "0" * 64) == "HTTP 422"
+    assert carte.accuses == []
+    assert lance(tmp_path, env, "sync") == 0 and carte.accuses == [3]
 
-    def occupe_une_fois(*a, **k):
-        essais.append(1)
-        if len(essais) == 1:
-            raise sync_commands.SyncBusy
-        return reel(*a, **k)
 
-    monkeypatch.setattr(sync_commands, "run_sync", occupe_une_fois)
-    monkeypatch.setattr(sync_commands, "SYNC_BUSY_WAIT_SECONDS", 0)
-    assert lance(tmp_path, env, "sync") == 0 and len(essais) == 2 and carte.accuses == [3]
+def test_upload_nas_injoignable(tmp_path):
+    env = tmp_path / "board.env"
+    env.write_text(f"SYNC_URL=http://127.0.0.1:9\nINGEST_TOKEN={TOKEN}\n")
+    env.chmod(0o600)
+    with pytest.raises(Unreachable):
+        Nas(load_sync_config(env)).upload_capture(b"x", "0" * 64)
 
 
 def test_reponses_du_nas_a_la_verification(nas, monkeypatch):
@@ -355,31 +356,6 @@ def test_reponses_du_nas_a_la_verification(nas, monkeypatch):
     monkeypatch.setattr("json.loads", lambda _: [])
     with pytest.raises(sync_commands.SyncError, match="invalid answer"):
         Nas(config).trip_known("a" * 64)
-
-
-def test_sync_reprend_le_calage_du_nas(carte, tmp_path, nas):
-    store, env, _ = nas
-    store.set_clock_offset(1234.5)
-    assert lance(tmp_path, env, "sync") == 0
-    assert TripStore(tmp_path / "local", load(REELLES)).clock_offset() == 1234.5
-
-
-def test_calage_du_nas_indisponible(tmp_path, nas, monkeypatch):
-    _, env, _ = nas
-    config = load_sync_config(env)
-    assert Nas(SyncConfig("http://127.0.0.1:9", TOKEN)).clock_offset() is None
-    monkeypatch.setattr("json.loads", lambda _: {})
-    assert Nas(config).clock_offset() is None
-
-
-def test_synchro_toujours_occupee(carte, tmp_path, nas, monkeypatch, capsys):
-    def occupe(*a, **k):
-        raise sync_commands.SyncBusy
-
-    monkeypatch.setattr(sync_commands, "run_sync", occupe)
-    monkeypatch.setattr(sync_commands, "SYNC_BUSY_WAIT_SECONDS", 0)
-    assert lance(tmp_path, nas[1], "sync") == 2
-    assert carte.accuses == [] and "another sync" in capsys.readouterr().err
 
 
 def test_erreur_de_carte_et_de_reglages(carte, tmp_path, nas, monkeypatch, capsys):

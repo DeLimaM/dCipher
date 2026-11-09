@@ -1,5 +1,7 @@
 # Synchro, carte en USB, réception sur le NAS
 
+**Depuis `auto-6` et le code du 09/11 au soir (non déployé) : le NAS seul découpe les trajets**, `board sync` lui envoie les captures brutes et `board pull` n'est qu'une copie de sécurité. Voir `../firmware/direct-hotspot.md`, prioritaire sur ce qui suit.
+
 Schémas des échanges : [`protocoles.md`](protocoles.md), sections 12 à 15. Code : `sync/` (synchro, carte par USB), `viewer/boardstatus.py`, `server/ingest.py`, `core/tripstore.py`.
 
 ## Carte branchée en USB (`dcipher board`, 08/11)

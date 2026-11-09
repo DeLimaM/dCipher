@@ -157,6 +157,7 @@ static bool flush_sector(tc_ring_t *r)
     r->next_seq++;
     r->first_pending = false;
     r->used = 0;
+    r->live_flushed++;
     return ok;
 }
 
@@ -165,6 +166,8 @@ void tc_ring_begin(tc_ring_t *r)
     r->session = r->next_session++;
     r->first_pending = true;
     r->used = 0;
+    r->live_first = r->head;
+    r->live_flushed = 0;
 }
 
 bool tc_ring_append(tc_ring_t *r, const void *data, size_t len)
@@ -266,6 +269,27 @@ bool tc_ring_read_sector(const tc_ring_t *r, const tc_pending_t *p, uint32_t k, 
     }
     *len = s.len;
     return true;
+}
+
+int32_t tc_ring_live_read(const tc_ring_t *r, uint32_t session, uint32_t offset, void *buf)
+{
+    if (r->session == 0 || r->session != session) {
+        return -1;
+    }
+    uint32_t k = offset / TC_SECTOR_PAYLOAD, in = offset % TC_SECTOR_PAYLOAD;
+    if (k < r->live_flushed) { /* tout secteur écrit avant la fin du trajet est plein */
+        sector_t s;
+        if (!read_sector(r, (r->live_first + k) % r->sectors, &s, buf) || s.session != session) {
+            return -1;
+        }
+        memmove(buf, (const uint8_t *)buf + in, s.len - in);
+        return (int32_t)(s.len - in);
+    }
+    if (k > r->live_flushed || in > r->used) {
+        return -1;
+    }
+    memcpy(buf, r->buf + in, r->used - in);
+    return (int32_t)(r->used - in);
 }
 
 bool tc_ring_mark_uploaded(tc_ring_t *r, const tc_pending_t *p)
@@ -378,48 +402,46 @@ bool tc_filter_keep(tc_filter_t *f, const tc_frame_t *frame, uint64_t now_ms)
 
 /* ----------------------------------------------------------- trajets ---- */
 
-void tc_trip_init(tc_trip_t *t)
+void tc_capture_init(tc_capture_t *t)
 {
     memset(t, 0, sizeof(*t));
-    t->stop_after_ms = TC_STOP_AFTER_MS;
 }
 
-void tc_trip_set_wifi_near(tc_trip_t *t, bool near)
+tc_capture_event_t tc_capture_frame(tc_capture_t *t, const tc_frame_t *f, uint64_t now_ms)
 {
-    t->stop_after_ms = near ? TC_STOP_NEAR_WIFI_MS : TC_STOP_AFTER_MS;
-}
-
-tc_trip_event_t tc_trip_frame(tc_trip_t *t, const tc_frame_t *f, uint64_t now_ms)
-{
+    tc_capture_event_t event = t->capturing ? TC_CAPTURE_NONE : TC_CAPTURE_STARTED;
+    t->capturing = true;
     t->last_frame_ms = now_ms;
-    if (f->id != TC_RPM_ID || f->dlc < 2) {
-        return TC_TRIP_NONE;
-    }
-    uint32_t rpm = ((uint32_t)f->data[0] << 8 | f->data[1]) / 8u;
-    t->running = rpm >= TC_RPM_RUNNING;
-    if (t->running) {
-        t->last_engine_ms = now_ms;
-        if (!t->in_trip) {
-            t->in_trip = true;
-            return TC_TRIP_STARTED;
+    if (f->id == TC_RPM_ID && f->dlc >= 2) {
+        uint32_t rpm = ((uint32_t)f->data[0] << 8 | f->data[1]) / 8u;
+        bool was_running = t->running;
+        t->running = rpm >= TC_RPM_RUNNING;
+        if (t->running) {
+            if (!was_running && (!t->engine_seen || now_ms - t->last_engine_ms >= TC_POLL_RESET_AFTER_MS)) {
+                t->engine_restarted = true;
+            }
+            t->engine_seen = true;
+            t->last_engine_ms = now_ms;
         }
     }
-    return TC_TRIP_NONE;
+    return event;
 }
 
-tc_trip_event_t tc_trip_tick(tc_trip_t *t, uint64_t now_ms)
+tc_capture_event_t tc_capture_tick(tc_capture_t *t, uint64_t now_ms)
 {
-    if (!t->in_trip) {
-        return TC_TRIP_NONE;
+    if (!t->capturing || now_ms - t->last_frame_ms < TC_SILENT_AFTER_MS) {
+        return TC_CAPTURE_NONE;
     }
-    bool stopped = !t->running && now_ms - t->last_engine_ms >= t->stop_after_ms;
-    bool silent = now_ms - t->last_frame_ms >= TC_SILENT_AFTER_MS;
-    if (stopped || silent) {
-        t->in_trip = false;
-        t->running = false;
-        return TC_TRIP_ENDED;
-    }
-    return TC_TRIP_NONE;
+    t->capturing = false;
+    t->running = false;
+    return TC_CAPTURE_ENDED;
+}
+
+bool tc_capture_take_engine_restart(tc_capture_t *t)
+{
+    bool restarted = t->engine_restarted;
+    t->engine_restarted = false;
+    return restarted;
 }
 
 /* ----------------------------------------------------- interrogation ---- */

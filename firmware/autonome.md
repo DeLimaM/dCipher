@@ -1,6 +1,6 @@
 # Firmware : enregistrement autonome, envoi Wi-Fi, service USB
 
-Partie de `README.md`, séparée le 08/11 pour la taille.
+Partie de `README.md`, séparée le 08/11 pour la taille. **À partir d'`auto-6` (non compilé), la carte ne découpe plus de trajets et envoie au fil de l'eau : `direct-hotspot.md` remplace ici tout ce qui décrit le début et la fin d'un trajet et l'envoi.** Ci-dessous : jusqu'à `auto-5`.
 
 ## Commandes de service USB (`components/tripcore/tripusb.c`, 08/11)
 
@@ -21,7 +21,7 @@ Branché à un ordinateur, `BENCH=1` force bien l'enregistreur. Retour à `BENCH
 ```sh
 PATH=$HOME/.espressif/python_env/idf6.0_py3.12_env/bin:$PATH python firmware/tools/provision.py --flash   # depuis la racine du dépôt
 ```
-`python` doit être celui de l'environnement ESP-IDF (`esptool` y est). L'écriture ne touche que la partition NVS (0x9000) : journal des trajets conservé, et le firmware n'écrit jamais en NVS.
+`python` doit être celui de l'environnement ESP-IDF (`esptool` y est). L'écriture ne touche que la partition NVS (0x9000) : journal des trajets conservé. Jusqu'à `auto-5`, le firmware n'écrit jamais en NVS ; à partir d'`auto-6`, MicroLink y garde son identité Tailscale, effacée par cette commande (`direct-hotspot.md`).
 Retour à l'écoute seule : même commande après `POLL=0` dans `board.env`, ou `write-flash 0x9000 ~/.config/voiture-ecu/board-nvs.poll0.bin` (image précédente).
 Contrôle après un trajet court, dans `status/device.json` sur le NAS : `mode` = `poll`, `poll.answers` très supérieur à `poll.timeouts`, `bus_off` 0. Des `timeouts` et `refused` au début de chaque trajet sont normaux : PIDs absents (0x5E, 0x2F, *vus le 09/11*) retirés après 5 silences, DID hors plage après 3 refus.
 Différences avec l'écoute : TWAI en mode normal dès le démarrage, donc **la carte acquitte les trames du bus même moteur coupé**, mais n'émet de requêtes que moteur tournant.

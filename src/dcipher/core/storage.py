@@ -119,13 +119,16 @@ class SessionDb:
         raw_file: str | None,
         tool_version: str,
         started_utc: str | None = None,
+        rollback_journal: bool = False,
     ) -> None:
         if path.exists():
             raise FileExistsError(path)
         self.path = path
         self._lock = threading.Lock()
         self._db = sqlite3.connect(path, check_same_thread=False)
-        self._db.execute("PRAGMA journal_mode=WAL")  # lecture en direct par le tableau de bord
+        # WAL : lecture en direct par le tableau de bord. Journal classique quand le lecteur est sur un montage en
+        # lecture seule, où SQLite ne peut pas créer le -shm du WAL (direct servi par le NAS).
+        self._db.execute(f"PRAGMA journal_mode={'DELETE' if rollback_journal else 'WAL'}")
         self._db.executescript(SCHEMA)
         self._db.execute(
             "INSERT INTO session (id, started_utc, iface, mode, defs_version, defs_sha256, raw_file, tool_version)"
@@ -160,6 +163,12 @@ class SessionDb:
     def commit(self) -> None:
         with self._lock:
             self._db.commit()
+
+    def suspend(self) -> None:
+        """Ferme sans marquer la fin : la session pourra reprendre, ou rester « interrompue »."""
+        with self._lock:
+            self._db.commit()
+            self._db.close()
 
     def close(self, ended_utc: str | None = None) -> None:
         with self._lock:

@@ -356,3 +356,12 @@ def test_totalisateur_et_compteur_decodes_sur_une_vraie_capture():
     assert odometre.formula(octets) == pytest.approx(122173.20)
     octets = dict(zip("ABCDEFGH", bytes.fromhex("C753AE5014989485"), strict=True))
     assert minutes.formula(octets) == COMPTEUR
+
+
+def test_direct_par_le_partage_de_connexion():
+    resume = summarize(etat(state="live", pending=0), NOW + 5)
+    assert resume["state"] == "live" and resume["label"] == "Board: streaming"
+
+
+def test_direct_perime_n_est_plus_affiche():
+    assert summarize(etat(state="live", pending=0), NOW + 500)["state"] == "ok"

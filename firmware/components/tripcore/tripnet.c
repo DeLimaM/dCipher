@@ -7,6 +7,8 @@
 #define LED_DONE_MS 5000u
 #define LED_FAILED_HALF_MS 200u
 #define LED_FAILED_PULSES 3u
+#define LED_LIVE_PERIOD_MS 1000u
+#define LED_LIVE_ON_MS 100u
 
 int tn_pick_network(const char *const *known, size_t known_count, const tn_ap_t *aps, size_t ap_count)
 {
@@ -32,15 +34,28 @@ void tn_init(tn_t *n)
 
 bool tn_wants_connection(const tn_inputs_t *in)
 {
-    return in->configured && (in->pending > 0 || in->status_due || !in->time_known);
+    return in->configured && (in->capturing || in->pending > 0 || in->status_due || !in->time_known);
 }
 
 bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms)
 {
-    if (!in->configured || !(in->in_trip || tn_wants_connection(in))) {
+    if (!tn_wants_connection(in)) {
         return false;
     }
-    return !n->scanned || now_ms - n->last_scan_ms >= TN_SCAN_INTERVAL_MS;
+    return !n->scanned || now_ms - n->last_scan_ms >= tn_scan_interval(in);
+}
+
+uint32_t tn_scan_interval(const tn_inputs_t *in)
+{
+    if (in->hotspot_ready && in->capturing) {
+        return in->capture_elapsed_ms < TN_FAST_WINDOW_MS ? TN_SCAN_FAST_MS : TN_SCAN_TRIP_MS;
+    }
+    return TN_SCAN_INTERVAL_MS;
+}
+
+bool tn_hotspot_recheck_due(const tn_inputs_t *in, uint64_t last_scan_ms, uint64_t now_ms)
+{
+    return in->hotspot_ready && in->capturing && now_ms - last_scan_ms >= tn_scan_interval(in);
 }
 
 void tn_scan_done(tn_t *n, uint64_t now_ms)
@@ -54,14 +69,35 @@ void tn_scan_request(tn_t *n)
     n->scanned = false;
 }
 
-bool tn_parse_now_ms(const char *json, uint64_t *out)
+bool tn_ap_visible(const char *ssid, const tn_ap_t *aps, size_t ap_count)
 {
-    static const char key[] = "\"now_ms\":";
+    for (size_t a = 0; ssid[0] != '\0' && a < ap_count; a++) {
+        if (strcmp(ssid, aps[a].ssid) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+tn_link_t tn_choose_link(const tn_inputs_t *in, bool hotspot_seen, int best_known)
+{
+    if (!tn_wants_connection(in)) {
+        return TN_LINK_NONE;
+    }
+    if (hotspot_seen && in->hotspot_ready) {
+        return TN_LINK_HOTSPOT;
+    }
+    return best_known >= 0 ? TN_LINK_KNOWN : TN_LINK_NONE;
+}
+
+/* Le nombre qui suit "clé": dans une réponse JSON du NAS. */
+static bool parse_number(const char *json, const char *key, uint64_t *out)
+{
     const char *p = strstr(json, key);
     if (p == NULL) {
         return false;
     }
-    p += sizeof(key) - 1;
+    p += strlen(key);
     while (*p == ' ') {
         p++;
     }
@@ -74,11 +110,34 @@ bool tn_parse_now_ms(const char *json, uint64_t *out)
         }
         value = value * 10u + digit;
     }
-    if (p == start || value < TN_MIN_TIME_MS) {
+    if (p == start) {
         return false;
     }
     *out = value;
     return true;
+}
+
+bool tn_parse_now_ms(const char *json, uint64_t *out)
+{
+    uint64_t value;
+    if (!parse_number(json, "\"now_ms\":", &value) || value < TN_MIN_TIME_MS) {
+        return false;
+    }
+    *out = value;
+    return true;
+}
+
+tn_ack_t tn_parse_live_ack(int http_status, const char *json, uint32_t *offset)
+{
+    if (http_status == 422) {
+        return TN_ACK_REFUSED;
+    }
+    uint64_t value;
+    if ((http_status != 200 && http_status != 409) || !parse_number(json, "\"offset\":", &value) || value > UINT32_MAX) {
+        return TN_ACK_ERROR;
+    }
+    *offset = (uint32_t)value;
+    return TN_ACK_OK;
 }
 
 bool tn_led_on(tn_led_t pattern, uint32_t elapsed_ms)
@@ -90,6 +149,8 @@ bool tn_led_on(tn_led_t pattern, uint32_t elapsed_ms)
         return elapsed_ms / LED_UPLOAD_HALF_MS % 2u == 0;
     case TN_LED_DONE:
         return elapsed_ms < LED_DONE_MS;
+    case TN_LED_LIVE:
+        return elapsed_ms % LED_LIVE_PERIOD_MS < LED_LIVE_ON_MS;
     case TN_LED_FAILED:
         return elapsed_ms < 2u * LED_FAILED_PULSES * LED_FAILED_HALF_MS && elapsed_ms / LED_FAILED_HALF_MS % 2u == 0;
     default:

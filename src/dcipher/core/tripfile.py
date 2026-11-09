@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 MAGIC = b"ETRP"
 VERSION = 1
@@ -20,6 +21,12 @@ MIN_ANCHOR_MS = 1_577_836_800_000  # 2020 : en dessous, la carte n'avait pas enc
 ANCHOR_BYTES = 8
 CLOCK_CAN_ID = 0x350  # octets 1-3 : minutes, le compteur tourne contact coupé (trames.md)
 CLOCK_MIN_BYTES = 4
+
+
+class TripTime(NamedTuple):
+    start: float
+    approximate: bool
+    source: str
 
 
 class TripFormatError(ValueError):
@@ -86,8 +93,8 @@ def _varint(body: bytes, pos: int) -> tuple[int, int]:
             raise TripFormatError("délai illisible")
 
 
-def parse_trip(body: bytes) -> Trip:
-    """Une coupure d'alimentation peut couper le dernier enregistrement : on garde ce qui précède."""
+def parse_header(body: bytes | bytearray) -> Trip:
+    """L'en-tête seul : un trajet sans ses enregistrements."""
     if len(body) < HEADER.size:
         raise TripFormatError("fichier plus court que l'en-tête")
     magic, version, mode, _, boot_id, session, start_uptime_ms, firmware = HEADER.unpack_from(body)
@@ -95,38 +102,106 @@ def parse_trip(body: bytes) -> Trip:
         raise TripFormatError("signature absente")
     if version != VERSION:
         raise TripFormatError(f"version {version} inconnue")
-    trip = Trip(
+    return Trip(
         MODES.get(mode, "unknown"),
         boot_id,
         session,
         start_uptime_ms,
         firmware.split(b"\0", 1)[0].decode("ascii", "replace"),
     )
+
+
+def _record(body: bytes, pos: int, ms: int) -> tuple[int, int, TripFrame | TripEvent]:
+    """Un enregistrement à partir de `pos` : (position suivante, temps, contenu). IndexError s'il est incomplet."""
+    delay, pos = _varint(body, pos)
+    if pos + 2 > len(body):
+        raise IndexError
+    word = int.from_bytes(body[pos : pos + 2], "little")
+    pos += 2
+    ms += delay
+    if word & EVENT_FLAG:
+        size = body[pos]
+        pos += 1
+        if pos + size > len(body):
+            raise IndexError
+        kind = word & ~EVENT_FLAG
+        return pos + size, ms, TripEvent(ms, EVENT_NAMES.get(kind, f"event_{kind}"), body[pos : pos + size].hex())
+    dlc = word >> 11
+    if dlc > 8:
+        raise TripFormatError(f"dlc {dlc} impossible")
+    if pos + dlc > len(body):
+        raise IndexError
+    return pos + dlc, ms, TripFrame(ms, word & 0x7FF, body[pos : pos + dlc])
+
+
+def parse_trip(body: bytes) -> Trip:
+    """Une coupure d'alimentation peut couper le dernier enregistrement : on garde ce qui précède."""
+    trip = parse_header(body)
     pos, ms = HEADER.size, 0
     try:
         while pos < len(body):
-            delay, pos = _varint(body, pos)
-            word = int.from_bytes(body[pos : pos + 2], "little")
-            if pos + 2 > len(body):
-                raise IndexError
-            pos += 2
-            ms += delay
-            if word & EVENT_FLAG:
-                size = body[pos]
-                pos += 1
-                if pos + size > len(body):
-                    raise IndexError
-                kind = word & ~EVENT_FLAG
-                trip.events.append(TripEvent(ms, EVENT_NAMES.get(kind, f"event_{kind}"), body[pos : pos + size].hex()))
-                pos += size
-                continue
-            dlc = word >> 11
-            if dlc > 8:
-                raise TripFormatError(f"dlc {dlc} impossible")
-            if pos + dlc > len(body):
-                raise IndexError
-            trip.frames.append(TripFrame(ms, word & 0x7FF, body[pos : pos + dlc]))
-            pos += dlc
+            pos, ms, record = _record(body, pos, ms)
+            (trip.frames if isinstance(record, TripFrame) else trip.events).append(record)  # type: ignore[arg-type]
     except IndexError:
         trip.truncated = True
     return trip
+
+
+def _encode_varint(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        out.append(byte | (0x80 if value else 0))
+        if not value:
+            return bytes(out)
+
+
+def _event_code(kind: str) -> int:
+    for code, name in EVENT_NAMES.items():
+        if name == kind:
+            return code
+    return int(kind.removeprefix("event_"))
+
+
+def encode_trip(trip: Trip) -> bytes:
+    """Le format de la carte, pour un trajet recomposé par le NAS."""
+    mode = next((code for code, name in MODES.items() if name == trip.mode), 0)
+    firmware = trip.firmware.encode("ascii", "replace")
+    out = bytearray(HEADER.pack(MAGIC, VERSION, mode, 0, trip.boot_id, trip.session, trip.start_uptime_ms, firmware))
+    last = 0
+    for record in sorted([*trip.frames, *trip.events], key=lambda r: r.ms):
+        out += _encode_varint(record.ms - last)
+        last = record.ms
+        if isinstance(record, TripFrame):
+            out += (len(record.data) << 11 | record.can_id).to_bytes(2, "little") + record.data
+        else:
+            payload = bytes.fromhex(record.detail)
+            out += (EVENT_FLAG | _event_code(record.kind)).to_bytes(2, "little") + bytes([len(payload)]) + payload
+    return bytes(out)
+
+
+class TripStream:
+    """Le même format reçu par morceaux : un enregistrement à cheval sur deux morceaux attend le suivant."""
+
+    def __init__(self) -> None:
+        self.trip: Trip | None = None
+        self._pending = bytearray()
+        self._ms = 0
+
+    def feed(self, chunk: bytes) -> list[TripFrame | TripEvent]:
+        self._pending += chunk
+        if self.trip is None:
+            if len(self._pending) < HEADER.size:
+                return []
+            self.trip = parse_header(self._pending)
+            del self._pending[: HEADER.size]
+        body, pos, records = bytes(self._pending), 0, []
+        try:
+            while pos < len(body):
+                pos, self._ms, record = _record(body, pos, self._ms)
+                records.append(record)
+        except IndexError:
+            pass  # la suite arrive avec le morceau suivant
+        del self._pending[:pos]
+        return records

@@ -30,6 +30,7 @@ Renommer le dataset exige `force: true` dans `pool.dataset.rename` : vérifier d
 └── data/              seul ce qui est irremplaçable : à sauvegarder
     ├── sessions/      <id>.bin (reçu de la carte), <id>.log, <id>.sqlite ; aussi les trajets du laptop
     ├── rejected/      fichiers reçus illisibles, gardés
+    ├── captures/      captures brutes de la carte, jamais effacées, dont on tire les trajets (`firmware/direct-hotspot.md`)
     ├── index/         une empreinte SHA-256 par fichier reçu (renvois sans doublon)
     └── status/        device.json : dernier état envoyé par la carte
 ```

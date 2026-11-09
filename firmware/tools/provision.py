@@ -8,6 +8,10 @@ Les secrets restent hors de Nextcloud : ~/.config/voiture-ecu/board.env (droits 
     WIFI_PASS_1=...
     INGEST_URL=http://192.168.1.161:30131
     INGEST_TOKEN=...            (le même que /mnt/apps/dCipher/config/ingest-token)
+    HOTSPOT_SSID=...            (partage de connexion pour le direct, facultatif : les trois réglages vont ensemble)
+    HOTSPOT_PASS=...
+    TS_AUTHKEY=tskey-auth-...
+    TS_URL=http://100.99.89.56:30131   (le NAS sur le tailnet)
     POLL=0                      (0 : écoute seule ; 1 : interroge le calculateur moteur tournant)
     BENCH=0                     (1 : trajet simulé sur la table, CAN jamais ouvert)
 
@@ -31,6 +35,8 @@ NVS_SIZE = "0x6000"  # partitions.csv
 IDF = Path(os.environ.get("IDF_PATH", Path.home() / "softs" / "esp-idf-v6.0.3"))
 LIMITS = {"WIFI_SSID": 32, "WIFI_PASS": 64, "INGEST_URL": 95, "INGEST_TOKEN": 79}
 EXTRA_NETWORKS = (1, 2, 3)
+HOTSPOT_LIMITS = {"HOTSPOT_SSID": 32, "HOTSPOT_PASS": 64, "TS_AUTHKEY": 127, "TS_URL": 95}
+HOTSPOT_NVS = {"HOTSPOT_SSID": "hs_ssid", "HOTSPOT_PASS": "hs_pass", "TS_AUTHKEY": "ts_key", "TS_URL": "ts_url"}
 
 
 def read_env(path: Path) -> dict[str, str]:
@@ -62,6 +68,14 @@ def check(values: dict[str, str]) -> None:
         raise SystemExit("INGEST_TOKEN trop court : 32 caractères au moins")
     if not values["INGEST_URL"].startswith("http://"):
         raise SystemExit("INGEST_URL : http://<ip du NAS>:30131")
+    given = [key for key in HOTSPOT_LIMITS if values.get(key)]
+    if given and len(given) != len(HOTSPOT_LIMITS):
+        raise SystemExit("HOTSPOT_SSID, HOTSPOT_PASS, TS_AUTHKEY et TS_URL vont ensemble")
+    for key in given:
+        if len(values[key]) > HOTSPOT_LIMITS[key]:
+            raise SystemExit(f"{key} trop long ({HOTSPOT_LIMITS[key]} caractères au plus)")
+    if given and not values["TS_URL"].startswith("http://"):
+        raise SystemExit("TS_URL : http://<ip Tailscale du NAS>:30131")
     for key in ("POLL", "BENCH"):
         if values.get(key, "0") not in ("0", "1"):
             raise SystemExit(f"{key} vaut 0 ou 1")
@@ -82,6 +96,7 @@ def nvs_rows(values: dict[str, str]) -> list[tuple[str, str, str, str]]:
         if values.get(f"WIFI_SSID_{n}"):
             rows.append((f"ssid{n}", "data", "string", values[f"WIFI_SSID_{n}"]))
             rows.append((f"pass{n}", "data", "string", values[f"WIFI_PASS_{n}"]))
+    rows += [(nvs, "data", "string", values[key]) for key, nvs in HOTSPOT_NVS.items() if values.get(key)]
     return rows
 
 
