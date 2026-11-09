@@ -6,7 +6,7 @@
 
 #include "tripnet.h"
 
-#define FW_VERSION "auto-4"
+#define FW_VERSION "auto-5"
 
 typedef struct {
     char ssid[TN_SSID_SIZE];

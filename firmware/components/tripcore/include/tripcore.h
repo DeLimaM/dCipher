@@ -114,7 +114,7 @@ bool tc_filter_keep(tc_filter_t *f, const tc_frame_t *frame, uint64_t now_ms);
 #define TC_RPM_ID 0x186u
 #define TC_RPM_RUNNING 300u
 #define TC_STOP_AFTER_MS 120000u /* régime nul 2 min : trajet fini (le start/stop coupe moins longtemps) */
-#define TC_STOP_NEAR_WIFI_MS 20000u /* à portée d'un Wi-Fi connu : on est arrivé, le trajet peut partir avant la clé */
+#define TC_STOP_NEAR_WIFI_MS 5000u /* à portée d'un Wi-Fi connu : on est arrivé, le trajet peut partir avant la clé */
 #define TC_SILENT_AFTER_MS 10000u
 
 typedef enum { TC_TRIP_NONE, TC_TRIP_STARTED, TC_TRIP_ENDED } tc_trip_event_t;

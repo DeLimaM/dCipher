@@ -629,7 +629,7 @@ stateDiagram-v2
     [*] --> Attente
     Attente --> EnTrajet: régime 186 au moins 300 tr/min
     EnTrajet --> Fermeture: moteur coupé 2 min
-    EnTrajet --> Fermeture: moteur coupé 20 s, Wi-Fi connu vu sous 45 s
+    EnTrajet --> Fermeture: moteur coupé 5 s, Wi-Fi connu vu sous 45 s
     EnTrajet --> Fermeture: bus muet 10 s
     Fermeture --> Attente
     Fermeture --> EnAttenteEnvoi: secteurs écrits

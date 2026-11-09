@@ -291,14 +291,19 @@ static void test_trips(void)
     /* contact coupé : bus muet, fin au bout de 10 s */
     tc_trip_frame(&t, &run, 300000);
     CHECK(tc_trip_tick(&t, 309000) == TC_TRIP_NONE && tc_trip_tick(&t, 310000) == TC_TRIP_ENDED);
-    /* à portée du Wi-Fi connu : fini après 20 s de moteur coupé */
+    /* à portée du Wi-Fi connu : fini après 5 s de moteur coupé, comptées depuis le dernier régime */
     tc_trip_set_wifi_near(&t, true);
     tc_trip_frame(&t, &run, 400000);
     tc_trip_frame(&t, &idle, 401000);
-    tc_trip_frame(&t, &noise, 419999);
-    CHECK(tc_trip_tick(&t, 419999) == TC_TRIP_NONE);
-    tc_trip_frame(&t, &noise, 420000);
-    CHECK(tc_trip_tick(&t, 420000) == TC_TRIP_ENDED);
+    tc_trip_frame(&t, &noise, 404999);
+    CHECK(tc_trip_tick(&t, 404999) == TC_TRIP_NONE);
+    tc_trip_frame(&t, &noise, 405000);
+    CHECK(tc_trip_tick(&t, 405000) == TC_TRIP_ENDED);
+    /* à portée, arrêt plus court que 5 s : le trajet continue */
+    CHECK(tc_trip_frame(&t, &run, 410000) == TC_TRIP_STARTED);
+    tc_trip_frame(&t, &idle, 411000);
+    CHECK(tc_trip_tick(&t, 414999) == TC_TRIP_NONE);
+    CHECK(tc_trip_frame(&t, &run, 414999) == TC_TRIP_NONE && t.in_trip);
     /* hors de portée : de nouveau 2 min */
     tc_trip_set_wifi_near(&t, false);
     tc_trip_frame(&t, &run, 500000);

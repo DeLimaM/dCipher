@@ -12,7 +12,20 @@ La carte recalcule l'empreinte avant de marquer le trajet envoyé. Journal mont�
 *Vérifié le 08/11 sur la carte, en `BENCH=1` seulement (CAN jamais ouvert)* : trajet simulé de 90 s fermé, Wi-Fi 2,4 GHz joint, envoyé 2 s après
 le DHCP, 13,7 Ko reçus et décodés par le NAS (1 292 échantillons), heure exacte, état `device.json` reçu, 0 erreur, RSSI -41 dBm posé sur la table.
 Branché à un ordinateur, `BENCH=1` force bien l'enregistreur. Retour à `BENCH=0` : pont slcan confirmé (`V` → `V0100`).
-**Pas encore testé** : enregistrement sur le vrai bus, envoi depuis la place de parking.
+*Vérifié le 09/11 sur la voiture, firmware `auto-4`, `POLL=0`* : 5 trajets réels enregistrés (mode `listen`) et reçus par le NAS, `rx_dropped` 0, `bus_off` 0, RSSI -80 dBm au dernier envoi. Aucune trame 7E0/7E8 dans ces trajets : boost, charge, débit d'air, température d'admission, etc. n'y figurent pas (PIDs et DID sur requête uniquement).
+*Vérifié le 09/11 sur la voiture, `auto-4`, `POLL=1`* (trajet `20261109T163930Z`, 3 min 14) : 3 030 requêtes, 3 020 réponses, 10 timeouts, 0 refus, `bus_off` 0, `rx_dropped` 0. Boost, charge, MAF, rail, quantité injectée présents avec des valeurs plausibles. Retirés : 0x5E et 0x2F (5 silences chacun, soit les 10 timeouts). 0x5C répond (mêmes valeurs que l'eau).
+
+### Passage en `POLL=1` (fait le 09/11)
+
+`board.env` est à `POLL=1`, image `board-nvs.bin` (*relue le 09/11 : `poll` = 1, `bench` = 0, mêmes clés*). Pour la réécrire, carte **débranchée de l'OBD**, en USB sur le laptop :
+```sh
+PATH=$HOME/.espressif/python_env/idf6.0_py3.12_env/bin:$PATH python firmware/tools/provision.py --flash   # depuis la racine du dépôt
+```
+`python` doit être celui de l'environnement ESP-IDF (`esptool` y est). L'écriture ne touche que la partition NVS (0x9000) : journal des trajets conservé, et le firmware n'écrit jamais en NVS.
+Retour à l'écoute seule : même commande après `POLL=0` dans `board.env`, ou `write-flash 0x9000 ~/.config/voiture-ecu/board-nvs.poll0.bin` (image précédente).
+Contrôle après un trajet court, dans `status/device.json` sur le NAS : `mode` = `poll`, `poll.answers` très supérieur à `poll.timeouts`, `bus_off` 0. Des `timeouts` et `refused` au début de chaque trajet sont normaux : PIDs absents (0x5E, 0x2F, *vus le 09/11*) retirés après 5 silences, DID hors plage après 3 refus.
+Différences avec l'écoute : TWAI en mode normal dès le démarrage, donc **la carte acquitte les trames du bus même moteur coupé**, mais n'émet de requêtes que moteur tournant.
+Les requêtes 7E0 n'apparaîtront pas dans les trajets (pas d'auto-réception hors auto-test, *lu dans `main.c`*) : sans conséquence, le trajet du 08/11 redécodé sans ses 7E0 et filtré comme sur la carte donne les mêmes nombres d'échantillons (*vérifié le 09/11*).
 
 *Vérifié le 08/11, firmware `auto-2`, `BENCH=1`* : coupure simulée à 45 s (reset) : au redémarrage, trajet interrompu reçu 7 s après, **pendant l'enregistrement du suivant**, marqué tronqué, début exact à la seconde malgré le redémarrage
 (pas de `time_approx`) ; état `uploading` vu sur le NAS ; envoi 7 s après la fermeture d'un trajet. Perte à la coupure : le dernier secteur non plein (~7 s de conduite à 0,57 Ko/s). **Non vérifiable en `BENCH`** : `rx_dropped` avec le Wi-Fi actif sur un bus réel.
@@ -21,7 +34,7 @@ Choix au démarrage (`app_main`) : **ordinateur détecté sur l'USB** en 1,5 s (
 **sinon** (bornier 12 V, chargeur USB) → enregistreur `main/auto_mode.c`. Les deux n'utilisent jamais le CAN ensemble.
 
 - Trajet : commence au premier régime ≥ 300 tr/min lu dans `186`, finit après 2 min moteur coupé (start/stop
-  compris), **20 s si un Wi-Fi connu a été vu dans les 45 s**, ou 10 s de bus muet. Un arrêt de plus de 20 s à portée du Wi-Fi coupe donc le trajet en deux (accepté). Rien n'est écrit contact mis moteur arrêté.
+  compris), **5 s si un Wi-Fi connu a été vu dans les 45 s** (20 s jusqu'à `auto-4`, changé le 09/11 à ma demande), ou 10 s de bus muet. Un arrêt de plus de 5 s à portée du Wi-Fi coupe donc le trajet en deux (accepté ; *le 09/11, aucun arrêt moteur de 3 s ou plus en cours de route sur 6 trajets, soit 1 h de conduite*). Mesuré en `auto-4` à la maison (2 trajets, RSSI -80 à -86 dBm) : 41 à 45 s entre l'arrêt du moteur et la réception, dont 22 à 27 s après la fermeture du trajet (recherche, connexion, envoi). Rien n'est écrit contact mis moteur arrêté.
 - Gardé : requêtes et réponses 7E0/7E8, et les trames diffusées de `definitions.yaml` à leur `min_period`
   (`components/tripcore/include/poll_table.h`, généré par `tools/gen_tables.py`). Mesuré sur le trajet du 07/11 :
   28 819 trames sur 718 533, **0,57 Ko/s, soit ~7 h de conduite** dans le journal ; statistiques identiques à l'original.
