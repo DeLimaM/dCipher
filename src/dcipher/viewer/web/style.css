@@ -215,6 +215,12 @@ dialog::backdrop { background: rgba(0,0,0,.65); }
 .trip.dim .hour, .trip.dim .fact { color: var(--muted); font-weight: 400; }
 .live-dot { color: var(--crit); font-weight: 700; }
 .more { margin: 1rem 0.8rem 0; width: calc(100% - 1.6rem); }
+/* Une valeur qui ouvre un trajet : le texte reste celui du tableau, souligné en pointillé. */
+.jump { background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline dotted var(--muted); text-underline-offset: 0.3rem; }
+.jump:hover { color: var(--ink); text-decoration-color: var(--ink); }
+td.barcol { width: 22%; min-width: 8rem; }
+th.barcol { padding: 0; }
+.card > .toolbar h2 { margin-right: auto; }
 .empty { color: var(--muted); padding: 2.4rem 0.8rem; text-align: center; }
 
 .vrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem 1.2rem; margin: 1.2rem 0; color: var(--ink2); }
@@ -246,4 +252,5 @@ progress::-moz-progress-bar { background: var(--ink); }
   .trip { grid-template-columns: 4.4rem 1fr 1fr 1fr; }
   .trip > :nth-child(5) { grid-column: 2; }
   .trip .last { text-align: left; }
+  .barcol { display: none; } /* la distance reste en chiffres : la barre prendrait la place des autres colonnes */
 }

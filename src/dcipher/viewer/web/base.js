@@ -16,7 +16,7 @@ const HASH_DELAY = 250;
 const TRIPS_PAGE = 100;
 const MIN_CURVE_SECONDS = 3; // en comparaison : une tranche de pédale vue moins longtemps ne fait pas une moyenne
 const STATUS_LABEL = { unverified: "unverified", reduced_scale: "reduced scale", refuted: "refuted" };
-const TABS = ["dashboard", "charts", "stats", "compare", "diagnostics"];
+const TABS = ["dashboard", "charts", "stats", "overall", "compare", "diagnostics"];
 const ECO_LABEL = { eco: "Eco", normal: "Normal", mixed: "Mixed" };
 // Dans un panneau, une seule couleur (le type) : les courbes se distinguent par le tracé et une teinte plus claire.
 const LINE_DASH = [undefined, [6, 3], [2, 3], [10, 3, 2, 3]];
@@ -26,7 +26,7 @@ const S = {
   meta: null, measures: {}, sessions: [], info: null, data: {}, catalog: {}, t0: 0, duration: 0, rowid: 0,
   tab: "dashboard", t: 0, playing: false, speed: 1, loop: false, follow: false, win: 300, sel: null,
   charts: [], source: null, tiles: [], lastFrame: 0, lastChartPaint: 0, lastChartT: 0, chartGap: CHART_GAP_MIN, chartsJustPainted: false, lastTilePaint: 0, lastLayout: 0, dirty: false, relayout: false,
-  sort: "index", sortDir: 1, statsTimer: null, hashTimer: null, compareWith: null, cache: new Map(), sessionsKey: "", openCount: 0,
+  sort: "index", sortDir: 1, overallGroup: "day", statsTimer: null, hashTimer: null, compareWith: null, cache: new Map(), sessionsKey: "", openCount: 0,
 };
 
 const $ = (id) => document.getElementById(id);

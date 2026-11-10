@@ -22,9 +22,10 @@ function kpiRow(k) {
   return row;
 }
 function barsCard(h) {
-  const card = el("section", { class: "card" }, el("div", { class: "panel-head" }, typeDot(h.type), el("h3", { text: h.title }), el("span", { class: "unit", text: h.unit })));
+  const card = el("section", { class: "card" }, el("div", { class: "panel-head" }, typeDot(h.type), el("h3", { text: h.title }), el("span", { class: "unit", text: h.unit }),
+    h.note ? el("span", { class: "unit", text: `· ${h.note}` }) : null));
   const max = Math.max(...h.bands.map((b) => b.seconds), 1);
-  if (!h.bands.some((b) => b.seconds)) { card.append(el("p", { class: "muted", text: "No data in this section." })); return card; }
+  if (!h.bands.some((b) => b.seconds)) { card.append(el("p", { class: "muted", text: h.note ? "No data." : "No data in this section." })); return card; }
   const bars = el("div", { class: "bars" });
   const used = h.bands.map((b, i) => (b.seconds ? i : -1)).filter((i) => i >= 0);
   for (const band of h.bands.slice(used[0], used[used.length - 1] + 1)) {
@@ -37,7 +38,7 @@ function barsCard(h) {
 }
 function heatCard(heat) {
   const card = el("section", { class: "card" }, el("h2", { text: "Engine operating map" }),
-    el("p", { class: "muted", text: `Time spent: ${heat.x_label} × ${heat.y_label}.` }));
+    el("p", { class: "muted", text: `Time spent: ${heat.x_label} × ${heat.y_label}.${heat.note ? ` ${heat.note}` : ""}` }));
   const columns = heat.cells[0].length;
   const grid = el("div", { class: "heat", style: `grid-template-columns:56px repeat(${columns},1fr)` });
   const tip = $("tip");
