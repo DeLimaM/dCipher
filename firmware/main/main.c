@@ -1,18 +1,18 @@
 /*
- * Pont slcan USB ↔ CAN pour Waveshare ESP32-S3-RS485-CAN.
+ * Pont slcan USB ↔ CAN pour Waveshare ESP32-S3-RS485-CAN et WiCAN Pro (board.h).
  *
  * - USB : périphérique USB-Serial-JTAG natif du S3 (/dev/ttyACM* côté Linux),
- *   utilisé en exclusivité par slcan (console renvoyée sur l'UART0 inutilisé).
- * - CAN : contrôleur TWAI, TX = GPIO15, RX = GPIO16 (démo et schéma Waveshare,
- *   vérifié le 03/11/2026), transceiver TJA1051T/3 isolé.
+ *   utilisé en exclusivité par slcan (console renvoyée sur l'UART0).
+ * - CAN : contrôleur TWAI, broches et transceiver selon la carte (board.h).
  *
  * Au démarrage, deux usages exclusifs (README, « Enregistrement autonome ») :
  * - carte branchée à un ordinateur (USB actif) : pont slcan, comme avant ;
  * - sinon (bornier 12 V, chargeur USB) : enregistreur autonome, auto_mode.c.
  *
  * Sécurité :
- * - au démarrage et en écoute seule, le TWAI ne pilote pas GPIO15 : la broche
+ * - au démarrage et en écoute seule, le TWAI ne pilote pas sa broche TX : elle
  *   est forcée au niveau haut (récessif) en GPIO simple ;
+ * - transceiver en veille quand le CAN est fermé, s'il a une broche de veille ;
  * - pas de reprise automatique après bus-off : l'hôte doit fermer puis rouvrir ;
  * - la garde « lecture seule » de slcan_tx_allowed filtre toute émission.
  */
@@ -27,6 +27,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "auto_mode.h"
+#include "board.h"
 #include "board_service.h"
 #include "can_node.h"
 #include "esp_attr.h"
@@ -34,8 +35,6 @@
 #include "hal/usb_serial_jtag_ll.h"
 #include "slcan.h"
 
-#define CAN_TX_GPIO GPIO_NUM_15
-#define CAN_RX_GPIO GPIO_NUM_16
 #define CAN_SAMPLE_POINT_PERMILL 875 /* 87,5 % : valeur usuelle à 500 kbit/s */
 /* Sur le S3 (twai_hal_v1.c, v6.0.3), toute valeur ≠ -1 veut dire tir unique : une
  * perte d'arbitrage abandonne la trame. Les tentatives sont donc comptées ici
@@ -77,13 +76,6 @@ static IRAM_ATTR void latch_flag(uint8_t flag)
     portENTER_CRITICAL_SAFE(&s_lock);
     s_latched_flags |= flag;
     portEXIT_CRITICAL_SAFE(&s_lock);
-}
-
-static void tx_pin_recessive(void)
-{
-    gpio_reset_pin(CAN_TX_GPIO);
-    gpio_set_direction(CAN_TX_GPIO, GPIO_MODE_OUTPUT);
-    gpio_set_level(CAN_TX_GPIO, 1);
 }
 
 /* ---------------------------------------------------------------- USB ---- */
@@ -195,8 +187,8 @@ static bool hal_open(void *ctx, slcan_mode_t mode, uint32_t bitrate)
         .io_cfg =
             {
                 /* écoute seule : le TWAI ne reçoit même pas la broche TX */
-                .tx = listen ? GPIO_NUM_NC : CAN_TX_GPIO,
-                .rx = CAN_RX_GPIO,
+                .tx = listen ? GPIO_NUM_NC : BOARD_CAN_TX,
+                .rx = BOARD_CAN_RX,
                 .quanta_clk_out = GPIO_NUM_NC,
                 .bus_off_indicator = GPIO_NUM_NC,
             },
@@ -213,7 +205,7 @@ static bool hal_open(void *ctx, slcan_mode_t mode, uint32_t bitrate)
     };
     if (twai_new_node_onchip(&cfg, &s_node) != ESP_OK) {
         s_node = NULL;
-        tx_pin_recessive();
+        board_can_tx_recessive();
         return false;
     }
     twai_event_callbacks_t cbs = {
@@ -230,17 +222,19 @@ static bool hal_open(void *ctx, slcan_mode_t mode, uint32_t bitrate)
     if (twai_node_register_event_callbacks(s_node, &cbs, NULL) != ESP_OK || twai_node_enable(s_node) != ESP_OK) {
         twai_node_delete(s_node);
         s_node = NULL;
-        tx_pin_recessive();
+        board_can_tx_recessive();
         return false;
     }
-    /* En écoute seule, GPIO15 reste le GPIO simple au niveau haut posé au
+    /* En écoute seule, la broche TX reste le GPIO simple au niveau haut posé au
      * démarrage ou à la dernière fermeture : rien à faire. */
+    board_transceiver(true);
     return true;
 }
 
 static void hal_close(void *ctx)
 {
     (void)ctx;
+    board_transceiver(false); /* bus relâché avant que le TWAI ne lâche sa broche TX */
     if (s_node != NULL) {
         twai_node_disable(s_node);
         twai_node_delete(s_node);
@@ -248,7 +242,7 @@ static void hal_close(void *ctx)
     }
     s_tx_busy = 0;
     s_tx_retry = 0;
-    tx_pin_recessive();
+    board_can_tx_recessive();
 }
 
 static int claim_slot(void)
@@ -459,7 +453,7 @@ static void bus_task(void *arg)
 
 void app_main(void)
 {
-    tx_pin_recessive();
+    board_early_init();
 
     s_rx_queue = xQueueCreate(RX_QUEUE_LEN, sizeof(rx_item_t));
     s_usb_lock = xSemaphoreCreateMutex();

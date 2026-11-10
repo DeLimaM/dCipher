@@ -7,8 +7,8 @@ if(EXISTS "$ENV{HOME}/.cache/voiture-ecu/third_party/microlink/CMakeLists.txt")
     set(tailnet_requires microlink)
     set(tailnet_present TRUE)
 endif()
-idf_component_register(SRCS "main.c" "auto_mode.c" "ring_flash.c" "board_service.c" "tailnet.c"
-                       REQUIRES slcan tripcore esp_driver_twai esp_driver_gpio esp_driver_usb_serial_jtag esp_hal_usb
+idf_component_register(SRCS "main.c" "board.c" "auto_mode.c" "ring_flash.c" "board_service.c" "tailnet.c"
+                       REQUIRES slcan tripcore esp_driver_twai esp_driver_gpio esp_driver_i2c esp_driver_usb_serial_jtag esp_hal_usb
                                 esp_wifi esp_netif esp_event nvs_flash esp_http_client esp_partition esp_timer mbedtls ${tailnet_requires})
 if(tailnet_present)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE DCIPHER_TAILNET=1)
