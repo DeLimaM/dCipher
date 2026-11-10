@@ -32,7 +32,7 @@ poller : le même chemin (`core/frames.py`) sert en direct, en écoute seule, po
 | `logger/recorder.py` | Branche `core/frames.py` sur python-can |
 | `logger/dids.py` | Inventaire des DID annoncés (lecture seule), comparaison à une base sans extraction |
 | `logger/sim.py` | Calculateur simulé ; refuse toute interface autre que vcan |
-| `viewer/` | Tableau de bord : direct, rejeu, statistiques, comparaison. Lecture seule, uPlot embarqué |
+| `viewer/` | Tableau de bord : direct, rejeu, statistiques d'un trajet ou de tous, comparaison. Lecture seule, uPlot embarqué |
 
 ## Commandes
 
@@ -62,7 +62,7 @@ $L dids-compare <x>.dids.json <base>.zip    # compare aux fichiers de même logi
 
 ## Tests
 
-Au 08/11/2026 : 608 tests OK, 1 sauté (vcan0 absent), couverture 99,0 % (branches comprises), ruff propre. `test_vcan_integration.py` (simulateur +
+Au 10/11/2026 : 675 tests OK, 1 sauté (vcan0 absent), couverture 99,0 % (branches comprises), ruff propre. `test_vcan_integration.py` (simulateur +
 logger + redecode sur le vrai noyau, vcan0 + can-isotp) est sauté si vcan0 est absent. `tests/tooling/` couvre le banc avec des bouchons et un pont simulé.
 
 Rejeu vérifié le 03/11/2026 : session de 5 s face au simulateur (161 trames),
@@ -84,7 +84,8 @@ embarqué dans `viewer/web/` (MIT, `uPlot.LICENSE`). Bases ouvertes en `mode=ro`
 étrangers refusés : aucun chemin vers le bus. Le direct suit la base écrite par `record` (Server-Sent Events).
 
 - **Interface et commandes en anglais** (choix du 07/11). Onglets : Dashboard (tuiles, états, fenêtre glissante), Charts
-  synchronisées (glisser = portion), Stats (indicateurs, temps par bande, carte régime/couple, tableau), Compare, Diagnostics.
+  synchronisées (glisser = portion), Stats (indicateurs, temps par bande, carte régime/couple, tableau), All trips (tous les trajets cumulés),
+  Compare, Diagnostics.
 - **Une grandeur = une mesure** (`MEASURES` dans `viewer/measures.py`) : une unité, une couleur par type, et des sources essayées dans
   l'ordre (ex. pression d'admission : `2401`, sinon PID `0B`). Pressions en bar ; admission et consigne **relatives** à l'atmosphère, 0 au ralenti. Les
   signaux bruts, doublons et témoins (`DIAGNOSTIC_ONLY`) ne se voient que dans Diagnostics. Ajouter un signal impose de le
@@ -120,6 +121,8 @@ embarqué dans `viewer/web/` (MIT, `uPlot.LICENSE`). Bases ouvertes en `mode=ro`
   lancer sur le laptop : bug VCN (`machines/t14sg4/hang-vcn.md`). Les tests remplacent ffmpeg par un script.
   Le dessin double celui de `viewer/web/charts.js` et `cockpit.js` pour les couleurs (lues dans `style.css`), pas pour la mise en page. 8 tuiles (pas de batterie, 08/11) ; le chiffre
   est réduit si la valeur la plus large de la vidéo ne tient pas à côté de l'unité, une fois pour toute la vidéo (`tile_value_sizes`).
+- **All trips** (10/11) : tous les trajets terminés cumulés, le direct et les essais à l'arrêt à part ; un clic sur un min ou un
+  max ouvre le trajet à cet instant. Contenu, calcul, cache, vérifications : [`tous-les-trajets.md`](tous-les-trajets.md).
 - **Performances** : mesures, cache, choix écartés dans `docs/performance.md`.
 - Manques et refus viennent de la session d'origine : ils n'existent pas dans un `.redecode.sqlite`.
 - `redecode --overwrite` remplace un `.redecode.sqlite` (jamais la session d'origine).

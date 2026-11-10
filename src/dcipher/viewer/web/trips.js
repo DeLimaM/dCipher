@@ -132,9 +132,11 @@ async function refreshSessions() {
   // Un trajet en direct change sans arrêt : sa version n'entre pas dans la clé, sinon le cache serait vidé toutes les 3 s.
   const key = S.sessions.map((s) => `${s.id}:${s.live ? "live" : s.stamp}`).join();
   if (key !== S.sessionsKey) {
+    const known = !!S.sessionsKey;
     S.sessionsKey = key;
     S.cache.clear(); // un trajet a pu être recalculé
     paintTrip();
+    if (known && S.tab === "overall" && S.info) render(); // un trajet de plus ou de moins dans le cumul
   }
   return S.sessions.find((s) => s.live);
 }

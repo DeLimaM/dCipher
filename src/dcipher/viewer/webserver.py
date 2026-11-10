@@ -47,6 +47,7 @@ STATIC_FILES = {
     "/charts.js": ("charts.js", "text/javascript; charset=utf-8"),
     "/cockpit.js": ("cockpit.js", "text/javascript; charset=utf-8"),
     "/stats.js": ("stats.js", "text/javascript; charset=utf-8"),
+    "/overall.js": ("overall.js", "text/javascript; charset=utf-8"),
     "/compare.js": ("compare.js", "text/javascript; charset=utf-8"),
     "/diagnostics.js": ("diagnostics.js", "text/javascript; charset=utf-8"),
     "/view.js": ("view.js", "text/javascript; charset=utf-8"),
@@ -218,6 +219,9 @@ def make_handler(
                 )
             elif url.path == "/api/compare":
                 self._compare(query)
+            elif url.path == "/api/overall":
+                trips = store.finished_trips()
+                self._session_json(trips, ("overall",), lambda: store.overall(trips))
             elif url.path == "/api/board" and board_status is not None:
                 self._json(summarize(read_status(board_status), time.time()))
             elif match := re.fullmatch(r"/api/session/([^/]+)/(data|stats|events|live)", url.path):

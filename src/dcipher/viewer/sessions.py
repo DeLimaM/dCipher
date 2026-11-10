@@ -19,27 +19,26 @@ from urllib.parse import quote
 
 from ..core.definitions import Definitions
 from .analysis import (
-    BOOST_BAR_EDGES,
+    HISTOGRAMS,
     HOLD_CAP_SECONDS,
-    PEDAL_EDGES,
-    RPM_EDGES,
-    SPEED_EDGES,
     CounterRate,
-    bands,
-    cap_for,
+    band_counts,
     compute_kpis,
     downsample,
+    heat_label,
+    heat_measure,
     heatmap,
-    hold_column,
+    histogram,
+    measure_column,
     measure_rows,
+    merge_totals,
     on_change_names,
     pedal_curves,
+    trip_totals,
 )
 from .measures import (
-    MEASURE_BY_ID,
     RATE_LABEL,
     RATE_SIGNAL,
-    source_of,
 )
 
 LIVE_STALE_SECONDS = 20.0  # sans écriture depuis ce délai : session interrompue, pas en direct
@@ -116,6 +115,9 @@ class SessionStore:
         default_factory=OrderedDict
     )
     _series_lock: threading.Lock = field(default_factory=threading.Lock)
+    # Résumé de chaque trajet terminé (onglet All trips) : quelques Ko, gardés tant que cette version existe.
+    _totals: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
+    _totals_lock: threading.Lock = field(default_factory=threading.Lock)
 
     def _describe(self, path: Path) -> dict[str, Any] | None:
         stat = path.stat()
@@ -270,46 +272,12 @@ class SessionStore:
             catalog = self.signal_catalog(db)
         changes = on_change_names(catalog)
         n = max(int(end - start), 0)
-
-        def col(measure_id: str) -> list[float | None]:
-            source = source_of(MEASURE_BY_ID[measure_id], series)
-            if source is None:
-                return [None] * n
-            k = source.get("k", 1.0)
-            column = hold_column(*series[source["s"]], start, n, cap=cap_for(source["s"], changes))
-            return [None if v is None else v * k for v in column]
-
-        heat_y = next((k for k in ("torque", "load", "boost") if source_of(MEASURE_BY_ID[k], series)), None)
-        histograms = {
-            "rpm": {
-                "title": "Time by engine speed",
-                "unit": "rpm",
-                "type": "rpm",
-                "bands": bands(col("rpm"), RPM_EDGES),
-            },
-            "speed": {
-                "title": "Time by speed",
-                "unit": "km/h",
-                "type": "speed",
-                "bands": bands(col("speed"), SPEED_EDGES),
-            },
-            "pedal": {
-                "title": "Time by pedal",
-                "unit": "%",
-                "type": "pedal",
-                "bands": bands(col("pedal"), PEDAL_EDGES),
-            },
-            "boost": {
-                "title": "Time by boost pressure",
-                "unit": "bar",
-                "type": "pressure",
-                "bands": bands(col("boost"), BOOST_BAR_EDGES),
-            },
-        }
+        columns = {key: measure_column(series, key, start, n, changes) for key in HISTOGRAMS}
+        histograms = {key: histogram(key, band_counts(column, HISTOGRAMS[key][1])) for key, column in columns.items()}
+        heat_y = heat_measure(series)
         heat = None
         if heat_y:
-            measure = MEASURE_BY_ID[heat_y]
-            heat = heatmap(col("rpm"), col(heat_y), f"{measure['title']} ({measure['unit']})")
+            heat = heatmap(columns["rpm"], measure_column(series, heat_y, start, n, changes), heat_label(heat_y))
         return {
             "kpis": compute_kpis(series, start, end, changes),
             "table": measure_rows(series, catalog, changes, start, end),
@@ -364,6 +332,38 @@ class SessionStore:
             }
 
         return {"a": side(a), "b": side(b)}
+
+    def finished_trips(self) -> tuple[dict[str, Any], ...]:
+        """Ce que cumule l'onglet All trips : les trajets (pas les essais à l'arrêt), sauf celui en direct."""
+        return tuple(s for s in self.list_sessions() if s["kind"] == "trip" and not s["live"])
+
+    def trip_totals(self, info: dict[str, Any]) -> dict[str, Any]:
+        """Le résumé cumulable d'un trajet terminé, calculé une fois par version du fichier."""
+        key = (info["file"], info["stamp"])
+        with self._totals_lock:
+            found = self._totals.get(key)
+        if found is not None:
+            return found
+        with self._series_lock:
+            series = self._series.get(key)  # déjà en mémoire si le trajet vient d'être ouvert
+        if series is None:
+            series = self._read_series(info)  # pas load_series : parcourir les trajets évincerait ceux qu'on regarde
+        with open_readonly(self.path_of(info)) as db:
+            changes = on_change_names(self.signal_catalog(db))
+        found = trip_totals(series, changes, info["t0"] or 0.0, info["t1"] or 0.0)
+        with self._totals_lock:
+            self._totals[key] = found
+        return found
+
+    def overall(self, infos: tuple[dict[str, Any], ...]) -> dict[str, Any]:
+        merged = merge_totals(
+            [(info, self.trip_totals(info)) for info in infos], self.defs.statuses() if self.defs else {}
+        )
+        wanted = {(info["file"], info["stamp"]) for info in infos}
+        with self._totals_lock:
+            for key in [k for k in self._totals if k not in wanted]:  # trajet recalculé ou supprimé
+                del self._totals[key]
+        return merged
 
     def tail(
         self, info: dict[str, Any], after: int, limit: int = 5000

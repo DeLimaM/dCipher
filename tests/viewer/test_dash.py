@@ -26,10 +26,14 @@ from dcipher.viewer.analysis import (
     compute_kpis,
     counter_total,
     downsample,
+    heat_cells,
+    heat_from_cells,
     heatmap,
     hold_column,
+    merge_totals,
     on_change_names,
     pedal_curves,
+    trip_totals,
     weighted_stats,
 )
 from dcipher.viewer.measures import RATE_SIGNAL
@@ -290,6 +294,155 @@ def test_signaux_a_changement():
     noms = on_change_names(catalog)
     assert noms == {"a"}
     assert cap_for("a", noms) == math.inf and cap_for("b", noms) == HOLD_CAP_SECONDS
+
+
+# ------------------------------------------------------- tous trajets confondus ----
+
+# Un second trajet en écoute seule : trames diffusées, carburant par le compteur 66A, mode normal.
+DIFFUSE = [
+    *[(float(t), "rpm_can", 2000.0) for t in range(0, 121)],
+    *[(float(t), "speed_can", 72.0) for t in range(0, 121)],
+    *[(float(t), "torque_can", 100.0) for t in range(0, 121)],
+    *[(float(t), "fuel_counter", float(t * 2 % 256)) for t in range(0, 121)],
+    (0.0, "eco_mode", 2.0),
+]
+CHANGES_A = frozenset({"eco_mode", "pedal_pct", "trip_km", "trip_fuel_l", "fuel_counter"})
+CHANGES_B = frozenset({"rpm_can", "speed_can", "torque_can", "fuel_counter", "eco_mode"})
+
+
+def deux_trajets():
+    b = {name: ([t + 1000 for t in ts], vs) for name, (ts, vs) in series_of(DIFFUSE).items()}
+    return [
+        ({"id": "A", "t0": T0, "started": "a"}, trip_totals(series_of(TRAJET), CHANGES_A, T0, T0 + 60)),
+        ({"id": "B", "t0": T0 + 1000, "started": "b"}, trip_totals(b, CHANGES_B, T0 + 1000, T0 + 1120)),
+    ]
+
+
+def test_cumul_des_indicateurs_de_deux_trajets():
+    tout = merge_totals(deux_trajets(), {})
+    k = tout["totals"]
+    assert k["trips"] == 2 and k["duration_s"] == 180 and k["moving_s"] == 170 and k["idle_s"] == 10
+    assert k["distance_km"] == pytest.approx(0.5 + 2.4)
+    assert k["avg_speed_moving"] == pytest.approx(2.9 / (170 / 3600))
+    # Carburant : quantité injectée pour A (0,06 L), 240 comptes du 66A pour B.
+    assert k["fuel_l"] == pytest.approx(0.06 + 240 * 0.081 / 1000)
+    assert k["fuel_sources"] == {"injection": 1, "counter": 1} and k["fuel_km"] == pytest.approx(2.9)
+    assert k["l100"] == pytest.approx(100 * k["fuel_l"] / 2.9)
+    assert k["eco_share"] == pytest.approx(60 / 180)  # pondéré par le temps : 60 s en éco sur 180
+    assert [(r["id"], r["top_speed"], r["eco_known_s"]) for r in tout["trips"]] == [("A", 36.0, 60), ("B", 72.0, 120)]
+
+
+def test_cumul_des_bandes_et_de_la_carte():
+    tout = merge_totals(deux_trajets(), {})
+    vitesse = tout["histograms"]["speed"]
+    assert sum(b["seconds"] for b in vitesse["bands"]) == 180 and vitesse["trips"] == 2
+    assert {b["label"]: b["seconds"] for b in vitesse["bands"]}["70–90"] == 120
+    assert vitesse["title"] == "Time by speed" and vitesse["unit"] == "km/h" and vitesse["type"] == "speed"
+    assert tout["histograms"]["boost"]["trips"] == 1  # B n'a pas la suralimentation
+    carte = tout["heatmap"]
+    assert carte["y_label"] == "Torque (Nm)" and carte["trips"] == 2
+    assert sum(map(sum, carte["cells"])) == 180 and len(carte["cells"]) <= 16
+
+
+def test_cumul_des_mesures_pondere_et_situe_les_extremes():
+    trajets = deux_trajets()
+    tout = merge_totals(trajets, {"torque_can": "unverified"})
+    lignes = {r["id"]: r for r in tout["table"]}
+    regime = lignes["rpm"]
+    a = weighted_stats(*series_of(TRAJET)["rpm"], T0, T0 + 60)
+    assert regime["mean"] == pytest.approx((a["mean"] * a["covered_s"] + 2000 * 120) / (a["covered_s"] + 120))
+    assert regime["covered_s"] == pytest.approx(a["covered_s"] + 120)
+    assert (regime["min"], regime["min_trip"], regime["min_t"]) == (800.0, "A", 0.0)
+    assert (regime["max"], regime["max_trip"], regime["max_t"]) == (2000.0, "B", 0.0)
+    couple = merge_totals([({"id": "C", "t0": T0 - 0.00049, "started": "c"}, trajets[0][1])], {})["table"]
+    assert {r["id"]: r for r in couple}["rpm"]["max_t"] == 60.0  # au millième, comme les instants envoyés à la page
+    assert regime["trips"] == 2 and regime["stddev"] > a["stddev"]
+    assert lignes["torque"]["status"] == "unverified" and lignes["rpm"]["status"] == ""
+    assert lignes["boost"]["trips"] == 1 and lignes["boost"]["unit"] == "bar"
+    assert "eco" not in lignes
+    assert [r["id"] for r in tout["table"]] == [m["id"] for m in measures.MEASURES if m["id"] in lignes]
+
+
+def test_cumul_sans_trajet():
+    tout = merge_totals([], {})
+    assert tout["totals"]["trips"] == 0 and tout["trips"] == [] and tout["table"] == []
+    assert tout["heatmap"] is None and tout["totals"]["l100"] is None and tout["totals"]["fuel_l"] is None
+    assert tout["totals"]["avg_speed_moving"] is None and tout["totals"]["eco_share"] is None
+
+
+def test_cases_fines_de_la_carte_regroupees_sans_chevauchement():
+    cases = heat_cells([1000.0, 1000.0, 2100.0, 100.0, None, 99999.0], [12.0, 13.0, -7.0, 50.0, 1.0, 0.0], 5.0)
+    assert cases == {(4, 2): 2, (8, -2): 1, (19, 0): 1}  # sous 300 tr/min ou sans valeur : rien
+    carte = heat_from_cells(cases, 5.0, "Torque (Nm)")
+    assert (carte["y_min"], carte["y_step"], len(carte["cells"]), carte["max"]) == (-10.0, 5.0, 5, 2)
+    assert carte["cells"][4][4] == 2 and carte["cells"][0][8] == 1
+    large = heat_from_cells({(0, -9): 3, (1, 40): 4}, 5.0, "x")  # 50 cases fines : regroupées par 4
+    assert len(large["cells"]) == 13 and large["y_step"] == 20.0 and large["y_min"] == -45.0
+    assert sum(map(sum, large["cells"])) == 7
+    assert heat_from_cells({}, 5.0, "x") is None
+
+
+SUIE = [(0.0, "soot_g", 5.0), (60.0, "soot_g", 5.5)]
+
+
+@pytest.fixture
+def garage(tmp_path, defs):
+    session(tmp_path / "20261107T100000Z.sqlite", defs, TRAJET)
+    session(tmp_path / "20261107T110000Z.sqlite", defs, [(t + 0.0, "speed", 54.0) for t in range(0, 121)] + SUIE)
+    session(tmp_path / "20261107T120000Z.sqlite", defs, [(0.0, "rpm", 800.0), (5.0, "rpm", 800.0)])  # à l'arrêt
+    session(tmp_path / "20261107T130000Z.sqlite", defs, TRAJET, ended=False)  # en direct
+    return tmp_path
+
+
+def test_stats_globales_sans_direct_ni_arret_calculees_une_fois(garage, defs, monkeypatch):
+    magasin = SessionStore(garage, defs)
+    assert {s["id"] for s in magasin.finished_trips()} == {"20261107T100000Z", "20261107T110000Z"}
+    appels = compter_lectures(monkeypatch)
+    tout = magasin.overall(magasin.finished_trips())
+    assert tout["totals"]["trips"] == 2 and tout["totals"]["distance_km"] == pytest.approx(0.5 + 1.8)
+    suie = {r["id"]: r for r in tout["table"]}["soot"]
+    assert suie["status"] == "unverified" and suie["trips"] == 1  # statut des définitions actuelles
+    assert (suie["max"], suie["max_trip"], suie["max_t"]) == (5.5, "20261107T110000Z", 60.0)
+    magasin.overall(magasin.finished_trips())
+    assert len(appels) == 2  # un calcul par trajet, pas par requête
+
+
+def test_stats_globales_reprennent_les_mesures_deja_en_memoire(garage, defs, monkeypatch):
+    magasin = SessionStore(garage, defs)
+    info = magasin.find("20261107T100000Z")
+    appels = compter_lectures(monkeypatch)
+    magasin.load_series(info)
+    magasin.trip_totals(info)
+    assert len(appels) == 1
+
+
+def test_stats_globales_oublient_l_ancienne_version_d_un_trajet(garage, defs):
+    magasin = SessionStore(garage, defs)
+    avant = magasin.overall(magasin.finished_trips())
+    session(garage / "20261107T110000Z.redecode.sqlite", defs, [(t + 0.0, "speed", 90.0) for t in range(0, 121)])
+    apres = magasin.overall(magasin.finished_trips())
+    assert apres["totals"]["distance_km"] == pytest.approx(avant["totals"]["distance_km"] + 1.2)
+    assert len(magasin._totals) == 2
+
+
+def test_api_stats_globales(serveur, monkeypatch):
+    data = get_json(serveur, "/api/overall")
+    assert data["totals"]["trips"] == 1 and [t["id"] for t in data["trips"]] == [SESSION_ID]
+    assert data["heatmap"]["y_label"] == "Torque (Nm)" and data["histograms"]["rpm"]["trips"] == 1
+    appels = compter_lectures(monkeypatch)
+    assert get_json(serveur, "/api/overall") == data
+    assert appels == []
+
+
+def test_chaque_onglet_est_connu_et_rendu():
+    page = (webserver.STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    base = (webserver.STATIC_DIR / "base.js").read_text(encoding="utf-8")
+    vue = (webserver.STATIC_DIR / "view.js").read_text(encoding="utf-8")
+    onglets = re.findall(r'data-tab="([a-z]+)"', page)
+    connus = re.search(r"const TABS = \[([^\]]+)\]", base).group(1)
+    assert onglets == re.findall(r'"([a-z]+)"', connus)
+    for onglet in onglets[:-1]:  # le dernier est la branche « sinon »
+        assert f'S.tab === "{onglet}"' in vue
 
 
 # ----------------------------------------------------- définitions ↔ interface ----

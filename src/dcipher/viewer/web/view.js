@@ -18,7 +18,7 @@ function render() {
     $("transport").hidden = true;
     return;
   }
-  $("transport").hidden = false;
+  $("transport").hidden = S.tab === "overall"; // tous trajets confondus : pas de position dans un trajet
   const fail = (error) => view.replaceChildren(el("div", { class: "note", text: `Could not read: ${error.message}` }));
   if (S.tab !== "dashboard" && S.tab !== "charts") view.append(el("div", { class: "loading", text: "Loading…" }));
   if (S.tab === "dashboard") renderCockpit(view);
@@ -26,7 +26,8 @@ function render() {
   else if (S.tab === "stats") {
     renderStats(view).catch(fail);
     if (S.info.live) S.statsTimer = setInterval(() => renderStats(view).catch(fail), 5000);
-  } else if (S.tab === "compare") renderCompare(view).catch(fail);
+  } else if (S.tab === "overall") renderOverall(view).catch(fail);
+  else if (S.tab === "compare") renderCompare(view).catch(fail);
   else renderQuality(view).catch(fail);
   refreshCharts(false);
   writeHash();

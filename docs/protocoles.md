@@ -562,6 +562,7 @@ Service `dash`, port 30130 (NAS) ou 8765 (laptop).
 | `GET /api/session/id/events` | événements, cadences obtenues |
 | `GET /api/session/id/live?after=` | flux SSE |
 | `GET /api/compare?a=&b=` | comparaison de deux trajets |
+| `GET /api/overall` | tous les trajets terminés cumulés : totaux, bandes, carte moteur, extrêmes et leur trajet, une ligne par trajet |
 | `GET /api/board` | état de la carte, NAS seulement |
 | `POST /api/video` | demande de vidéo, NAS seulement |
 | `GET`, `DELETE /api/video/clé` | état, annulation |

@@ -440,7 +440,7 @@ flowchart TB
     ROUTE -->|"/api/session/id/live"| SSE["Flux SSE<br/>relit la base toutes les 0,5 s"]
     ROUTE -->|"/api/video/clé/file"| RANGE["Fichier MP4<br/>plages Range"]
     ROUTE -->|"/api/sessions, /api/board"| DYN["JSON recalculé<br/>gzip niveau 1"]
-    ROUTE -->|"data, stats, events, compare"| LIVE{"Trajet<br/>en direct ?"}
+    ROUTE -->|"data, stats, events, compare, overall"| LIVE{"Trajet<br/>en direct ?"}
 
     LIVE -->|oui| DYN
     LIVE -->|non| KEY["Clé : action, fichier, version, portion"]
