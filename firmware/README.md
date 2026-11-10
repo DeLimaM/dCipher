@@ -1,5 +1,9 @@
 # Firmware — pont slcan USB ↔ CAN et enregistreur autonome (ESP32-S3)
 
+Deux cartes, choisies à la compilation (`main/board.h`) : Waveshare ESP32-S3-RS485-CAN (défaut) et WiCAN Pro
+(`BOARD=wican ./idf.sh …`, dossier de build `~/.cache/voiture-ecu/firmware-build-wican/` ; matériel dans
+`../../wican-pro.md`). Ce qui suit décrit la Waveshare sauf mention contraire.
+
 Carte Waveshare ESP32-S3-RS485-CAN. ESP-IDF **v6.0.3**, nouveau pilote TWAI
 (`esp_twai_onchip.h`), USB-Serial-JTAG natif. Côté Linux : `/dev/ttyACM0`,
 puis `slcand` → `can0`.
@@ -24,6 +28,8 @@ TVS SM24CANB, 120 Ω sur cavalier (à laisser **ouvert**).
 | `components/slcan/` | Protocole slcan + garde lecture seule, C pur sans ESP-IDF |
 | `components/tripcore/` | Journal, trajets (`tripcore`), décisions réseau et LED (`tripnet`), service USB (`tripusb`), C pur |
 | `main/main.c` | TWAI, USB, tâches FreeRTOS |
+| `main/board.{h,c}` | Broches, veille du transceiver, LED et puce OBD selon la carte |
+| `sdkconfig.wican` | Ajout pour le WiCAN Pro (`CONFIG_DCIPHER_BOARD_WICAN_PRO`) |
 | `sdkconfig.defaults` | Seule config versionnée (console sur UART0, USB réservé à slcan) |
 | `idf.sh` | Enveloppe d'`idf.py` : build et sdkconfig dans `~/.cache/voiture-ecu/` |
 | `test/host/` | Tests hôte du cœur slcan (`make`), gcc + gcov + ASan/UBSan |

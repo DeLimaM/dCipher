@@ -17,8 +17,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "board.h"
 #include "can_node.h"
-#include "driver/gpio.h"
 #include "esp_event.h"
 #include "esp_http_client.h"
 #include "esp_netif.h"
@@ -41,11 +41,7 @@
 #define NET_TICK_MS 1000u
 #define SCAN_MAX_AP 32
 #define BENCH_TRIP_MS 90000u
-/* LED verte « RS485 » : anode au 3V3, cathode sur TXD1 (schéma lu le 08/11). 0 l'allume. Le port RS485 ne sert pas :
- * RS485_EN reste à 0, le transceiver n'émet jamais. */
-#define LED_GPIO GPIO_NUM_17
-#define RS485_EN_GPIO GPIO_NUM_21
-#define LED_TICK_MS 25
+#define LED_TICK_MS 25 /* LED : board.h */
 /* Au-dessus de toutes les tâches de MicroLink (7 au plus), dont deux tournent sur le même cœur : leur cryptographie
  * figeait l'enregistreur jusqu'à 1,6 s (mesuré le 09/11). */
 #define LOGGER_PRIORITY 8
@@ -384,19 +380,9 @@ static void led_task(void *arg)
     (void)arg;
     for (;;) {
         tn_led_t pattern = (tn_led_t)atomic_load(&s_led_pattern);
-        gpio_set_level(LED_GPIO, tn_led_on(pattern, (uint32_t)now_ms() - atomic_load(&s_led_start_ms)) ? 0 : 1);
+        board_led(tn_led_on(pattern, (uint32_t)now_ms() - atomic_load(&s_led_start_ms)));
         vTaskDelay(pdMS_TO_TICKS(LED_TICK_MS));
     }
-}
-
-static void led_init(void)
-{
-    gpio_reset_pin(RS485_EN_GPIO);
-    gpio_set_level(RS485_EN_GPIO, 0);
-    gpio_set_direction(RS485_EN_GPIO, GPIO_MODE_OUTPUT);
-    gpio_reset_pin(LED_GPIO);
-    gpio_set_level(LED_GPIO, 1);
-    gpio_set_direction(LED_GPIO, GPIO_MODE_OUTPUT);
 }
 
 /* -------------------------------------------------------------- Wi-Fi ---- */
@@ -871,7 +857,7 @@ void auto_mode_start(const auto_config_t *cfg)
     s_boot_id = esp_random();
     s_ring_lock = xSemaphoreCreateMutex();
     psa_crypto_init();
-    led_init();
+    board_led_init();
     if (!ring_init()) {
         note_error("journal flash indisponible");
     }

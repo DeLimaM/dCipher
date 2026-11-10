@@ -1,0 +1,32 @@
+menu "dCipher"
+
+    choice DCIPHER_BOARD
+        prompt "Board"
+        default DCIPHER_BOARD_WAVESHARE
+        help
+            Pins, CAN transceiver and LED of the target board (main/board.h).
+
+        config DCIPHER_BOARD_WAVESHARE
+            bool "Waveshare ESP32-S3-RS485-CAN"
+        config DCIPHER_BOARD_WICAN_PRO
+            bool "MeatPi WiCAN Pro"
+    endchoice
+
+    choice DCIPHER_WICAN_OBD_CHIP
+        prompt "WiCAN Pro: OBD interpreter chip"
+        depends on DCIPHER_BOARD_WICAN_PRO
+        default DCIPHER_WICAN_OBD_CHIP_RESET
+        help
+            The OBD interpreter chip shares CAN-H/CAN-L with the TWAI (main/board.c).
+            Held in reset, it cannot acknowledge frames; reception was identical
+            in both states on the car (2026-11-10).
+
+        config DCIPHER_WICAN_OBD_CHIP_RUN
+            bool "Running, as wican-fw v4.52p (NRST high, POWER DOWN high)"
+        config DCIPHER_WICAN_OBD_CHIP_SLEEP
+            bool "Running, POWER DOWN low (wican-fw sleep state)"
+        config DCIPHER_WICAN_OBD_CHIP_RESET
+            bool "Held in reset (NRST low)"
+    endchoice
+
+endmenu
