@@ -176,6 +176,7 @@ Le JavaScript n'a pas de tests automatiques : à vérifier dans un navigateur.
 - `docs/architecture.md` : schémas de la stack : machines, NAS, réseau, modules, firmware
 - `docs/protocoles.md` : schémas des protocoles : CAN, ISO-TP, OBD, UDS, slcan, formats, API
 - `docs/application.md` : commandes, tableau de bord, vidéo
+- `docs/tous-les-trajets.md` : onglet All trips, cumul de tous les trajets
 - `docs/synchro.md` : synchro NAS, carte en USB, réception
 - `docs/performance.md` : mesures, cache, choix écartés
 - `firmware/README.md`, `firmware/autonome.md` : firmware
