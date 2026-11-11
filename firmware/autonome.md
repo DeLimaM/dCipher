@@ -32,6 +32,11 @@ Les requêtes 7E0 n'apparaîtront pas dans les trajets (pas d'auto-réception ho
 
 Choix au démarrage (`app_main`) : **ordinateur détecté sur l'USB** en 1,5 s (trames SOF) → pont slcan comme avant ;
 **sinon** (bornier 12 V, chargeur USB) → enregistreur `main/auto_mode.c`. Les deux n'utilisent jamais le CAN ensemble.
+**Depuis `auto-13` (11/11)** : un ordinateur branché pendant l'enregistrement, présent 1 s sans interruption
+(`tn_host_switch_due`), ferme la capture (secteur en RAM écrit), ferme le CAN et redémarre la carte, qui choisit alors le
+pont. Pas en `BENCH=1` (ce serait une boucle). Marque en mémoire RTC : si le pont ne retrouve pas l'ordinateur après ce
+redémarrage, la carte reste en autonome jusqu'à la prochaine coupure de courant. Avant, il restait sourd à l'USB jusqu'à
+une coupure : sur le WiCAN, alimenté par l'OBD seul, c'était presque toujours le cas.
 
 - Trajet : commence au premier régime ≥ 300 tr/min lu dans `186`, finit après 2 min moteur coupé (start/stop
   compris), **5 s si un Wi-Fi connu a été vu dans les 45 s** (20 s jusqu'à `auto-4`, changé le 09/11 à ma demande), ou 10 s de bus muet. Un arrêt de plus de 5 s à portée du Wi-Fi coupe donc le trajet en deux (accepté ; *le 09/11, aucun arrêt moteur de 3 s ou plus en cours de route sur 6 trajets, soit 1 h de conduite*). Mesuré en `auto-4` à la maison (2 trajets, RSSI -80 à -86 dBm) : 41 à 45 s entre l'arrêt du moteur et la réception, dont 22 à 27 s après la fermeture du trajet (recherche, connexion, envoi). Rien n'est écrit contact mis moteur arrêté.
