@@ -3,7 +3,7 @@
 Savoir d'un coup d'œil ce que fait la carte, dans les deux modes. Jusqu'à `auto-16`, la LED ne servait qu'à
 l'enregistreur, pour le réseau : en pont, ou en enregistrant sans réseau, elle restait éteinte.
 
-**Flashé le 11/11 sur le WiCAN.** *Vérifié le 11/11 (vu par moi, moteur tournant, laptop branché)* : bleu à éclats canal
+**Flashé le 11/11 sur le WiCAN**, code commité le 11/11 (`df6b7e6`). *Vérifié le 11/11 (vu par moi, moteur tournant, laptop branché)* : bleu à éclats canal
 fermé, bleu fixe canal ouvert en écoute seule (~1 330 trames/s reçues pendant ce temps). L'initialisation de l'AW2023
 reprise de wican-fw fonctionne.
 
@@ -14,8 +14,8 @@ seuls), capture fermée 10 s après (`TC_SILENT_AFTER_MS`), veille 5 min après 
 `TS_SLEEP_DELAY_MS`) : ~4 min de fixe et ~50 s d'éclats, conforme. **Pas de jaune : normal, NVS jamais provisionné sur
 le WiCAN** (*vérifié le 11/11* : un seul `provision.py --flash` dans l'historique, le 09/11 à 17:30, sur la Waveshare,
 le WiCAN est arrivé le 10/11 ; aucun dans les sessions Claude). Sans Wi-Fi ni NAS réglés, `configured` est faux : la
-tâche réseau ne cherche jamais (`tn_scan_due`, `tripnet.c` l. 40) et la LED ne passe jamais au jaune
-(`status_led_net_idle(configured && pending > 0)`, `auto_mode.c` l. 850).
+tâche réseau ne cherche jamais (`tn_scan_due`, `tripnet.c`) et la LED ne passe jamais au jaune
+(`status_led_net_idle(configured && pending > 0)`, `auto_mode.c`).
 
 *Vu le 11/11 à 14:12, premier envoi (par moi ; je suis daltonien, LED derrière le plastique blanc)* : clignotement rapide
 « vert », puis fixe « cyan », puis vert toutes les 2 s. **Les motifs sont ceux d'un envoi réussi** (jaune à 5 Hz,
@@ -61,9 +61,9 @@ Inchangé : motifs réseau seuls (lente = recherche, rapide = envoi, éclat par 
 
 ## À vérifier sur l'appareil
 
-Vert : la carte ne quitte pas le pont quand le laptop part (mode choisi au démarrage) ; il faut un démarrage sans
-laptop (rebrancher l'OBD, ou un cycle veille / réveil) : vert à éclats, vert fixe contact mis. Éteinte après `XS`.
-Jaune, cyan et blanc demandent le NVS provisionné (`tools/provision.py`).
+*Vus le 11/11* (par moi, ci-dessus) : bleu à éclats et fixe (pont), vert fixe puis à éclats (enregistreur), éteinte
+en veille, motifs d'un envoi réussi (couleurs perçues sans leur rouge). Restent : cyan d'un direct (LED non observée
+pendant celui de 14:30, `direct-essais.md`), rouge (échec d'envoi, journal indisponible), éteinte après `XS`.
 
 ## À faire (reporté le 11/11, décision de moi)
 
