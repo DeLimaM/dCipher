@@ -54,6 +54,7 @@
 #define LIVE_MAX_FAILS 5u
 #define HOTSPOT_RETRY_MS 120000u /* partage vu mais inutilisable : ne pas bloquer l'envoi par les réseaux connus */
 #define LIVE_HTTP_TIMEOUT_MS 8000
+#define PARK_NET_TIMEOUT_MS 60000u /* veille : un envoi en cours a jusqu'à 60 s pour finir */
 
 static auto_config_t s_cfg;
 static bool s_watch_host;
@@ -62,6 +63,8 @@ static bool s_watch_host;
 #define HOST_RESTART_MAGIC 0x484F5354u /* « HOST » */
 static RTC_NOINIT_ATTR uint32_t s_host_restart;
 static tc_ring_t s_ring;
+/* Veille (auto_mode_park) : chaque tâche s'arrête d'elle-même à un point sûr, hors verrou du journal. */
+static atomic_bool s_park, s_logger_parked, s_net_parked, s_led_parked;
 static SemaphoreHandle_t s_ring_lock;
 static uint32_t s_boot_id;
 static volatile bool s_capturing;
@@ -386,6 +389,16 @@ static void logger_task(void *arg)
         if (tn_host_switch_due(&host, usb_serial_jtag_is_connected(), t)) {
             restart_for_host();
         }
+        if (atomic_load(&s_park)) {
+            if (s_capturing) {
+                capture_end(); /* secteur en RAM écrit : rien de perdu */
+            }
+            if (!s_cfg.bench) {
+                can_close();
+            }
+            atomic_store(&s_logger_parked, true);
+            vTaskSuspend(NULL);
+        }
     }
 }
 
@@ -411,6 +424,11 @@ static void led_task(void *arg)
 {
     (void)arg;
     for (;;) {
+        if (atomic_load(&s_park)) {
+            board_led(false);
+            atomic_store(&s_led_parked, true);
+            vTaskSuspend(NULL);
+        }
         tn_led_t pattern = (tn_led_t)atomic_load(&s_led_pattern);
         board_led(tn_led_on(pattern, (uint32_t)now_ms() - atomic_load(&s_led_start_ms)));
         vTaskDelay(pdMS_TO_TICKS(LED_TICK_MS));
@@ -839,6 +857,11 @@ static void net_task(void *arg)
     uint64_t counted_at = now_ms();
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(NET_TICK_MS));
+        if (atomic_load(&s_park)) {
+            esp_wifi_stop();
+            atomic_store(&s_net_parked, true);
+            vTaskSuspend(NULL);
+        }
         uint64_t t = now_ms();
         bool closed = atomic_exchange(&s_capture_closed, false);
         if (closed) {
@@ -881,6 +904,22 @@ static void net_task(void *arg)
         pending = pending_count();
         counted_at = now_ms();
     }
+}
+
+static void wait_parked(atomic_bool *flag, uint32_t timeout_ms)
+{
+    for (uint32_t waited = 0; !atomic_load(flag) && waited < timeout_ms; waited += 50) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+}
+
+void auto_mode_park(void)
+{
+    atomic_store(&s_park, true);
+    wait_parked(&s_logger_parked, 2000);
+    wait_parked(&s_led_parked, 1000);
+    wait_parked(&s_net_parked, PARK_NET_TIMEOUT_MS);
+    esp_wifi_stop(); /* même si l'envoi n'a pas fini : il reprendra au prochain réveil */
 }
 
 void auto_mode_start(const auto_config_t *cfg, bool watch_host)

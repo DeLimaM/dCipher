@@ -3,6 +3,7 @@
 #include "slcan.h"
 #include "tripcore.h"
 #include "tripnet.h"
+#include "tripsleep.h"
 #include "tripusb.h"
 
 #include <stdio.h>
@@ -565,6 +566,78 @@ static void test_live_ack(void)
     CHECK(tn_parse_live_ack(200, "{\"offset\": 99999999999999999999999}", &offset) == TN_ACK_ERROR);
 }
 
+static void test_sleep_voltage(void)
+{
+    /* read_ss_adc_voltage de wican-fw : moyenne × 11 / 1000 + 0,1 V, arrondie au dixième */
+    CHECK(ts_battery_mv(0, 0) == 0);
+    CHECK(ts_battery_mv(8 * 1182, 8) == 13100); /* 13,002 + 0,1 = 13,102 V → 13,1 */
+    CHECK(ts_battery_mv(1176, 1) == 13000);     /* 12,936 + 0,1 = 13,036 → 13,0 */
+    CHECK(ts_battery_mv(1186, 1) == 13100);     /* 13,046 + 0,1 = 13,146 → 13,1 */
+    CHECK(ts_battery_mv(1187, 1) == 13200);     /* 13,057 + 0,1 = 13,157 → 13,2 : arrondi au plus proche */
+    CHECK(ts_battery_mv(1182 + 1183, 2) == 13100); /* moyenne non entière : 1182,5 × 11 = 13,0075 → 13,1 */
+    CHECK(ts_battery_mv(UINT32_MAX, 1) > 0);       /* pas de débordement */
+}
+
+static void test_sleep_states(void)
+{
+    ts_t s;
+    ts_init(&s);
+    const uint64_t t0 = 1000000;
+    CHECK(ts_step(&s, 14400, false, t0) == TS_NONE && s.state == TS_NORMAL); /* moteur tournant */
+    CHECK(ts_step(&s, 12600, false, t0 + 3000) == TS_NONE && s.state == TS_LOW_VOLTAGE);
+    CHECK(ts_step(&s, 13100, false, t0 + 6000) == TS_NONE && s.state == TS_LOW_VOLTAGE); /* entre 13,1 et 13,2 */
+    CHECK(ts_step(&s, 12600, false, t0 + 3000 + TS_SLEEP_DELAY_MS - 1) == TS_NONE);
+    CHECK(ts_step(&s, 12600, false, t0 + 3000 + TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && s.state == TS_SLEEPING);
+    CHECK(ts_step(&s, 12600, false, t0 + 400000) == TS_NONE && s.state == TS_SLEEPING); /* une seule fois */
+    CHECK(ts_step(&s, 13200, false, t0 + 402000) == TS_NONE && s.state == TS_WAKE_PENDING); /* démarrage */
+    CHECK(ts_step(&s, 12900, false, t0 + 404000) == TS_NONE && s.state == TS_SLEEPING);     /* retombée */
+    CHECK(ts_step(&s, 14300, false, t0 + 406000) == TS_NONE && s.state == TS_WAKE_PENDING);
+    CHECK(ts_step(&s, 14300, false, t0 + 406000 + TS_WAKE_CONFIRM_MS - 1) == TS_NONE);
+    CHECK(ts_step(&s, 14300, false, t0 + 406000 + TS_WAKE_CONFIRM_MS) == TS_WAKE);
+    CHECK(ts_step(&s, 14300, true, t0 + 410000) == TS_WAKE); /* endormi, l'ordinateur ne change rien */
+
+    ts_init(&s); /* tension remontée au-dessus du réveil : le délai repart de zéro */
+    CHECK(ts_step(&s, 12600, false, 0) == TS_NONE && s.state == TS_LOW_VOLTAGE);
+    CHECK(ts_step(&s, 13200, false, 200000) == TS_NONE && s.state == TS_NORMAL);
+    CHECK(ts_step(&s, 12600, false, 250000) == TS_NONE && s.state == TS_LOW_VOLTAGE);
+    CHECK(ts_step(&s, 12600, false, 250000 + TS_SLEEP_DELAY_MS - 1) == TS_NONE);
+
+    ts_init(&s); /* ordinateur branché : jamais de veille, et le délai repart à son départ */
+    CHECK(ts_step(&s, 12600, true, 0) == TS_NONE && s.state == TS_NORMAL);
+    CHECK(ts_step(&s, 12600, true, 10 * TS_SLEEP_DELAY_MS) == TS_NONE && s.state == TS_NORMAL);
+    CHECK(ts_step(&s, 12600, false, 11 * TS_SLEEP_DELAY_MS) == TS_NONE && s.state == TS_LOW_VOLTAGE);
+    CHECK(ts_step(&s, 12600, true, 11 * TS_SLEEP_DELAY_MS + 1000) == TS_NONE && s.state == TS_NORMAL);
+
+    ts_init(&s); /* XS : veille tout de suite, ordinateur branché ou non */
+    ts_force_sleep(&s);
+    CHECK(ts_step(&s, 12600, true, 0) == TS_ENTER_SLEEP && s.state == TS_SLEEPING);
+    ts_init(&s);
+    CHECK(ts_step(&s, 12600, false, 0) == TS_NONE && s.state == TS_LOW_VOLTAGE);
+    ts_force_sleep(&s);
+    CHECK(ts_step(&s, 12600, false, 1000) == TS_ENTER_SLEEP);
+    ts_init(&s); /* moteur tournant : XS sans effet, la carte redémarrerait aussitôt */
+    ts_force_sleep(&s);
+    CHECK(ts_step(&s, 14400, false, 0) == TS_NONE && s.state == TS_NORMAL && !s.forced);
+    CHECK(ts_step(&s, 12600, false, 3000) == TS_NONE && s.state == TS_LOW_VOLTAGE); /* demande consommée */
+    s.state = (ts_state_t)99;
+    CHECK(ts_step(&s, 12600, false, 0) == TS_NONE);
+}
+
+static void test_sleep_chip(void)
+{
+    ts_chip_t c = {0};
+    CHECK(ts_chip_step(&c, true) == TS_CHIP_KEEP && c.retries == 0); /* endormie : rien à faire */
+    CHECK(ts_chip_step(&c, false) == TS_CHIP_RETRY && c.retries == 1); /* trouvée éveillée : on la rendort */
+    CHECK(ts_chip_step(&c, false) == TS_CHIP_RETRY && c.retries == 2);
+    CHECK(ts_chip_step(&c, true) == TS_CHIP_KEEP && c.retries == 0); /* rendormie : le compte repart de zéro */
+    for (unsigned i = 1; i <= TS_CHIP_RETRIES; i++) {
+        CHECK(ts_chip_step(&c, false) == TS_CHIP_RETRY && c.retries == i);
+    }
+    CHECK(ts_chip_step(&c, false) == TS_CHIP_GIVE_UP && c.given_up); /* six essais de suite sans effet : en reset */
+    CHECK(ts_chip_step(&c, false) == TS_CHIP_KEEP);                  /* rendu une seule fois */
+    CHECK(ts_chip_step(&c, true) == TS_CHIP_KEEP && c.given_up);     /* en reset, la broche ne dit plus rien */
+}
+
 static void test_host_switch(void)
 {
     tn_host_t h;
@@ -726,6 +799,9 @@ int main(void)
     test_parse_time();
     test_led();
     test_host_switch();
+    test_sleep_voltage();
+    test_sleep_states();
+    test_sleep_chip();
     test_usb_service();
     test_poll();
     test_generated_tables();
