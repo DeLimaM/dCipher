@@ -518,6 +518,96 @@ def test_trajet_referme_quand_plus_rien_n_arrive(tmp_path):
     assert len(bins(store)) == 1
 
 
+def frames_publiees(store):
+    return [[f.ms for f in parse_trip(b.read_bytes()).frames] for b in bins(store)]
+
+
+def test_direct_en_retard_apres_le_silence_recolle_le_trajet(tmp_path):
+    """Réception coupée plus de SETTLE_SECONDS, moteur jamais coupé : un seul trajet, même identifiant."""
+    store = trip_store(tmp_path)
+    a = trip_bytes(moteur(0) + moteur(1000))
+    premier = store.captures.append(7, 3, 0, a, 1500, NOW)
+    store.captures.settle(NOW + SETTLE_SECONDS)
+    assert frames_publiees(store) == [[0, 1000]]
+    suite = store.captures.append(7, 3, len(a), moteur(60000) + moteur(1000), 1500, NOW + SETTLE_SECONDS + 20)
+    assert suite.accepted and suite.session_id == premier.session_id
+    assert store.captures.session_ids() == {premier.session_id}  # de nouveau en cours : hors synchro
+    assert ("rpm_can", 1600.0) in live_rows(store, premier.session_id)
+    store.captures.flush()
+    assert frames_publiees(store) == [[0, 1000, 61000, 62000]]
+    manifeste = json.loads(next(store.captures.trips.glob("7-3-*.json")).read_text(encoding="utf-8"))
+    assert manifeste == {"session": premier.session_id, "done": True}
+
+
+def test_direct_en_retard_apres_l_arret_du_moteur_ouvre_un_autre_trajet(tmp_path):
+    store = trip_store(tmp_path)
+    a = trip_bytes(moteur(0))
+    store.captures.append(7, 3, 0, a, 1500, NOW)
+    store.captures.settle(NOW + SETTLE_SECONDS)
+    avant = bins(store)[0].stat().st_mtime_ns
+    store.captures.append(7, 3, len(a), moteur(130000), 1500, NOW + SETTLE_SECONDS + 1)
+    store.captures.flush()
+    assert frames_publiees(store) == [[0], [0]]
+    assert bins(store)[0].stat().st_mtime_ns == avant  # le premier n'est pas republié
+
+
+def test_morceau_sans_trame_entiere_attend_le_suivant_pour_recoller(tmp_path):
+    store = trip_store(tmp_path)
+    a = trip_bytes(moteur(0))
+    store.captures.append(7, 3, 0, a, 1500, NOW)
+    store.captures.settle(NOW + SETTLE_SECONDS)
+    suite = moteur(30000)
+    store.captures.append(7, 3, len(a), suite[:2], 1500, NOW + SETTLE_SECONDS + 1)
+    store.captures.append(7, 3, len(a) + 2, suite[2:], 1500, NOW + SETTLE_SECONDS + 2)
+    store.captures.flush()
+    assert frames_publiees(store) == [[0, 30000]]
+
+
+def test_fin_envoyee_d_un_bloc_apres_le_silence_recolle_le_trajet(tmp_path):
+    store = trip_store(tmp_path)
+    a = trip_bytes(moteur(0))
+    store.captures.append(7, 3, 0, a, 1500, NOW)
+    store.captures.settle(NOW + SETTLE_SECONDS)
+    store.store(a + moteur(30000), 7, 31500, NOW + SETTLE_SECONDS + 5)
+    assert frames_publiees(store) == [[0, 30000]]
+
+
+def test_trajet_recolle_survit_a_un_redemarrage_du_service(tmp_path):
+    a = trip_bytes(moteur(0))
+    store = trip_store(tmp_path)
+    store.captures.append(7, 3, 0, a, 1500, NOW)
+    store.captures.settle(NOW + SETTLE_SECONDS)
+    store.captures.append(7, 3, len(a), moteur(30000), 1500, NOW + SETTLE_SECONDS + 1)
+    relance = trip_store(tmp_path)  # même dossier, plus rien en mémoire
+    relance.captures.flush()
+    assert frames_publiees(relance) == [[0, 30000]]
+
+
+def test_redemarrage_du_service_pendant_la_pause_recolle_aussi(tmp_path):
+    a = trip_bytes(moteur(0))
+    store = trip_store(tmp_path)
+    store.captures.append(7, 3, 0, a, 1500, NOW)
+    store.captures.settle(NOW + SETTLE_SECONDS)
+    relance = trip_store(tmp_path)  # redémarré avant que la suite arrive
+    assert relance.captures.session_ids() == set()
+    suite = relance.captures.append(7, 3, len(a), moteur(30000), 1500, NOW + SETTLE_SECONDS + 5)
+    assert suite.session_id is not None and relance.captures.session_ids() == {suite.session_id}
+    relance.captures.flush()
+    assert frames_publiees(relance) == [[0, 30000]]
+
+
+def test_recollage_d_un_trajet_a_cheval_sur_deux_captures(tmp_path):
+    store = trip_store(tmp_path)
+    store.captures.append(7, 3, 0, trip_bytes(moteur(0), boot=7), 1500, NOW)
+    b = trip_bytes(moteur(0), boot=8)
+    store.captures.append(8, 3, 0, b, 1500, NOW + 10)  # coupure de courant : la capture suivante continue
+    store.captures.settle(NOW + 10 + SETTLE_SECONDS)
+    store.captures.append(8, 3, len(b), moteur(20000), 1500, NOW + 10 + SETTLE_SECONDS + 1)
+    store.captures.flush()
+    assert len(bins(store)) == 1
+    assert len(frames_publiees(store)[0]) == 3
+
+
 def test_reprise_apres_redemarrage_du_service(tmp_path):
     corps = trip_bytes(TRAJET)
     moitie = 60  # le premier régime est arrivé en entier
