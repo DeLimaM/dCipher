@@ -3,7 +3,8 @@
 **Statut au 08/11 : déployé, app `dcipher` `RUNNING`, image `2026-11-08.1`, sauvegarde Hetzner en place.** Code mis à jour le 10/11
 (onglet All trips, sans sudo : `rsync`, `chown`, `app.redeploy`), *vérifié le 10/11* : `dash` et `ingest` `running`, `/api/health` 200.
 Mis à jour le 11/11 au soir (`623f851`, définitions `2026-11-11.1` : accélérations, freinage, PID 0x5C réfuté), même procédure ;
-*vérifié le 11/11* : fichiers identiques au dépôt (SHA-256), `dash` et `ingest` `running`, `/api/health` 200, nouveaux panneaux servis. Dernier code déployé le 08/11 au soir (cache, gzip, vidéo à 8 tuiles) : *vérifié par une vidéo 1080p relue au `ffprobe`*. Export vidéo
+*vérifié le 11/11* : fichiers identiques au dépôt (SHA-256), `dash` et `ingest` `running`, `/api/health` 200, nouveaux panneaux servis.
+Puis `cab08be` à 19:13 (recollage d'un trajet après une pause du direct), *vérifié* de même. Dernier code déployé le 08/11 au soir (cache, gzip, vidéo à 8 tuiles) : *vérifié par une vidéo 1080p relue au `ffprobe`*. Export vidéo
 vérifié le 08/11 sur l'iGPU (trajet de 8 min 45 en ×8, 1080p : 1 970 images en 34 s, 41 Mo, H.264 High relu au `ffprobe`, cache
 resservi). Vérifié le 08/11 :
 `dash` sur 0.0.0.0:30130 (200 par 100.99.89.56 et 192.168.1.161, 403 par les noms `ts.net` et `nas`), `ingest` que sur

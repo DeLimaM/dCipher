@@ -81,6 +81,12 @@ recollage échouent sur le code d'avant. Redémarrage du service pendant la paus
 publié, capture pas finie) ; avant, la suite n'entrait dans aucun trajet (*vu le 11/11 par un essai*).
 Le laptop garde la version déjà rapatriée d'un trajet recollé ensuite : la synchro signale le conflit sans rien toucher.
 
+**Déployé sur le NAS le 11/11 à 19:13** (`cab08be`). Trajet du jour réparé à la main (*vérifié le 11/11*) : reconstruit
+depuis la capture `323946151-7` par le même code, un seul trajet `20261111T174642Z` (18:46:42 → 18:50:49, 18 535
+échantillons, 13 474 trames, autant que les deux morceaux réunis). Morceaux et manifeste du second mis de côté, pas
+effacés : `data/remplaces/2026-11-11-recollage/` sur le NAS, `~/.local/share/voiture-ecu/remplaces/` sur le laptop.
+Même empreinte SHA-256 du `.bin` des deux côtés, synchro sans conflit.
+
 ## Suivre un essai depuis le laptop
 
 - Sur le NAS, sans sudo : `ss -tn "( sport = :30131 )"` donne l'adresse de la carte. 100.x = par Tailscale (partage),
