@@ -8,7 +8,7 @@
 # period (secondes entre deux interrogations).
 # Formules OBD : SAE J1979 / ISO 15031-5. Liste réellement supportée : J1.
 
-version: "2026-11-08.2"
+version: "2026-11-11.1"
 
 ecu:
   tx_id: 0x7E0    # calculateur moteur, adressage physique (vehicule.md)
@@ -32,8 +32,8 @@ signals:
   - {name: rail_kpa,     label: Rail pressure,           obd_pid: 0x23, bytes: 2, formula: "(A*256+B)*10",   unit: kPa,    period: 1.0}
   - {name: coolant,      label: Coolant temperature,          obd_pid: 0x05, bytes: 1, formula: "A-40",           unit: °C,     period: 2.0}
   - {name: intake_temp,  label: Intake air temperature, obd_pid: 0x0F, bytes: 1, formula: "A-40",          unit: °C,     period: 2.0}
-  # Annoncé par la voiture comme température d'huile ; statut : signaux.md.
-  - {name: oil_pid,      label: Oil temperature,        obd_pid: 0x5C, bytes: 1, formula: "A-40",           unit: °C,     period: 5.0, status: unverified}
+  # Annoncé par la voiture comme température d'huile, mais suit l'eau : pas une mesure d'huile (signaux.md).
+  - {name: oil_pid,      label: "PID 5C temperature (tracks coolant, not oil)", obd_pid: 0x5C, bytes: 1, formula: "A-40", unit: °C, period: 5.0, status: refuted}
   - {name: ambient_temp, label: Ambient temperature,     obd_pid: 0x46, bytes: 1, formula: "A-40",           unit: °C,     period: 10.0}
   - {name: baro_kpa,     label: Barometric pressure,     obd_pid: 0x33, bytes: 1, formula: "A",              unit: kPa,    period: 10.0}
   - {name: battery,      label: ECU voltage,        obd_pid: 0x42, bytes: 2, formula: "(A*256+B)/1000", unit: V,      period: 5.0}
@@ -86,5 +86,14 @@ broadcast:
   - {name: trip_fuel_l, label: Trip fuel, can_id: 0x646, bytes: 6, formula: "((E*256+F) & 0x1FFF)*0.1", unit: L}
   # Totalisateur : 28 bits depuis l'octet 2, 0,01 km (trames.md).
   - {name: odometer, label: Odometer, can_id: 0x5D7, bytes: 6, formula: "((C<<20)|(D<<12)|(E<<4)|(F>>4))*0.01", unit: km, min_period: 5}
+  # Capteur inertiel de l'ESP (12E, 10 ms) : octet 0 longitudinal, octets 1-2 latéral, octet 3 et quartet haut de
+  # l'octet 4 lacet. Positif vers l'avant et vers la gauche. Échelles : trames.md.
+  - {name: lat_g, label: Lateral acceleration, can_id: 0x12E, bytes: 3, formula: "(B*256+C-32768)*0.00444", unit: g, min_period: 0.1}
+  - {name: long_g, label: Longitudinal acceleration, can_id: 0x12E, bytes: 1, formula: "(A-199)*0.00474", unit: g, min_period: 0.1}
+  - {name: yaw_rate, label: Yaw rate, can_id: 0x12E, bytes: 5, formula: "(((D<<4)|(E>>4))-2048)*0.1119", unit: °/s, min_period: 0.1}
+  # Pression de freinage, unité inconnue : 0 ou 1 pied levé (trames.md). Aussi en 090 octet 0, toutes les 10 ms.
+  - {name: brake_pressure, label: Brake pressure, can_id: 0x352, bytes: 4, formula: "D", unit: raw, min_period: 0.1, status: unverified}
+  # Contacteur de stop, 1 pédale enfoncée. Le bit 4 du même octet est son contact inverse.
+  - {name: brake_switch, label: Brake pedal switch, can_id: 0x350, bytes: 6, formula: "(F>>6) & 1", unit: "1=pressed", min_period: 0.1}
   # Minutes qui tournent contact coupé : sert à dater les trajets de la carte (ingest.py, trames.md).
   - {name: vehicle_minutes, label: Vehicle minute counter, can_id: 0x350, bytes: 4, formula: "(B<<16)|(C<<8)|D", unit: min, min_period: 30}

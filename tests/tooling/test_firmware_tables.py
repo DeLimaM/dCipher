@@ -24,6 +24,12 @@ def test_tables_contiennent_les_requetes_et_les_trames_decodees():
     assert "{0x186, 100}" in texte and "{0x66A, 0}" in texte and "eco_request" not in texte
 
 
+def test_capteur_inertiel_et_frein_gardes_a_100_ms():
+    texte = generateur().render()
+    assert "{0x12E, 100}, /* lat_g, long_g, yaw_rate */" in texte and "{0x352, 100}, /* brake_pressure */" in texte
+    assert "{0x350, 100}, /* brake_switch, vehicle_minutes */" in texte  # la plus fine des deux cadences
+
+
 def test_ecriture(tmp_path, monkeypatch, capsys):
     gen = generateur()
     monkeypatch.setattr(gen, "OUT", tmp_path / "t.h")
