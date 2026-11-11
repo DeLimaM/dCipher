@@ -18,12 +18,14 @@
 
 #if CONFIG_DCIPHER_BOARD_WICAN_PRO
 #define BOARD_HAS_SLEEP 1 /* mesure de la batterie et veille (sleep_mode.c) */
+#define BOARD_LED_RGB true /* LED RGB : couleurs de tn_led_rgb */
 #define BOARD_NAME "wican-pro"
 #define BOARD_FW_SUFFIX "-wican"
 #define BOARD_CAN_TX GPIO_NUM_2
 #define BOARD_CAN_RX GPIO_NUM_1
 #else
 #define BOARD_HAS_SLEEP 0 /* ni mesure de tension, ni moyen de couper son alimentation (autonome.md) */
+#define BOARD_LED_RGB false /* une LED verte : motifs réseau seulement */
 #define BOARD_NAME "waveshare"
 #define BOARD_FW_SUFFIX ""
 #define BOARD_CAN_TX GPIO_NUM_15
@@ -37,7 +39,8 @@ void board_can_tx_recessive(void);
 /* Transceiver actif (true) ou en veille, sans effet sur la ligne (false). Sans broche de veille : rien à faire. */
 void board_transceiver(bool active);
 void board_led_init(void);
-void board_led(bool on);
+/* Niveaux de 0 à 255. LED d'une seule couleur : allumée dès qu'un niveau n'est pas nul. */
+void board_led_rgb(uint8_t r, uint8_t g, uint8_t b);
 
 /* Veille, WiCAN Pro seulement (BOARD_HAS_SLEEP), d'après wican-fw v4.52p. */
 /* Tension batterie arrondie au dixième (ts_battery_mv), false si la mesure échoue. */

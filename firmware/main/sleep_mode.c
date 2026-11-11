@@ -100,7 +100,7 @@ static void sleep_task(void *arg)
         s_prepare();
     }
     board_transceiver(false); /* STB à 1 */
-    board_led(false);
+    board_led_rgb(0, 0, 0);
     ts_chip_t chip = {0};
     s_report.asleep_ms = (int16_t)board_obd_chip_sleep();
     board_obd_chip_last(s_report.rsp, sizeof(s_report.rsp));

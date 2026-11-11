@@ -29,6 +29,7 @@ TVS SM24CANB, 120 Ω sur cavalier (à laisser **ouvert**).
 | `components/tripcore/` | Journal, trajets (`tripcore`), décisions réseau et LED (`tripnet`), service USB (`tripusb`), C pur |
 | `main/main.c` | TWAI, USB, tâches FreeRTOS |
 | `main/board.{h,c}` | Broches, veille du transceiver, LED, puce OBD et tension batterie selon la carte |
+| `main/status_led.c`, `tn_led_rgb` dans `tripnet.c` | LED d'état, couleurs et motifs : `led.md` |
 | `main/sleep_mode.c`, `components/tripcore/tripsleep.c` | Veille du WiCAN Pro, d'après wican-fw (GPL-3.0) : `veille.md` |
 | `sdkconfig.wican` | Ajout pour le WiCAN Pro (`CONFIG_DCIPHER_BOARD_WICAN_PRO`) |
 | `sdkconfig.defaults` | Seule config versionnée (console sur UART0, USB réservé à slcan) |

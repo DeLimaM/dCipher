@@ -30,6 +30,7 @@
 #include "board.h"
 #include "board_service.h"
 #include "sleep_mode.h"
+#include "status_led.h"
 #include "can_node.h"
 #include "esp_attr.h"
 #include "esp_timer.h"
@@ -243,12 +244,14 @@ static bool hal_open(void *ctx, slcan_mode_t mode, uint32_t bitrate)
     /* En écoute seule, la broche TX reste le GPIO simple au niveau haut posé au
      * démarrage ou à la dernière fermeture : rien à faire. */
     board_transceiver(true);
+    status_led_can_open(true);
     return true;
 }
 
 static void hal_close(void *ctx)
 {
     (void)ctx;
+    status_led_can_open(false);
     board_transceiver(false); /* bus relâché avant que le TWAI ne lâche sa broche TX */
     if (s_node != NULL) {
         twai_node_disable(s_node);
@@ -423,6 +426,7 @@ static void bridge_park(void)
     vTaskSuspend(s_host_task);
     vTaskSuspend(s_bus_task);
     hal_close(NULL);
+    status_led_park();
 }
 
 /* ---------------------------------------------------------- Tâches ---- */
@@ -521,6 +525,7 @@ void app_main(void)
     };
     slcan_init(&s_slcan, &hal);
     board_service_init(usb_write_service);
+    status_led_start(true);
 
     xTaskCreatePinnedToCore(bus_task, "bus", 4096, NULL, 6, &s_bus_task, 1);
     xTaskCreatePinnedToCore(host_task, "host", 4096, NULL, 5, &s_host_task, 0);

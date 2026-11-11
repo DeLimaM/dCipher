@@ -96,11 +96,9 @@ void board_can_tx_recessive(void)
 #define AW2023_LCTR 0x30
 #define AW2023_LCFG0 0x31
 #define AW2023_PWM0 0x34
-#define LED_GREEN 1
-#define LED_LEVEL 200
 
 static i2c_master_dev_handle_t s_led;
-static int s_led_on = -1;
+static int s_led_level[3] = {-1, -1, -1}; /* dernier niveau écrit, par couleur */
 
 void board_early_init(void)
 {
@@ -178,14 +176,14 @@ void board_led_init(void)
     }
 }
 
-void board_led(bool on)
+void board_led_rgb(uint8_t r, uint8_t g, uint8_t b)
 {
     /* Appelée toutes les 25 ms : on n'écrit sur l'I2C qu'aux changements. */
-    if (s_led_on == (int)on) {
-        return;
-    }
-    if (led_write(AW2023_PWM0 + LED_GREEN, on ? LED_LEVEL : 0)) {
-        s_led_on = on;
+    const uint8_t level[3] = {r, g, b};
+    for (uint8_t i = 0; i < 3; i++) {
+        if (s_led_level[i] != level[i] && led_write(AW2023_PWM0 + i, level[i])) {
+            s_led_level[i] = level[i];
+        }
     }
 }
 
@@ -456,9 +454,9 @@ void board_led_init(void)
     output(LED_GPIO, GPIO_MODE_OUTPUT, 1);
 }
 
-void board_led(bool on)
+void board_led_rgb(uint8_t r, uint8_t g, uint8_t b)
 {
-    gpio_set_level(LED_GPIO, on ? 0 : 1);
+    gpio_set_level(LED_GPIO, (r | g | b) != 0 ? 0 : 1);
 }
 
 bool board_battery_mv(uint32_t *mv)

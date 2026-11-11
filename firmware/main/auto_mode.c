@@ -37,6 +37,7 @@
 #include "poll_table.h"
 #include "psa/crypto.h"
 #include "ring_flash.h"
+#include "status_led.h"
 #include "tailnet.h"
 #include "tripcore.h"
 
@@ -44,7 +45,6 @@
 #define NET_TICK_MS 1000u
 #define SCAN_MAX_AP 32
 #define BENCH_TRIP_MS 90000u
-#define LED_TICK_MS 25 /* LED : board.h */
 /* Au-dessus de toutes les tâches de MicroLink (7 au plus), dont deux tournent sur le même cœur : leur cryptographie
  * figeait l'enregistreur jusqu'à 1,6 s (mesuré le 09/11). */
 #define LOGGER_PRIORITY 8
@@ -64,7 +64,7 @@ static bool s_watch_host;
 static RTC_NOINIT_ATTR uint32_t s_host_restart;
 static tc_ring_t s_ring;
 /* Veille (auto_mode_park) : chaque tâche s'arrête d'elle-même à un point sûr, hors verrou du journal. */
-static atomic_bool s_park, s_logger_parked, s_net_parked, s_led_parked;
+static atomic_bool s_park, s_logger_parked, s_net_parked;
 static SemaphoreHandle_t s_ring_lock;
 static uint32_t s_boot_id;
 static volatile bool s_capturing;
@@ -73,8 +73,6 @@ static atomic_bool s_time_known;
 static uint64_t s_time_offset_ms; /* écrit une seule fois, avant s_time_known */
 static atomic_uint s_capture_started_ms;
 static const char *s_base_url; /* NAS : adresse locale, ou sur le tailnet pendant le partage de connexion */
-static atomic_uint s_led_pattern;
-static atomic_uint s_led_start_ms;
 static EventGroupHandle_t s_wifi_events;
 #define WIFI_GOT_IP BIT0
 #define WIFI_FAILED BIT1
@@ -206,6 +204,7 @@ static void capture_begin(logger_t *l, uint64_t t)
     s_stats.trips++;
     atomic_store(&s_capture_started_ms, (uint32_t)t);
     s_capturing = true;
+    status_led_capturing(true);
 }
 
 static void capture_end(void)
@@ -214,6 +213,7 @@ static void capture_end(void)
     tc_ring_end(&s_ring);
     xSemaphoreGive(s_ring_lock);
     s_capturing = false;
+    status_led_capturing(false);
     atomic_store(&s_capture_closed, true);
 }
 
@@ -399,39 +399,6 @@ static void logger_task(void *arg)
             atomic_store(&s_logger_parked, true);
             vTaskSuspend(NULL);
         }
-    }
-}
-
-/* ---------------------------------------------------------------- LED ---- */
-
-static void led_set(tn_led_t pattern)
-{
-    if (atomic_load(&s_led_pattern) != (unsigned)pattern) {
-        atomic_store(&s_led_start_ms, (uint32_t)now_ms());
-        atomic_store(&s_led_pattern, (unsigned)pattern);
-    }
-}
-
-static void led_idle(bool searching)
-{
-    tn_led_t pattern = (tn_led_t)atomic_load(&s_led_pattern);
-    if (tn_led_finished(pattern, (uint32_t)now_ms() - atomic_load(&s_led_start_ms))) {
-        led_set(searching ? TN_LED_SEARCH : TN_LED_OFF);
-    }
-}
-
-static void led_task(void *arg)
-{
-    (void)arg;
-    for (;;) {
-        if (atomic_load(&s_park)) {
-            board_led(false);
-            atomic_store(&s_led_parked, true);
-            vTaskSuspend(NULL);
-        }
-        tn_led_t pattern = (tn_led_t)atomic_load(&s_led_pattern);
-        board_led(tn_led_on(pattern, (uint32_t)now_ms() - atomic_load(&s_led_start_ms)));
-        vTaskDelay(pdMS_TO_TICKS(LED_TICK_MS));
     }
 }
 
@@ -764,7 +731,7 @@ static bool drain(uint32_t pending, bool via_tailnet)
             char progress[80];
             snprintf(progress, sizeof(progress), ",\"state\":\"uploading\",\"upload_done\":%" PRIu32 ",\"upload_total\":%" PRIu32,
                      done, total);
-            led_set(TN_LED_UPLOAD);
+            status_led_net(TN_LED_UPLOAD);
             post_status(total - done, progress);
             ok = upload_one(&p);
             ok ? s_stats.upload_ok++ : s_stats.upload_fail++;
@@ -775,7 +742,7 @@ static bool drain(uint32_t pending, bool via_tailnet)
             }
         } else if (s_capturing) {
             pending = 0;
-            led_set(TN_LED_LIVE);
+            status_led_net(TN_LED_LIVE);
             if (t - status_at >= STREAM_STATUS_MS) {
                 status_at = t;
                 post_status(0, ",\"state\":\"live\"");
@@ -805,7 +772,7 @@ static bool link_session(const auto_network_t *net, bool via_tailnet, uint32_t p
 {
     bool visible = pending > 0 || via_tailnet;
     if (visible) {
-        led_set(TN_LED_UPLOAD);
+        status_led_net(TN_LED_UPLOAD);
     }
     bool ok = wifi_connect(net);
     if (!ok) {
@@ -832,9 +799,9 @@ static bool link_session(const auto_network_t *net, bool via_tailnet, uint32_t p
     }
     esp_wifi_disconnect();
     if (visible) {
-        led_set(ok ? TN_LED_DONE : TN_LED_FAILED);
+        status_led_net(ok ? TN_LED_DONE : TN_LED_FAILED);
     } else {
-        led_set(TN_LED_OFF);
+        status_led_net(TN_LED_OFF);
     }
     return ok;
 }
@@ -880,7 +847,7 @@ static void net_task(void *arg)
             .hotspot_ready = s_hotspot_ready && t >= s_hotspot_retry_at,
             .capture_elapsed_ms = (uint32_t)t - atomic_load(&s_capture_started_ms),
         };
-        led_idle(configured && pending > 0);
+        status_led_net_idle(configured && pending > 0);
         bool hotspot = s_switch_to_hotspot;
         s_switch_to_hotspot = false;
         int best = -1;
@@ -917,7 +884,7 @@ void auto_mode_park(void)
 {
     atomic_store(&s_park, true);
     wait_parked(&s_logger_parked, 2000);
-    wait_parked(&s_led_parked, 1000);
+    status_led_park();
     wait_parked(&s_net_parked, PARK_NET_TIMEOUT_MS);
     esp_wifi_stop(); /* même si l'envoi n'a pas fini : il reprendra au prochain réveil */
 }
@@ -929,11 +896,11 @@ void auto_mode_start(const auto_config_t *cfg, bool watch_host)
     s_boot_id = esp_random();
     s_ring_lock = xSemaphoreCreateMutex();
     psa_crypto_init();
-    board_led_init();
+    status_led_start(false);
     if (!ring_init()) {
         note_error("journal flash indisponible");
+        status_led_fault(true);
     }
     xTaskCreatePinnedToCore(logger_task, "logger", 6144, NULL, LOGGER_PRIORITY, NULL, 1);
     xTaskCreatePinnedToCore(net_task, "net", 8192, NULL, 4, NULL, 0);
-    xTaskCreatePinnedToCore(led_task, "led", 2048, NULL, 2, NULL, 0);
 }
