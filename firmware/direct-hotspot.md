@@ -10,7 +10,9 @@ Décidé par moi le 09/11/2026 au soir : hybride partage iPhone / Wi-Fi connu, p
 
 ## Règle de découpage (`tripcut.py`, seul endroit)
 
-Début : premier régime ≥ 300 tr/min. Fin : moteur coupé ≥ 2 min (`CUT_AFTER_S`), vu dans les trames ou par manque de données. Le trajet finit 5 s après le dernier régime (`TAIL_S`). Plus rien reçu depuis 150 s (`SETTLE_SECONDS`) : le NAS le referme seul.
+Début : premier régime ≥ 300 tr/min. Fin : moteur coupé ≥ 2 min (`CUT_AFTER_S`), vu dans les trames ou par manque de données. Le trajet finit 5 s après le dernier régime (`TAIL_S`). Plus rien reçu depuis 150 s (`SETTLE_SECONDS`) : le NAS le referme seul ; si la même capture reprend moins de 2 min
+après le dernier régime (heure des données), il le rouvre et le recolle sous le même identifiant (depuis le 11/11,
+`direct-essais.md`).
 Une coupure de courant n'est donc plus une fin de trajet. Capture sans date sûre (`approximate`) : jamais recollée. Trames avant le premier régime : gardées dans la capture, absentes du trajet.
 *Sur les 6 trajets réels du 09/11 repassés dedans* : 09:03 (134 s) et 09:06 (651 s), séparés de 22 s, deviennent **un seul trajet de 807 s** ; les autres restent seuls, 15 s de fin retirées sur l'un d'eux. Les trajets déjà sur le NAS ne sont pas recalculés.
 

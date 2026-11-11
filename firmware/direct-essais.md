@@ -56,6 +56,31 @@ direct, tout gardé dans le journal puis envoyé par le Wi-Fi de la maison à l'
   distingué*. Trajet 5 : carte démarrée à 16:14:24 (d'après `uptime_ms`), capture ouverte 2 s après.
 - PID `0x5C` lu sur les deux trajets : il suit l'eau (`../../signaux.md`). LED *non relevée*.
 
+## 11/11/2026 18:46 : trajet coupé en deux par le NAS (*vérifié le 11/11*, défaut ouvert)
+
+Premier trajet de la carte aux définitions `2026-11-11.1` (capture `323946151-7`), une seule conduite de 18:46:42 à
+18:50:49. Le NAS en a fait deux trajets, `20261111T174642Z` (jusqu'à 18:47:20,719, en accélération à 18 km/h) et
+`20261111T174720Z` (dès 18:47:20,765). Capture saine : heure toujours croissante, aucun trou de plus d'1 s, aucun
+événement à 18:47:20.
+
+- Dates de création sur le NAS : trajet 1 ouvert à 18:46:43, **fermé à 18:49:58** ; trajet 2 ouvert à **18:50:16**,
+  avec des données datées de 18:47:20. Le direct s'est donc arrêté ~2 min 50 (dernière réception vers 18:47:28) puis
+  la carte a repris à son dernier offset confirmé.
+- Côté NAS, `settle()` ferme un trajet après `SETTLE_SECONDS` = 150 s sans rien recevoir (`core/captures.py`), règle
+  faite pour une carte qui perd le courant. Le cutter repart alors hors trajet : la suite de la même capture ouvre un
+  nouveau trajet.
+- Cause de la pause : *hypothèse*, passage du Wi-Fi de la maison au partage iPhone en quittant la maison (le NAS voit
+  la carte par 192.168.1.119 et par 100.76.16.93 ; pas de journal de la carte pour le prouver).
+
+**Corrigé le 11/11** (recollage, choix de moi) : `settle()` garde le trajet qu'il ferme ; si la même capture reprend
+et que son premier enregistrement tombe moins de `CUT_AFTER_S` après le dernier régime, le trajet est rouvert sous le
+même identifiant, réécrit depuis ses captures, puis republié entier (`_continue_settled`, `core/captures.py`). Tests :
+reprise en direct, fin envoyée d'un bloc, morceau sans trame entière, redémarrage du service, trajet à cheval sur
+deux captures, et nouvel arrêt du moteur (autre trajet, le premier n'est pas republié). *Vérifié* : les cinq tests de
+recollage échouent sur le code d'avant. Redémarrage du service pendant la pause : même recollage (trajet repris déjà
+publié, capture pas finie) ; avant, la suite n'entrait dans aucun trajet (*vu le 11/11 par un essai*).
+Le laptop garde la version déjà rapatriée d'un trajet recollé ensuite : la synchro signale le conflit sans rien toucher.
+
 ## Suivre un essai depuis le laptop
 
 - Sur le NAS, sans sudo : `ss -tn "( sport = :30131 )"` donne l'adresse de la carte. 100.x = par Tailscale (partage),

@@ -9,6 +9,7 @@ Aucun chemin vers le bus.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import threading
@@ -23,7 +24,7 @@ from .decoder import Event
 from .definitions import Definitions
 from .frames import FrameRecorder
 from .storage import RawFrame, RawLog, SessionDb, utc_iso
-from .tripcut import TAIL_S, TripCutter
+from .tripcut import CUT_AFTER_S, TAIL_S, TripCutter
 from .tripfile import (
     TIME_ANCHOR,
     Trip,
@@ -70,6 +71,16 @@ class _OpenTrip:
     db: SessionDb | None = None
 
 
+@dataclass
+class _Settled:
+    """Trajet fermé faute de réception : si la même capture reprend avant la fin du moteur, il continue."""
+
+    trip: _OpenTrip
+    stem: str
+    last_engine: float
+    last_ts: float
+
+
 class CaptureStore:
     def __init__(
         self, folder: Path, sessions: Path, defs: Definitions, date: Date, allocate: Allocate, publish: Publish
@@ -91,6 +102,7 @@ class CaptureStore:
         self._mode = ""
         self._firmware = ""
         self._open: _OpenTrip | None = None
+        self._settled: _Settled | None = None
         self._broken: set[str] = set()
         self._touched: list[str] = []
         self._decoded = True
@@ -242,6 +254,7 @@ class CaptureStore:
     # ------------------------------------------------------------------ captures ----
 
     def _begin(self, stem: str, header: Trip, when: TripTime) -> None:
+        self._settled = None
         if when.approximate:  # date incertaine : impossible de savoir si elle prolonge le trajet ouvert
             self._stop_open_trip()
         trip = self._open
@@ -304,11 +317,16 @@ class CaptureStore:
             data = self._read(stem)
             if data:
                 self._ingest(data)
+            if self._open is not None and self._open.done and not meta.get("complete"):
+                # Publié par settle() avant le redémarrage, capture pas finie : la suite doit pouvoir le recoller.
+                trip, cutter = self._open, self._cutter
+                self._stop_open_trip()
+                self._settled = _Settled(trip, stem, cutter.last_engine, cutter.last_ts)
 
-    def _replay(self, stem: str, trip: _OpenTrip) -> None:
+    def _replay(self, stem: str, trip: _OpenTrip, data: bytes | None = None) -> None:
         meta = self._meta(stem)
         assert meta is not None
-        capture, start = parse_trip(self._read(stem)), float(meta["start"])
+        capture, start = parse_trip(self._read(stem) if data is None else data), float(meta["start"])
         records = sorted([*capture.frames, *capture.events], key=lambda r: r.ms)
         for record in records:
             ts = start + record.ms / 1000
@@ -347,6 +365,7 @@ class CaptureStore:
                 fh.write(chunk)
             if stem == self._stem:
                 try:
+                    self._continue_settled(chunk, current)
                     self._ingest(chunk)
                 except TripFormatError:
                     os.truncate(self._data(stem), current)  # la capture ne contient que du valide : la reprise le relit
@@ -371,6 +390,7 @@ class CaptureStore:
                 with self._data(stem).open("ab") as fh:
                     fh.write(tail)
             if stem == self._stem and tail:
+                self._continue_settled(tail, len(known))
                 self._ingest(tail)
             meta = self._meta(stem)
             assert meta is not None
@@ -383,10 +403,44 @@ class CaptureStore:
         now = time.time() if now is None else now
         with self._lock:
             if self._open is not None and now - self._last_received >= SETTLE_SECONDS:
+                trip, stem, cutter = self._open, self._stem, self._cutter
                 self._stop_open_trip()
+                assert stem is not None
+                self._settled = _Settled(trip, stem, cutter.last_engine, cutter.last_ts)
+
+    def _continue_settled(self, chunk: bytes, known: int) -> None:
+        """Le direct a seulement pris du retard : la suite de la capture prolonge le trajet fermé par settle().
+
+        Décidé sur l'heure des données, comme le découpage : si le premier enregistrement du morceau tombe moins de
+        CUT_AFTER_S après le dernier régime, le trajet est rouvert sous le même identifiant et réécrit depuis ses
+        captures, jusqu'au morceau qui arrive (`known` octets de la capture en cours).
+        """
+        settled = self._settled
+        if settled is None or settled.stem != self._stem:
+            return
+        frames = [r for r in copy.deepcopy(self._stream).feed(chunk) if isinstance(r, TripFrame)]
+        if not frames:
+            return  # rien d'entier dans ce morceau : la décision attend le suivant
+        self._settled = None
+        if self._start + frames[0].ms / 1000 - settled.last_engine >= CUT_AFTER_S:
+            return
+        trip = settled.trip
+        assert trip.captures[-1] == settled.stem
+        trip.done = False
+        self._manifest(trip.captures[0], trip.t0).write_text(
+            json.dumps({"session": trip.session_id, "done": False}), encoding="utf-8"
+        )
+        self._open = trip
+        self._cutter = TripCutter(True, settled.last_engine, settled.last_ts)
+        self._new_writer(trip)
+        for earlier in trip.captures[:-1]:
+            self._replay(earlier, trip)
+        self._replay(settled.stem, trip, self._read(settled.stem)[:known])
+        self._touched.append(trip.session_id)
 
     def flush(self) -> tuple[list[str], bool]:
         """Rien d'autre n'arrivera : le trajet ouvert se termine tout de suite."""
         with self._lock:
+            self._settled = None
             self._stop_open_trip()
             return list(dict.fromkeys(self._touched)), self._decoded
