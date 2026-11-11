@@ -29,6 +29,7 @@
 #include "auto_mode.h"
 #include "board.h"
 #include "board_service.h"
+#include "sleep_mode.h"
 #include "can_node.h"
 #include "esp_attr.h"
 #include "esp_timer.h"
@@ -64,6 +65,7 @@ static twai_node_handle_t s_node;
 static QueueHandle_t s_rx_queue;
 static SemaphoreHandle_t s_usb_lock;
 static slcan_t s_slcan;
+static TaskHandle_t s_bus_task, s_host_task;
 
 /* La file d'émission du pilote garde un pointeur vers la trame (pas de copie) :
  * chaque trame vit dans un emplacement du pool jusqu'à on_tx_done. */
@@ -414,6 +416,15 @@ uint32_t can_rx_dropped(void)
     return s_rx_dropped;
 }
 
+/* Avant la veille en mode pont (ordinateur parti, ou XS) : plus aucune commande traitée, CAN fermé. La carte
+ * redémarre au réveil. */
+static void bridge_park(void)
+{
+    vTaskSuspend(s_host_task);
+    vTaskSuspend(s_bus_task);
+    hal_close(NULL);
+}
+
 /* ---------------------------------------------------------- Tâches ---- */
 
 /*
@@ -495,6 +506,7 @@ void app_main(void)
         /* Ordinateur branché plus tard : bascule en pont par redémarrage, sauf au banc (il force l'enregistreur, ce
          * serait une boucle) et si ce démarrage-ci vient déjà d'une bascule ratée. */
         auto_mode_start(&cfg, !cfg.bench && !host_retried);
+        sleep_mode_start(auto_mode_park);
         return;
     }
 
@@ -510,6 +522,7 @@ void app_main(void)
     slcan_init(&s_slcan, &hal);
     board_service_init(usb_write_service);
 
-    xTaskCreatePinnedToCore(bus_task, "bus", 4096, NULL, 6, NULL, 1);
-    xTaskCreatePinnedToCore(host_task, "host", 4096, NULL, 5, NULL, 0);
+    xTaskCreatePinnedToCore(bus_task, "bus", 4096, NULL, 6, &s_bus_task, 1);
+    xTaskCreatePinnedToCore(host_task, "host", 4096, NULL, 5, &s_host_task, 0);
+    sleep_mode_start(bridge_park);
 }

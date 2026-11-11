@@ -10,16 +10,20 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #include "driver/gpio.h"
 #include "sdkconfig.h"
 
 #if CONFIG_DCIPHER_BOARD_WICAN_PRO
+#define BOARD_HAS_SLEEP 1 /* mesure de la batterie et veille (sleep_mode.c) */
 #define BOARD_NAME "wican-pro"
 #define BOARD_FW_SUFFIX "-wican"
 #define BOARD_CAN_TX GPIO_NUM_2
 #define BOARD_CAN_RX GPIO_NUM_1
 #else
+#define BOARD_HAS_SLEEP 0 /* ni mesure de tension, ni moyen de couper son alimentation (autonome.md) */
 #define BOARD_NAME "waveshare"
 #define BOARD_FW_SUFFIX ""
 #define BOARD_CAN_TX GPIO_NUM_15
@@ -34,3 +38,21 @@ void board_can_tx_recessive(void);
 void board_transceiver(bool active);
 void board_led_init(void);
 void board_led(bool on);
+
+/* Veille, WiCAN Pro seulement (BOARD_HAS_SLEEP), d'après wican-fw v4.52p. */
+/* Tension batterie arrondie au dixième (ts_battery_mv), false si la mesure échoue. */
+bool board_battery_mv(uint32_t *mv);
+/* Puce OBD endormie comme wican-fw : impulsion de reset, STSLEEP0 sur l'UART1, POWER DOWN à 0, broches tenues. Rend
+ * le délai de son endormissement après STSLEEP0, en ms ; -1 si elle ne s'endort pas (pas de « OK », broche d'état
+ * restée à 0) : elle est alors remise en reset. */
+int board_obd_chip_sleep(void);
+/* Puce OBD endormie : broche d'état à 1 (0 : en marche, ou tenue en reset). */
+bool board_obd_chip_asleep(void);
+/* Réponse à STSLEEP0 du dernier board_obd_chip_sleep, rendue lisible. */
+void board_obd_chip_last(char *rsp, size_t size);
+/* Puce OBD remise en reset (NRST à 0) : repli quand elle ne s'endort pas. */
+void board_obd_chip_reset(void);
+/* XO, diagnostic, rien sur le bus CAN : broche d'état à la sortie du reset, bannière, réponses à ATI, VTVERS et STSLCS
+ * (réglages de veille de la puce) à 2 Mbit/s, puis la séquence de veille carte éveillée (endormissement, état 5 s
+ * après, ATI sans réponse attendue, second endormissement) et retour en reset. Une dizaine de secondes. */
+size_t board_obd_chip_probe(char *out, size_t size);
