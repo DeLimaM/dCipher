@@ -1,6 +1,6 @@
 /*
- * Décisions réseau de l'enregistreur autonome, en C pur (testé sur l'hôte) : quel Wi-Fi rejoindre, quand chercher,
- * quoi afficher sur la LED, lecture de l'heure donnée par le NAS.
+ * Décisions réseau de l'enregistreur autonome, en C pur (compilé aussi sur l'hôte) : quel Wi-Fi rejoindre, quand
+ * chercher, quoi afficher sur la LED, lecture de l'heure donnée par le NAS.
  */
 #pragma once
 

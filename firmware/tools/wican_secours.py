@@ -4,7 +4,8 @@
 À la mise sous tension, l'USB-C va au CH342F tant que le firmware ne l'a pas basculé vers l'USB natif. Ce script attend
 le port Serial-A du CH342F, l'ouvre avant ModemManager (TIOCEXCL), tient l'ESP32 en reset par RTS (EN bas), le relâche
 avec GPIO0 bas (mode téléchargement), puis flashe le build WiCAN dans le même processus. Sans fenêtre de secours dans le
-firmware (avant le 10/11), c'est une course contre son démarrage : recommencer la mise sous tension si elle est perdue.
+firmware (USB_RESCUE_WINDOW_MS, main/board.c), c'est une course contre son démarrage : recommencer la mise sous
+tension si elle est perdue.
 
 Usage, WiCAN débranché de la prise OBD, USB-C branché au laptop :
     ~/.espressif/python_env/idf6.0_py3.12_env/bin/python tools/wican_secours.py

@@ -84,7 +84,7 @@ def test_invalid(body, message):
 
 
 def test_definitions_reelles_lisent_le_maximum_de_pression_collecteur():
-    """0x4F octet D × 10 kPa : sert à valider l'échelle du PID 0x0B (07/11)."""
+    """0x4F octet D × 10 kPa : sert à valider l'échelle du PID 0x0B."""
     defs = load(Path(__file__).resolve().parents[2] / "definitions.yaml")
     signal = next(s for s in defs.signals if s.name == "map_max_kpa")
     assert signal.ident == 0x4F
@@ -161,7 +161,7 @@ def test_nom_partage_entre_derive_et_trame_diffusee_refuse():
 @pytest.mark.parametrize(
     ("can_id", "trame", "attendu"),
     [
-        (0x646, "00410A2881562AA0", {"trip_l100": 6.5, "trip_km": 520.0, "trip_fuel_l": 34.2}),  # écran du 07/11
+        (0x646, "00410A2881562AA0", {"trip_l100": 6.5, "trip_km": 520.0, "trip_fuel_l": 34.2}),  # écran de bord
         (0x186, "00002F9320FA22", {"pedal_pct": 100.0, "rpm_can": 0.0, "torque_can": -19.5}),
         (0x186, "00002F93200022", {"pedal_pct": 0.0, "rpm_can": 0.0, "torque_can": -19.5}),
         (0x66A, "05FE006363C00000", {"fuel_counter": 99.0}),

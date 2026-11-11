@@ -1,5 +1,5 @@
 /* LED d'état : une tâche affiche ce que fait la carte, dans les deux modes. Couleurs et motifs : tn_led_rgb
- * (tripnet.h), en C pur testé sur l'hôte. Ici, seulement l'état courant et l'écriture sur la LED (board.h). */
+ * (tripnet.h), en C pur compilé aussi sur l'hôte. Ici, seulement l'état courant et l'écriture sur la LED (board.h). */
 #pragma once
 
 #include <stdbool.h>

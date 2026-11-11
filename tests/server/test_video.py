@@ -428,7 +428,7 @@ def bord_droit(scene, o, indice):
 @pytest.mark.parametrize("qualite", [720, 1080])
 @pytest.mark.parametrize("pic", [93.0, 100.0, 999.9, 12345.6])
 def test_la_consommation_tient_dans_sa_tuile(qualite, pic):
-    """Capture du 08/11 : « 93.0 L/100 km » touchait le bord de la tuile."""
+    """Même large (« 93.0 L/100 km » et au-delà), la valeur ne touche pas le bord de sa tuile."""
     scene = consommation([5.0, pic, 8.0])
     plan = make_plan(scene, options(quality=qualite))
     indice = [line.measure["id"] for line in plan.tiles].index("fuel_l100")

@@ -46,7 +46,7 @@
 #define SCAN_MAX_AP 32
 #define BENCH_TRIP_MS 90000u
 /* Au-dessus de toutes les tâches de MicroLink (7 au plus), dont deux tournent sur le même cœur : leur cryptographie
- * figeait l'enregistreur jusqu'à 1,6 s (mesuré le 09/11). */
+ * figerait l'enregistreur (direct-hotspot.md). */
 #define LOGGER_PRIORITY 8
 /* Direct par le partage de connexion */
 #define TAILNET_TIMEOUT_MS 45000u
@@ -454,7 +454,7 @@ static int scan_best(const char *const *known, bool *hotspot)
     *hotspot = tn_ap_visible(s_cfg.hotspot.ssid, aps, count);
     int best = tn_pick_network(known, s_cfg.net_count, aps, count);
     if (!*hotspot && s_cfg.hotspot.ssid[0] != '\0' && s_capturing) {
-        /* Un iPhone peut ne répondre qu'à une demande qui le nomme (retours d'utilisateurs, à vérifier sur le mien). */
+        /* Un iPhone peut ne répondre qu'à une demande qui le nomme. */
         wifi_scan_config_t directed = {.ssid = (uint8_t *)s_cfg.hotspot.ssid};
         uint16_t found = 0;
         if (esp_wifi_scan_start(&directed, true) == ESP_OK && esp_wifi_scan_get_ap_num(&found) == ESP_OK) {

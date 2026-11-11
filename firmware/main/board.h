@@ -1,7 +1,7 @@
 /* Ce qui change d'une carte à l'autre, choisi à la compilation (Kconfig DCIPHER_BOARD, `BOARD=wican ./idf.sh`).
  *
  * - Waveshare ESP32-S3-RS485-CAN : TWAI TX/RX = GPIO15/16, transceiver TJA1051 toujours actif, LED verte sur GPIO17.
- * - MeatPi WiCAN Pro (schéma v1.51, page 3/3, et hw_config.h de wican-fw v4.52p, lus le 10/11/2026) :
+ * - MeatPi WiCAN Pro (schéma v1.51, page 3/3, et hw_config.h de wican-fw v4.52p) :
  *   TWAI TX/RX = GPIO2/1, transceiver TJA1044 dont STB (GPIO38) le met en veille, puce OBD sur le même bus
  *   tenue en reset (GPIO41), USB-C aiguillé par un PI3USB102E (GPIO11), LED RGB derrière un AW2023 en I2C.
  *

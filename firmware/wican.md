@@ -22,7 +22,13 @@ DTR/RTS), 1 → USB natif. Au démarrage :
 2. D+/D− tirés à la masse, SEL = 1 maintenu par `gpio_hold`, 250 ms, puis D+ tiré au 3V3 (forçage laissé actif) :
    l'hôte voit le CH342F partir et l'USB natif arriver.
 
-Après un reset logiciel ou par esptool, `gpio_hold` garde SEL à 1 : esptool reste sur le même port.
+Après un reset logiciel ou par esptool, `gpio_hold` garde SEL à 1 : esptool reste sur le même port. Flash par l'USB
+natif réussi ainsi (*vérifié le 10/11*).
+
+Raisons de ces étapes (*vues le 10/11*) : sans D+/D− tirés à la masse pendant la bascule, l'USB natif garde D+ haut ;
+l'hôte ne voit aucune déconnexion et continue de parler au CH342F, qui ne répond plus (`EPROTO`). Lever seulement le
+forçage à la fin laissait D+ sans tirage : l'USB natif n'apparaissait plus. Fenêtre de secours ajoutée le 10/11
+après un firmware devenu injoignable.
 
 ## Reprendre la main
 
@@ -61,7 +67,7 @@ Après un reset logiciel ou par esptool, `gpio_hold` garde SEL à 1 : esptool re
 - **Contact coupé depuis longtemps** : bus muet. Broche RX tenue à 1 même avec un tirage vers le bas, aucun front
   sur 1 s d'échantillonnage (diagnostic temporaire `XR`, retiré depuis). Le `350` « contact coupé compris » de
   `../../trames.md` vaut donc pour les minutes qui suivent la coupure, pas pour une voiture endormie.
-- **Puce OBD en reset ou en marche** : réception identique (12 990 / 12 978 trames en 10 s). Défaut retenu : reset
+- **Puce OBD en reset ou en marche** : réception identique (12 990 / 12 978 trames en 10 s, contact mis, mêmes indicateurs). Défaut retenu : reset
   (`CONFIG_DCIPHER_WICAN_OBD_CHIP_RESET`), elle ne peut rien acquitter.
 - Transceiver forcé actif dès le démarrage : aucune différence (essai temporaire, annulé).
 

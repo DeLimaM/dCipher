@@ -1,5 +1,5 @@
 /*
- * Cœur de l'enregistreur autonome, en C pur (testé sur l'hôte, comme slcan) :
+ * Cœur de l'enregistreur autonome, en C pur (compilé aussi sur l'hôte, comme slcan) :
  * - journal circulaire en flash, secteur par secteur, sans système de fichiers ;
  * - filtre des trames (lesquelles garder, à quelle cadence) et encodage d'un trajet ;
  * - découpage en trajets d'après le régime diffusé ;

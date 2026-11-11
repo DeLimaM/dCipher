@@ -5,9 +5,8 @@ version, refus des vitesses ≠ 500 kbit/s, écoute seule qui refuse d'émettre,
 auto-test TWAI (émission sans ACK + réception de ses propres trames, ce qui
 valide GPIO15/16 et le transceiver), garde lecture seule, horodatage, rafale.
 
-Condition (vérifiée le 07/11) : sans bus, il faut 120 Ω entre H et L, donc le cavalier
-120R FERMÉ pendant ce test : 17/20 ouvert, tout passe fermé. Explication probable : la
-ligne revient trop lentement au niveau récessif. À ROUVRIR avant la voiture.
+Condition : sans bus, il faut 120 Ω entre H et L, donc le cavalier 120R FERMÉ pendant
+ce test (firmware/README.md). À ROUVRIR avant la voiture.
 
 Usage (venv du logger, pyserial) :
     .venv/bin/python firmware/test/banc_autotest.py --sans-voiture /dev/ttyACM0

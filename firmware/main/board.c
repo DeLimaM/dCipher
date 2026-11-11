@@ -8,8 +8,8 @@
 static void output(gpio_num_t pin, gpio_mode_t mode, int level)
 {
     gpio_reset_pin(pin);
-    /* Niveau posé avant d'activer la sortie : jusqu'au 10/11, TX passait en sortie puis à 1, avec une impulsion
-     * dominante possible entre les deux. */
+    /* Niveau posé avant d'activer la sortie : dans l'autre ordre, une impulsion dominante serait possible sur TX
+     * entre les deux. */
     gpio_set_level(pin, level);
     gpio_set_direction(pin, mode);
 }
@@ -38,20 +38,18 @@ void board_can_tx_recessive(void)
 #define CAN_STB_GPIO GPIO_NUM_38
 /* Reset de la puce OBD (OBD_NRST au schéma), actif bas, en drain ouvert comme wican-fw. La puce partage CAN-H/CAN-L
  * avec le TWAI ; son transceiver est sur les pages 1-2 du schéma, non publiées. État choisi par Kconfig
- * (DCIPHER_WICAN_OBD_CHIP, défaut : reset, elle ne peut alors rien acquitter). Le 10/11 sur la voiture, contact mis :
- * réception identique en reset et en marche (12 990 / 12 978 trames en 10 s, mêmes indicateurs). */
+ * (DCIPHER_WICAN_OBD_CHIP, défaut : reset, elle ne peut alors rien acquitter ; la réception n'en dépend pas). */
 #define OBD_NRST_GPIO GPIO_NUM_41
 /* « POWER DOWN » au schéma, OBD_SLEEP_PIN dans wican-fw : 1 en marche, 0 avant sa veille. Rôle exact inconnu :
  * gardé à l'état de marche de wican-fw, et mis à 0 en veille comme lui (board_obd_chip_sleep). */
 #define OBD_SLEEP_GPIO GPIO_NUM_9
 /* État de la puce OBD (OBD_READY_PIN de wican-fw) : **0 = en marche, 1 = endormie**. Le commentaire de son hw_config.h
  * dit l'inverse (« High = Active »), son code non : elm327.h pose ELM327_READY = 0 et ELM327_SLEEP = 1, et sa veille
- * rendort la puce quand elle lit 0. Vérifié le 11/11 (XO) : à 0 la puce répond à ATI ; à 1, 550 ms après STSLEEP0,
- * elle ne répond plus (UART_WAKE est coupé) et n'émet rien. À 0 aussi tant que NRST la tient. Jusqu'à auto-15, lue à
- * l'envers : la puce endormie passait pour réveillée et finissait en reset. */
+ * rendort la puce quand elle lit 0 (veille.md). Endormie, la puce ne répond plus (UART_WAKE est coupé) et n'émet
+ * rien. À 0 aussi tant que NRST la tient. */
 #define OBD_READY_GPIO GPIO_NUM_7
 #define OBD_READY_TIMEOUT_MS 2000  /* elm327_init : dix lectures à 200 ms avant de renoncer */
-#define OBD_ASLEEP_TIMEOUT_MS 3000 /* mesuré : 550 ms avec POWER DOWN à 0, 2 110 ms à 1 */
+#define OBD_ASLEEP_TIMEOUT_MS 3000 /* au-delà des durées d'endormissement de la puce (veille.md) */
 /* UART1 vers la puce OBD (elm327.c de wican-fw) : TX = GPIO16, RX = GPIO15, 8N1. 2 Mbit/s, inscrits dans la puce par
  * wican-fw (STSBR puis STWBR) ; 115 200 d'origine, essayés ensuite comme lui. */
 #define OBD_UART UART_NUM_1
@@ -80,10 +78,10 @@ void board_can_tx_recessive(void)
 #define USB_SEL_GPIO GPIO_NUM_11
 #define USB_SEL_ESP 1
 /* D+ et D− tirés à la masse pendant la bascule : sans cela, l'USB natif garde D+ haut, l'hôte ne voit aucune
- * déconnexion et continue de parler au CH342, qui ne répond plus (EPROTO, vu le 10/11). */
+ * déconnexion et continue de parler au CH342, qui ne répond plus (EPROTO). */
 #define USB_SWITCH_DISCONNECT_MS 250
 /* Démarrage à froid : l'USB-C reste au CH342F pendant ce délai, pour qu'esptool reprenne toujours la main
- * (tools/wican_secours.py), quoi que fasse la suite du firmware. Ajouté le 10/11 après un firmware devenu injoignable. */
+ * (tools/wican_secours.py), quoi que fasse la suite du firmware. */
 #define USB_RESCUE_WINDOW_MS 3000
 #define I2C_SDA_GPIO GPIO_NUM_5
 #define I2C_SCL_GPIO GPIO_NUM_6
@@ -124,11 +122,11 @@ void board_early_init(void)
     output(USB_SEL_GPIO, GPIO_MODE_OUTPUT, USB_SEL_ESP);
     /* Maintenu à travers les resets logiciels et celui que déclenche esptool par l'USB-Serial-JTAG : le mode
      * téléchargement reste sur le même port, comme sur la Waveshare. Une coupure d'alimentation (ou EN) rend l'USB-C
-     * au CH342F (vérifié le 10/11 : flash par l'USB natif réussi). */
+     * au CH342F. */
     gpio_hold_en(USB_SEL_GPIO);
     vTaskDelay(pdMS_TO_TICKS(USB_SWITCH_DISCONNECT_MS));
-    /* D+ tiré au 3V3 et forçage laissé actif : l'hôte voit un nouveau périphérique. Le 10/11, lever seulement le forçage
-     * laissait D+ sans tirage : l'USB natif n'apparaissait plus. */
+    /* D+ tiré au 3V3 et forçage laissé actif : l'hôte voit un nouveau périphérique. Lever seulement le forçage
+     * laisserait D+ sans tirage : l'USB natif n'apparaîtrait pas. */
     usb_serial_jtag_pull_override_vals_t attached = {.dp_pu = true};
     usb_serial_jtag_ll_phy_enable_pull_override(&attached);
 }
@@ -433,7 +431,7 @@ size_t board_obd_chip_probe(char *out, size_t size)
 
 #else /* Waveshare ESP32-S3-RS485-CAN */
 
-/* LED verte « RS485 » : anode au 3V3, cathode sur TXD1 (schéma lu le 08/11). 0 l'allume. Le port RS485 ne sert pas :
+/* LED verte « RS485 » : anode au 3V3, cathode sur TXD1 (schéma). 0 l'allume. Le port RS485 ne sert pas :
  * RS485_EN reste à 0, le transceiver n'émet jamais. */
 #define LED_GPIO GPIO_NUM_17
 #define RS485_EN_GPIO GPIO_NUM_21

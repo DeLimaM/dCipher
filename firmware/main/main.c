@@ -38,10 +38,8 @@
 #include "slcan.h"
 
 /* Bit à 500 kbit/s posé à la main : 80 MHz (APB) / 8 = 20 quanta de 100 ns, échantillon après 1 + 16 quanta (85 %).
- * Le calcul du pilote (esp_twai.c) donne le même bit mais un SJW de 1 quantum (phase_seg2 / 2) : sur la Sandero, le
- * WiCAN décrochait alors des centaines de fois par seconde et perdait 4 à 5 % des trames, en écoute seule. Avec un SJW
- * de 3 : aucune erreur, aucune perte (mesuré le 11/11, SJW 1 / 3 / 1 sur le même bus). Le 87,5 % demandé avant
- * n'était pas tenu (85 % réels). */
+ * Le calcul du pilote (esp_twai.c) donne le même bit mais un SJW de 1 quantum (phase_seg2 / 2), trop court pour
+ * suivre le bus de la Sandero : le TWAI décroche et perd des trames. SJW de 3 ici (README.md, « Timing du bit »). */
 #define CAN_SAMPLE_POINT_PERMILL 850 /* config. de base exigée par le pilote, remplacée par CAN_TIMING ensuite */
 static const twai_timing_advanced_config_t CAN_TIMING = {.brp = 8, .prop_seg = 0, .tseg_1 = 16, .tseg_2 = 3, .sjw = 3};
 _Static_assert(SLCAN_BITRATE == 80000000u / (8u * (1u + 16u + 3u)), "CAN_TIMING suppose 500 kbit/s sur l'APB à 80 MHz");
@@ -435,8 +433,8 @@ static void bridge_park(void)
  * Réception sans perte. Le pilote ESP-IDF vide la FIFO USB dans son
  * interruption et jette le paquet si son tampon est plein (retour de
  * xRingbufferSendFromISR ignoré, usb_serial_jtag.c v6.0.3) : une rafale de
- * l'hôte perdait des commandes, et deux fragments de lignes pouvaient se
- * recoller (mesuré le 03/11/2026 : 33 commandes sur 200 perdues).
+ * l'hôte perd des commandes, et deux fragments de lignes peuvent se
+ * recoller (README.md).
  * Ici l'interruption de réception est coupée et la FIFO n'est lue qu'au
  * rythme du traitement : FIFO pleine → le matériel répond NAK et l'hôte
  * patiente (contrôle de flux USB). Latence ajoutée : 1 ms au plus.
