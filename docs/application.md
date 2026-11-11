@@ -92,6 +92,8 @@ embarqué dans `viewer/web/` (MIT, `uPlot.LICENSE`). Bases ouvertes en `mode=ro`
   placer dans l'un des deux (vérifié par `test_dash.py`). `status:` dans `definitions.yaml` affiche un badge.
 - Un panneau = une unité, un type, 4 courbes au plus, distinguées par le tracé. Thème sombre unique ; palette `--t-*` de
   `style.css`, passée au contrôle daltonisme et contraste : la couleur ne désigne que le type, rouge et ambre restent aux alertes.
+  Type `acceleration` (violet, 11/11) : g latéraux et longitudinaux ; pression de freinage en unités brutes, type `other`
+  (`../../dynamique.md`).
 - **Trajets** : panneau latéral (`/` ou clic), groupés par jour avec recherche, filtre Trips/All (trajet : 0,2 km au
   moins), flèches ‹ › et clavier ; sert aussi à choisir B dans Comparer. Essayé avec 2 000 sessions : liste 50 ms (1,4 s au
   premier appel), ouverture 41 ms, frappe 2 à 24 ms.

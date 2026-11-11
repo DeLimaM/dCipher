@@ -165,6 +165,12 @@ def test_nom_partage_entre_derive_et_trame_diffusee_refuse():
         (0x186, "00002F9320FA22", {"pedal_pct": 100.0, "rpm_can": 0.0, "torque_can": -19.5}),
         (0x186, "00002F93200022", {"pedal_pct": 0.0, "rpm_can": 0.0, "torque_can": -19.5}),
         (0x66A, "05FE006363C00000", {"fuel_counter": 99.0}),
+        # 12E en virage à droite, puis en freinage : latéral, longitudinal et lacet du capteur de l'ESP
+        (0x12E, "B67F9B6A60FFFF00", {"lat_g": -101 * 0.00444, "long_g": -17 * 0.00474, "yaw_rate": -346 * 0.1119}),
+        (0x12E, "8A80088100FFFF00", {"lat_g": 8 * 0.00444, "long_g": -61 * 0.00474, "yaw_rate": 16 * 0.1119}),
+        (0x352, "5D00003D", {"brake_pressure": 61.0}),
+        (0x350, "C753AE5014989485", {"brake_switch": 0.0, "vehicle_minutes": 5_484_112.0}),
+        (0x350, "C753AE5314C89485", {"brake_switch": 1.0, "vehicle_minutes": 5_484_115.0}),
     ],
 )
 def test_trames_diffusees_comparees_a_la_voiture(can_id, trame, attendu):

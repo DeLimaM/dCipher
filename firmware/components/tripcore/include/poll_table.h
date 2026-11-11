@@ -3,7 +3,7 @@
 
 #include "tripcore.h"
 
-#define TC_DEFS_VERSION "2026-11-08.2"
+#define TC_DEFS_VERSION "2026-11-11.1"
 
 /* Requêtes de lecture (service, identifiant, période en ms), dans l'ordre du fichier. */
 static const tc_poll_entry_t TC_POLL_TABLE[] = {
@@ -36,8 +36,10 @@ static const tc_poll_entry_t TC_POLL_TABLE[] = {
 
 /* Trames diffusées gardées (identifiant, intervalle minimal en ms). */
 static const tc_keep_t TC_KEEP_TABLE[] = {
+    {0x12E, 100}, /* lat_g, long_g, yaw_rate */
     {0x186, 100}, /* rpm_can, torque_can, pedal_pct */
-    {0x350, 30000}, /* vehicle_minutes */
+    {0x350, 100}, /* brake_switch, vehicle_minutes */
+    {0x352, 100}, /* brake_pressure */
     {0x354, 200}, /* speed_can */
     {0x3B7, 0}, /* ambient_can */
     {0x5D7, 5000}, /* odometer */

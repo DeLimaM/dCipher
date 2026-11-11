@@ -6,7 +6,7 @@
   --ink: #f4f4f2; --ink2: #c4c4bf; --muted: #96968f; --hover: rgba(255,255,255,.07);
   --warn: #ffb020; --crit: #ff6b6b;
   --t-pressure: #3987e5; --t-temperature: #d95926; --t-speed: #199e70; --t-fuel: #c98500;
-  --t-pedal: #d55181; --t-torque: #008300; --t-rpm: #9085e9; --t-other: #a9a9a3;
+  --t-pedal: #d55181; --t-torque: #008300; --t-rpm: #9085e9; --t-acceleration: #8e3eae; --t-other: #a9a9a3;
   --h0: #18181b; --h1: #2c2c31; --h2: #434349; --h3: #5e5e64; --h4: #7e7e84; --h5: #a1a1a5; --h6: #c9c9cb; --h7: #f4f4f2;
 }
 

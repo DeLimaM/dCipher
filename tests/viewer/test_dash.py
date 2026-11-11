@@ -466,18 +466,27 @@ def test_un_panneau_a_une_seule_unite_un_seul_type_et_quatre_courbes_au_plus():
 
 def test_statuts_apres_les_trajets_du_07_11(defs):
     statuts = defs.statuses()
-    assert (
-        statuts["soot_g"] == "unverified" and statuts["regen_ok"] == "unverified" and statuts["oil_pid"] == "unverified"
-    )
-    assert statuts["oil_temp"] == "refuted"
-    for valide in ("fuel_qty_mg", "fuel_inj_lh", "torque_nm", "boost_mbar", "fuel_counter", "speed"):
+    assert statuts["soot_g"] == "unverified" and statuts["regen_ok"] == "unverified" and statuts["oil_pid"] == "refuted"
+    assert statuts["oil_temp"] == "refuted" and statuts["brake_pressure"] == "unverified"
+    for valide in ("fuel_qty_mg", "fuel_inj_lh", "torque_nm", "boost_mbar", "fuel_counter", "speed", "lat_g", "long_g"):
         assert valide not in statuts
 
 
-def test_le_did_2007_n_est_plus_presente_comme_de_l_huile():
-    huile = measures.MEASURE_BY_ID["oil"]
-    assert [s["s"] for s in huile["sources"]] == ["oil_pid"]
-    assert "oil_temp" in measures.DIAGNOSTIC_ONLY
+def test_aucune_temperature_d_huile_presentee():
+    """DID 2007 et PID 0x5C suivent tous deux l'eau : diagnostic seulement."""
+    assert "oil" not in measures.MEASURE_BY_ID
+    assert {"oil_pid", "oil_temp"} <= measures.DIAGNOSTIC_ONLY
+    sources = {s["s"] for m in measures.MEASURES for s in m["sources"]}
+    assert not sources & {"oil_pid", "oil_temp"}
+
+
+def test_accelerations_et_frein_presentes():
+    panneau = next(p for p in measures.PANELS if p["id"] == "acceleration")
+    assert [s["m"] for s in panneau["series"]] == ["lat_g", "long_g"] and panneau["unit"] == "g"
+    frein = next(p for p in measures.PANELS if p["id"] == "brake")
+    assert frein["type"] == "other" and frein["unit"] == "raw"  # unité inconnue : pas une pression en bar
+    assert {"brake", "lat_g"} <= set(measures.TILES)
+    assert {"brake_switch", "yaw_rate"} <= measures.DIAGNOSTIC_ONLY
 
 
 def test_22bd_n_est_plus_interroge_et_5c_l_est(defs):
@@ -514,6 +523,12 @@ def test_une_unite_par_type_de_mesure():
     for mesure in measures.MEASURES:
         unites.setdefault(mesure["type"], set()).add(mesure["unit"])
     assert unites["pressure"] == {"bar"} and unites["temperature"] == {"°C"} and unites["pedal"] == {"%"}
+
+
+def test_chaque_type_de_mesure_a_sa_couleur():
+    feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
+    for type_ in {m["type"] for m in measures.MEASURES}:
+        assert f"--t-{type_}:" in feuille, type_
 
 
 def test_tuiles_et_panneaux_designent_des_mesures_existantes():
