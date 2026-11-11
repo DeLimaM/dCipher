@@ -35,6 +35,24 @@ Après un reset logiciel ou par esptool, `gpio_hold` garde SEL à 1 : esptool re
   GPIO0, GND, 3V3) : boîtier à ouvrir.
 - **Retour à l'usine** : `esptool -p <port> write-flash 0 ~/.local/share/voiture-ecu/wican-usine/flash-16M.bin`.
 
+## Vérifié le 11/11/2026 (voiture, contact coupé, branche `host-switch`)
+
+- **Démarrage à froid avec le laptop déjà branché** : CH342F 3 s (09:13:52 → :55), puis USB natif, **pont slcan**.
+- **Laptop branché après l'OBD** : `auto-12` restait en autonome, sourd à l'USB (écriture bloquée côté laptop). Corrigé
+  en `auto-13` (`autonome.md`) : USB natif à 09:22:14.33, redémarrage à :16.06, pont à :16.55, `V` et `XI auto-13-wican`
+  répondent, journal intact. Contact mis (09:24) : capture ouverte fermée et écrite avant le redémarrage (session 2,
+  136 octets). *Non éprouvé* : garde contre les boucles.
+- **Erreurs de bus en écoute seule** : moteur tournant, 46 identifiants, `FA4` chaque seconde en `auto-13`. Diagnostic
+  temporaire (type d'erreur par le pilote, trames avant et après) : erreur isolée, rafale de 8 à 22 erreurs de forme en
+  moins de 0,6 ms, puis 5 à 9 ms sans trame alors que le bus en porte une toutes les 0,8 ms : le WiCAN décroche seul.
+  Contact coupé, bus encore éveillé (25 identifiants), 10 s par essai, même bus : SJW 1 → 4 626 erreurs et ~24 `29A`
+  perdues sur ~505 ; **SJW 3 → 0 erreur, 0 perte** ; SJW 1 à nouveau → 4 833 erreurs, ~29 perdues. `auto-14` (SJW 3) :
+  15 s de `F24` sans `0x80`, 757 `29A` consécutives. **Moteur tournant** (09:38) : 20 s de `F24` sans `0x80`,
+  26 662 trames (25 971 en `auto-13` dans les mêmes conditions), 46 identifiants, 1 008 `29A` consécutives, 0 perdue.
+  Démarrage du moteur sans redémarrage du WiCAN (aucune déconnexion USB).
+  Le registre de capture relu dans `on_error` n'est pas fiable (déjà la capture suivante en rafale) : se fier aux
+  drapeaux du pilote.
+
 ## Vérifié le 10/11/2026 (voiture, prise OBD, branche `wican-pro`)
 
 - `V`, `N`, `XI` répondent (`XI auto-12-wican …`).
@@ -49,10 +67,9 @@ Après un reset logiciel ou par esptool, `gpio_hold` garde SEL à 1 : esptool re
 
 ## Pièges et questions ouvertes
 
-- **Statut `F` en écoute seule** : 0x24 (*error passive*) même sur bus muet, et 0x80 chaque seconde contact mis. Sur
-  le S3, la HAL (`twai_hal_v1.c`) rend le bit ES du contrôleur comme *error passive*, et les erreurs de CRC ne
-  lèvent aucun des bits que nous traduisons. Cause des erreurs *non trouvée* : à comparer avec la Waveshare en écoute
-  seule sur le même bus.
+- **Statut `F` en écoute seule** (*résolu le 11/11*) : `0x24` est voulu, la HAL met le REC à 128 en écoute seule
+  (erratum `TWAI_LL_HAS_LOM_DOM_ISSUE` du S3, `twai_hal_v1.c` l. 150-156) ; `0x80` venait du SJW à 1 quantum, corrigé
+  en `auto-14` (`README.md`, « Timing du bit »). Les erreurs de CRC ne lèvent toujours aucun bit de `F`.
 - **Pas de veille** dans notre firmware : sur la prise OBD (+ permanent), le boîtier reste alimenté. Le débrancher
   après chaque session tant que la veille n'est pas écrite (tension batterie sur GPIO4).
 - LED (AW2023) et mode autonome (Wi-Fi, NAS) : compilés, **pas encore essayés** sur le WiCAN. NVS vide : à

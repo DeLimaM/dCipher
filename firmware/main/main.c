@@ -35,7 +35,14 @@
 #include "hal/usb_serial_jtag_ll.h"
 #include "slcan.h"
 
-#define CAN_SAMPLE_POINT_PERMILL 875 /* 87,5 % : valeur usuelle à 500 kbit/s */
+/* Bit à 500 kbit/s posé à la main : 80 MHz (APB) / 8 = 20 quanta de 100 ns, échantillon après 1 + 16 quanta (85 %).
+ * Le calcul du pilote (esp_twai.c) donne le même bit mais un SJW de 1 quantum (phase_seg2 / 2) : sur la Sandero, le
+ * WiCAN décrochait alors des centaines de fois par seconde et perdait 4 à 5 % des trames, en écoute seule. Avec un SJW
+ * de 3 : aucune erreur, aucune perte (mesuré le 11/11, SJW 1 / 3 / 1 sur le même bus). Le 87,5 % demandé avant
+ * n'était pas tenu (85 % réels). */
+#define CAN_SAMPLE_POINT_PERMILL 850 /* config. de base exigée par le pilote, remplacée par CAN_TIMING ensuite */
+static const twai_timing_advanced_config_t CAN_TIMING = {.brp = 8, .prop_seg = 0, .tseg_1 = 16, .tseg_2 = 3, .sjw = 3};
+_Static_assert(SLCAN_BITRATE == 80000000u / (8u * (1u + 16u + 3u)), "CAN_TIMING suppose 500 kbit/s sur l'APB à 80 MHz");
 /* Sur le S3 (twai_hal_v1.c, v6.0.3), toute valeur ≠ -1 veut dire tir unique : une
  * perte d'arbitrage abandonne la trame. Les tentatives sont donc comptées ici
  * (SLCAN_TX_MAX_ATTEMPTS) : -1 répéterait à l'infini. */
@@ -204,6 +211,12 @@ static bool hal_open(void *ctx, slcan_mode_t mode, uint32_t bitrate)
             },
     };
     if (twai_new_node_onchip(&cfg, &s_node) != ESP_OK) {
+        s_node = NULL;
+        board_can_tx_recessive();
+        return false;
+    }
+    if (twai_node_reconfig_timing(s_node, &CAN_TIMING, NULL) != ESP_OK) {
+        twai_node_delete(s_node);
         s_node = NULL;
         board_can_tx_recessive();
         return false;
@@ -469,6 +482,7 @@ void app_main(void)
     /* Configuration lue avant tout : le mode banc force l'enregistreur même branché à un ordinateur. */
     auto_config_t cfg;
     auto_config_load(&cfg);
+    bool host_retried = auto_host_restart_marked();
     bool host = false;
     for (int waited = 0; waited < USB_DETECT_MS && !cfg.bench; waited += 50) {
         if (usb_serial_jtag_is_connected()) {
@@ -478,7 +492,9 @@ void app_main(void)
         vTaskDelay(pdMS_TO_TICKS(50));
     }
     if (!host) {
-        auto_mode_start(&cfg);
+        /* Ordinateur branché plus tard : bascule en pont par redémarrage, sauf au banc (il force l'enregistreur, ce
+         * serait une boucle) et si ce démarrage-ci vient déjà d'une bascule ratée. */
+        auto_mode_start(&cfg, !cfg.bench && !host_retried);
         return;
     }
 

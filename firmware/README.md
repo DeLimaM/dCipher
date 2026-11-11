@@ -34,6 +34,7 @@ TVS SM24CANB, 120 Ω sur cavalier (à laisser **ouvert**).
 | `idf.sh` | Enveloppe d'`idf.py` : build et sdkconfig dans `~/.cache/voiture-ecu/` |
 | `test/host/` | Tests hôte du cœur slcan (`make`), gcc + gcov + ASan/UBSan |
 | `test/banc_autotest.py` | Validation sur la vraie carte, sans voiture |
+| `essais/medianav-ncm/` | Sonde à part (phase 4) : la Waveshare en carte réseau USB face au MediaNav, son `README.md` |
 
 ## Protocole
 
@@ -66,6 +67,7 @@ Lawicel standard (`S6 O L C t T r R V N F Z M m`), avec ces écarts :
 ```sh
 cd ~/Nextcloud/cld/voiture-ecu/firmware
 make -C test/host                       # tests hôte (sans ESP-IDF)
+make -C essais/medianav-ncm/test         # tests hôte de la sonde NCM
 ./idf.sh set-target esp32s3             # une fois
 ./idf.sh build
 ./idf.sh -p /dev/ttyACM0 flash          # carte branchée en USB-C, SANS bus CAN
@@ -100,6 +102,17 @@ perdue (indicateurs 0xC0), réponse VIN coupée après la première trame.
 Correctif : tir unique matériel, reprise par `host_task`, bornée.
 Le bit 0x80 (F) signale une erreur de bus ou une trame perdue après 16 tentatives ;
 0x40 seul (arbitrage perdu puis repris) est normal.
+
+## Timing du bit (corrigé le 11/11/2026, `auto-14`)
+
+Le pilote calculait 20 quanta de 100 ns, échantillon à 85 % (pas les 87,5 % demandés) et **SJW = 1 quantum**
+(`esp_twai.c` : `phase_seg2 >> 1`). Sur la Sandero, le WiCAN décrochait alors des centaines de fois par seconde (erreur,
+rafale d'erreurs de forme, 5 à 9 ms sourd) et perdait 4 à 5 % des trames, en écoute seule. `main.c` impose maintenant
+le même bit avec **SJW = 3** (`CAN_TIMING`, `twai_node_reconfig_timing`) : 0 erreur, 0 perte (mesures dans `wican.md`).
+**Waveshare** : même code, donc mêmes réglages depuis 03/11 ; ses `0x80` vus en voiture viennent probablement de là
+(*non vérifié*, bornier à réparer). En mode normal (`POLL=1`, `O`), un nœud *error active* qui décroche envoie des
+trames d'erreur actives sur le bus de la voiture : *possible* pendant J1 et les trajets `POLL=1`, non revérifiable.
+`F24` en écoute seule est normal : la HAL met le REC à 128 (erratum `TWAI_LL_HAS_LOM_DOM_ISSUE` du S3).
 
 ## État (vérifié le 03/11/2026 sur la carte, avant ce correctif)
 
