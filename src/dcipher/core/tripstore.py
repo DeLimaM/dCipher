@@ -50,8 +50,8 @@ MAX_CLOCK_AGE_SECONDS = 2 * 365 * 86400.0  # compteur remis à zéro (batterie ?
 CLOCK_RESET_SECONDS = 86400.0
 
 
-# Heure réelle = décalage + minutes du compteur × 60. Mesuré le 08/11 sur les captures du laptop ; il dérive
-# (17 s gagnées en un jour le 08/11) : chaque trajet bien daté le recale (TripStore.calibrate).
+# Heure réelle = décalage + minutes du compteur × 60. Valeur de départ tirée des captures du laptop ; le compteur
+# dérive : chaque trajet bien daté le recale (TripStore.calibrate, docs/synchro.md).
 CLOCK_SEED_OFFSET_S = 1465097376.7
 
 

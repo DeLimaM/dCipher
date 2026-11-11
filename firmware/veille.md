@@ -53,6 +53,19 @@ cherchaient la cause d'un réveil qui n'existait pas ; leurs commandes `XT`, `XA
 est restée endormie pendant les 46 siestes (relue à chacune, light sleep compris), aucun nouvel essai ; pont revenu à
 11:37:22. Le démarreur ne l'a pas fait trouver éveillée (une sieste en attente de réveil n'est pas relue).
 
+**Déclenchement naturel** (*vérifié le 11/11*, `auto-16`, USB débranché et moteur coupé vers 11:38, moteur redémarré
+et USB rebranché à 11:48) : `enter 12800 wake 14000 naps 163 forced 0 reason 1 obd 1 asleep-ms 560 resleeps 1 woke-nap
+159`. Veille prise seule, ~6 min de siestes, réveil à 14,0 V. La puce a été trouvée éveillée à la sieste 159, ~9 s avant
+le redémarrage, et rendormie du premier coup : la surveillance reprise de MeatPi sert. Cause du réveil *non établie*
+(`VCHG WAKE` au contact ou au démarreur, *hypothèse*).
+
+**Démarrage manqué au réveil** (*vu le 11/11*, `auto-17`) : WiCAN en veille depuis ~12:01, moteur démarré vers 12:06 ; la
+capture commence à 12:06:30 au ralenti déjà stable (801 tr/min) : le démarreur et les premières secondes manquent
+(redémarrage complet après 1 s au-dessus de 13,2 V, puis le démarrage du firmware). Durée perdue non mesurée.
+Revu l'après-midi (`direct-essais.md`), si ces démarrages sont des réveils (*non distingué* d'un rebranchement) :
+à 14:46, première valeur à 1 091 tr/min qui redescend (démarrage juste capté) ; à 16:14, 803 tr/min stables
+(manqué), carte démarrée à 16:14:24, capture ouverte 2 s après.
+
 ## Commandes de service (canal fermé)
 
 | Commande | Effet |
@@ -79,6 +92,4 @@ est restée endormie pendant les 46 siestes (relue à chacune, light sleep compr
 - **Consommation** en veille : rien de mesuré, ni en `auto-15` (puce en reset) ni en `auto-16` (puce endormie). MeatPi
   annonce < 1 mA (doc commune à tous les WiCAN ; 2,8 mA selon CNX, modèle inconnu). Mesure : rallonge OBD avec la
   broche 16 accessible et multimètre en série.
-- **Déclenchement naturel** (5 min sous 13,1 V, sans laptop) : jamais observé de bout en bout. Essai : USB débranché,
-  moteur coupé, attendre ~10 min, démarrer, rebrancher l'USB, `XV` doit montrer `forced 0`.
 - Garde contre une veille pendant un envoi au NAS : écrite, pas éprouvée.

@@ -1,4 +1,4 @@
-/* Journal d'une session de la sonde NCM et analyse des trames reçues de l'hôte. C pur : testé sur le PC (test/). */
+/* Journal d'une session de la sonde NCM et analyse des trames reçues de l'hôte. C pur, compilé aussi sur le PC. */
 #pragma once
 
 #include <stdint.h>

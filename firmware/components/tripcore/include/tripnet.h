@@ -1,6 +1,6 @@
 /*
- * Décisions réseau de l'enregistreur autonome, en C pur (testé sur l'hôte) : quel Wi-Fi rejoindre, quand chercher,
- * quoi afficher sur la LED, lecture de l'heure donnée par le NAS.
+ * Décisions réseau de l'enregistreur autonome, en C pur (compilé aussi sur l'hôte) : quel Wi-Fi rejoindre, quand
+ * chercher, quoi afficher sur la LED, lecture de l'heure donnée par le NAS.
  */
 #pragma once
 
@@ -69,6 +69,36 @@ typedef enum { TN_LED_OFF, TN_LED_SEARCH, TN_LED_UPLOAD, TN_LED_DONE, TN_LED_FAI
 bool tn_led_on(tn_led_t pattern, uint32_t elapsed_ms);
 /* Les motifs de fin (fait, échec) ne s'interrompent pas : false tant qu'ils se jouent. */
 bool tn_led_finished(tn_led_t pattern, uint32_t elapsed_ms);
+
+/* LED d'état : ce que fait la carte, d'un coup d'œil. Sur une LED RGB (WiCAN Pro) :
+ *   éteinte                 veille (ou carte non alimentée)
+ *   bleu, éclat / 2 s       pont slcan (ordinateur branché), canal fermé
+ *   bleu fixe               pont slcan, canal ouvert
+ *   vert, éclat / 2 s       enregistreur éveillé, pas de trajet en cours
+ *   vert fixe               trajet en cours, gardé dans le journal
+ *   cyan fixe               trajet en cours, envoyé en direct
+ *   jaune, clignote lent    cherche un réseau, des trajets attendent
+ *   jaune, clignote vite    connexion, envoi des trajets en attente
+ *   blanc fixe 5 s          envoi terminé
+ *   rouge, 3 impulsions     envoi échoué
+ *   rouge, éclat ou fixe    journal indisponible : rien ne s'enregistre
+ * Éclat = carte éveillée au repos, fixe = au travail. Sur une LED d'une seule couleur (Waveshare, rgb = false) : les
+ * motifs réseau seuls (tn_led_on), comme avant. */
+typedef struct {
+    uint8_t r, g, b;
+} tn_rgb_t;
+
+typedef struct {
+    bool bridge;    /* pont slcan ; sinon enregistreur autonome */
+    bool can_open;  /* pont : canal ouvert */
+    bool capturing; /* enregistreur : trajet en cours */
+    bool fault;     /* enregistreur : journal indisponible */
+    tn_led_t net;   /* enregistreur : motif réseau en cours, et son âge */
+    uint32_t net_elapsed_ms;
+} tn_status_t;
+
+/* Couleur à afficher maintenant ; now_ms cadence l'éclat de repos. */
+tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms, bool rgb);
 
 /* Ordinateur branché pendant l'enregistrement autonome (trames SOF de l'USB) : présent sans interruption pendant
  * TN_HOST_CONFIRM_MS, la carte redémarre pour lui laisser le pont slcan. Le WiCAN, alimenté par l'OBD seul, démarre

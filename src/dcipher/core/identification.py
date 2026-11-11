@@ -1,7 +1,7 @@
 """Identification du calculateur (J1) : OBD mode 09 et UDS 0x22 F180–F19F.
 
 Noms des identifiants : ISO 14229-1 annexe C, repris de udsoncan
-(`udsoncan/common/dids.py`, vérifié le 03/11/2026).
+(`udsoncan/common/dids.py`).
 """
 
 from __future__ import annotations

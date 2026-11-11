@@ -54,7 +54,7 @@ une coupure : sur le WiCAN, alimenté par l'OBD seul, c'était presque toujours 
   l'empreinte SHA-256 ; effacé seulement si le NAS renvoie la même empreinte. `POST /api/device` avant chaque envoi (`state: uploading`) et à la fin : seul retour d'état, pas de console.
 - Lecture du journal pour l'envoi : **secteur par secteur** (`tc_ring_read_sector`), le verrou ne couvre qu'un secteur. L'ancienne `tc_ring_read` relisait tout depuis le début à chaque bloc de 2 Ko (quadratique) :
   invisible sur 14 Ko, mais elle aurait bloqué l'enregistrement sur un vrai trajet. Balayage des en-têtes sans verrou (`pending_count`).
-- LED verte « RS485 » (GPIO17, 0 = allumée ; GPIO21 maintenu à 0) : lente = recherche avec trajets en attente, rapide = envoi, fixe 5 s = fini, 3 impulsions = échec, éteinte sinon. Enregistreur seulement, jamais en mode pont.
+- LED verte « RS485 » (GPIO17, 0 = allumée ; GPIO21 maintenu à 0 ; *schéma lu le 08/11*) : lente = recherche avec trajets en attente, rapide = envoi, fixe 5 s = fini, 3 impulsions = échec, éteinte sinon. Enregistreur seulement, jamais en mode pont. WiCAN Pro, LED RGB : `led.md`.
 - Heure : pas d'horloge réglée (le PCF85063 de la carte n'est pas utilisé). À chaque démarrage, `GET /api/health` donne l'heure et un repère `TC_EV_TIME_ANCHOR` est écrit dans le trajet en cours :
   l'heure reste exacte après une coupure. Trajet entièrement hors Wi-Fi : daté par le compteur de minutes du véhicule (trame `350`, gardée toutes les 30 s), voir `../docs/synchro.md`.
 - Réception CAN en IRAM (`CONFIG_TWAI_ISR_CACHE_SAFE`) : elle continue pendant les écritures en flash (vérifié

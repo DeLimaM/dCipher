@@ -1,7 +1,7 @@
 /*
  * Protocole slcan (Lawicel) — cœur indépendant du matériel.
  *
- * Aucune dépendance ESP-IDF : ce module se compile et se teste sur le laptop
+ * Aucune dépendance ESP-IDF : ce module se compile aussi sur le laptop
  * (firmware/test/host). La couche matérielle (TWAI, USB) est injectée par
  * slcan_hal_t.
  *

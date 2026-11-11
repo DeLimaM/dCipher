@@ -29,6 +29,7 @@ TVS SM24CANB, 120 Ω sur cavalier (à laisser **ouvert**).
 | `components/tripcore/` | Journal, trajets (`tripcore`), décisions réseau et LED (`tripnet`), service USB (`tripusb`), C pur |
 | `main/main.c` | TWAI, USB, tâches FreeRTOS |
 | `main/board.{h,c}` | Broches, veille du transceiver, LED, puce OBD et tension batterie selon la carte |
+| `main/status_led.c`, `tn_led_rgb` dans `tripnet.c` | LED d'état, couleurs et motifs : `led.md` |
 | `main/sleep_mode.c`, `components/tripcore/tripsleep.c` | Veille du WiCAN Pro, d'après wican-fw (GPL-3.0) : `veille.md` |
 | `sdkconfig.wican` | Ajout pour le WiCAN Pro (`CONFIG_DCIPHER_BOARD_WICAN_PRO`) |
 | `sdkconfig.defaults` | Seule config versionnée (console sur UART0, USB réservé à slcan) |
@@ -57,7 +58,9 @@ Lawicel standard (`S6 O L C t T r R V N F Z M m`), avec ces écarts :
   consciente : modifier `ALLOWED_SERVICES` ici **et** dans `whitelist.py`.
 - **Écoute seule** : le TWAI est créé sans broche TX (`tx = GPIO_NUM_NC`) ;
   GPIO15 reste un GPIO simple au niveau haut (récessif). Idem au démarrage et
-  après chaque fermeture.
+  après chaque fermeture. Niveau posé avant d'activer la sortie (`output`,
+  `main/board.c`) : jusqu'au 10/11, TX passait en sortie puis à 1, avec une
+  impulsion dominante possible entre les deux.
 - Pas de reprise automatique après bus-off ; **16 tentatives d'émission au plus**,
   comptées par le firmware (`SLCAN_TX_MAX_ATTEMPTS`, `tx_retry_pending`).
 - Non vérifié : état de la ligne TX pendant les ~100 ms de démarrage avant
@@ -76,7 +79,8 @@ make -C essais/medianav-ncm/test         # tests hôte de la sonde NCM
 ```
 
 Autotest : cavalier 120R **fermé**, à rouvrir avant la voiture (*vérifié le 07/11* :
-17/20 et indicateurs 0xE4 cavalier ouvert, tout passe cavalier fermé).
+17/20 et indicateurs 0xE4 cavalier ouvert, tout passe cavalier fermé). Explication
+probable, *non vérifiée* : sans terminaison, la ligne revient trop lentement au niveau récessif.
 
 Si le flash échoue (port absent) : maintenir BOOT, appuyer RESET, relâcher BOOT.
 Le ROM du S3 écrit quelques lignes sur l'USB au reset : ouvrir `slcand` après.

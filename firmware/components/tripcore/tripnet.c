@@ -9,6 +9,9 @@
 #define LED_FAILED_PULSES 3u
 #define LED_LIVE_PERIOD_MS 1000u
 #define LED_LIVE_ON_MS 100u
+#define LED_IDLE_PERIOD_MS 2000u
+#define LED_IDLE_ON_MS 100u
+#define LED_LEVEL 200u /* sur 255 : niveau de wican-fw */
 
 int tn_pick_network(const char *const *known, size_t known_count, const tn_ap_t *aps, size_t ap_count)
 {
@@ -167,6 +170,46 @@ bool tn_led_finished(tn_led_t pattern, uint32_t elapsed_ms)
         return elapsed_ms >= 2u * LED_FAILED_PULSES * LED_FAILED_HALF_MS;
     }
     return true;
+}
+
+tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms, bool rgb)
+{
+    static const tn_rgb_t off = {0, 0, 0}, red = {LED_LEVEL, 0, 0}, green = {0, LED_LEVEL, 0}, blue = {0, 0, LED_LEVEL},
+                          cyan = {0, LED_LEVEL, LED_LEVEL}, yellow = {LED_LEVEL, LED_LEVEL, 0},
+                          white = {LED_LEVEL, LED_LEVEL, LED_LEVEL};
+    bool net_on = !s->bridge && tn_led_on(s->net, s->net_elapsed_ms);
+    if (!rgb) {
+        return net_on ? white : off;
+    }
+    if (!s->bridge && !s->fault) { /* le réseau passe devant l'état de fond, sauf panne du journal */
+        switch (s->net) {
+        case TN_LED_SEARCH:
+        case TN_LED_UPLOAD:
+            return net_on ? yellow : off;
+        case TN_LED_LIVE:
+            if (s->capturing) {
+                return cyan;
+            }
+            break;
+        case TN_LED_DONE:
+            if (net_on) {
+                return white;
+            }
+            break;
+        case TN_LED_FAILED:
+            if (!tn_led_finished(s->net, s->net_elapsed_ms)) {
+                return net_on ? red : off;
+            }
+            break;
+        default:
+            break;
+        }
+    }
+    bool working = s->bridge ? s->can_open : s->capturing;
+    if (!working && now_ms % LED_IDLE_PERIOD_MS >= LED_IDLE_ON_MS) {
+        return off;
+    }
+    return s->fault ? red : s->bridge ? blue : green;
 }
 
 void tn_host_init(tn_host_t *h, bool enabled)

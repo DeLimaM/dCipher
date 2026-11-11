@@ -22,7 +22,13 @@ DTR/RTS), 1 → USB natif. Au démarrage :
 2. D+/D− tirés à la masse, SEL = 1 maintenu par `gpio_hold`, 250 ms, puis D+ tiré au 3V3 (forçage laissé actif) :
    l'hôte voit le CH342F partir et l'USB natif arriver.
 
-Après un reset logiciel ou par esptool, `gpio_hold` garde SEL à 1 : esptool reste sur le même port.
+Après un reset logiciel ou par esptool, `gpio_hold` garde SEL à 1 : esptool reste sur le même port. Flash par l'USB
+natif réussi ainsi (*vérifié le 10/11*).
+
+Raisons de ces étapes (*vues le 10/11*) : sans D+/D− tirés à la masse pendant la bascule, l'USB natif garde D+ haut ;
+l'hôte ne voit aucune déconnexion et continue de parler au CH342F, qui ne répond plus (`EPROTO`). Lever seulement le
+forçage à la fin laissait D+ sans tirage : l'USB natif n'apparaissait plus. Fenêtre de secours ajoutée le 10/11
+après un firmware devenu injoignable.
 
 ## Reprendre la main
 
@@ -61,7 +67,7 @@ Après un reset logiciel ou par esptool, `gpio_hold` garde SEL à 1 : esptool re
 - **Contact coupé depuis longtemps** : bus muet. Broche RX tenue à 1 même avec un tirage vers le bas, aucun front
   sur 1 s d'échantillonnage (diagnostic temporaire `XR`, retiré depuis). Le `350` « contact coupé compris » de
   `../../trames.md` vaut donc pour les minutes qui suivent la coupure, pas pour une voiture endormie.
-- **Puce OBD en reset ou en marche** : réception identique (12 990 / 12 978 trames en 10 s). Défaut retenu : reset
+- **Puce OBD en reset ou en marche** : réception identique (12 990 / 12 978 trames en 10 s, contact mis, mêmes indicateurs). Défaut retenu : reset
   (`CONFIG_DCIPHER_WICAN_OBD_CHIP_RESET`), elle ne peut rien acquitter.
 - Transceiver forcé actif dès le démarrage : aucune différence (essai temporaire, annulé).
 
@@ -71,8 +77,16 @@ Après un reset logiciel ou par esptool, `gpio_hold` garde SEL à 1 : esptool re
   (erratum `TWAI_LL_HAS_LOM_DOM_ISSUE` du S3, `twai_hal_v1.c` l. 150-156) ; `0x80` venait du SJW à 1 quantum, corrigé
   en `auto-14` (`README.md`, « Timing du bit »). Les erreurs de CRC ne lèvent toujours aucun bit de `F`.
 - **Veille** : écrite en `auto-15` d'après wican-fw, corrigée en `auto-16` (`veille.md` : la broche d'état de la puce
-  OBD était lue à l'envers, la puce finissait en reset au lieu de dormir). Veille forcée (`XS`) éprouvée de bout en bout le 11/11 ; déclenchement
-  naturel et consommation non vérifiés. D'ici là, débrancher le boîtier après chaque session.
-- LED (AW2023) et mode autonome (Wi-Fi, NAS) : compilés, **pas encore essayés** sur le WiCAN. NVS vide : à
-  provisionner (`tools/provision.py`) avant tout envoi.
+  OBD était lue à l'envers, la puce finissait en reset au lieu de dormir). Veille forcée (`XS`) et déclenchement naturel éprouvés de bout
+  en bout le 11/11 ; consommation non mesurée. D'ici là, débrancher le boîtier après chaque session.
+- LED d'état (`led.md`, `auto-17`, écrite le 11/11) et mode autonome (Wi-Fi, NAS) : **essayés le 11/11** : trajet sans laptop à midi, envoi à 14:12,
+  direct à 14:30, deux trajets envoyés au retour l'après-midi (`direct-essais.md`). NVS vide jusqu'au premier trajet
+  autonome (`led.md`) : provisionnement (`tools/provision.py`) indispensable avant tout envoi. **Provisionné le 11/11 à 14:09** depuis `board.env` (`POLL=1`, `BENCH=0`) ; *vérifié le 11/11* : `esptool verify-flash 0x9000 board-nvs.bin` conforme sur le WiCAN (MAC 44:bd:8d:72:9c:94). **Premier envoi réussi le 11/11 à 14:12** (*vérifié sur le NAS* : `uploads_ok 2`, `pending 0`, RSSI −80 dBm ; trajets `20261111T105558Z`, 50 s au ralenti, et `20261111T110630Z`, 5 min 30, 1,5 km, 48 km/h au plus). Couleurs pendant l'envoi : `led.md`.
+  Sur le WiCAN, le provisionnement se fait **sur la prise OBD** (pas d'alimentation par l'USB-C), contact coupé, comme
+  le flash : le « SANS bus CAN » de `provision.py` vise la Waveshare. Il n'écrit que la NVS (0x9000, même table de
+  partitions) : le journal, donc le trajet du 11/11, reste et part à la première connexion. **WiCAN en veille (LED
+  éteinte) : brancher le laptop ne le réveille pas**, pas de `/dev/ttyACM0`, le noyau voit un appareil qui ne répond pas
+  (`device descriptor read/64, error -71`, puis `unable to enumerate`, *vu le 11/11 à 14:06*). Le débrancher puis le
+  rebrancher sur l'OBD, laptop déjà branché : démarrage à froid, pont, pas de veille tant que le laptop est là (`veille.md`). `board.env` est en
+  `POLL=1` (*lu le 11/11*) : interrogation depuis le WiCAN éprouvée sur trois trajets le 11/11 (`direct-essais.md`).
 - ModemManager sonde chaque nouveau `ttyACM` pendant plusieurs secondes : `EBUSY` passager.

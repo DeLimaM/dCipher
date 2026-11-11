@@ -1,6 +1,6 @@
 # La carte, tampon vers le NAS : direct par partage de connexion, sinon Wi-Fi connu
 
-Décidé par moi le 09/11/2026 au soir : hybride partage iPhone / Wi-Fi connu, puis **le NAS seul découpe les trajets**, la carte ne sert que de tampon. **Code NAS déployé le 09/11** (*vérifié à 20:57 : app `RUNNING`, `/api/trip/live` 401 sans jeton et 400 sur paramètre faux, `data/captures/` créé en `apps`, 17 sessions lues, 52 fichiers en synchro*). **Firmware `auto-11` flashé le 09/11.** Validé en `BENCH=1` sur le Wi-Fi puis par le hotspot (ci-dessous). **Jamais essayé sur le vrai bus. La carte est restée en `BENCH=1` : à repasser à 0 avant de rouler.**
+Décidé par moi le 09/11/2026 au soir : hybride partage iPhone / Wi-Fi connu, puis **le NAS seul découpe les trajets**, la carte ne sert que de tampon. **Code NAS déployé le 09/11** (*vérifié à 20:57 : app `RUNNING`, `/api/trip/live` 401 sans jeton et 400 sur paramètre faux, `data/captures/` créé en `apps`, 17 sessions lues, 52 fichiers en synchro*). **Firmware `auto-11` flashé le 09/11.** Validé en `BENCH=1` sur le Wi-Fi puis par le hotspot (ci-dessous). **Vrai bus : essai réussi le 11/11 avec le WiCAN par le partage iPhone, `direct-essais.md`.**
 
 ## Qui fait quoi
 
@@ -26,7 +26,7 @@ Une coupure de courant n'est donc plus une fin de trajet. Capture sans date sûr
 
 ## Non vérifié
 
-Pertes de trames sur le vrai bus pendant l'envoi (`rx_dropped`), tenue sur un long trajet, passage d'une cellule à l'autre, partage de l'iPhone écran verrouillé. **Forums, non confirmé par Apple** : le partage n'est parfois visible qu'écran « Partage de connexion » ouvert, téléphone déverrouillé ; une apostrophe dans le nom du réseau gêne l'ESP32. Recollage de deux captures hors réseau : dépend du compteur de minutes `350`, précis à la minute (*non mesuré*).
+Tenue sur un long trajet, passage d'une cellule à l'autre, partage de l'iPhone écran verrouillé. **Forums, non confirmé par Apple** : le partage n'est parfois visible qu'écran « Partage de connexion » ouvert, téléphone déverrouillé ; une apostrophe dans le nom du réseau gêne l'ESP32. Recollage de deux captures hors réseau : dépend du compteur de minutes `350`, précis à la minute (*non mesuré*).
 
 ## À faire (par moi : le mode auto de Claude bloque le code téléchargé et le déploiement)
 

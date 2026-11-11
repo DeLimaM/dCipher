@@ -1,11 +1,11 @@
 /*
- * Veille du WiCAN Pro, en C pur (testé sur l'hôte). Machine d'états de light_sleep_task, sleep_mode.c de wican-fw
- * v4.52p (© 2022 Meatpi Electronics, GPL-3.0 ou ultérieure), avec ses réglages d'usine : sous 13,1 V pendant 5 min,
- * la carte s'endort ; au-dessus de 13,2 V pendant 1 s, elle redémarre. Écart voulu : un ordinateur branché sur l'USB
- * empêche la veille (session au laptop, contact mis et moteur coupé). Pas de réveil périodique (désactivé en usine).
+ * Veille du WiCAN Pro, en C pur (compilé aussi sur l'hôte). Machine d'états de light_sleep_task, sleep_mode.c de
+ * wican-fw v4.52p (© 2022 Meatpi Electronics, GPL-3.0 ou ultérieure), avec ses réglages d'usine : sous 13,1 V
+ * pendant 5 min, la carte s'endort ; au-dessus de 13,2 V pendant 1 s, elle redémarre. Écart voulu : un ordinateur
+ * branché sur l'USB empêche la veille (session au laptop, contact mis et moteur coupé). Pas de réveil périodique
+ * (désactivé en usine).
  *
- * Seuils vérifiés sur la Sandero (sessions du 07 au 09/11, PID 0x42) : moteur tournant, jamais plus de 19 s sous 13,1 V
- * (juste après un démarrage), médiane 14,56 V en roulant.
+ * Seuils face aux tensions de la Sandero : veille.md.
  */
 #pragma once
 

@@ -254,7 +254,7 @@ def test_module_documente_les_champs_de_l_envoi():
 
 # ------------------------------------------- compteur de minutes du véhicule ----
 
-COMPTEUR = 5_484_112  # lu dans une vraie trame de la capture du 08/11 : C753AE5014989485
+COMPTEUR = 5_484_112  # valeur d'une vraie trame 350 : C753AE5014989485
 OFFSET = 1_465_097_376.7
 QUAND = OFFSET + COMPTEUR * 60
 
@@ -315,7 +315,7 @@ def test_deux_trajets_hors_wifi_gardent_leur_ordre(magasin):
 
 
 def test_calage_par_un_trajet_bien_date(magasin):
-    assert magasin.clock_offset() == pytest.approx(OFFSET)  # valeur de départ, mesurée sur les captures
+    assert magasin.clock_offset() == pytest.approx(OFFSET)  # valeur de départ, tirée des captures
     heure = int((QUAND + 17) * 1000)
     magasin.store(trip_bytes(repere(0, heure) + trame_350(0) + TRAJET, boot=1), 99, 1, now=QUAND + 3600)
     assert magasin.clock_offset() == pytest.approx(OFFSET + 17)

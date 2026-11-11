@@ -1,0 +1,66 @@
+# Essais sur le vrai bus : direct, ou envoi au retour
+
+Suite de `direct-hotspot.md` (conception, essais au banc du 09/11), séparée le 11/11 pour la taille.
+
+## 11/11/2026 : WiCAN Pro, trajet réel, partage iPhone (*vérifié le 11/11*)
+
+Firmware `auto-17-wican`, NVS provisionnée à 14:09 (`POLL=1`). Laptop sur le même partage pour suivre le NAS par
+Tailscale, sans câble USB vers le WiCAN (sinon il passe en pont).
+
+- **Réinscription Tailscale** : WiCAN rebranché sur l'OBD à 14:28:25, contact coupé. Le provisionnement avait effacé
+  l'identité MicroLink : nouveau nœud `dcipher-board` (100.76.16.93) avec `TS_AUTHKEY`, sans approbation à donner. Clé
+  donc réutilisable et pré-approuvée. État reçu par le NAS à 14:28:41 depuis 100.76.16.93, RSSI −41 dBm.
+- **Démarrage capté** : moteur démarré à 14:29:58, WiCAN déjà éveillé : 342 puis 981 tr/min dans les premiers
+  échantillons (comparer `veille.md`, démarrage manqué au réveil). Trajet `20261111T132958Z` ouvert sur le NAS dans la
+  seconde, capture `765222592-3` en direct, 10 à 14 Ko par 30 s (~400 o/s).
+- **Trajet** : 6 min 15, 1,5 km, 45 km/h au plus, eau 33 → 62 °C. 18 911 échantillons, aucun trou de plus de 2 s.
+  Signaux interrogés présents : suralimentation et consigne, charge, débit d'air, rail, quantité injectée, couple,
+  huile, suie.
+- **Interrogation** : 6 445 requêtes, 6 435 réponses, 10 sans réponse, toutes dans la première minute (PID `0x5E` et
+  `0x2F` écartés par le NAS, événements `signal_dropped`). **`rx_dropped` 0 et `bus_off` 0** sur tout le trajet : pas
+  de perte de trames pendant l'envoi sur le vrai bus.
+- **Fin** : moteur coupé à 14:36:11, interrogation arrêtée. Trajet fermé par le NAS à 14:38:24 (2 min sans régime). Bus
+  actif jusqu'à ~14:40:20, capture fermée, envoi complet confirmé à 14:40:51 (`uploads_ok 1`, `pending 0`, capture
+  `complete: true`).
+- Vu du laptop, la liaison Tailscale vers le WiCAN alterne entre direct et relais de Paris à peu près chaque minute,
+  sans effet sur l'envoi. LED non observée (au volant).
+
+**Non vérifié** : long trajet, changement de cellule, partage sans laptop connecté (un client garde le partage actif),
+iPhone écran verrouillé ; réponse de l'iPhone à une recherche générale (retours d'utilisateurs : il peut ne répondre
+qu'à une demande qui le nomme, d'où la seconde recherche par son nom dans `scan_best`, `auto_mode.c`).
+
+## 11/11/2026 après-midi : deux trajets sans réseau, envoyés au retour (*vérifié le 11/11*)
+
+Même firmware, même NVS (`POLL=1`), sans laptop. « Tout s'est bien passé » d'après moi ; vérifié sur le NAS (dates de
+création des fichiers reçus, bases des deux trajets, `device.json`). **Aucune connexion pendant les trajets** : rien en
+direct, tout gardé dans le journal puis envoyé par le Wi-Fi de la maison à l'arrivée. Partage iPhone allumé ou non :
+*non relevé*.
+
+| | `20261111T134623Z` | `20261111T151426Z` |
+|---|---|---|
+| Capture, datation | `2111338008-4`, par le compteur de minutes `350` (aucune heure reçue dans ce démarrage) | `524169796-5`, par l'heure du NAS reçue à 16:28 |
+| Heures | 14:46:23 → 14:55:10 (8 min 47) | 16:14:26 → 16:28:55 (14 min 29) |
+| Distance, vitesse max. | 6,9 km, 92 km/h | 7,3 km, 83 km/h |
+| Eau | 56 → 81 °C | 49 → 81 °C |
+| Échantillons | 28 598, aucun trou de plus de 2 s | 45 210, aucun trou de plus de 2 s |
+| Premier régime capté | 1 091 tr/min, qui redescend : démarrage juste capté | 803 tr/min stable : démarrage manqué (`veille.md`) |
+
+- **Envoi** : Wi-Fi de la maison rejoint à 16:28:18 (RSSI −80 dBm), moteur encore tournant. Capture 4 envoyée d'un bloc
+  depuis le journal (226 Ko, reçue à 16:28:18) ; capture 5 ouverte sur le NAS à 16:28:19 et rattrapée en direct jusqu'à
+  sa fermeture, à 16:33:00 (`complete: true`). Trajet 5 fermé par le NAS à 16:31:48. Fin : `uploads_ok 2`,
+  `uploads_failed 0`, `pending 0`.
+- **Démarrage du trajet 5** (seul état reçu) : 14 971 requêtes, 14 961 réponses, 10 sans réponse ; `rx_dropped`,
+  `bus_off`, `overwritten`, `write_errors` à 0. PID `0x5E` et `0x2F` écartés dans la première minute des deux trajets,
+  comme le matin. Le démarrage du trajet 4 ne s'est jamais connecté : aucun état reçu pour lui.
+- Un démarrage de la carte par trajet (765222592, 2111338008, 524169796) : veille puis réveil, ou débranchement, *non
+  distingué*. Trajet 5 : carte démarrée à 16:14:24 (d'après `uptime_ms`), capture ouverte 2 s après.
+- PID `0x5C` lu sur les deux trajets : il suit l'eau (`../../signaux.md`). LED *non relevée*.
+
+## Suivre un essai depuis le laptop
+
+- Sur le NAS, sans sudo : `ss -tn "( sport = :30131 )"` donne l'adresse de la carte. 100.x = par Tailscale (partage),
+  192.168.1.x = Wi-Fi de la maison (le 11/11 : 192.168.1.119, `espressif.lan`).
+- `data/status/device.json` (état toutes les 30 s : trames, `rx_dropped`, `bus_off`, `poll`, `pending`, envois),
+  taille de `data/captures/<boot>-<n>.bin` (direct), `data/captures/trips/*.json` (`done`).
+- Côté laptop : `tailscale status`, nœud `dcipher-board`. Laptop maintenu éveillé par
+  `systemd-inhibit --what=sleep:idle:handle-lid-switch`.
