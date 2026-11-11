@@ -34,6 +34,7 @@ TVS SM24CANB, 120 Ω sur cavalier (à laisser **ouvert**).
 | `idf.sh` | Enveloppe d'`idf.py` : build et sdkconfig dans `~/.cache/voiture-ecu/` |
 | `test/host/` | Tests hôte du cœur slcan (`make`), gcc + gcov + ASan/UBSan |
 | `test/banc_autotest.py` | Validation sur la vraie carte, sans voiture |
+| `essais/medianav-ncm/` | Sonde à part (phase 4) : la Waveshare en carte réseau USB face au MediaNav, son `README.md` |
 
 ## Protocole
 
@@ -66,6 +67,7 @@ Lawicel standard (`S6 O L C t T r R V N F Z M m`), avec ces écarts :
 ```sh
 cd ~/Nextcloud/cld/voiture-ecu/firmware
 make -C test/host                       # tests hôte (sans ESP-IDF)
+make -C essais/medianav-ncm/test         # tests hôte de la sonde NCM
 ./idf.sh set-target esp32s3             # une fois
 ./idf.sh build
 ./idf.sh -p /dev/ttyACM0 flash          # carte branchée en USB-C, SANS bus CAN
