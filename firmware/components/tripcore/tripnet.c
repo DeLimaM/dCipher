@@ -168,3 +168,22 @@ bool tn_led_finished(tn_led_t pattern, uint32_t elapsed_ms)
     }
     return true;
 }
+
+void tn_host_init(tn_host_t *h, bool enabled)
+{
+    memset(h, 0, sizeof(*h));
+    h->enabled = enabled;
+}
+
+bool tn_host_switch_due(tn_host_t *h, bool connected, uint64_t now_ms)
+{
+    if (!h->enabled || !connected) {
+        h->present = false; /* une seule absence et le délai repart de zéro */
+        return false;
+    }
+    if (!h->present) {
+        h->present = true;
+        h->since_ms = now_ms;
+    }
+    return now_ms - h->since_ms >= TN_HOST_CONFIRM_MS;
+}

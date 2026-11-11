@@ -69,3 +69,19 @@ typedef enum { TN_LED_OFF, TN_LED_SEARCH, TN_LED_UPLOAD, TN_LED_DONE, TN_LED_FAI
 bool tn_led_on(tn_led_t pattern, uint32_t elapsed_ms);
 /* Les motifs de fin (fait, échec) ne s'interrompent pas : false tant qu'ils se jouent. */
 bool tn_led_finished(tn_led_t pattern, uint32_t elapsed_ms);
+
+/* Ordinateur branché pendant l'enregistrement autonome (trames SOF de l'USB) : présent sans interruption pendant
+ * TN_HOST_CONFIRM_MS, la carte redémarre pour lui laisser le pont slcan. Le WiCAN, alimenté par l'OBD seul, démarre
+ * presque toujours avant que l'ordinateur soit branché. Un chargeur USB n'envoie pas de SOF : aucun effet. */
+#define TN_HOST_CONFIRM_MS 1000u
+
+typedef struct {
+    bool enabled;
+    bool present;
+    uint64_t since_ms;
+} tn_host_t;
+
+/* enabled : false en mode banc (il force l'enregistreur même branché) et après un redémarrage pour un ordinateur que
+ * le pont n'a pas retrouvé, pour ne jamais redémarrer en boucle. */
+void tn_host_init(tn_host_t *h, bool enabled);
+bool tn_host_switch_due(tn_host_t *h, bool connected, uint64_t now_ms);

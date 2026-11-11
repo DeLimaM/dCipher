@@ -565,6 +565,29 @@ static void test_live_ack(void)
     CHECK(tn_parse_live_ack(200, "{\"offset\": 99999999999999999999999}", &offset) == TN_ACK_ERROR);
 }
 
+static void test_host_switch(void)
+{
+    tn_host_t h;
+    tn_host_init(&h, true);
+    CHECK(!tn_host_switch_due(&h, false, 0) && !tn_host_switch_due(&h, false, 5000)); /* chargeur, rien de branché */
+    CHECK(!tn_host_switch_due(&h, true, 10000));                                       /* ordinateur qui arrive */
+    CHECK(!tn_host_switch_due(&h, true, 10999));
+    CHECK(tn_host_switch_due(&h, true, 11000)); /* présent sans interruption pendant TN_HOST_CONFIRM_MS */
+    CHECK(tn_host_switch_due(&h, true, 11005));
+
+    tn_host_init(&h, true); /* une absence relance le délai : pas de bascule sur des SOF isolés */
+    CHECK(!tn_host_switch_due(&h, true, 0));
+    CHECK(!tn_host_switch_due(&h, true, 900));
+    CHECK(!tn_host_switch_due(&h, false, 905));
+    CHECK(!tn_host_switch_due(&h, true, 910));
+    CHECK(!tn_host_switch_due(&h, true, 1909));
+    CHECK(tn_host_switch_due(&h, true, 1910));
+
+    tn_host_init(&h, false); /* banc, ou ordinateur déjà raté après un redémarrage : jamais de bascule */
+    CHECK(!tn_host_switch_due(&h, true, 0) && !tn_host_switch_due(&h, true, 60000));
+    CHECK(!h.present);
+}
+
 static void test_led(void)
 {
     CHECK(tn_led_on(TN_LED_LIVE, 0) && tn_led_on(TN_LED_LIVE, 99) && !tn_led_on(TN_LED_LIVE, 100));
@@ -702,6 +725,7 @@ int main(void)
     test_net_decisions();
     test_parse_time();
     test_led();
+    test_host_switch();
     test_usb_service();
     test_poll();
     test_generated_tables();

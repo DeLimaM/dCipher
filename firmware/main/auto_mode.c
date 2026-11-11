@@ -19,10 +19,13 @@
 
 #include "board.h"
 #include "can_node.h"
+#include "driver/usb_serial_jtag.h"
+#include "esp_attr.h"
 #include "esp_event.h"
 #include "esp_http_client.h"
 #include "esp_netif.h"
 #include "esp_random.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
@@ -53,6 +56,11 @@
 #define LIVE_HTTP_TIMEOUT_MS 8000
 
 static auto_config_t s_cfg;
+static bool s_watch_host;
+/* Redémarrage pour un ordinateur : la mémoire RTC survit au reset logiciel, pas à une coupure de courant (contenu
+ * quelconque au démarrage à froid, d'où la valeur magique). */
+#define HOST_RESTART_MAGIC 0x484F5354u /* « HOST » */
+static RTC_NOINIT_ATTR uint32_t s_host_restart;
 static tc_ring_t s_ring;
 static SemaphoreHandle_t s_ring_lock;
 static uint32_t s_boot_id;
@@ -206,6 +214,25 @@ static void capture_end(void)
     atomic_store(&s_capture_closed, true);
 }
 
+/* Ordinateur branché : le secteur en RAM part en flash, le bus est relâché, puis la carte redémarre. app_main voit
+ * alors l'ordinateur et choisit le pont ; s'il ne le voit pas, la marque interdit une seconde tentative. */
+static void restart_for_host(void)
+{
+    if (s_capturing) {
+        capture_end();
+    }
+    can_close();
+    s_host_restart = HOST_RESTART_MAGIC;
+    esp_restart();
+}
+
+bool auto_host_restart_marked(void)
+{
+    bool marked = s_host_restart == HOST_RESTART_MAGIC;
+    s_host_restart = 0;
+    return marked;
+}
+
 static void handle_frame(logger_t *l, const tc_frame_t *f, uint64_t t)
 {
     s_stats.frames++;
@@ -326,6 +353,8 @@ static void logger_task(void *arg)
 {
     (void)arg;
     static logger_t l;
+    static tn_host_t host;
+    tn_host_init(&host, s_watch_host);
     tc_filter_init(&l.filter, TC_KEEP_TABLE, sizeof(TC_KEEP_TABLE) / sizeof(TC_KEEP_TABLE[0]));
     tc_capture_init(&l.capture);
     tc_poll_init(&s_poll, TC_POLL_TABLE, sizeof(TC_POLL_TABLE) / sizeof(TC_POLL_TABLE[0]));
@@ -354,6 +383,9 @@ static void logger_task(void *arg)
         t = now_ms();
         poll_step(&l, t);
         housekeeping(&l, t);
+        if (tn_host_switch_due(&host, usb_serial_jtag_is_connected(), t)) {
+            restart_for_host();
+        }
     }
 }
 
@@ -851,9 +883,10 @@ static void net_task(void *arg)
     }
 }
 
-void auto_mode_start(const auto_config_t *cfg)
+void auto_mode_start(const auto_config_t *cfg, bool watch_host)
 {
     s_cfg = *cfg;
+    s_watch_host = watch_host;
     s_boot_id = esp_random();
     s_ring_lock = xSemaphoreCreateMutex();
     psa_crypto_init();

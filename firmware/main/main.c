@@ -469,6 +469,7 @@ void app_main(void)
     /* Configuration lue avant tout : le mode banc force l'enregistreur même branché à un ordinateur. */
     auto_config_t cfg;
     auto_config_load(&cfg);
+    bool host_retried = auto_host_restart_marked();
     bool host = false;
     for (int waited = 0; waited < USB_DETECT_MS && !cfg.bench; waited += 50) {
         if (usb_serial_jtag_is_connected()) {
@@ -478,7 +479,9 @@ void app_main(void)
         vTaskDelay(pdMS_TO_TICKS(50));
     }
     if (!host) {
-        auto_mode_start(&cfg);
+        /* Ordinateur branché plus tard : bascule en pont par redémarrage, sauf au banc (il force l'enregistreur, ce
+         * serait une boucle) et si ce démarrage-ci vient déjà d'une bascule ratée. */
+        auto_mode_start(&cfg, !cfg.bench && !host_retried);
         return;
     }
 
