@@ -70,8 +70,9 @@ Après un reset logiciel ou par esptool, `gpio_hold` garde SEL à 1 : esptool re
 - **Statut `F` en écoute seule** (*résolu le 11/11*) : `0x24` est voulu, la HAL met le REC à 128 en écoute seule
   (erratum `TWAI_LL_HAS_LOM_DOM_ISSUE` du S3, `twai_hal_v1.c` l. 150-156) ; `0x80` venait du SJW à 1 quantum, corrigé
   en `auto-14` (`README.md`, « Timing du bit »). Les erreurs de CRC ne lèvent toujours aucun bit de `F`.
-- **Pas de veille** dans notre firmware : sur la prise OBD (+ permanent), le boîtier reste alimenté. Le débrancher
-  après chaque session tant que la veille n'est pas écrite (tension batterie sur GPIO4).
+- **Veille** : écrite en `auto-15` d'après wican-fw, corrigée en `auto-16` (`veille.md` : la broche d'état de la puce
+  OBD était lue à l'envers, la puce finissait en reset au lieu de dormir). Veille forcée (`XS`) éprouvée de bout en bout le 11/11 ; déclenchement
+  naturel et consommation non vérifiés. D'ici là, débrancher le boîtier après chaque session.
 - LED (AW2023) et mode autonome (Wi-Fi, NAS) : compilés, **pas encore essayés** sur le WiCAN. NVS vide : à
   provisionner (`tools/provision.py`) avant tout envoi.
 - ModemManager sonde chaque nouveau `ttyACM` pendant plusieurs secondes : `EBUSY` passager.
