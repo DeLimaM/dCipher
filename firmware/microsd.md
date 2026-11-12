@@ -10,10 +10,27 @@ réception sur le NAS, la procédure de mise en service, l'état des essais.
   Waveshare compilés sans avertissement (image WiCAN 1,1 Mo, 44 % de la partition libre ; RAM interne 46 %).
 - **NAS mis à jour le 12/11** (`../deploy/nas/README.md`, *vérifié* : route en place, rien encore reçu). Un NAS qui
   refuserait : la carte garde tout, réessaie toutes les 10 min, et le reste (trajets filtrés, direct) ne change pas.
-- *Non vérifiés* : lecteur et brochage (repris de `hw_config.h` de wican-fw v4.52p : CLK 21, CMD 47, D0 à D3 = 14,
-  13, 12, 48, détection 40, 4 bits, 40 MHz, sans tirage interne), sens de la broche de détection (valeur brute
-  affichée, jamais utilisée), emplacement du lecteur (boîtier à ouvrir ?), débit réel d'écriture, débit d'envoi par
-  le Wi-Fi de la maison, consommation en veille avec une carte.
+- **Flashé sur le WiCAN le 12/11 à 17:47** (*vérifié* : `dcipher board status` → `auto-18-wican`, définitions
+  `2026-11-11.1`, journal intact, 3 568 secteurs). Premier démarrage : `SD card: absent (detect pin 1)`. Carte remise
+  en place, WiCAN redémarré par esptool (`chip-id`, sans débrancher) : **`ready`, 29,7 Go, détection 0** ; `sd-check
+  --erase` : **`SD card OK: 80 blocks written and read back across 29.7 GB`**, archive neuve `f076ba54` (*vérifié le
+  12/11 à 17:58*). Lecteur, brochage (repris de `hw_config.h` de wican-fw v4.52p : CLK 21, CMD 47, D0 à D3 = 14, 13,
+  12, 48, détection 40, 4 bits, 40 MHz) et capacité réelle de la carte : **vérifiés le 12/11**. Broche de détection :
+  0 avec la carte en place, 1 avant la remise en place (carte absente ou mal enfoncée, *non distingué*) ; toujours
+  jamais utilisée par le firmware.
+- **Fente microSD sur la face avant du WiCAN**, sans ouvrir le boîtier (*d'après moi, 12/11*).
+- **Premier essai sur le vrai bus le 12/11** (contact mis ~2 min, voiture à portée du Wi-Fi de la maison, LED bleue :
+  direct) : 381 secteurs écrits ; à la bascule en pont (17:53:05), 379 déjà reçus par le NAS, 2 en attente (le pont
+  n'envoie rien : partiront au prochain démarrage en enregistreur à portée). Tableau de bord du NAS : `Archive uploads
+  57 ok, 0 failed`, `Archive records lost 0`, `Dropped frames 0`. Sur le NAS, `archive/f076ba54/0000000001.bin`
+  (1,5 Mo, `state.json` : `next 380`, `gaps 0`, `orphans 0`). Relu par `parse_trip` sur le laptop : **165 940 trames
+  en 124,7 s (1 331/s), 47 identifiants** (les 46 diffusés et `7E8`, réponses à `POLL=1`), plus grand écart entre deux
+  trames 47 ms, repère d'heure présent (début 17:50:59), `signal_dropped` 0x5E et 0x2F comme d'habitude, `truncated`
+  tant que les 2 derniers secteurs ne sont pas arrivés (*tout vérifié le 12/11*). Envoi par petits morceaux (~7
+  secteurs en moyenne) au fil de l'eau, en alternance avec le direct.
+- *Non vérifiés* : débit réel d'écriture (moteur tournant, roulage), envoi d'un long trajet par le Wi-Fi de la maison,
+  arrivée des 2 secteurs restants, consommation en veille avec une carte (la carte reste alimentée ; wican-fw
+  appelle `sd_card_deinit` avant la veille, dCipher arrête seulement la tâche `sd`, l'hôte SDMMC reste initialisé).
 
 ## Mise en service
 
@@ -26,7 +43,9 @@ réception sur le NAS, la procédure de mise en service, l'état des essais.
 4. `dcipher board sd` : `SD card: ready, 29.x GB, archive xxxxxxxx (new)`. Puis
    `dcipher board sd-check --erase` : `SD card OK: 80 blocks written and read back…` (carte de 32 Go). `FAILED` : carte à rendre.
    `absent` : carte non vue (mal insérée, ou brochage faux).
-5. Premier essai : laptop débranché, contact mis 1 à 2 min, contact coupé, puis laptop rebranché (bascule en pont) :
+5. Premier essai : laptop débranché, **WiCAN débranché puis rebranché sur l'OBD** (laptop parti, il reste en pont tant
+   qu'il n'a pas redémarré : bascule pont → enregistreur pas encore écrite), contact mis 1 à 2 min, contact coupé, puis
+   laptop rebranché **sans attendre la veille** (bascule en pont ; en veille, l'USB ne le réveille pas) :
    `dcipher board sd` doit montrer des secteurs écrits (~185 par minute de bus entier) en attente du NAS.
 6. À portée du Wi-Fi de la maison : `archive/<carte>/` se remplit sur le NAS, le
    tableau de bord montre `SD card`, `Bus archive to send`, `Archive uploads`, `Archive records lost` (attendu : 0).

@@ -78,7 +78,9 @@ après un firmware devenu injoignable.
   en `auto-14` (`README.md`, « Timing du bit »). Les erreurs de CRC ne lèvent toujours aucun bit de `F`.
 - **Veille** : écrite en `auto-15` d'après wican-fw, corrigée en `auto-16` (`veille.md` : la broche d'état de la puce
   OBD était lue à l'envers, la puce finissait en reset au lieu de dormir). Veille forcée (`XS`) et déclenchement naturel éprouvés de bout
-  en bout le 11/11 ; consommation non mesurée. D'ici là, débrancher le boîtier après chaque session.
+  en bout le 11/11 ; consommation non mesurée (~1 mA attendu comme wican-fw, estimation). Laissé sur l'OBD la nuit du 11 au 12/11 :
+  capture du matin ouverte 2 s après un démarrage neuf, donc réveil de veille (*vérifié le 12/11*) ; plus de
+  débranchement systématique (décision du 12/11).
 - LED d'état (`led.md`, `auto-17`, écrite le 11/11) et mode autonome (Wi-Fi, NAS) : **essayés le 11/11** : trajet sans laptop à midi, envoi à 14:12,
   direct à 14:30, deux trajets envoyés au retour l'après-midi (`direct-essais.md`). NVS vide jusqu'au premier trajet
   autonome (`led.md`) : provisionnement (`tools/provision.py`) indispensable avant tout envoi. **Provisionné le 11/11 à 14:09** depuis `board.env` (`POLL=1`, `BENCH=0`) ; *vérifié le 11/11* : `esptool verify-flash 0x9000 board-nvs.bin` conforme sur le WiCAN (MAC 44:bd:8d:72:9c:94). **Premier envoi réussi le 11/11 à 14:12** (*vérifié sur le NAS* : `uploads_ok 2`, `pending 0`, RSSI −80 dBm ; trajets `20261111T105558Z`, 50 s au ralenti, et `20261111T110630Z`, 5 min 30, 1,5 km, 48 km/h au plus). Couleurs pendant l'envoi : `led.md`.
