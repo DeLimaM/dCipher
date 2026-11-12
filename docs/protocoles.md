@@ -397,6 +397,8 @@ Mode pont, canal CAN **fermé** : sinon BELL. Ces commandes n'ont aucun chemin v
 | `XL` | `XL trajet secteurs octets` par trajet, puis `XLE nombre` |
 | `XR trajet k` | `XR k longueur crc32 données_hexa` |
 | `XA trajet sha256` | `XA ok` |
+| `XD` | microSD du WiCAN (`firmware/microsd.md`) : `XD ready détection Mo carte secteurs prochain premier_non_envoyé écrasés relus neuve`, ou `XD absent détection`, `XD failed détection`, `XD none` (pas de lecteur) |
+| `XT erase` | contrôle de capacité de la microSD, **efface l'archive** : `XT ok positions 0 Mo`, `XT bad positions faux Mo` (-1 : écriture refusée) |
 | erreur | `XE raison` |
 
 ```mermaid
@@ -439,6 +441,7 @@ Service `ingest`, port 30131. HTTP simple, jeton `Authorization: Bearer …`.
 |---|---|---|---|
 | `GET /api/health` | non | | `ok`, `now_ms`, `clock_offset_s` |
 | `PUT /api/trip` | oui | `sha256`, `boot`, `uptime_ms`, trajet binaire, 32 Mio au plus | `sha256`, `session`, `decoded`, `duplicate`, `approximate_time` |
+| `PUT /api/archive` | oui | archive du bus entier : `card`, `first`, `count`, `sha256`, `boot`, `count` secteurs bruts de 4 Kio, 1 Mio au plus | `sha256`, `next` (prochain secteur attendu), `stored`, `duplicate`, `gaps` ; 422 : secteur refusé |
 | `POST /api/trip/live` | oui | capture en cours : `boot`, `session`, `offset`, `uptime_ms`, morceau binaire, 64 Kio au plus | `offset`, `session` (trajet ouvert) ; 409 : `offset` où reprendre ; 422 : capture refusée |
 | `POST /api/device` | oui | état JSON, 8 Kio au plus | `ok` |
 | `GET /api/sessions` | oui | | `files` : nom, taille, date |

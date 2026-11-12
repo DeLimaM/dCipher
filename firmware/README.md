@@ -31,6 +31,7 @@ TVS SM24CANB, 120 Ω sur cavalier (à laisser **ouvert**).
 | `main/board.{h,c}` | Broches, veille du transceiver, LED, puce OBD et tension batterie selon la carte |
 | `main/status_led.c`, `tn_led_rgb` dans `tripnet.c` | LED d'état, couleurs et motifs : `led.md` |
 | `main/sleep_mode.c`, `components/tripcore/tripsleep.c` | Veille du WiCAN Pro, d'après wican-fw (GPL-3.0) : `veille.md` |
+| `main/archive_sd.c`, `components/tripcore/tcarchive.c` | Archive du bus entier sur la microSD du WiCAN Pro : `microsd.md` |
 | `sdkconfig.wican` | Ajout pour le WiCAN Pro (`CONFIG_DCIPHER_BOARD_WICAN_PRO`) |
 | `sdkconfig.defaults` | Seule config versionnée (console sur UART0, USB réservé à slcan) |
 | `idf.sh` | Enveloppe d'`idf.py` : build et sdkconfig dans `~/.cache/voiture-ecu/` |
@@ -47,7 +48,8 @@ Lawicel standard (`S6 O L C t T r R V N F Z M m`), avec ces écarts :
   relecture de ses propres trames) — pour le banc uniquement ;
 - `C` est idempotent (le noyau l'envoie à l'ouverture) ;
 - émission acceptée → `z\r` / `Z\r`, refusée → BELL (`\a`) ;
-- **`X…`** (non standard) : commandes de service, canal fermé seulement (`autonome.md`).
+- **`X…`** (non standard) : commandes de service, canal fermé seulement (`autonome.md`, `microsd.md` pour `XD` et
+  `XT erase`).
 
 ## Sécurité codée dans le firmware
 
