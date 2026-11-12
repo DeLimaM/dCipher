@@ -5,11 +5,11 @@ réception sur le NAS, la procédure de mise en service, l'état des essais.
 
 ## État (12/11/2026)
 
-- **Écrit le 12/11, branche `microsd`, rien d'essayé sur le WiCAN.** Vérifié sur le laptop seulement (*le 12/11*) :
+- **Écrit le 12/11, fusionné dans `main` (`a1fcdff`, pas poussé), rien d'essayé sur le WiCAN.** Vérifié sur le laptop seulement (*le 12/11*) :
   tests hôte C (`tcarchive.c` et `tripnet.c` : 100 % des lignes), suite Python (718 tests, 99 %), firmwares WiCAN et
   Waveshare compilés sans avertissement (image WiCAN 1,1 Mo, 44 % de la partition libre ; RAM interne 46 %).
-- Le NAS doit être mis à jour pour recevoir l'archive (`PUT /api/archive`). D'ici là, il répond 404 : la carte garde
-  tout, réessaie toutes les 10 min, et le reste (trajets filtrés, direct) ne change pas.
+- **NAS mis à jour le 12/11** (`../deploy/nas/README.md`, *vérifié* : route en place, rien encore reçu). Un NAS qui
+  refuserait : la carte garde tout, réessaie toutes les 10 min, et le reste (trajets filtrés, direct) ne change pas.
 - *Non vérifiés* : lecteur et brochage (repris de `hw_config.h` de wican-fw v4.52p : CLK 21, CMD 47, D0 à D3 = 14,
   13, 12, 48, détection 40, 4 bits, 40 MHz, sans tirage interne), sens de la broche de détection (valeur brute
   affichée, jamais utilisée), emplacement du lecteur (boîtier à ouvrir ?), débit réel d'écriture, débit d'envoi par
@@ -28,7 +28,7 @@ réception sur le NAS, la procédure de mise en service, l'état des essais.
    `absent` : carte non vue (mal insérée, ou brochage faux).
 5. Premier essai : laptop débranché, contact mis 1 à 2 min, contact coupé, puis laptop rebranché (bascule en pont) :
    `dcipher board sd` doit montrer des secteurs écrits (~185 par minute de bus entier) en attente du NAS.
-6. Après la mise à jour du NAS, à portée du Wi-Fi de la maison : `archive/<carte>/` se remplit sur le NAS, le
+6. À portée du Wi-Fi de la maison : `archive/<carte>/` se remplit sur le NAS, le
    tableau de bord montre `SD card`, `Bus archive to send`, `Archive uploads`, `Archive records lost` (attendu : 0).
 
 Retour arrière : flasher `main` (`auto-17`) ; il ignore la carte, qui peut rester en place.

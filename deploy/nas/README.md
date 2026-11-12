@@ -4,7 +4,10 @@
 (onglet All trips, sans sudo : `rsync`, `chown`, `app.redeploy`), *vérifié le 10/11* : `dash` et `ingest` `running`, `/api/health` 200.
 Mis à jour le 11/11 au soir (`623f851`, définitions `2026-11-11.1` : accélérations, freinage, PID 0x5C réfuté), même procédure ;
 *vérifié le 11/11* : fichiers identiques au dépôt (SHA-256), `dash` et `ingest` `running`, `/api/health` 200, nouveaux panneaux servis.
-Puis `cab08be` à 19:13 (recollage d'un trajet après une pause du direct), *vérifié* de même. Dernier code déployé le 08/11 au soir (cache, gzip, vidéo à 8 tuiles) : *vérifié par une vidéo 1080p relue au `ffprobe`*. Export vidéo
+Puis `cab08be` à 19:13 (recollage d'un trajet après une pause du direct), *vérifié* de même. Le 12/11 vers 16:30,
+`a1fcdff` (réception de l'archive microSD, `PUT /api/archive`), même procédure ; *vérifié le 12/11* : fichiers identiques
+au dépôt (SHA-256), `dash` et `ingest` `running`, `/api/health` 200, `/api/archive` 401 sans jeton et 422 avec jeton
+et empreinte fausse (rien d'écrit), tableau de bord 200. Dernier code déployé le 08/11 au soir (cache, gzip, vidéo à 8 tuiles) : *vérifié par une vidéo 1080p relue au `ffprobe`*. Export vidéo
 vérifié le 08/11 sur l'iGPU (trajet de 8 min 45 en ×8, 1080p : 1 970 images en 34 s, 41 Mo, H.264 High relu au `ffprobe`, cache
 resservi). Vérifié le 08/11 :
 `dash` sur 0.0.0.0:30130 (200 par 100.99.89.56 et 192.168.1.161, 403 par les noms `ts.net` et `nas`), `ingest` que sur
@@ -35,6 +38,7 @@ Renommer le dataset exige `force: true` dans `pool.dataset.rename` : vérifier d
     ├── sessions/      <id>.bin (reçu de la carte), <id>.log, <id>.sqlite ; aussi les trajets du laptop
     ├── rejected/      fichiers reçus illisibles, gardés
     ├── captures/      captures brutes de la carte, jamais effacées, dont on tire les trajets (`firmware/direct-hotspot.md`)
+    ├── archive/       bus entier de la microSD du WiCAN, créé au premier envoi (`firmware/microsd.md`)
     ├── index/         une empreinte SHA-256 par fichier reçu (renvois sans doublon)
     └── status/        device.json : dernier état envoyé par la carte
 ```
