@@ -36,6 +36,10 @@ class CarteSimulee:
         self.abimer = False
         self.fausse_longueur = False
         self.xr_brut = None
+        self.timeout = 3.0
+        self.xd = "XD ready 1 30436 1a2b3c4d 7791000 1201 1001 0 12 0"
+        self.xt = "XT ok 86 0 30436"
+        self.delais = []
 
     def write(self, data):
         if data != b"\r" and not self.silence:
@@ -82,6 +86,11 @@ class CarteSimulee:
             crc = zlib.crc32(data) ^ (1 if self.abimer else 0)
             longueur = len(data) + (1 if self.fausse_longueur else 0)
             return f"XR {k} {longueur} {crc:08X} {data.hex().upper()}\r".encode()
+        if mots[0] == "XD":
+            return f"{self.xd}\r".encode()
+        if ligne == "XT erase":
+            self.delais.append(self.timeout)
+            return f"{self.xt}\r".encode()
         if mots[0] == "XA":
             session, sha = int(mots[1]), mots[2]
             if hashlib.sha256(self.trajets[session]).hexdigest() != sha:
@@ -266,6 +275,57 @@ def test_commandes_status_et_list(carte, tmp_path, nas, capsys):
     lance(tmp_path, nas[1], "list")
     assert "2 captures waiting" in capsys.readouterr().out
     assert not carte.ouverte
+
+
+def test_microsd_etat(carte, tmp_path, nas, capsys):
+    assert lance(tmp_path, nas[1], "sd") == 0
+    sortie = capsys.readouterr().out
+    assert "SD card: ready, 29.7 GB, archive 1a2b3c4d" in sortie and "(new)" not in sortie
+    assert "1200 written" in sortie and "waiting for the NAS: 200 sectors (0.8 MB)" in sortie
+    assert "found after the last checkpoint: 12" in sortie
+    carte.xd = "XD ready 0 30436 1a2b3c4d 7791000 1 1 0 0 1"
+    lance(tmp_path, nas[1], "sd")
+    assert "(new)" in capsys.readouterr().out
+    carte.xd = "XD absent 1"
+    assert lance(tmp_path, nas[1], "sd") == 1
+    assert "SD card: absent (detect pin 1)" in capsys.readouterr().out
+    carte.xd = "XD none"
+    assert lance(tmp_path, nas[1], "sd") == 1
+    assert capsys.readouterr().out.strip() == "SD card: none"
+
+
+@pytest.mark.parametrize("reponse", ["XD ready 1 x", "XD ready 1 2 3", "XD"])
+def test_microsd_etat_illisible(reponse):
+    carte = CarteSimulee()
+    carte.xd = reponse
+    with pytest.raises(BoardError, match="unexpected SD status"):
+        Board(carte).sd()
+
+
+def test_microsd_controle(carte, tmp_path, nas, capsys):
+    assert lance(tmp_path, nas[1], "sd-check") == 2  # sans --erase : rien n'est envoyé à la carte
+    assert "--erase" in capsys.readouterr().err and not carte.delais
+    erase = ["board", "sd-check", "--erase", "--env", str(nas[1])]
+    assert cli.main(erase) == 0
+    assert "SD card OK: 86 blocks written and read back across 29.7 GB" in capsys.readouterr().out
+    assert carte.delais == [board_module.SD_CHECK_TIMEOUT] and carte.timeout == 3.0  # délai long le temps du contrôle
+    carte.xt = "XT bad 86 12 30436"
+    assert cli.main(erase) == 1
+    assert "12 of 86 blocks read back wrong across 29.7 GB" in capsys.readouterr().err
+    carte.xt = "XT bad 86 -1 30436"
+    assert cli.main(erase) == 1
+    assert "a write was refused" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("reponse", "message"),
+    [("XT absent", "SD card absent"), ("XT", "not answering"), ("XT ok x", "unexpected SD check")],
+)
+def test_microsd_controle_refuse(reponse, message):
+    carte = CarteSimulee()
+    carte.xt = reponse
+    with pytest.raises(BoardError, match=message):
+        Board(carte).sd_check()
 
 
 def test_pull_copie_sans_rien_effacer_ni_decouper(carte, tmp_path, nas, capsys):

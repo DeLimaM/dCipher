@@ -16,7 +16,14 @@ HEADER = struct.Struct("<4sBBHIIQ16s")
 MODES = {0: "listen", 1: "poll"}
 EVENT_FLAG = 0x8000
 TIME_ANCHOR = "time_anchor"
-EVENT_NAMES = {1: "rx_overrun", 2: "bus_off", 3: "signal_dropped", 4: "ring_overwrite", 5: TIME_ANCHOR}
+EVENT_NAMES = {
+    1: "rx_overrun",
+    2: "bus_off",
+    3: "signal_dropped",
+    4: "ring_overwrite",
+    5: TIME_ANCHOR,
+    6: "archive_gap",  # archive du bus entier : enregistrements perdus avant ce morceau (core/archive.py)
+}
 MIN_ANCHOR_MS = 1_577_836_800_000  # 2020 : en dessous, la carte n'avait pas encore d'heure valable
 ANCHOR_BYTES = 8
 CLOCK_CAN_ID = 0x350  # octets 1-3 : minutes, le compteur tourne contact coupé (trames.md)

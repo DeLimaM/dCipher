@@ -89,6 +89,29 @@ def test_ancienne_erreur_sans_consequence_n_alerte_pas():
     assert {f["label"]: f["value"] for f in resume["facts"]}["Last error"] == "Wi-Fi injoignable"
 
 
+def test_archive_de_la_microsd():
+    archive = {"state": "ready", "card_mb": 30436, "unsent": 2560, "write_errors": 0}
+    resume = summarize(etat(state="archive", archive=archive, archive_uploads_ok=3, archive_uploads_failed=1), NOW)
+    assert (resume["state"], resume["label"]) == ("uploading", "Board: sending bus archive")
+    faits = {f["label"]: f for f in resume["facts"]}
+    assert faits["SD card"]["value"] == "ready, 29.7 GB" and not faits["SD card"]["alert"]
+    assert faits["Bus archive to send"]["value"] == "10.0 MB"
+    assert faits["Archive uploads"]["value"] == "3 ok, 1 failed"
+    assert faits["Archive records lost"] == {"label": "Archive records lost", "value": "0", "alert": False}
+    assert summarize(etat(state="archive"), NOW + 500)["state"] == "ok"  # envoi coupé : pas affiché en cours
+
+
+def test_archive_en_panne_ou_absente():
+    panne = summarize(etat(archive={"state": "failed", "write_errors": 2}, archive_lost=7), NOW)
+    faits = {f["label"]: f for f in panne["facts"]}
+    assert faits["SD card"] == {"label": "SD card", "value": "failed, 2 write errors", "alert": True}
+    assert faits["Archive records lost"]["alert"]
+    absente = {f["label"]: f for f in summarize(etat(archive={"state": "absent"}), NOW)["facts"]}
+    assert absente["SD card"]["value"] == "absent" and not absente["SD card"]["alert"]
+    sans_lecteur = {f["label"] for f in summarize(etat(archive="x"), NOW)["facts"]}
+    assert "SD card" not in sans_lecteur
+
+
 def test_champs_absents_ou_faux():
     resume = summarize({"pending": "x", "rssi": "y", "trips": True, "received": 12}, NOW)
     assert resume["state"] == "ok" and resume["age"] == "unknown"
