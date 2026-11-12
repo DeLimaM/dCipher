@@ -85,8 +85,17 @@ uint32_t tc_ring_pending_count(const tc_ring_t *r);
 #define TC_MODE_POLL 1u
 #define TC_EVENT_FLAG 0x8000u
 
-/* TC_EV_TIME_ANCHOR : heure réelle à cet instant du trajet, uint64 en ms depuis 1970, little-endian (tripfile.py). */
-enum { TC_EV_RX_OVERRUN = 1, TC_EV_BUS_OFF = 2, TC_EV_SIGNAL_DROPPED = 3, TC_EV_RING_OVERWRITE = 4, TC_EV_TIME_ANCHOR = 5 };
+/* TC_EV_TIME_ANCHOR : heure réelle à cet instant du trajet, uint64 en ms depuis 1970, little-endian (tripfile.py).
+ * TC_EV_ARCHIVE_GAP : archive du bus entier seulement, en tête d'un morceau de capture qui en suit un autre coupé faute
+ * de tampon (tcarchive.h) ; uint32, enregistrements perdus entre les deux. */
+enum {
+    TC_EV_RX_OVERRUN = 1,
+    TC_EV_BUS_OFF = 2,
+    TC_EV_SIGNAL_DROPPED = 3,
+    TC_EV_RING_OVERWRITE = 4,
+    TC_EV_TIME_ANCHOR = 5,
+    TC_EV_ARCHIVE_GAP = 6,
+};
 
 size_t tc_encode_header(uint8_t *out, uint8_t mode, uint32_t boot_id, uint32_t session, uint64_t start_uptime_ms,
                         const char *firmware);

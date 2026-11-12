@@ -1,0 +1,515 @@
+/* Tests hôte de l'archive microSD : anneau de secteurs, points de reprise, coupures, flux de l'enregistreur. */
+#include "tcarchive.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int failures;
+static int checks;
+
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        checks++;                                                                                                      \
+        if (!(cond)) {                                                                                                 \
+            failures++;                                                                                                \
+            fprintf(stderr, "%s:%d: échec : %s\n", __FILE__, __LINE__, #cond);                                         \
+        }                                                                                                              \
+    } while (0)
+
+/* ---- carte simulée : blocs de 512 octets, écritures comptées, coupure possible au milieu d'une écriture ---- */
+typedef struct {
+    uint8_t *mem;
+    uint64_t blocks;
+    long cut_after_blocks; /* coupure : plus aucun bloc écrit au-delà (-1 : jamais) */
+    bool fail_write;
+    bool fail_read;
+    uint32_t writes;
+    uint64_t wrap;    /* fausse carte : vraie taille, les adresses au-delà retombent modulo (0 : vraie carte) */
+    uint64_t discard; /* fausse carte : au-delà, écritures perdues et lectures à zéro (0 : vraie carte) */
+} card_t;
+
+static uint8_t *block_at(card_t *c, uint64_t lba)
+{
+    return c->mem + (size_t)(c->wrap ? lba % c->wrap : lba) * TA_BLOCK;
+}
+
+static bool card_read(void *ctx, uint32_t lba, void *buf, uint32_t count)
+{
+    card_t *c = ctx;
+    if (c->fail_read || lba + (uint64_t)count > c->blocks) {
+        return false;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        uint8_t *dst = (uint8_t *)buf + (size_t)i * TA_BLOCK;
+        if (c->discard && lba + i >= c->discard) {
+            memset(dst, 0, TA_BLOCK);
+        } else {
+            memcpy(dst, block_at(c, lba + i), TA_BLOCK);
+        }
+    }
+    return true;
+}
+
+static bool card_write(void *ctx, uint32_t lba, const void *buf, uint32_t count)
+{
+    card_t *c = ctx;
+    if (c->fail_write || lba + (uint64_t)count > c->blocks) {
+        return false;
+    }
+    c->writes++;
+    for (uint32_t i = 0; i < count; i++) {
+        if (c->cut_after_blocks == 0) {
+            return false;
+        }
+        if (c->cut_after_blocks > 0) {
+            c->cut_after_blocks--;
+        }
+        if (!c->discard || lba + i < c->discard) {
+            memcpy(block_at(c, lba + i), (const uint8_t *)buf + (size_t)i * TA_BLOCK, TA_BLOCK);
+        }
+    }
+    return true;
+}
+
+static card_t card_new(uint32_t sectors)
+{
+    card_t c = {.blocks = TA_DATA_LBA + (uint64_t)sectors * TA_SECTOR_BLOCKS, .cut_after_blocks = -1};
+    c.mem = calloc((size_t)c.blocks, TA_BLOCK);
+    return c;
+}
+
+static ta_dev_t dev_of(card_t *c)
+{
+    return (ta_dev_t){.ctx = c, .blocks = c->blocks, .read = card_read, .write = card_write};
+}
+
+static uint8_t io[TA_SECTOR_SIZE];
+
+static void fill(uint8_t *p, uint32_t len, uint32_t seed)
+{
+    for (uint32_t i = 0; i < len; i++) {
+        p[i] = (uint8_t)(seed * 31u + i);
+    }
+}
+
+static bool write_n(ta_t *a, uint32_t n, uint32_t session)
+{
+    uint8_t payload[TA_SECTOR_PAYLOAD];
+    bool ok = true;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t seq = a->next_seq;
+        fill(payload, 100 + seq % 50, seq);
+        ok = ta_write(a, session, i == 0 ? TA_FLAG_FIRST : 0, payload, 100 + seq % 50) && ok;
+    }
+    return ok;
+}
+
+/* Secteur `seq` relu : en-tête et contenu ceux écrits par write_n. */
+static bool sector_is(ta_t *a, uint32_t seq, uint32_t session)
+{
+    uint8_t want[TA_SECTOR_PAYLOAD];
+    uint32_t len = 100 + seq % 50;
+    fill(want, len, seq);
+    const uint8_t *h = a->io;
+    return ta_read(a, seq) && (h[16] | h[17] << 8) == (int)len &&
+           (uint32_t)(h[12] | h[13] << 8 | h[14] << 16 | (uint32_t)h[15] << 24) == session &&
+           memcmp(h + TA_SECTOR_HEADER, want, len) == 0;
+}
+
+static void test_format_and_mount(void)
+{
+    card_t c = card_new(1000);
+    ta_dev_t d = dev_of(&c);
+    ta_t a;
+    CHECK(ta_mount(&a, &d, io, 0xA1B2C3D4u));
+    CHECK(a.formatted && a.card_id == 0xA1B2C3D4u && a.sectors == 1000 && a.next_seq == 1 && a.sent_seq == 1);
+    CHECK(a.generation == 2 && ta_unsent(&a) == 0);
+    CHECK(write_n(&a, 10, 7));
+    CHECK(ta_unsent(&a) == 10 && a.head == 10);
+
+    ta_t b; /* redémarrage : rien de formaté, les 10 secteurs retrouvés après le point de reprise */
+    CHECK(ta_mount(&b, &d, io, 0x11111111u));
+    CHECK(!b.formatted && b.card_id == 0xA1B2C3D4u && b.next_seq == 11 && b.head == 10 && b.rolled == 10);
+    CHECK(b.sent_seq == 1 && sector_is(&b, 1, 7) && sector_is(&b, 10, 7));
+    CHECK(!ta_read(&b, 11) && !ta_read(&b, 0)); /* pas encore écrit ; numéro jamais donné */
+
+    ta_t z; /* identifiant nul tiré au formatage : remplacé, 0 marque une archive absente */
+    card_t c2 = card_new(10);
+    ta_dev_t d2 = dev_of(&c2);
+    CHECK(ta_mount(&z, &d2, io, 0) && z.card_id == 1);
+    free(c2.mem);
+    free(c.mem);
+}
+
+static void test_refuses(void)
+{
+    card_t tiny = card_new(1);
+    ta_dev_t d = dev_of(&tiny);
+    ta_t a;
+    CHECK(!ta_mount(&a, &d, io, 5)); /* moins de deux secteurs */
+    free(tiny.mem);
+
+    card_t c = card_new(20);
+    c.fail_read = true;
+    d = dev_of(&c);
+    CHECK(!ta_mount(&a, &d, io, 5) && c.writes == 0); /* carte illisible : jamais formatée */
+    c.fail_read = false;
+    c.fail_write = true;
+    CHECK(!ta_mount(&a, &d, io, 5)); /* formatage impossible */
+    free(c.mem);
+}
+
+static void test_checkpoint_period(void)
+{
+    card_t c = card_new(2000);
+    ta_dev_t d = dev_of(&c);
+    ta_t a;
+    CHECK(ta_mount(&a, &d, io, 9));
+    uint32_t gen = a.generation;
+    CHECK(write_n(&a, TA_CHECKPOINT_EVERY + 44, 1));
+    CHECK(a.generation == gen + 1 && a.since_checkpoint == 44);
+    ta_t b;
+    CHECK(ta_mount(&b, &d, io, 9));
+    CHECK(b.rolled == 44 && b.next_seq == TA_CHECKPOINT_EVERY + 45 && b.generation == gen + 2);
+    ta_t again; /* le montage a posé un point de reprise : plus rien à relire */
+    CHECK(ta_mount(&again, &d, io, 9) && again.rolled == 0 && again.next_seq == b.next_seq);
+    CHECK(ta_checkpoint(&again) && again.since_checkpoint == 0);
+    free(c.mem);
+}
+
+static void test_power_cut(void)
+{
+    card_t c = card_new(100);
+    ta_dev_t d = dev_of(&c);
+    ta_t a;
+    CHECK(ta_mount(&a, &d, io, 3));
+    CHECK(write_n(&a, 5, 2));
+    uint8_t full[TA_SECTOR_PAYLOAD];
+    fill(full, sizeof(full), 6);
+    c.cut_after_blocks = 3; /* le 6e secteur, plein, n'a que 3 blocs sur 8 : en-tête neuf, fin de données ancienne */
+    CHECK(!ta_write(&a, 2, 0, full, sizeof(full)));
+    c.cut_after_blocks = -1;
+    ta_t b;
+    CHECK(ta_mount(&b, &d, io, 3));
+    CHECK(b.next_seq == 6 && b.head == 5 && b.rolled == 5); /* le secteur coupé est ignoré, puis réécrit */
+    CHECK(sector_is(&b, 5, 2) && !ta_read(&b, 6));
+    CHECK(write_n(&b, 1, 4) && sector_is(&b, 6, 4));
+    uint8_t too_long[TA_SECTOR_PAYLOAD + 10] = {0};
+    CHECK(ta_write(&b, 4, 0, too_long, sizeof(too_long)) && ta_read(&b, 7)); /* borné à un secteur */
+    CHECK((b.io[16] | b.io[17] << 8) == (int)TA_SECTOR_PAYLOAD);
+    free(c.mem);
+}
+
+static void test_torn_checkpoint(void)
+{
+    card_t c = card_new(100);
+    ta_dev_t d = dev_of(&c);
+    ta_t a;
+    CHECK(ta_mount(&a, &d, io, 3));
+    CHECK(write_n(&a, 8, 1) && ta_mark_sent(&a, 4));
+    uint32_t newest = a.generation & 1u;
+    c.mem[newest * TA_BLOCK + 20] ^= 0xFF; /* la dernière copie abîmée : l'autre, plus ancienne, sert */
+    ta_t b;
+    CHECK(ta_mount(&b, &d, io, 3));
+    CHECK(!b.formatted && b.generation == a.generation && b.next_seq == 9 && b.sent_seq == 1);
+    free(c.mem);
+}
+
+static void test_wrap_and_overwrite(void)
+{
+    card_t c = card_new(10);
+    ta_dev_t d = dev_of(&c);
+    ta_t a;
+    CHECK(ta_mount(&a, &d, io, 77));
+    CHECK(write_n(&a, 15, 1));
+    CHECK(a.overwritten == 5 && a.sent_seq == 6 && ta_unsent(&a) == 10 && a.head == 5);
+    CHECK(!ta_read(&a, 5) && sector_is(&a, 6, 1) && sector_is(&a, 15, 1));
+    CHECK(ta_mark_sent(&a, 12) && ta_unsent(&a) == 4);
+    CHECK(write_n(&a, 3, 2) && a.overwritten == 5); /* place libérée par l'envoi : rien d'écrasé */
+    ta_t b;
+    CHECK(ta_mount(&b, &d, io, 77));
+    CHECK(b.next_seq == 19 && b.sent_seq == 12 && b.overwritten == 5 && sector_is(&b, 18, 2));
+
+    /* Secteurs écrasés après le dernier point de reprise : comptés au montage. Point de reprise tous les 5 secteurs
+     * sur cette carte de 10 : le dernier après le 10e, puis le 11e et le 12e écrasent les deux plus anciens. */
+    card_t e = card_new(10);
+    ta_dev_t de = dev_of(&e);
+    ta_t f;
+    CHECK(ta_mount(&f, &de, io, 5));
+    CHECK(write_n(&f, 12, 1) && f.overwritten == 2 && f.sent_seq == 3);
+    ta_t g;
+    CHECK(ta_mount(&g, &de, io, 5));
+    CHECK(g.rolled == 2 && g.next_seq == 13 && g.sent_seq == 3 && g.overwritten == 2);
+    free(e.mem);
+    free(c.mem);
+}
+
+static void test_sent_and_skip(void)
+{
+    card_t c = card_new(50);
+    ta_dev_t d = dev_of(&c);
+    ta_t a;
+    CHECK(ta_mount(&a, &d, io, 3));
+    CHECK(write_n(&a, 6, 1));
+    CHECK(ta_mark_sent(&a, 100) && a.sent_seq == 7 && ta_unsent(&a) == 0); /* borné à ce qui est écrit */
+    uint32_t gen = a.generation;
+    CHECK(ta_mark_sent(&a, 3) && a.sent_seq == 7 && a.generation == gen); /* en arrière : rien */
+    CHECK(write_n(&a, 3, 2));
+    c.mem[(size_t)(TA_DATA_LBA + 6 * TA_SECTOR_BLOCKS) * TA_BLOCK + TA_SECTOR_HEADER] ^= 1; /* données du n° 7 */
+    CHECK(!ta_read(&a, 7) && !ta_skip(&a, 8)); /* on ne saute que le premier non envoyé */
+    CHECK(ta_skip(&a, 7) && a.sent_seq == 8 && a.skipped == 1 && sector_is(&a, 8, 2));
+    CHECK(ta_mark_sent(&a, 10) && !ta_skip(&a, 10)); /* rien d'écrit à sauter */
+    free(c.mem);
+}
+
+static void test_stale_and_geometry(void)
+{
+    card_t c = card_new(40);
+    ta_dev_t d = dev_of(&c);
+    ta_t a;
+    CHECK(ta_mount(&a, &d, io, 0xAAAAAAAAu));
+    CHECK(write_n(&a, 5, 1));
+    memset(c.mem, 0, 2 * TA_BLOCK); /* points de reprise perdus : formatage, les vieux secteurs ne comptent plus */
+    ta_t b;
+    CHECK(ta_mount(&b, &d, io, 0xBBBBBBBBu));
+    CHECK(b.formatted && b.card_id == 0xBBBBBBBBu && b.rolled == 0 && b.next_seq == 1 && !ta_read(&b, 1));
+    ta_t b2; /* au montage suivant, les secteurs de l'archive précédente sont au bon endroit, mais pas d'elle */
+    CHECK(ta_mount(&b2, &d, io, 0) && !b2.formatted && b2.rolled == 0 && b2.next_seq == 1);
+
+    ta_t big; /* même carte vue plus grande : le point de reprise ne lui correspond plus */
+    card_t bigger = c;
+    bigger.blocks += 10 * TA_SECTOR_BLOCKS;
+    bigger.mem = calloc((size_t)bigger.blocks, TA_BLOCK);
+    memcpy(bigger.mem, c.mem, (size_t)c.blocks * TA_BLOCK);
+    ta_dev_t db = dev_of(&bigger);
+    CHECK(ta_mount(&big, &db, io, 0xCCCCCCCCu) && big.formatted && big.sectors == 50);
+    free(bigger.mem);
+    free(c.mem);
+}
+
+static void test_write_failure(void)
+{
+    card_t c = card_new(400);
+    ta_dev_t d = dev_of(&c);
+    ta_t a;
+    CHECK(ta_mount(&a, &d, io, 3));
+    CHECK(write_n(&a, 4, 1));
+    uint32_t gen = a.generation;
+    c.fail_write = true;
+    CHECK(!write_n(&a, 1, 1) && a.write_errors == 1 && a.next_seq == 6);
+    c.fail_write = false;
+    CHECK(write_n(&a, 2, 1) && a.generation == gen + 1); /* reprise posée par-dessus le secteur manquant */
+    ta_t b;
+    CHECK(ta_mount(&b, &d, io, 3));
+    CHECK(b.next_seq == 8 && b.rolled == 1 && !ta_read(&b, 5) && sector_is(&b, 7, 1));
+    free(c.mem);
+}
+
+/* ---- flux de l'enregistreur : réservoir de tampons simulé ---- */
+#define POOL 3
+
+typedef struct {
+    uint8_t bufs[POOL][TA_SECTOR_PAYLOAD];
+    bool used[POOL];
+    uint8_t out[16 * TA_SECTOR_PAYLOAD];
+    size_t out_len;
+    uint32_t submitted, released, firsts;
+    uint32_t last_session;
+    bool hold; /* tampons rendus gardés (carte lente) */
+} pool_t;
+
+static uint8_t *pool_take(void *ctx)
+{
+    pool_t *p = ctx;
+    for (int i = 0; i < POOL; i++) {
+        if (!p->used[i]) {
+            p->used[i] = true;
+            return p->bufs[i];
+        }
+    }
+    return NULL;
+}
+
+static void pool_give(pool_t *p, uint8_t *buf)
+{
+    for (int i = 0; i < POOL; i++) {
+        if (p->bufs[i] == buf) {
+            p->used[i] = false;
+        }
+    }
+}
+
+static void pool_submit(void *ctx, uint8_t *buf, uint32_t len, uint32_t session, uint8_t flags)
+{
+    pool_t *p = ctx;
+    memcpy(p->out + p->out_len, buf, len);
+    p->out_len += len;
+    p->submitted++;
+    p->firsts += (flags & TA_FLAG_FIRST) ? 1u : 0u;
+    p->last_session = session;
+    if (!p->hold) {
+        pool_give(p, buf);
+    }
+}
+
+static void pool_release(void *ctx, uint8_t *buf)
+{
+    pool_t *p = ctx;
+    p->released++;
+    pool_give(p, buf);
+}
+
+static void stream_init(ta_stream_t *s, pool_t *p)
+{
+    memset(p, 0, sizeof(*p));
+    memset(s, 0, sizeof(*s));
+    *s = (ta_stream_t){.ctx = p, .take = pool_take, .submit = pool_submit, .release = pool_release};
+}
+
+static void test_stream(void)
+{
+    static pool_t p;
+    ta_stream_t s;
+    stream_init(&s, &p);
+    uint8_t rec[40];
+    CHECK(!ta_stream_append(&s, rec, 10) && s.dropped == 1); /* pas de capture ouverte */
+    ta_stream_begin(&s, 42);
+    uint8_t expect[3 * TA_SECTOR_PAYLOAD];
+    size_t n = 0;
+    for (uint32_t i = 0; n + 37 <= 2 * TA_SECTOR_PAYLOAD + 500; i++) { /* enregistrements à cheval sur deux secteurs */
+        fill(rec, 37, i);
+        CHECK(ta_stream_append(&s, rec, 37));
+        memcpy(expect + n, rec, 37);
+        n += 37;
+    }
+    CHECK(p.submitted == 2 && p.firsts == 1 && p.last_session == 42);
+    ta_stream_end(&s);
+    CHECK(p.submitted == 3 && p.out_len == n && memcmp(p.out, expect, n) == 0 && s.session == 0);
+
+    /* Secteur rempli pile : rendu tout de suite ; la fin n'a plus rien à rendre. */
+    stream_init(&s, &p);
+    ta_stream_begin(&s, 1);
+    uint8_t big[TA_SECTOR_PAYLOAD] = {0};
+    for (uint32_t off = 0; off < TA_SECTOR_PAYLOAD; off += 32) {
+        CHECK(ta_stream_append(&s, big + off, 32));
+    }
+    CHECK(p.submitted == 1 && s.buf == NULL);
+    ta_stream_end(&s);
+    CHECK(p.submitted == 1 && p.released == 0);
+
+    /* Tampon pris mais vide à la fin : rendu au réservoir, pas écrit. */
+    stream_init(&s, &p);
+    ta_stream_begin(&s, 1);
+    CHECK(ta_stream_append(&s, rec, 0));
+    ta_stream_end(&s);
+    CHECK(p.submitted == 0 && p.released == 1 && !p.used[0]);
+}
+
+static void test_stream_loss(void)
+{
+    static pool_t p;
+    ta_stream_t s;
+    stream_init(&s, &p);
+    p.hold = true; /* la carte ne rend rien : POOL tampons, puis plus rien */
+    ta_stream_begin(&s, 9);
+    uint8_t rec[40];
+    fill(rec, 40, 1);
+    uint32_t accepted = 0;
+    while (ta_stream_append(&s, rec, 40)) {
+        accepted++;
+    }
+    CHECK(s.broken && s.dropped == 1 && p.submitted == POOL);
+    CHECK(p.out_len == (size_t)accepted * 40); /* aucun enregistrement coupé : chaque morceau se lit jusqu'au bout */
+    CHECK(!ta_stream_append(&s, rec, 40) && s.dropped == 2);
+    pool_give(&p, p.bufs[0]);
+    ta_stream_begin(&s, 9); /* morceau neuf, même capture */
+    CHECK(!s.broken && s.dropped == 0 && ta_stream_append(&s, rec, 40));
+    ta_stream_end(&s);
+    CHECK(p.firsts == 2 && p.submitted == POOL + 1);
+
+    /* Plus de tampon dès le début d'un secteur. */
+    stream_init(&s, &p);
+    p.hold = true;
+    for (int i = 0; i < POOL; i++) {
+        p.used[i] = true;
+    }
+    ta_stream_begin(&s, 3);
+    CHECK(!ta_stream_append(&s, rec, 4) && s.broken && p.submitted == 0);
+    ta_stream_end(&s);
+    CHECK(!s.broken && s.session == 0);
+}
+
+/* Même secteur que tests/server/test_archive.py (test_meme_format_que_le_firmware) : les deux côtés lisent ces octets. */
+static void test_reference_sector(void)
+{
+    card_t c = card_new(10);
+    ta_dev_t d = dev_of(&c);
+    ta_t a;
+    CHECK(ta_mount(&a, &d, io, 0x01020304u));
+    a.next_seq = 5;
+    a.sent_seq = 5;
+    CHECK(ta_write(&a, 9, TA_FLAG_FIRST, "dCipher", 7));
+    const uint8_t *h = c.mem + (size_t)TA_DATA_LBA * TA_BLOCK;
+    static const uint8_t want[24] = {0x44, 0x43, 0x41, 0x52, 0x04, 0x03, 0x02, 0x01, 5,    0,    0,    0,
+                                     9,    0,    0,    0,    7,    0,    1,    0,    0x4b, 0x47, 0x6d, 0x56};
+    CHECK(memcmp(h, want, sizeof(want)) == 0 && memcmp(h + TA_SECTOR_HEADER, "dCipher", 7) == 0);
+    free(c.mem);
+}
+
+static void test_probe(void)
+{
+    uint32_t positions = 0;
+    card_t good = card_new(300000); /* ~1,2 Go */
+    ta_dev_t d = dev_of(&good);
+    ta_t a;
+    CHECK(ta_mount(&a, &d, io, 4) && write_n(&a, 3, 1));
+    CHECK(ta_probe(&d, io, 0x1234u, &positions) == 0 && positions > 64 && positions <= TA_PROBE_MAX);
+    CHECK(ta_mount(&a, &d, io, 5) && a.formatted && a.card_id == 5); /* archive neuve après le contrôle */
+
+    card_t wrap = card_new(300000);
+    wrap.wrap = 1u << 18; /* 128 Mo de vraie mémoire */
+    ta_dev_t dw = dev_of(&wrap);
+    CHECK(ta_probe(&dw, io, 0x1234u, &positions) > 0);
+
+    card_t lost = card_new(300000);
+    lost.discard = 600000; /* écritures perdues au-delà de ~300 Mo */
+    ta_dev_t dl = dev_of(&lost);
+    CHECK(ta_probe(&dl, io, 0x99u, &positions) > 0);
+
+    good.fail_write = true;
+    CHECK(ta_probe(&d, io, 1, &positions) == -1);
+    good.fail_write = false;
+    good.cut_after_blocks = (long)positions; /* tout écrit, sauf l'effacement des points de reprise */
+    CHECK(ta_probe(&d, io, 1, &positions) == -1);
+    good.cut_after_blocks = -1;
+    good.fail_read = true;
+    CHECK(ta_probe(&d, io, 1, &positions) == (int32_t)positions); /* rien ne se relit */
+
+    card_t tiny = card_new(1);
+    ta_dev_t dt = dev_of(&tiny);
+    CHECK(ta_probe(&dt, io, 1, &positions) == -1);
+    free(tiny.mem);
+    free(lost.mem);
+    free(wrap.mem);
+    free(good.mem);
+}
+
+int main(void)
+{
+    test_probe();
+    test_reference_sector();
+    test_format_and_mount();
+    test_refuses();
+    test_checkpoint_period();
+    test_power_cut();
+    test_torn_checkpoint();
+    test_wrap_and_overwrite();
+    test_sent_and_skip();
+    test_stale_and_geometry();
+    test_write_failure();
+    test_stream();
+    test_stream_loss();
+    printf("tcarchive : %d vérifications, %d échecs\n", checks, failures);
+    return failures == 0 ? 0 : 1;
+}

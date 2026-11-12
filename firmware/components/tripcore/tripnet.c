@@ -37,7 +37,14 @@ void tn_init(tn_t *n)
 
 bool tn_wants_connection(const tn_inputs_t *in)
 {
-    return in->configured && (in->capturing || in->pending > 0 || in->status_due || !in->time_known);
+    return in->configured &&
+           (in->capturing || in->pending > 0 || in->status_due || !in->time_known || in->archive_pending);
+}
+
+/* Raisons qui justifient le partage de connexion (données mobiles) : tout sauf l'archive. */
+static bool wants_hotspot(const tn_inputs_t *in)
+{
+    return in->capturing || in->pending > 0 || in->status_due || !in->time_known;
 }
 
 bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms)
@@ -87,7 +94,7 @@ tn_link_t tn_choose_link(const tn_inputs_t *in, bool hotspot_seen, int best_know
     if (!tn_wants_connection(in)) {
         return TN_LINK_NONE;
     }
-    if (hotspot_seen && in->hotspot_ready) {
+    if (hotspot_seen && in->hotspot_ready && wants_hotspot(in)) {
         return TN_LINK_HOTSPOT;
     }
     return best_known >= 0 ? TN_LINK_KNOWN : TN_LINK_NONE;
@@ -141,6 +148,13 @@ tn_ack_t tn_parse_live_ack(int http_status, const char *json, uint32_t *offset)
     }
     *offset = (uint32_t)value;
     return TN_ACK_OK;
+}
+
+bool tn_parse_archive_ack(int http_status, const char *json, const char *sha256, uint32_t upto)
+{
+    uint64_t next;
+    return http_status == 200 && sha256[0] != '\0' && strstr(json, sha256) != NULL &&
+           parse_number(json, "\"next\":", &next) && next >= upto && next <= UINT32_MAX;
 }
 
 bool tn_led_on(tn_led_t pattern, uint32_t elapsed_ms)

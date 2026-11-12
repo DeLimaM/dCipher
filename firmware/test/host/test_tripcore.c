@@ -551,6 +551,27 @@ static void test_hotspot_decisions(void)
     unready.hotspot_ready = false;
     CHECK(tn_choose_link(&unready, true, 1) == TN_LINK_KNOWN);
     CHECK(tn_choose_link(&unready, true, -1) == TN_LINK_NONE);
+    /* Seule l'archive du bus entier attend : jamais par le partage (données mobiles), un réseau connu seulement. */
+    tn_inputs_t archive = parked;
+    archive.archive_pending = true;
+    CHECK(tn_wants_connection(&archive) && tn_scan_due(&n, &archive, 1000000));
+    CHECK(tn_choose_link(&archive, true, 0) == TN_LINK_KNOWN);
+    CHECK(tn_choose_link(&archive, true, -1) == TN_LINK_NONE);
+    archive.pending = 1; /* un trajet filtré aussi : le partage redevient bon à prendre */
+    CHECK(tn_choose_link(&archive, true, -1) == TN_LINK_HOTSPOT);
+}
+
+static void test_archive_ack(void)
+{
+    static const char SHA[] = "ab12";
+    CHECK(tn_parse_archive_ack(200, "{\"sha256\": \"ab12\", \"next\": 65}", SHA, 65));
+    CHECK(tn_parse_archive_ack(200, "{\"sha256\": \"ab12\", \"next\": 80}", SHA, 65)); /* le NAS en avait déjà plus */
+    CHECK(!tn_parse_archive_ack(200, "{\"sha256\": \"ab12\", \"next\": 64}", SHA, 65)); /* il manque un secteur */
+    CHECK(!tn_parse_archive_ack(200, "{\"sha256\": \"ffff\", \"next\": 65}", SHA, 65));
+    CHECK(!tn_parse_archive_ack(404, "{\"sha256\": \"ab12\", \"next\": 65}", SHA, 65));
+    CHECK(!tn_parse_archive_ack(200, "{\"sha256\": \"ab12\"}", SHA, 65));
+    CHECK(!tn_parse_archive_ack(200, "{\"sha256\": \"ab12\", \"next\": 4294967296}", SHA, 65));
+    CHECK(!tn_parse_archive_ack(200, "{\"next\": 65}", "", 65)); /* empreinte vide : trouvée partout, refusée */
 }
 
 static void test_live_ack(void)
@@ -851,6 +872,7 @@ int main(void)
     test_live_read();
     test_hotspot_decisions();
     test_live_ack();
+    test_archive_ack();
     test_encoding();
     test_filter();
     test_captures();

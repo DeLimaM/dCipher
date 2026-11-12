@@ -2,6 +2,8 @@
  * Enregistreur autonome : la carte, seule sur la prise OBD, n'est qu'un tampon vers le NAS. Tout ce que le bus diffuse
  * (filtré) va dans la flash, puis part au NAS, dans l'ordre, dès qu'un lien existe : le courant peut être coupé à tout
  * moment. Découper ces captures en trajets est l'affaire du NAS (core/tripcut.py), jamais de la carte.
+ * Avec une microSD (WiCAN Pro), le bus entier y est archivé en plus, puis envoyé par les réseaux connus seulement
+ * (archive_sd.h).
  *
  * Sécurité, en plus de la garde du pont (slcan_tx_allowed, appliquée à chaque trame par can_transmit) :
  * - par défaut, écoute seule : le TWAI est ouvert sans broche TX ; interroger demande poll=1 en NVS ;
@@ -17,11 +19,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "archive_sd.h"
 #include "board.h"
 #include "can_node.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_attr.h"
 #include "esp_event.h"
+#include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_netif.h"
 #include "esp_random.h"
@@ -39,6 +43,7 @@
 #include "ring_flash.h"
 #include "status_led.h"
 #include "tailnet.h"
+#include "tcarchive.h"
 #include "tripcore.h"
 
 #define WIFI_TIMEOUT_MS 15000
@@ -55,6 +60,8 @@
 #define HOTSPOT_RETRY_MS 120000u /* partage vu mais inutilisable : ne pas bloquer l'envoi par les réseaux connus */
 #define LIVE_HTTP_TIMEOUT_MS 8000
 #define PARK_NET_TIMEOUT_MS 60000u /* veille : un envoi en cours a jusqu'à 60 s pour finir */
+#define PARK_ARCHIVE_TIMEOUT_MS 5000u
+#define ARCHIVE_HTTP_TIMEOUT_MS 20000
 
 static auto_config_t s_cfg;
 static bool s_watch_host;
@@ -80,6 +87,7 @@ static EventGroupHandle_t s_wifi_events;
 /* Compteurs envoyés au NAS avec l'état de la carte (aucune console sur ce montage). */
 static struct {
     uint32_t frames, kept, trips, rx_dropped, upload_ok, upload_fail, bus_off;
+    uint32_t archive_lost, archive_ok, archive_fail; /* enregistrements perdus faute de tampon, envois de l'archive */
     char last_error[64];
 } s_stats;
 static tc_poll_t s_poll;
@@ -163,6 +171,12 @@ typedef struct {
     uint32_t overwritten_seen;
     bool bus_off_noted;
     bool anchor_written;
+    /* Archive : même capture, sans filtre ; ses délais ne comptent que ses propres enregistrements. */
+    ta_stream_t arc;
+    bool arc_on;
+    uint32_t arc_session;
+    uint64_t arc_last_ms;
+    bool arc_anchor_written;
 } logger_t;
 
 static void append(logger_t *l, const uint8_t *rec, size_t len)
@@ -179,10 +193,73 @@ static uint32_t delay_since(logger_t *l, uint64_t t)
     return d > UINT32_MAX ? UINT32_MAX : (uint32_t)d;
 }
 
+static uint8_t capture_mode(void)
+{
+    return s_cfg.poll ? TC_MODE_POLL : TC_MODE_LISTEN;
+}
+
+/* ------------------------------------------------------------------------------------------- archive ---- */
+
+static uint32_t arc_delay(logger_t *l, uint64_t t)
+{
+    uint64_t d = t > l->arc_last_ms ? t - l->arc_last_ms : 0;
+    l->arc_last_ms = t;
+    return d > UINT32_MAX ? UINT32_MAX : (uint32_t)d;
+}
+
+/* Début de la capture dans l'archive, ou d'un morceau neuf après une perte : en-tête, puis le nombre d'enregistrements
+ * perdus. Sans tampon libre, le flux reste cassé et l'on réessaiera au prochain enregistrement. */
+static void arc_segment(logger_t *l, uint64_t t, uint32_t lost)
+{
+    uint8_t header[TC_HEADER_SIZE], rec[TC_RECORD_MAX];
+    ta_stream_begin(&l->arc, l->arc_session);
+    l->arc_last_ms = t;
+    l->arc_anchor_written = false;
+    tc_encode_header(header, capture_mode(), s_boot_id, l->arc_session, t, FW_VERSION " " TC_DEFS_VERSION);
+    bool ok = ta_stream_append(&l->arc, header, sizeof(header));
+    if (ok && lost > 0) {
+        ok = ta_stream_append(&l->arc, rec, tc_encode_event(rec, 0, TC_EV_ARCHIVE_GAP, (const uint8_t *)&lost, 4));
+        if (ok) {
+            s_stats.archive_lost += lost;
+        }
+    }
+    if (!ok) {
+        l->arc.dropped = lost; /* l'essai raté ne compte pas comme une perte de trame */
+    }
+}
+
+static bool arc_ready(logger_t *l, uint64_t t)
+{
+    if (!l->arc_on || l->arc_session == 0 || !archive_accepting()) {
+        return false;
+    }
+    if (l->arc.broken) {
+        arc_segment(l, t, l->arc.dropped);
+    }
+    return !l->arc.broken;
+}
+
+static void arc_frame(logger_t *l, const tc_frame_t *f, uint64_t t)
+{
+    uint8_t rec[TC_RECORD_MAX];
+    if (arc_ready(l, t)) {
+        ta_stream_append(&l->arc, rec, tc_encode_frame(rec, arc_delay(l, t), f));
+    }
+}
+
+static void arc_event(logger_t *l, uint64_t t, uint16_t type, const void *payload, uint8_t len)
+{
+    uint8_t rec[TC_RECORD_MAX];
+    if (arc_ready(l, t)) {
+        ta_stream_append(&l->arc, rec, tc_encode_event(rec, arc_delay(l, t), type, payload, len));
+    }
+}
+
 static void record_event(logger_t *l, uint64_t t, uint16_t type, const void *payload, uint8_t len)
 {
     uint8_t rec[TC_RECORD_MAX];
     append(l, rec, tc_encode_event(rec, delay_since(l, t), type, payload, len));
+    arc_event(l, t, type, payload, len);
 }
 
 static void capture_begin(logger_t *l, uint64_t t)
@@ -190,10 +267,13 @@ static void capture_begin(logger_t *l, uint64_t t)
     uint8_t header[TC_HEADER_SIZE];
     xSemaphoreTake(s_ring_lock, portMAX_DELAY);
     tc_ring_begin(&s_ring);
-    tc_encode_header(header, s_cfg.poll ? TC_MODE_POLL : TC_MODE_LISTEN, s_boot_id, s_ring.session, t,
-                     FW_VERSION " " TC_DEFS_VERSION);
+    tc_encode_header(header, capture_mode(), s_boot_id, s_ring.session, t, FW_VERSION " " TC_DEFS_VERSION);
     tc_ring_append(&s_ring, header, sizeof(header));
+    l->arc_session = s_ring.session;
     xSemaphoreGive(s_ring_lock);
+    if (l->arc_on) {
+        arc_segment(l, t, 0);
+    }
     l->last_record_ms = t;
     l->dropped_seen = can_rx_dropped();
     l->overwritten_seen = s_ring.overwritten;
@@ -207,11 +287,15 @@ static void capture_begin(logger_t *l, uint64_t t)
     status_led_capturing(true);
 }
 
-static void capture_end(void)
+static void capture_end(logger_t *l)
 {
     xSemaphoreTake(s_ring_lock, portMAX_DELAY);
     tc_ring_end(&s_ring);
     xSemaphoreGive(s_ring_lock);
+    if (l->arc_on) {
+        ta_stream_end(&l->arc); /* dernier secteur rendu à la tâche d'écriture */
+    }
+    l->arc_session = 0;
     s_capturing = false;
     status_led_capturing(false);
     atomic_store(&s_capture_closed, true);
@@ -219,11 +303,12 @@ static void capture_end(void)
 
 /* Ordinateur branché : le secteur en RAM part en flash, le bus est relâché, puis la carte redémarre. app_main voit
  * alors l'ordinateur et choisit le pont ; s'il ne le voit pas, la marque interdit une seconde tentative. */
-static void restart_for_host(void)
+static void restart_for_host(logger_t *l)
 {
     if (s_capturing) {
-        capture_end();
+        capture_end(l);
     }
+    archive_park(PARK_ARCHIVE_TIMEOUT_MS);
     can_close();
     s_host_restart = HOST_RESTART_MAGIC;
     esp_restart();
@@ -259,6 +344,7 @@ static void handle_frame(logger_t *l, const tc_frame_t *f, uint64_t t)
         append(l, rec, tc_encode_frame(rec, delay_since(l, t), f));
         s_stats.kept++;
     }
+    arc_frame(l, f, t);
 }
 
 static void poll_step(logger_t *l, uint64_t t)
@@ -297,10 +383,17 @@ static void poll_step(logger_t *l, uint64_t t)
 /* La carte n'a pas d'horloge : dès que le NAS a donné l'heure, la capture en cours en garde la trace. */
 static void write_time_anchor(logger_t *l, uint64_t t)
 {
-    if (l->capture.capturing && !l->anchor_written && atomic_load(&s_time_known)) {
-        uint8_t rec[TC_RECORD_MAX];
+    if (!l->capture.capturing || !atomic_load(&s_time_known)) {
+        return;
+    }
+    uint8_t rec[TC_RECORD_MAX];
+    if (!l->anchor_written) {
         append(l, rec, tc_encode_time_anchor(rec, delay_since(l, t), t + s_time_offset_ms));
         l->anchor_written = true;
+    }
+    if (!l->arc_anchor_written && arc_ready(l, t)) { /* un repère par morceau de l'archive */
+        l->arc_anchor_written =
+            ta_stream_append(&l->arc, rec, tc_encode_time_anchor(rec, arc_delay(l, t), t + s_time_offset_ms));
     }
 }
 
@@ -322,7 +415,7 @@ static void housekeeping(logger_t *l, uint64_t t)
         }
     }
     if (tc_capture_tick(&l->capture, t) == TC_CAPTURE_ENDED) {
-        capture_end();
+        capture_end(l);
     }
 }
 
@@ -361,6 +454,7 @@ static void logger_task(void *arg)
     tc_filter_init(&l.filter, TC_KEEP_TABLE, sizeof(TC_KEEP_TABLE) / sizeof(TC_KEEP_TABLE[0]));
     tc_capture_init(&l.capture);
     tc_poll_init(&s_poll, TC_POLL_TABLE, sizeof(TC_POLL_TABLE) / sizeof(TC_POLL_TABLE[0]));
+    l.arc_on = archive_stream_init(&l.arc);
     uint64_t bench_start = now_ms() + 1000; /* avant le Wi-Fi, comme un moteur déjà tournant */
     if (!s_cfg.bench && !can_open(s_cfg.poll ? SLCAN_MODE_NORMAL : SLCAN_MODE_LISTEN_ONLY)) {
         note_error("ouverture du CAN impossible");
@@ -387,11 +481,11 @@ static void logger_task(void *arg)
         poll_step(&l, t);
         housekeeping(&l, t);
         if (tn_host_switch_due(&host, usb_serial_jtag_is_connected(), t)) {
-            restart_for_host();
+            restart_for_host(&l);
         }
         if (atomic_load(&s_park)) {
             if (s_capturing) {
-                capture_end(); /* secteur en RAM écrit : rien de perdu */
+                capture_end(&l); /* secteur en RAM écrit : rien de perdu */
             }
             if (!s_cfg.bench) {
                 can_close();
@@ -566,10 +660,95 @@ static bool upload_one(const tc_pending_t *p)
     return ok;
 }
 
-/* `progress` : champs JSON de l'envoi en cours (voir boardstatus.py), vide sinon. */
+/* ------------------------------------------------------------------------------------ envoi de l'archive ---- */
+
+#define ARCHIVE_RETRY_MS 600000u /* NAS qui refuse (pas encore à jour ?) : pas de connexion pour l'archive seule avant */
+#define ARCHIVE_WRITE_SLICE 4096u
+
+static uint8_t *s_arc_chunk; /* ARCHIVE_CHUNK_SECTORS secteurs en PSRAM, tâche réseau seulement */
+static uint64_t s_arc_retry_at;
+
+static bool archive_due(uint64_t t)
+{
+    return s_arc_chunk != NULL && t >= s_arc_retry_at && archive_unsent() > 0;
+}
+
+/*
+ * Un morceau de l'archive : les secteurs bruts, dans l'ordre, que le NAS contrôle un à un. Il renvoie l'empreinte de
+ * ce qu'il a reçu et le numéro du prochain secteur attendu : la carte ne marque envoyé qu'après les avoir vus.
+ * TN_ACK_REFUSED : le NAS a répondu sans accepter, le lien n'y est pour rien.
+ */
+static tn_ack_t archive_step(bool *more)
+{
+    *more = false;
+    uint32_t first = 0;
+    uint32_t n = archive_read_chunk(s_arc_chunk, ARCHIVE_CHUNK_SECTORS, &first);
+    if (n == 0) {
+        return TN_ACK_OK;
+    }
+    size_t bytes = (size_t)n * TA_SECTOR_SIZE;
+    uint8_t digest[32];
+    size_t digest_len;
+    if (psa_hash_compute(PSA_ALG_SHA_256, s_arc_chunk, bytes, digest, sizeof(digest), &digest_len) != PSA_SUCCESS) {
+        return TN_ACK_ERROR;
+    }
+    char hex[65], path[224], reply[256] = {0};
+    for (int i = 0; i < 32; i++) {
+        snprintf(hex + 2 * i, 3, "%02x", digest[i]);
+    }
+    snprintf(path, sizeof(path),
+             "/api/archive?card=%08" PRIx32 "&first=%" PRIu32 "&count=%" PRIu32 "&sha256=%s&boot=%" PRIu32,
+             archive_card_id(), first, n, hex, s_boot_id);
+    esp_http_client_handle_t c = client_for(path, HTTP_METHOD_PUT);
+    if (c == NULL) {
+        return TN_ACK_ERROR;
+    }
+    esp_http_client_set_timeout_ms(c, ARCHIVE_HTTP_TIMEOUT_MS);
+    bool sent = esp_http_client_open(c, (int)bytes) == ESP_OK;
+    for (size_t off = 0; sent && off < bytes; off += ARCHIVE_WRITE_SLICE) {
+        int len = (int)(bytes - off < ARCHIVE_WRITE_SLICE ? bytes - off : ARCHIVE_WRITE_SLICE);
+        sent = esp_http_client_write(c, (const char *)s_arc_chunk + off, len) == len;
+    }
+    int status = -1;
+    if (sent && esp_http_client_fetch_headers(c) >= 0) {
+        status = esp_http_client_get_status_code(c);
+        esp_http_client_read(c, reply, sizeof(reply) - 1);
+    }
+    esp_http_client_close(c);
+    esp_http_client_cleanup(c);
+    if (status < 0) {
+        s_stats.archive_fail++;
+        note_error("archive : envoi coupé");
+        return TN_ACK_ERROR;
+    }
+    if (!tn_parse_archive_ack(status, reply, hex, first + n)) {
+        s_stats.archive_fail++;
+        note_error("archive refusée par le NAS");
+        return TN_ACK_REFUSED;
+    }
+    if (!archive_mark_sent(first + n)) {
+        note_error("archive : point de reprise non écrit"); /* renvoyée au prochain démarrage, le NAS l'ignorera */
+    }
+    s_stats.archive_ok++;
+    *more = archive_unsent() > 0;
+    return TN_ACK_OK;
+}
+
+/* Vrai si le lien a tenu. Un refus du NAS repousse l'archive sans compter comme une panne du lien. */
+static bool archive_send(bool *more)
+{
+    tn_ack_t ack = archive_step(more);
+    if (ack == TN_ACK_REFUSED) {
+        s_arc_retry_at = now_ms() + ARCHIVE_RETRY_MS;
+    }
+    return ack != TN_ACK_ERROR;
+}
+
+/* `progress` : champs JSON de l'envoi en cours (voir boardstatus.py), vide sinon. Tâche réseau seulement. */
 static void post_status(uint32_t pending, const char *progress)
 {
-    char body[896];
+    static char body[1536], archive[448];
+    archive_status_json(archive, sizeof(archive));
     int rssi = 0;
     esp_wifi_sta_get_rssi(&rssi);
     int n = snprintf(body, sizeof(body),
@@ -579,12 +758,15 @@ static void post_status(uint32_t pending, const char *progress)
                      ",\"ring_sectors\":%" PRIu32 ",\"overwritten\":%" PRIu32 ",\"write_errors\":%" PRIu32
                      ",\"uploads_ok\":%" PRIu32 ",\"uploads_failed\":%" PRIu32 ",\"poll\":{\"requests\":%" PRIu32
                      ",\"answers\":%" PRIu32 ",\"timeouts\":%" PRIu32 ",\"refused\":%" PRIu32
-                     "},\"rssi\":%d,\"time_known\":%s,\"last_error\":\"%s\"%s}",
+                     "},\"archive_lost\":%" PRIu32 ",\"archive_uploads_ok\":%" PRIu32
+                     ",\"archive_uploads_failed\":%" PRIu32
+                     "%s,\"rssi\":%d,\"time_known\":%s,\"last_error\":\"%s\"%s}",
                      FW_VERSION, TC_DEFS_VERSION, s_boot_id, now_ms(),
                      s_cfg.bench ? "bench" : s_cfg.poll ? "poll" : "listen", s_stats.frames, s_stats.kept,
                      s_stats.trips, s_stats.rx_dropped, s_stats.bus_off, pending, s_ring.sectors, s_ring.overwritten,
                      s_ring.write_errors, s_stats.upload_ok, s_stats.upload_fail, s_poll.requests, s_poll.answers,
-                     s_poll.timeouts, s_poll.refused, rssi, atomic_load(&s_time_known) ? "true" : "false",
+                     s_poll.timeouts, s_poll.refused, s_stats.archive_lost, s_stats.archive_ok, s_stats.archive_fail,
+                     archive, rssi, atomic_load(&s_time_known) ? "true" : "false",
                      s_stats.last_error, progress);
     esp_http_client_handle_t c = client_for("/api/device", HTTP_METHOD_POST);
     if (c == NULL) {
@@ -705,7 +887,7 @@ static bool drain(uint32_t pending, bool via_tailnet)
 {
     uint32_t done = 0, total = pending, fails = 0;
     uint64_t status_at = 0, hotspot_checked_at = now_ms();
-    while (!(xEventGroupGetBits(s_wifi_events) & WIFI_FAILED) && fails < LIVE_MAX_FAILS) {
+    while (!(xEventGroupGetBits(s_wifi_events) & WIFI_FAILED) && fails < LIVE_MAX_FAILS && !atomic_load(&s_park)) {
         if (atomic_exchange(&s_capture_closed, false)) {
             pending = pending_count();
             total = done + pending;
@@ -748,6 +930,16 @@ static bool drain(uint32_t pending, bool via_tailnet)
                 post_status(0, ",\"state\":\"live\"");
             }
             ok = live_step(&more);
+            if (ok && !more && !via_tailnet && archive_due(t)) {
+                ok = archive_send(&more); /* à la maison, contact mis : le direct d'abord, l'archive entre deux */
+            }
+        } else if (!via_tailnet && archive_due(t)) {
+            status_led_net(TN_LED_UPLOAD);
+            if (t - status_at >= STREAM_STATUS_MS) {
+                status_at = t;
+                post_status(0, ",\"state\":\"archive\"");
+            }
+            ok = archive_send(&more);
         } else {
             post_status(pending_count(), "");
             return true;
@@ -770,7 +962,7 @@ static bool drain(uint32_t pending, bool via_tailnet)
 /* Une connexion, au Wi-Fi connu ou au partage (alors par Tailscale). Faux si le réseau ou le NAS a manqué. */
 static bool link_session(const auto_network_t *net, bool via_tailnet, uint32_t pending)
 {
-    bool visible = pending > 0 || via_tailnet;
+    bool visible = pending > 0 || via_tailnet || archive_due(now_ms());
     if (visible) {
         status_led_net(TN_LED_UPLOAD);
     }
@@ -820,6 +1012,9 @@ static void net_task(void *arg)
     s_hotspot_ready = configured && tailnet_available() && s_cfg.hotspot.ssid[0] != '\0' && s_cfg.ts_key[0] != '\0' &&
                          s_cfg.ts_url[0] != '\0';
     s_base_url = s_cfg.url;
+    if (archive_accepting()) {
+        s_arc_chunk = heap_caps_malloc((size_t)ARCHIVE_CHUNK_SECTORS * TA_SECTOR_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
     uint32_t pending = pending_count();
     uint64_t counted_at = now_ms();
     for (;;) {
@@ -845,6 +1040,7 @@ static void net_task(void *arg)
             .status_due = status_due,
             .configured = configured,
             .hotspot_ready = s_hotspot_ready && t >= s_hotspot_retry_at,
+            .archive_pending = archive_due(t),
             .capture_elapsed_ms = (uint32_t)t - atomic_load(&s_capture_started_ms),
         };
         status_led_net_idle(configured && pending > 0);
@@ -884,6 +1080,7 @@ void auto_mode_park(void)
 {
     atomic_store(&s_park, true);
     wait_parked(&s_logger_parked, 2000);
+    archive_park(PARK_ARCHIVE_TIMEOUT_MS); /* derniers secteurs de la capture sur la carte */
     status_led_park();
     wait_parked(&s_net_parked, PARK_NET_TIMEOUT_MS);
     esp_wifi_stop(); /* même si l'envoi n'a pas fini : il reprendra au prochain réveil */
@@ -901,6 +1098,7 @@ void auto_mode_start(const auto_config_t *cfg, bool watch_host)
         note_error("journal flash indisponible");
         status_led_fault(true);
     }
+    archive_start();
     xTaskCreatePinnedToCore(logger_task, "logger", 6144, NULL, LOGGER_PRIORITY, NULL, 1);
     xTaskCreatePinnedToCore(net_task, "net", 8192, NULL, 4, NULL, 0);
 }

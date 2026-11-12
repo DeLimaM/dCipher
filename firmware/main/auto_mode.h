@@ -8,7 +8,7 @@
 #include "tripnet.h"
 
 /* Sans espace (ligne XI du service USB). Le suffixe distingue la carte dans les en-têtes de trajet. */
-#define FW_VERSION "auto-17" BOARD_FW_SUFFIX
+#define FW_VERSION "auto-18" BOARD_FW_SUFFIX
 
 typedef struct {
     char ssid[TN_SSID_SIZE];
