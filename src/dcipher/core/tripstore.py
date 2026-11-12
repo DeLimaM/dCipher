@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from .. import __version__
+from .archive import ArchiveStore
 from .captures import IFACE, CaptureStore
 from .decoder import Event
 from .definitions import Definitions
@@ -106,6 +107,7 @@ class TripStore:
             folder.mkdir(parents=True, exist_ok=True)
         self.captures = CaptureStore(root / "captures", self.sessions, defs, self._date, self._allocate, self._publish)
         self.captures.resume()
+        self.archive = ArchiveStore(root / "archive")
 
     def _date(self, trip: Trip, boot_id: int, uptime_ms: int, now: float) -> TripTime:
         return trip_start(trip, boot_id, uptime_ms, now, self.clock_offset())

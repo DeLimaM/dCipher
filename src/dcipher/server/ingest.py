@@ -1,5 +1,8 @@
 """Réception des trajets : ceux de la carte (`/api/trip`) et les fichiers de session du laptop (`/api/session-file`).
 
+L'archive du bus entier (microSD du WiCAN) arrive à part, par morceaux de secteurs bruts (`/api/archive`,
+`core/archive.py`) : elle ne donne aucun trajet, elle se garde pour un décodage ultérieur.
+
 Pour la carte : garde le fichier reçu, puis produit `.log` et `.sqlite`. Pour le laptop (`sync.py`) : copie telle
 quelle, écrite au fil de l'eau sur le disque. Derrière un jeton. Seul ce service écrit dans le dossier des trajets ;
 le tableau de bord n'y a qu'un accès en lecture. Aucun chemin vers le bus : personne ne lui commande rien.
@@ -19,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from ..core.archive import CARD_ID, SECTOR_SIZE, ArchiveFormatError
 from ..core.tripfile import TripFormatError
 from ..core.tripstore import (
     BAD_HASH,
@@ -34,6 +38,9 @@ MAX_TRIP_BYTES = 32 * 1024 * 1024  # plus que le journal de la carte : au-delà,
 
 
 MAX_STATUS_BYTES = 8192
+
+
+MAX_ARCHIVE_BYTES = 256 * SECTOR_SIZE  # 1 Mo : la carte envoie 64 secteurs à la fois
 
 
 MAX_LIVE_CHUNK_BYTES = 64 * 1024  # bien plus qu'un rattrapage d'un coup : la carte envoie par blocs de quelques Ko
@@ -171,10 +178,49 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
             else:
                 self._json({"sha256": sha, "outcome": outcome})
 
+        def _put_archive(self, query: dict[str, list[str]]) -> None:
+            card, sha = query.get("card", [""])[0], query.get("sha256", [""])[0]
+            try:
+                first, count = int(query.get("first", [""])[0]), int(query.get("count", [""])[0])
+            except ValueError:
+                self._refuse(HTTPStatus.BAD_REQUEST, "first et count requis")
+                return
+            if not CARD_ID.match(card) or not SHA256_HEX.match(sha) or first < 1 or count < 1:
+                self._refuse(HTTPStatus.BAD_REQUEST, "card, sha256, first ou count refusé")
+                return
+            length = self._length(MAX_ARCHIVE_BYTES)
+            if length is None:
+                return
+            if length != count * SECTOR_SIZE:
+                self._refuse(HTTPStatus.BAD_REQUEST, "taille différente de count secteurs")
+                return
+            body = self._body(length)
+            if body is None:
+                return  # coupure pendant l'envoi : rien de gardé, la carte recommencera
+            if hashlib.sha256(body).hexdigest() != sha:
+                self._json({"error": "empreinte fausse"}, HTTPStatus.UNPROCESSABLE_ENTITY)
+                return
+            try:
+                result = store.archive.receive(card, first, body)
+            except ArchiveFormatError as exc:
+                self._json({"error": str(exc)}, HTTPStatus.UNPROCESSABLE_ENTITY)
+                return
+            print(f"ingest: archive {card} {first}+{count} gardés={result.stored} trous={result.gaps}", flush=True)
+            # La carte ne marque ses secteurs envoyés qu'à la vue de cette empreinte et de `next`.
+            self._json(
+                {
+                    "sha256": sha,
+                    "next": result.next_seq,
+                    "stored": result.stored,
+                    "duplicate": result.duplicate,
+                    "gaps": result.gaps,
+                }
+            )
+
         def do_PUT(self) -> None:
             url = urlsplit(self.path)
             file_match = SESSION_FILE_PATH.fullmatch(url.path)
-            if url.path != "/api/trip" and file_match is None:
+            if url.path not in ("/api/trip", "/api/archive") and file_match is None:
                 self._refuse(HTTPStatus.NOT_FOUND, "introuvable")
                 return
             if not self._authorized():
@@ -183,6 +229,9 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
             query = parse_qs(url.query)
             if file_match is not None:
                 self._put_session_file(file_match.group(1), query)
+                return
+            if url.path == "/api/archive":
+                self._put_archive(query)
                 return
             sha = query.get("sha256", [""])[0]
             try:

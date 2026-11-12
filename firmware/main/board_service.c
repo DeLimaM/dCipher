@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include "archive_sd.h"
 #include "auto_mode.h"
 #include "board.h"
 #include "poll_table.h"
@@ -29,10 +30,13 @@ void board_service_init(board_service_write_t write)
 
 void board_service_line(void *ctx, const char *line, size_t len)
 {
-    /* Veille (sleep_mode.c), sans le journal : XV état et tension, XS veille tout de suite (essais). */
-    if (len == 2 && line[0] == 'X' && (line[1] == 'V' || line[1] == 'S' || line[1] == 'O')) {
+    /* Veille (sleep_mode.c), sans le journal : XV état et tension, XS veille tout de suite (essais). XD : microSD. */
+    if (len == 2 && line[0] == 'X' && (line[1] == 'V' || line[1] == 'S' || line[1] == 'O' || line[1] == 'D')) {
         char out[900];
-        if (line[1] == 'O') {
+        if (line[1] == 'D') {
+            size_t n = archive_report(out, sizeof(out));
+            s_write(ctx, out, n);
+        } else if (line[1] == 'O') {
             size_t n = board_obd_chip_probe(out, sizeof(out));
             s_write(ctx, out, n);
         } else if (line[1] == 'S') {
@@ -43,6 +47,12 @@ void board_service_line(void *ctx, const char *line, size_t len)
             size_t n = sleep_mode_report(out, sizeof(out));
             s_write(ctx, out, n);
         }
+        return;
+    }
+    /* XT erase : contrôle de capacité de la microSD, efface l'archive. Nommé en entier : on ne le tape pas par hasard. */
+    if (len == 8 && memcmp(line, "XT erase", 8) == 0) {
+        char out[96];
+        s_write(ctx, out, archive_probe(out, sizeof(out)));
         return;
     }
     if (!s_mounted) {

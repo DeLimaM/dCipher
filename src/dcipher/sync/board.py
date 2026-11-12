@@ -2,6 +2,8 @@
 
 Parle aux commandes de service de `firmware/components/tripcore/tripusb.c`, canal CAN fermé : rien ne va sur le bus.
 Une capture n'est effacée de la carte que lorsque le NAS confirme détenir cette empreinte, et la carte la recalcule.
+La microSD du WiCAN (archive du bus entier, `firmware/main/archive_sd.c`) : état par `XD`, contrôle de capacité
+destructif par `XT erase`.
 """
 
 from __future__ import annotations
@@ -13,6 +15,8 @@ from typing import Any
 
 ESPRESSIF_VID = 0x303A
 ANSWER_TIMEOUT = 3.0
+SD_CHECK_TIMEOUT = 60.0  # écriture puis relecture d'une centaine de blocs, montage d'une archive neuve
+SECTOR_KIB = 4
 MAX_LINE = 20000
 BELL = b"\a"
 
@@ -29,6 +33,32 @@ class BoardInfo:
     sectors: int
     overwritten: int
     write_errors: int
+
+
+@dataclass(frozen=True)
+class SdInfo:
+    state: str  # ready, absent (pas de carte qui réponde), failed (archive illisible), none (pas de lecteur)
+    detect: int | None = None  # broche de détection de la carte, brute
+    size_mb: int = 0
+    card_id: str = ""
+    sectors: int = 0
+    next_seq: int = 0
+    sent_seq: int = 0
+    overwritten: int = 0
+    rolled: int = 0
+    formatted: bool = False
+
+    @property
+    def unsent(self) -> int:
+        return self.next_seq - self.sent_seq
+
+
+@dataclass(frozen=True)
+class SdCheck:
+    ok: bool
+    positions: int
+    bad: int  # -1 : une écriture a échoué
+    size_mb: int
 
 
 @dataclass(frozen=True)
@@ -118,6 +148,36 @@ class Board:
 
     def ack(self, session: int, sha256: str) -> None:
         self._ask(f"XA {session} {sha256}")
+
+    def sd(self) -> SdInfo:
+        words = self._ask("XD")
+        try:
+            if words[1] != "ready":
+                return SdInfo(words[1], int(words[2]) if len(words) > 2 else None)
+            if len(words) != 11:
+                raise ValueError(len(words))
+            numbers = [int(w) for w in (words[2], words[3], *words[5:11])]
+        except (IndexError, ValueError) as exc:
+            raise BoardError(f"unexpected SD status: {' '.join(words)}") from exc
+        detect, size_mb, sectors, next_seq, sent_seq, overwritten, rolled, formatted = numbers
+        return SdInfo(
+            "ready", detect, size_mb, words[4], sectors, next_seq, sent_seq, overwritten, rolled, formatted == 1
+        )
+
+    def sd_check(self) -> SdCheck:
+        """Efface l'archive de la microSD : seulement sur demande explicite (`--erase`)."""
+        before = getattr(self.link, "timeout", None)
+        self.link.timeout = SD_CHECK_TIMEOUT
+        try:
+            words = self._ask("XT erase")
+        finally:
+            self.link.timeout = before
+        if len(words) < 2 or words[1] not in ("ok", "bad"):
+            raise BoardError(f"SD card {' '.join(words[1:]) or 'not answering'}")
+        try:
+            return SdCheck(words[1] == "ok", int(words[2]), int(words[3]), int(words[4]))
+        except (IndexError, ValueError) as exc:
+            raise BoardError(f"unexpected SD check: {' '.join(words)}") from exc
 
 
 def sha256_of(body: bytes) -> str:

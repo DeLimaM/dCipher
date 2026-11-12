@@ -32,6 +32,7 @@ typedef struct {
     bool status_due;
     bool configured;
     bool hotspot_ready;       /* partage de connexion et Tailscale réglés */
+    bool archive_pending;     /* bus entier à envoyer (microSD) : par un réseau connu seulement, jamais le partage */
     uint32_t capture_elapsed_ms; /* depuis le début de la capture ouverte */
 } tn_inputs_t;
 
@@ -55,7 +56,7 @@ void tn_scan_request(tn_t *n);
 bool tn_ap_visible(const char *ssid, const tn_ap_t *aps, size_t ap_count);
 
 typedef enum { TN_LINK_NONE, TN_LINK_KNOWN, TN_LINK_HOTSPOT } tn_link_t;
-/* Le partage de connexion passe avant les réseaux connus. */
+/* Le partage de connexion passe avant les réseaux connus, sauf s'il ne reste que l'archive à envoyer. */
 tn_link_t tn_choose_link(const tn_inputs_t *in, bool hotspot_seen, int best_known);
 
 bool tn_parse_now_ms(const char *json, uint64_t *out);
@@ -63,6 +64,8 @@ bool tn_parse_now_ms(const char *json, uint64_t *out);
 typedef enum { TN_ACK_ERROR, TN_ACK_OK, TN_ACK_REFUSED } tn_ack_t;
 /* Réponse du NAS à un morceau du direct. OK (200 ou 409) : *offset est l'endroit d'où reprendre. REFUSED : inutile d'insister sur cette capture. */
 tn_ack_t tn_parse_live_ack(int http_status, const char *json, uint32_t *offset);
+/* Accusé d'un morceau d'archive (PUT /api/archive) : statut 200, la même empreinte, et le NAS a tout jusqu'à `upto`. */
+bool tn_parse_archive_ack(int http_status, const char *json, const char *sha256, uint32_t upto);
 
 typedef enum { TN_LED_OFF, TN_LED_SEARCH, TN_LED_UPLOAD, TN_LED_DONE, TN_LED_FAILED, TN_LED_LIVE } tn_led_t;
 
