@@ -5,7 +5,7 @@ réception sur le NAS, la procédure de mise en service, l'état des essais.
 
 ## État (12/11/2026)
 
-- **Écrit le 12/11, fusionné dans `main` (`a1fcdff`, pas poussé), rien d'essayé sur le WiCAN.** Vérifié sur le laptop seulement (*le 12/11*) :
+- **Écrit le 12/11, fusionné dans `main` (`a1fcdff`) et poussé le 12/11 (`07e1026`, *vérifié*), essayé sur le WiCAN le 12/11 (ci-dessous).** Vérifié sur le laptop seulement (*le 12/11*) :
   tests hôte C (`tcarchive.c` et `tripnet.c` : 100 % des lignes), suite Python (718 tests, 99 %), firmwares WiCAN et
   Waveshare compilés sans avertissement (image WiCAN 1,1 Mo, 44 % de la partition libre ; RAM interne 46 %).
 - **NAS mis à jour le 12/11** (`../deploy/nas/README.md`, *vérifié* : route en place, rien encore reçu). Un NAS qui
