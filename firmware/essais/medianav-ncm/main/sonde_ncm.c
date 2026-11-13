@@ -1,6 +1,6 @@
 /* Sonde NCM : la carte se présente comme une carte réseau USB (CDC-NCM) et note ce que l'hôte en fait.
  *
- * Question (medianav/etude.md) : le pilote jcdc_ncm de la pile USB Jungo du MediaNav configure-t-il une carte réseau
+ * Question : le pilote jcdc_ncm de la pile USB Jungo du MediaNav configure-t-il une carte réseau
  * USB, demande-t-il une adresse, répond-il en IP ? Rien n'est modifié sur le MediaNav : la sonde répond (DHCP, ARP,
  * ping) et tente quelques connexions TCP une fois l'adresse donnée. Aucun bus de la voiture n'est touché.
  *

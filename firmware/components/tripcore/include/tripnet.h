@@ -86,7 +86,7 @@ bool tn_led_finished(tn_led_t pattern, uint32_t elapsed_ms);
  *   rouge, 3 impulsions     envoi échoué
  *   rouge, éclat ou fixe    journal indisponible : rien ne s'enregistre
  * Éclat = carte éveillée au repos, fixe = au travail. Sur une LED d'une seule couleur (Waveshare, rgb = false) : les
- * motifs réseau seuls (tn_led_on), comme avant. */
+ * motifs réseau seuls (tn_led_on). */
 typedef struct {
     uint8_t r, g, b;
 } tn_rgb_t;

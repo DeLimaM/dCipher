@@ -9,7 +9,7 @@
  * - par défaut, écoute seule : le TWAI est ouvert sans broche TX ; interroger demande poll=1 en NVS ;
  * - on n'interroge que moteur tournant (régime diffusé ≥ 300 tr/min), contrôleur en erreur active ;
  * - une requête à la fois, 50 ms au moins entre deux, la table générée depuis definitions.yaml ;
- * - un refus du service (NRC 0x11, vu à la coupure du contact) arrête tout jusqu'au prochain démarrage du moteur ;
+ * - un refus du service (NRC 0x11, renvoyé à la coupure du contact) arrête tout jusqu'au prochain démarrage du moteur ;
  * - le Wi-Fi ne touche jamais au CAN : il partage seulement le journal, sous verrou, secteur par secteur.
  */
 #include "auto_mode.h"
@@ -51,7 +51,7 @@
 #define SCAN_MAX_AP 32
 #define BENCH_TRIP_MS 90000u
 /* Au-dessus de toutes les tâches de MicroLink (7 au plus), dont deux tournent sur le même cœur : leur cryptographie
- * figerait l'enregistreur (direct-hotspot.md). */
+ * figerait l'enregistreur. */
 #define LOGGER_PRIORITY 8
 /* Direct par le partage de connexion */
 #define TAILNET_TIMEOUT_MS 45000u
@@ -662,7 +662,7 @@ static bool upload_one(const tc_pending_t *p)
 
 /* ------------------------------------------------------------------------------------ envoi de l'archive ---- */
 
-#define ARCHIVE_RETRY_MS 600000u /* NAS qui refuse (pas encore à jour ?) : pas de connexion pour l'archive seule avant */
+#define ARCHIVE_RETRY_MS 600000u /* archive refusée par le NAS : pas de connexion pour elle seule avant ce délai */
 #define ARCHIVE_WRITE_SLICE 4096u
 
 static uint8_t *s_arc_chunk; /* ARCHIVE_CHUNK_SECTORS secteurs en PSRAM, tâche réseau seulement */

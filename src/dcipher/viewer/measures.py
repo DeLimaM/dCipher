@@ -11,7 +11,7 @@ KW_TO_METRIC_HP = 1.35962
 RATE_SIGNAL = "fuel_rate_cps"
 
 
-COUNTER_ML_PER_COUNT = 0.081  # 66A, calé sur les tics de trip_fuel_l (signaux.md)
+COUNTER_ML_PER_COUNT = 0.081  # 66A, calé sur les tics de trip_fuel_l
 
 
 COUNTER_LH_PER_CPS = COUNTER_ML_PER_COUNT * 3.6

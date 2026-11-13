@@ -178,6 +178,8 @@ Le JavaScript n'a pas de tests automatiques : à vérifier dans un navigateur.
 - `docs/application.md` : commandes, tableau de bord, vidéo
 - `docs/tous-les-trajets.md` : onglet All trips, cumul de tous les trajets
 - `docs/synchro.md` : synchro NAS, carte en USB, réception
-- `docs/performance.md` : mesures, cache, choix écartés
-- `firmware/README.md`, `firmware/autonome.md` : firmware
+- `docs/performance.md` : cache, rendu, comment mesurer
+- `firmware/README.md` : pont slcan, sécurité, construire et flasher
+- `firmware/autonome.md` : enregistreur autonome, envoi au NAS, service USB
+- `firmware/wican.md`, `firmware/veille.md`, `firmware/led.md`, `firmware/microsd.md` : WiCAN Pro, veille, LED, archive microSD
 - `deploy/nas/README.md` : déploiement sur le NAS

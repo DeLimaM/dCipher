@@ -40,7 +40,7 @@ COMPONENTS = (
 
 
 # MicroLink n'ouvre qu'un relais DERP et y envoie tout, y compris vers un pair rattaché à un autre : le sien doit être
-# celui du NAS. Région codée en dur dans le composant (9, Dallas), 18 = Paris, celle du NAS (direct-hotspot.md).
+# celui du NAS. Région codée en dur dans le composant (9, Dallas), 18 = Paris, celle du NAS.
 PATCHES = {
     "microlink": (("include/microlink_internal.h", r"^(#define ML_DERP_REGION\s+)9\b", r"\g<1>18"),),
 }

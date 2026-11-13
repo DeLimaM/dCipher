@@ -1,6 +1,6 @@
 # Onglet All trips : tous les trajets cumulés
 
-Ajouté le 10/11/2026. Code : `viewer/analysis.py` (`trip_totals`, `merge_totals`, `heat_cells`, `heat_from_cells`),
+Code : `viewer/analysis.py` (`trip_totals`, `merge_totals`, `heat_cells`, `heat_from_cells`),
 `viewer/sessions.py` (`finished_trips`, `trip_totals`, `overall`), route `GET /api/overall`, interface `viewer/web/overall.js`.
 Tests : `tests/viewer/test_dash.py`, section « tous trajets confondus ».
 
@@ -31,17 +31,8 @@ Tests : `tests/viewer/test_dash.py`, section « tous trajets confondus ».
 - Carte moteur : l'échelle verticale n'est connue qu'à la fin. Chaque trajet compte son temps dans des cases fines (5 Nm, 2 %,
   0,05 bar), regroupées ensuite par paquets entiers (16 rangées au plus) : une case fine ne tombe jamais sur deux rangées. Axe :
   la grandeur du plus grand nombre de trajets, couple d'abord.
-- Instants des extrêmes **arrondis au millième, comme ceux de `session_data`** : sans cela la tuile montrait l'échantillon
-  d'avant (*vu le 10/11 : 95 au lieu de 96 km/h*).
+- Instants des extrêmes **arrondis au millième, comme ceux de `session_data`** : sans cela, la tuile montrerait
+  l'échantillon d'avant.
 - La page se redessine quand la liste des trajets change (un trajet arrive ou se termine).
-
-## Mesures et vérifications
-
-- 10/11, 9 trajets du NAS copiés sur le laptop : 0,35 s au premier appel, 1 ms ensuite. Sur le NAS après déploiement (`curl`
-  depuis le LAN) : 0,57 s au premier appel, 10 à 13 ms ensuite, 14 Ko.
-- Limite : après un redémarrage, le premier appel relit tous les trajets. À reprendre au-delà de quelques centaines de trajets
-  (résumés sur disque, par exemple dans `cache/`).
-- *Vérifié le 10/11* : Chrome headless à 1920 et 390 px ; scénario Firefox Marionette, 16 contrôles : onglet ouvert par le lien,
-  barre de lecture masquée, quatre groupements, clic sur le max de vitesse → bon trajet, bon instant, tuile à 96 km/h, trajet
-  ouvert dans Stats, pas de défilement horizontal (à 500 px, largeur minimale de Firefox headless). Script non conservé.
-  Rejoué le 10/11 sur la page du NAS après déploiement : 16/16.
+- Limite : les résumés ne vivent qu'en mémoire ; après un redémarrage, le premier appel relit tous les trajets. À
+  revoir au-delà de quelques centaines de trajets (résumés sur disque, par exemple dans `cache/`).

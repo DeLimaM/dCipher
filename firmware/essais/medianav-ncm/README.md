@@ -1,8 +1,8 @@
-# Sonde NCM pour le MediaNav (phase 4)
+# Sonde NCM pour le MediaNav
 
 La Waveshare se présente comme une **carte réseau USB (CDC-NCM)** et note ce que l'hôte en fait. Question posée :
 le MediaNav Evolution (pile USB Jungo, pilote `jcdc_ncm` vu dans le paquet 9.1.3) accepte-t-il une carte réseau USB,
-demande-t-il une adresse, répond-il en IP ? Contexte : `voiture-ecu/medianav/` (hors du dépôt).
+demande-t-il une adresse, répond-il en IP ?
 
 - **Rien n'est modifié sur le MediaNav** : la sonde sert une adresse en DHCP (`192.168.77.0/24`, sans passerelle ni
   DNS), répond à l'ARP, puis, une fois l'adresse donnée, envoie 4 pings et tente une connexion TCP sur 21, 23, 80, 990,
@@ -26,7 +26,7 @@ make -C test                         # tests hôte de main/trames.c (gcc, saniti
 
 ```sh
 ./ncm.sh -p /dev/ttyACM0 app-flash                 # Waveshare sur l'USB du laptop
-cd ../.. && ./idf.sh -p /dev/ttyACM0 app-flash     # retour au firmware dCipher (auto-12)
+cd ../.. && ./idf.sh -p /dev/ttyACM0 app-flash     # retour au firmware dCipher
 ```
 
 Sous la sonde, l'USB natif sert à TinyUSB : le port `/dev/ttyACM0` disparaît. Pour reflasher : **maintenir BOOT, appuyer
@@ -54,12 +54,8 @@ RESET, relâcher BOOT** (mode téléchargement de la ROM), puis la commande.
 | fixe, coupure brève toutes les 2 s | l'hôte répond au ping : **liaison IP par USB établie** |
 
 La ligne `Verdict` du compte rendu dit la même chose en une phrase. Le compteur `NCM init` reste toujours à 0 : le
-pilote NCM de TinyUSB 0.21 n'appelle pas `tud_network_init_cb()` (*vérifié le 11/11 dans les sources*). Le verdict n'en
+pilote NCM de TinyUSB 0.21 n'appelle pas `tud_network_init_cb()`. Le verdict n'en
 dépend pas en pratique, les étapes USB, trames, DHCP et ping sont comptées à part.
 
-## État
-
-- **11/11 : flashée sur la Waveshare** (`app-flash`, hash vérifié), essai au banc conforme sur le laptop (*vérifié le
-  11/11*) : USB configurée à 0,4 s, DHCP et bail `192.168.77.2` à 0,7 s, ping 4/4, verdict « liaison IP établie ».
-  Sessions vidées avant la voiture. Essai MediaNav : à faire. Les adresses sources, ports UDP et options DHCP
-(nom, fournisseur, paramètres) renseignent sur la pile réseau de l'hôte, même sans bail.
+Les adresses sources, ports UDP et options DHCP (nom, fournisseur, paramètres) renseignent sur la pile réseau de
+l'hôte, même sans bail.
