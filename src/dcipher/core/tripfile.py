@@ -26,7 +26,7 @@ EVENT_NAMES = {
 }
 MIN_ANCHOR_MS = 1_577_836_800_000  # 2020 : en dessous, la carte n'avait pas encore d'heure valable
 ANCHOR_BYTES = 8
-CLOCK_CAN_ID = 0x350  # octets 1-3 : minutes, le compteur tourne contact coupé (trames.md)
+CLOCK_CAN_ID = 0x350  # octets 1-3 : minutes, le compteur tourne contact coupé
 CLOCK_MIN_BYTES = 4
 
 

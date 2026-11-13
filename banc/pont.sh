@@ -7,7 +7,7 @@
 #   sudo banc/pont.sh down
 #
 # --normal autorise l'émission. WiCAN : défaut 192.168.80.1:35000, firmware 4.52
-# réglé sur le protocole slcan (voir materiel.md).
+# réglé sur le protocole slcan.
 set -euo pipefail
 action="${1:-}"; shift || true
 mode="-l"   # slcand -l : envoie « L » (écoute seule) au lieu de « O »

@@ -1,4 +1,4 @@
-"""Validation du pont slcan sur la vraie carte, SANS voiture branchée (J0).
+"""Validation du pont slcan sur la vraie carte, SANS voiture branchée.
 
 Parle slcan directement au port série (pas de slcand) et vérifie :
 version, refus des vitesses ≠ 500 kbit/s, écoute seule qui refuse d'émettre,

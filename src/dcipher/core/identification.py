@@ -1,4 +1,4 @@
-"""Identification du calculateur (J1) : OBD mode 09 et UDS 0x22 F180–F19F.
+"""Identification du calculateur : OBD mode 09 et UDS 0x22 F180–F19F.
 
 Noms des identifiants : ISO 14229-1 annexe C, repris de udsoncan
 (`udsoncan/common/dids.py`).
@@ -45,7 +45,7 @@ UDS_ID_NAMES: dict[int, str] = {
     0xF19F: "Entity",
 }
 
-# Infotypes du mode 09 lus au J1 → type d'événement
+# Infotypes du mode 09 lus à l'identification → type d'événement
 OBD_TEXT_INFOTYPES: dict[int, str] = {0x02: "vin", 0x04: "calid", 0x0A: "ecu_name"}
 
 NRC_NAMES: dict[int, str] = {
@@ -92,7 +92,7 @@ class Identification:
         return f"read={ok or '-'} refused={refused or '-'} silent={silent or '-'}{stop}"
 
     def report(self) -> str:
-        """Fiche lisible, à reporter dans vehicule.md."""
+        """Fiche d'identification lisible."""
         lines = ["== Identification =="]
         lines.append(f"VIN (09 02)            : {self.vin or 'no response'}")
         lines.append(f"Calibration (09 04)    : {self.calid or 'no response'}")

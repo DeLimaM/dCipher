@@ -2,7 +2,7 @@
  * Cœur de l'enregistreur autonome, en C pur (compilé aussi sur l'hôte, comme slcan) :
  * - journal circulaire en flash, secteur par secteur, sans système de fichiers ;
  * - filtre des trames (lesquelles garder, à quelle cadence) et encodage d'un trajet ;
- * - découpage en trajets d'après le régime diffusé ;
+ * - début et fin des captures ; moteur tournant d'après le régime diffusé, pour l'interrogation seulement ;
  * - interrogation en lecture seule (OBD 01, UDS 22), une requête à la fois.
  *
  * Format d'un trajet : lu par src/dcipher/core/tripfile.py. Les deux doivent changer ensemble.
