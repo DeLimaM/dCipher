@@ -10,12 +10,11 @@ function renderBoardDialog() {
   for (const fact of boardSummary.facts) {
     facts.append(el("dt", { text: fact.label }), el("dd", { text: fact.value, class: fact.alert ? "alert" : undefined }));
   }
-  const body = [
+  $("boardbody").replaceChildren(
     el("div", { class: "board-head" }, el("span", { class: `board-dot ${boardSummary.state}` }), el("h2", { text: boardSummary.label })),
     boardSummary.facts.length ? facts : el("p", { class: "muted", text: "The board has not sent anything yet." }),
-    el("div", { class: "board-actions" }, el("button", { class: "btn", text: "Close", onclick: () => $("boarddialog").close() })),
-  ];
-  $("boardbody").replaceChildren(...body);
+    el("div", { class: "board-actions" }, el("button", { type: "button", text: "Close", onclick: () => $("boarddialog").close() })),
+  );
 }
 
 async function refreshBoard() {
@@ -26,9 +25,10 @@ async function refreshBoard() {
     return;
   }
   $("boarddot").className = `board-dot ${boardSummary.state}`;
-  $("boardlabel").textContent = boardSummary.label;
-  $("boardage").textContent = boardSummary.age;
-  $("board").hidden = false;
+  const button = $("board");
+  button.dataset.tip = `Recording board · ${boardSummary.label}${boardSummary.age ? ` · ${boardSummary.age}` : ""}`;
+  button.setAttribute("aria-label", button.dataset.tip);
+  button.hidden = false;
   if ($("boarddialog").open) renderBoardDialog();
 }
 

@@ -23,7 +23,7 @@ flowchart TB
     subgraph NAS["NAS"]
         INGEST["ingest<br/>réception des trajets"]
         STORE[("Trajets")]
-        DASH["Tableau de bord<br/>et vidéo"]
+        DASH["Tableau de bord"]
     end
     BACKUP[("Hetzner")]
 
@@ -82,7 +82,7 @@ Détails : [`docs/architecture.md`](docs/architecture.md) pour l'assemblage, [`d
 | `src/dcipher/core` | signaux, décodage, stockage, format et dossier des trajets | rien |
 | `src/dcipher/logger` | interrogation et enregistrement sur le bus, simulateur. **Seul module qui atteint le bus** | `core` |
 | `src/dcipher/viewer` | tableau de bord : API (`webserver`, `sessions`, `analysis`, `measures`) et interface (`web/`), identiques sur laptop et NAS | `core` |
-| `src/dcipher/server` | NAS seulement : réception des trajets (`ingest`), rendu vidéo (`videojobs`, `videorender`) | `core`, `viewer` |
+| `src/dcipher/server` | NAS seulement : réception des trajets (`ingest`) | `core`, `viewer` |
 | `src/dcipher/sync` | laptop : synchro avec le NAS, lecture de la carte par USB | `core` |
 | `src/dcipher/cli.py` | la commande `dcipher` : assemble les modules | tous |
 | `firmware/` | ESP32-S3 (ESP-IDF) : pont slcan et enregistrement autonome | `definitions.yaml` |
@@ -156,10 +156,10 @@ Formats exacts, séquences et machines à états : [`docs/protocoles.md`](docs/p
 
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install -e '.[dev,banc,video,logger]'
+.venv/bin/pip install -e '.[dev,banc,logger]'
 ```
 
-Extras : `logger` (python-can, pour parler au bus), `video` (cairo), `banc` (pyserial), `dev` (tests). Sans `logger`, les commandes du bus sont absentes.
+Extras : `logger` (python-can, pour parler au bus), `banc` (pyserial), `dev` (tests). Sans `logger`, les commandes du bus sont absentes.
 
 ## Tests et qualité
 
@@ -169,14 +169,15 @@ Extras : `logger` (python-can, pour parler au bus), `video` (cairo), `banc` (pys
 make -C firmware/test/host          # cœur du firmware, sans ESP-IDF
 ```
 
-Le JavaScript n'a pas de tests automatiques : à vérifier dans un navigateur.
+Le JavaScript n'a pas de tests automatiques : à vérifier dans un navigateur (`docs/tableau-de-bord.md`, « Vérifier »).
 
 ## Documentation
 
 - `docs/architecture.md` : schémas de la stack : machines, NAS, réseau, modules, firmware
 - `docs/protocoles.md` : schémas des protocoles : CAN, ISO-TP, OBD, UDS, slcan, formats, API
-- `docs/application.md` : commandes, tableau de bord, vidéo
-- `docs/tous-les-trajets.md` : onglet All trips, cumul de tous les trajets
+- `docs/application.md` : commandes, enregistrement, limites
+- `docs/tableau-de-bord.md` : tableau de bord (direct, rejeu, pages, thèmes, mesures)
+- `docs/tous-les-trajets.md` : All trips, cumul de tous les trajets
 - `docs/synchro.md` : synchro NAS, carte en USB, réception
 - `docs/performance.md` : cache, rendu, comment mesurer
 - `firmware/README.md` : pont slcan, sécurité, construire et flasher

@@ -559,17 +559,15 @@ Service `dash`, port 30130 (NAS) ou 8765 (laptop).
 | Méthode, route | Réponse |
 |---|---|
 | `GET /` et fichiers de l'interface | page, scripts, styles |
-| `GET /api/sessions` | trajets, catalogue des mesures, panneaux |
+| `GET /api/sessions` | trajets, catalogue des signaux et des mesures |
 | `GET /api/session/id/data` | mesures réduites à 20 000 points par signal |
-| `GET /api/session/id/stats?from=&to=` | indicateurs, histogrammes, carte moteur |
+| `GET /api/session/id/stats?from=&to=` | indicateurs, histogrammes, plages des mesures et instants des extrêmes, carte moteur |
 | `GET /api/session/id/events` | événements, cadences obtenues |
+| `GET /api/session/id/counts` | manques, refus, trames d'erreur (liaison en direct) |
 | `GET /api/session/id/live?after=` | flux SSE |
-| `GET /api/compare?a=&b=` | comparaison de deux trajets |
-| `GET /api/overall` | tous les trajets terminés cumulés : totaux, bandes, carte moteur, extrêmes et leur trajet, une ligne par trajet |
+| `GET /api/overall` | tous les trajets terminés cumulés : totaux, bandes, carte moteur, plages et centiles, extrêmes et leur trajet, une ligne par trajet |
 | `GET /api/board` | état de la carte, NAS seulement |
-| `POST /api/video` | demande de vidéo, NAS seulement |
-| `GET`, `DELETE /api/video/clé` | état, annulation |
-| `GET /api/video/clé/file` | MP4, plages `Range`, `?download=1` |
+| `POST`, `DELETE` (toute route) | 405 : serveur en lecture seule |
 
 Revalidation d'un fichier ou d'un trajet terminé :
 

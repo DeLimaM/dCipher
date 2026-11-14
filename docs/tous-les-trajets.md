@@ -1,7 +1,7 @@
-# Onglet All trips : tous les trajets cumulés
+# All trips : tous les trajets cumulés
 
 Code : `viewer/analysis.py` (`trip_totals`, `merge_totals`, `heat_cells`, `heat_from_cells`),
-`viewer/sessions.py` (`finished_trips`, `trip_totals`, `overall`), route `GET /api/overall`, interface `viewer/web/overall.js`.
+`viewer/sessions.py` (`finished_trips`, `trip_totals`, `overall`), route `GET /api/overall`, interface `viewer/web/stats.js` (`renderAll`), même mise en page que Stats d'un trajet.
 Tests : `tests/viewer/test_dash.py`, section « tous trajets confondus ».
 
 ## Ce qui est compté
@@ -15,10 +15,12 @@ Tests : `tests/viewer/test_dash.py`, section « tous trajets confondus ».
 - Mode éco pondéré par le temps où le mode est connu.
 - Temps par bande (régime, vitesse, pédale, suralimentation) et carte moteur cumulés. Une bande ou la carte qui ne couvre pas tous
   les trajets l'indique (« 5 of 9 trips » : la suralimentation manque aux trajets en écoute seule).
-- Tableau par trajet, jour, semaine (du lundi) ou mois, dans le fuseau du navigateur. Un trajet s'y ouvre dans Stats.
-- Tableau des mesures : min, moyenne et écart type pondérés par le temps, max, nombre de trajets qui ont la mesure, statut des
-  définitions actuelles. **Un clic sur un min ou un max ouvre le trajet à cet instant** dans Dashboard. Pas de centiles : ils ne
-  se cumulent pas sans relire toutes les mesures.
+- Km par jour sur les 10 derniers jours roulés (`DAYS_SHOWN`), dans le fuseau du navigateur.
+- Plages des mesures : min, p05, médiane, p95, max, moyenne et écart type pondérés par le temps, nombre de trajets qui ont la
+  mesure, statut des définitions actuelles. **Un clic sur un min ou un max ouvre le trajet à cet instant** dans Dashboard.
+- **Centiles par histogrammes additionnables** : chaque trajet compte son temps par case de largeur fixe dans l'unité de la
+  mesure (`PERCENTILE_STEP`, `value_bins`) ; le cumul additionne les cases et lit p05, médiane et p95 sur leur somme
+  (`bins_quantile`, précision : une demi-case, bornée par le min et le max réels). Aucune mesure n'est relue.
 
 ## Calcul et cache
 

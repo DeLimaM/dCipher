@@ -4,7 +4,7 @@ Comment la stack est assemblée : machines, réseau, modules, processus, stockag
 
 Les schémas sont en Mermaid, affiché directement par GitHub.
 
-**Sommaire** : [1. Machines](#1-machines-et-liaisons) · [2. Chemins des trajets](#2-les-trois-chemins-dun-trajet) · [3. NAS](#3-déploiement-sur-le-nas) · [4. Réseau](#4-réseau-et-accès) · [5. Modules](#5-modules-python) · [6. Commande](#6-la-commande-dcipher) · [7. Enregistrement](#7-enregistrement-sur-le-laptop) · [8. Décodage](#8-du-bus-aux-mesures) · [9. Stockage](#9-stockage) · [10. Serveur du tableau de bord](#10-serveur-du-tableau-de-bord) · [11. Interface](#11-interface-web) · [12. Vidéo](#12-export-vidéo) · [13. Firmware](#13-firmware) · [14. Lecture seule](#14-lecture-seule--les-barrières)
+**Sommaire** : [1. Machines](#1-machines-et-liaisons) · [2. Chemins des trajets](#2-les-trois-chemins-dun-trajet) · [3. NAS](#3-déploiement-sur-le-nas) · [4. Réseau](#4-réseau-et-accès) · [5. Modules](#5-modules-python) · [6. Commande](#6-la-commande-dcipher) · [7. Enregistrement](#7-enregistrement-sur-le-laptop) · [8. Décodage](#8-du-bus-aux-mesures) · [9. Stockage](#9-stockage) · [10. Serveur du tableau de bord](#10-serveur-du-tableau-de-bord) · [11. Interface](#11-interface-web) · [12. Firmware](#12-firmware) · [13. Lecture seule](#13-lecture-seule--les-barrières)
 
 ## 1. Machines et liaisons
 
@@ -107,14 +107,11 @@ Application TrueNAS `dcipher`, deux conteneurs en réseau hôte. Le code est lu 
 ```mermaid
 flowchart TB
     subgraph IMAGE["Image dcipher:2026-11-08.1"]
-        BASE["Python 3.12, ffmpeg, pilotes VAAPI, cairo"]
+        BASE["Python 3.12"]
     end
 
     subgraph DASH["Conteneur dash : utilisateur 568, racine en lecture seule"]
-        D1["python -m dcipher.cli dash<br/>0.0.0.0:30130"]
-        D2["Rendu vidéo<br/>processus à part, nice 10"]
-        D3["ffmpeg h264_vaapi"]
-        D1 --> D2 --> D3
+        D1["python -m dcipher.cli dash<br/>0.0.0.0:30130, lecture seule"]
     end
 
     subgraph INGEST["Conteneur ingest : utilisateur 568, racine en lecture seule"]
@@ -127,10 +124,8 @@ flowchart TB
         STATUS[("data/status/")]
         OTHER[("data/rejected/, data/index/")]
         TOKEN[("config/ingest-token")]
-        CACHE[("cache/video/<br/>8 Go, 30 jours")]
     end
 
-    GPU["/dev/dri/renderD128<br/>iGPU"]
     HETZNER[("Hetzner<br/>tâche cloudsync 3, 00:00<br/>chiffrée, data/ seulement")]
 
     IMAGE -.-> DASH
@@ -139,8 +134,6 @@ flowchart TB
     SRC -->|"lecture seule"| I1
     SESSIONS -->|"lecture seule"| D1
     STATUS -->|"lecture seule"| D1
-    D2 <-->|"lecture, écriture"| CACHE
-    D3 --> GPU
     I1 -->|"écriture"| SESSIONS
     I1 -->|"écriture"| STATUS
     I1 -->|"écriture"| OTHER
@@ -201,9 +194,9 @@ Une flèche signifie « importe ». Toute autre dépendance fait échouer `tests
 flowchart TB
     CLI["cli.py<br/>assemble tout"]
     LOGGER["<b>logger</b> : seul à atteindre le bus<br/>commands, poller, recorder,<br/>transport, dids, sim"]
-    SERVER["<b>server</b> : NAS<br/>commands, ingest,<br/>videojobs, videorender"]
+    SERVER["<b>server</b> : NAS<br/>commands, ingest"]
     SYNC["<b>sync</b> : laptop<br/>commands, sync, board"]
-    VIEWER["<b>viewer</b> : laptop et NAS<br/>webserver, sessions, analysis, measures,<br/>boardstatus, videoapi, web/"]
+    VIEWER["<b>viewer</b> : laptop et NAS<br/>webserver, sessions, analysis, measures,<br/>boardstatus, web/"]
     CORE["<b>core</b> : socle sans bus<br/>whitelist, definitions, formula, decoder, identification,<br/>isotp_passive, frames, storage, tripfile, tripstore, cli_support"]
     DEFS[("definitions.yaml")]
     FW["firmware/<br/>tables générées"]
@@ -418,7 +411,6 @@ Une base par session, écrite en WAL. L'index `sample_signal_ts (signal, ts)` se
 /mnt/apps/dCipher/
 ├── src/                 le code exécuté
 ├── config/ingest-token  partagé avec la carte, 32 caractères au moins
-├── cache/video/         régénérable, hors sauvegarde
 └── data/                seul ce qui est irremplaçable : sauvegardé
     ├── sessions/
     ├── rejected/        fichiers reçus illisibles, gardés
@@ -432,15 +424,16 @@ Parcours d'une requête dans `viewer/webserver.py` :
 
 ```mermaid
 flowchart TB
-    REQ["Requête GET"] --> HOST{"Hôte autorisé ?"}
+    REQ["Requête"] --> METHOD{"POST, DELETE ?"}
+    METHOD -->|oui| F405["405 : lecture seule"]
+    METHOD -->|"non, GET"| HOST{"Hôte autorisé ?"}
     HOST -->|non| F403["403"]
     HOST -->|oui| ROUTE{"Route"}
 
     ROUTE -->|"fichier de l'interface"| STAT["stat du fichier<br/>clé : nom, date, taille"]
     ROUTE -->|"/api/session/id/live"| SSE["Flux SSE<br/>relit la base toutes les 0,5 s"]
-    ROUTE -->|"/api/video/clé/file"| RANGE["Fichier MP4<br/>plages Range"]
     ROUTE -->|"/api/sessions, /api/board"| DYN["JSON recalculé<br/>gzip niveau 1"]
-    ROUTE -->|"data, stats, events, compare, overall"| LIVE{"Trajet<br/>en direct ?"}
+    ROUTE -->|"data, stats, events, counts, overall"| LIVE{"Trajet<br/>en direct ?"}
 
     LIVE -->|oui| DYN
     LIVE -->|non| KEY["Clé : action, fichier, version, portion"]
@@ -464,29 +457,28 @@ Composition des fichiers :
 flowchart LR
     WS["webserver.py"] --> SE["sessions.py<br/>SessionStore"]
     WS --> BS["boardstatus.py"]
-    WS --> VA["videoapi.py<br/>interface VideoBackend"]
     WS --> AN["analysis.py"]
     SE --> AN
     SE --> ME["measures.py"]
     AN --> ME
     SE --> SQ[("SQLite<br/>ouvert en mode=ro")]
-    VJ["server/videojobs.py"] -.->|"implémente"| VA
 ```
 
 ## 11. Interface web
 
-Scripts classiques, sans étape de construction, chargés dans cet ordre et partageant un même état `S` :
+Scripts classiques, sans bibliothèque ni étape de construction, chargés dans cet ordre et partageant un même état `S` :
 
 ```mermaid
 flowchart LR
-    U["uPlot"] --> B["base.js<br/>état, formats, mesures"]
-    B --> C["charts.js, cockpit.js,<br/>stats.js, compare.js,<br/>diagnostics.js"]
-    C --> V["view.js, trips.js<br/>rendu, direct, trajets"]
+    T["theme.js<br/>thème, avant la feuille de style"] --> B["base.js<br/>état, formats, mesures, icônes, infobulles"]
+    B --> P["plot.js<br/>dessin canvas : pistes, cadrans,<br/>vue d'ensemble, carte moteur"]
+    P --> C["dash.js, stats.js,<br/>diagnostics.js<br/>construction des pages"]
+    C --> V["trips.js, view.js<br/>trajets, rendu, direct, pointeur"]
     V --> A["app.js<br/>démarrage"]
-    A --> X["video.js, board.js"]
+    A --> X["board.js"]
 ```
 
-Boucle d'animation, à chaque image de l'écran :
+Une page est construite une fois (`render`), puis chaque image n'écrit que des valeurs :
 
 ```mermaid
 flowchart TB
@@ -497,70 +489,17 @@ flowchart TB
     T1 --> FRAME["paintFrame"]
     T2 --> FRAME
 
-    FRAME --> TILE{"200 ms<br/>écoulées ?"}
-    TILE -->|oui| PT["Tuiles, barre de transport"]
-    TILE -->|non| CH
-    PT --> CH{"Dashboard : courbes<br/>décalées d'un pixel<br/>et intervalle écoulé ?"}
-    CH -->|oui| RC["refreshCharts"]
-    CH -->|non| PO["placeOverlays seul"]
-    RC --> PO
-    PO --> HEAD["Barre de lecture<br/>par transform, sans mise en page"]
-
-    RC -.->|"durée de l'image suivante × 6<br/>entre 33 et 250 ms"| CH
+    FRAME --> NEW{"Nouveau signal<br/>depuis 1 s ?"}
+    NEW -->|oui| RENDER["render : reconstruit la page"]
+    NEW -->|non| NODES["paintNodes : valeurs,<br/>barres, min/max, alertes"]
+    NODES --> DRAW["Chaque canvas : fond hors écran<br/>si sa clé a changé, puis curseur"]
+    DRAW --> BAR{"200 ms<br/>écoulées ?"}
+    BAR -->|oui| PT["Barre du bas, lien partageable"]
 ```
 
-Toutes les 3 s, la liste des trajets est relue si l'onglet est visible. Après l'ouverture d'un trajet terminé, le précédent et le suivant sont préchargés au repos.
+Toutes les 3 s, la liste des trajets est relue si la page est visible. Après l'ouverture d'un trajet terminé, le précédent et le suivant sont préchargés au repos.
 
-## 12. Export vidéo
-
-```mermaid
-sequenceDiagram
-    participant B as Navigateur
-    participant W as webserver
-    participant J as VideoService
-    participant R as videorender
-    participant F as ffmpeg h264_vaapi
-
-    B->>W: POST /api/video
-    W->>J: request : validation
-    J->>J: clé = trajet, définitions, options, RENDER_VERSION
-    alt Déjà dans le cache
-        J-->>B: state ready, cached
-    else À produire
-        J-->>B: state queued, clé
-        J->>R: processus à part, nice 10
-        R->>R: charge le trajet, prépare le plan
-        loop Chaque image
-            R->>R: dessine avec cairo
-            R->>F: image brute BGRX
-            R-->>J: numéro d'image, toutes les 4 images
-            B->>W: GET /api/video/clé, toutes les 0,7 s
-            W-->>B: rendering, progress
-        end
-        F-->>J: .part terminé, renommé .mp4
-        B->>W: GET /api/video/clé
-        W-->>B: ready, taille
-    end
-    B->>W: GET /api/video/clé/file
-    W-->>B: MP4, plages Range
-```
-
-```mermaid
-stateDiagram-v2
-    [*] --> queued: POST valide
-    [*] --> ready: déjà en cache
-    queued --> rendering: processus lancé
-    queued --> cancelled: DELETE
-    queued --> failed: lancement impossible
-    rendering --> ready: code 0 et fichier présent
-    rendering --> failed: ffmpeg ou rendu en erreur
-    rendering --> cancelled: DELETE, groupe de processus tué
-    ready --> [*]: 30 jours ou 8 Go dépassés
-```
-
-Une vidéo rendue à la fois, 8 au plus entre la file et le rendu.
-
-## 13. Firmware
+## 12. Firmware
 
 ### Choix du mode au démarrage
 
@@ -677,7 +616,7 @@ flowchart TB
     PE -->|non| O["ok : tout envoyé"]
 ```
 
-## 14. Lecture seule : les barrières
+## 13. Lecture seule : les barrières
 
 La règle du projet est tenue par plusieurs couches indépendantes, de la commande jusqu'au matériel.
 

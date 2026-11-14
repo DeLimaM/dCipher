@@ -12,7 +12,6 @@ from .core.cli_support import DEFAULT_DEFS, DEFAULT_OUT, CliError
 from .core.definitions import DefinitionError, load
 from .core.frames import FrameRecorder, print_frame_counts
 from .core.storage import SessionDb, read_raw, utc_iso
-from .server.videojobs import DEFAULT_CACHE_DAYS, DEFAULT_CACHE_GB, VideoService
 from .viewer.sessions import SessionStore
 from .viewer.webserver import STATIC_DIR, make_server
 
@@ -53,17 +52,11 @@ def cmd_redecode(args: argparse.Namespace) -> int:
 def cmd_dash(args: argparse.Namespace) -> int:
     if not (STATIC_DIR / "index.html").is_file():
         raise CliError(f"interface files missing from {STATIC_DIR}")
-    video = (
-        VideoService(args.video_cache, args.out, args.defs, max_gb=args.video_cache_gb, max_days=args.video_cache_days)
-        if args.video_cache
-        else None
-    )
     server = make_server(
         SessionStore(args.out, load(args.defs)),
         args.host,
         args.port,
         tuple(args.allowed_host),
-        video=video,
         board_status=args.board_status,
     )
     print(f"dashboard: http://{args.host}:{server.server_address[1]}/ (read-only, Ctrl-C to stop)")
@@ -85,9 +78,6 @@ def _add_viewing_commands(sub: argparse._SubParsersAction) -> None:
     b.add_argument("--host", default="127.0.0.1")
     b.add_argument("--port", type=int, default=8765)
     b.add_argument("--allowed-host", action="append", default=[], help="name accepted in the Host header (repeatable)")
-    b.add_argument("--video-cache", type=Path, help="NAS only: enable video export (iGPU), cached in this folder")
-    b.add_argument("--video-cache-gb", type=float, default=DEFAULT_CACHE_GB, help="oldest videos removed beyond this")
-    b.add_argument("--video-cache-days", type=float, default=DEFAULT_CACHE_DAYS, help="videos removed after this")
     b.add_argument("--board-status", type=Path, help="NAS only: show the board state from this device.json")
     b.set_defaults(func=cmd_dash)
 

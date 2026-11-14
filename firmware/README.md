@@ -7,7 +7,7 @@ suit décrit la Waveshare sauf mention contraire.
 ESP-IDF **v6.0.3**, nouveau pilote TWAI (`esp_twai_onchip.h`), USB-Serial-JTAG natif. Côté Linux : `/dev/ttyACM0`,
 puis `slcand` → `can0`.
 
-Schémas des tâches et du protocole : [`../docs/architecture.md`](../docs/architecture.md#13-firmware),
+Schémas des tâches et du protocole : [`../docs/architecture.md`](../docs/architecture.md#12-firmware),
 [`../docs/protocoles.md`](../docs/protocoles.md#8-slcan).
 
 ## Brochage (Waveshare)

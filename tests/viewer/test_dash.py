@@ -22,6 +22,7 @@ from dcipher.viewer.analysis import (
     HOLD_CAP_SECONDS,
     CounterRate,
     bands,
+    bins_quantile,
     cap_for,
     compute_kpis,
     counter_total,
@@ -30,10 +31,12 @@ from dcipher.viewer.analysis import (
     heat_from_cells,
     heatmap,
     hold_column,
+    measure_rows,
     merge_totals,
     on_change_names,
-    pedal_curves,
     trip_totals,
+    value_bins,
+    weighted_pairs,
     weighted_stats,
 )
 from dcipher.viewer.measures import RATE_SIGNAL
@@ -279,14 +282,28 @@ def test_coupure_detectee_par_la_quantite_si_disponible():
     assert compute_kpis(series_of(rows), T0, T0 + 10)["cut_s"] == 5
 
 
-def test_courbes_par_pedale():
-    courbes = pedal_curves(series_of(TRAJET), T0, T0 + 60, frozenset({"pedal_pct"}))
-    assert set(courbes) >= {"torque", "boost", "fuel_lh", "rpm"}
-    assert {p["mean"] for p in courbes["boost"] if p["mean"] is not None} == {0.5}  # relatif, en bar
-    remplies = [p for p in courbes["torque"] if p["mean"] is not None]
-    assert {p["pedal"] for p in remplies} == {2.5, 55.0} and remplies[0]["mean"] == 40.0
-    assert pedal_curves({"rpm": ([T0], [800.0])}, T0, T0 + 5) == {}
-    assert pedal_curves({"pedal_pct": ([T0], [10.0])}, T0, T0 + 5) == {}
+def test_paires_ponderees_par_le_temps():
+    paires, vues = weighted_pairs([0.0, 10.0, 50.0], [1.0, 2.0, 3.0], 5.0, 60.0, cap=30.0)
+    # 1 tenu de 5 à 10 ; 2 tenu 30 s au plus ; 3 de 50 jusqu'à la fin de la portion.
+    assert paires == [(1.0, 5.0), (2.0, 30.0), (3.0, 10.0)] and vues == [0, 1, 2]
+    assert weighted_pairs([0.0], [1.0], 5.0, 5.0) == ([], [0])
+
+
+def test_centiles_par_cases_additionnables():
+    cases = value_bins([(10.0, 10.0), (20.0, 30.0), (21.0, 10.0)], 1.0)
+    assert cases == {10: 10.0, 20: 30.0, 21: 10.0}
+    assert value_bins([(0.3, 1.0)], 0.1) == {3: 1.0}  # pas de case perdue à l'arrondi
+    assert bins_quantile(cases, 1.0, 0.1, 10.0, 21.0) == 10.5
+    assert bins_quantile(cases, 1.0, 0.5, 10.0, 21.0) == 20.5
+    assert bins_quantile(cases, 1.0, 0.95, 10.0, 21.0) == 21.0  # milieu de case borné par le vrai maximum
+    assert bins_quantile(cases, 1.0, 0.0, 10.2, 21.0) == 10.5
+    assert bins_quantile({}, 1.0, 0.5, 0.0, 1.0) is None
+    assert bins_quantile({1: 1.0}, 1.0, 1.5, 0.0, 9.0) == 9.0  # au-delà du total : le maximum
+
+
+def test_stats_ponderees_situent_les_extremes():
+    stats = weighted_stats([0.0, 10.0, 20.0], [5.0, 1.0, 9.0], 0.0, 30.0)
+    assert (stats["min_ts"], stats["max_ts"]) == (10.0, 20.0)
 
 
 def test_signaux_a_changement():
@@ -434,15 +451,19 @@ def test_api_stats_globales(serveur, monkeypatch):
     assert appels == []
 
 
-def test_chaque_onglet_est_connu_et_rendu():
+def test_chaque_page_est_connue_et_rendue():
     page = (webserver.STATIC_DIR / "index.html").read_text(encoding="utf-8")
     base = (webserver.STATIC_DIR / "base.js").read_text(encoding="utf-8")
     vue = (webserver.STATIC_DIR / "view.js").read_text(encoding="utf-8")
-    onglets = re.findall(r'data-tab="([a-z]+)"', page)
-    connus = re.search(r"const TABS = \[([^\]]+)\]", base).group(1)
-    assert onglets == re.findall(r'"([a-z]+)"', connus)
-    for onglet in onglets[:-1]:  # le dernier est la branche « sinon »
-        assert f'S.tab === "{onglet}"' in vue
+    boutons = re.findall(r'data-page="([a-z]+)"', page)
+    connues = re.findall(r'"([a-z]+)"', re.search(r"const PAGES = \[([^\]]+)\]", base).group(1))
+    assert boutons == ["dash", "meas", "stats"] and connues == [*boutons, "diag"]  # diagnostics : par l'icône du lien
+    for nom in connues[:-1]:  # la dernière est la branche « sinon »
+        assert f'S.page === "{nom}"' in vue
+    assert re.findall(r'data-scope="([a-z]+)"', page) == ["live", "trip", "all"]
+    # Anciens liens partagés : leurs onglets mènent à la page qui les remplace.
+    assert 'OLD_TABS = { dashboard: "dash", charts: "meas", stats: "stats", diagnostics: "diag" }' in vue
+    assert 'tab === "overall"' in vue
 
 
 # ----------------------------------------------------- définitions ↔ interface ----
@@ -455,13 +476,15 @@ def test_chaque_signal_a_sa_place_dans_l_interface(defs):
     assert tous >= measures.DIAGNOSTIC_ONLY and (sources - {RATE_SIGNAL}) <= tous
 
 
-def test_un_panneau_a_une_seule_unite_un_seul_type_et_quatre_courbes_au_plus():
-    identifiants = [p["id"] for p in measures.PANELS]
+def test_chaque_mesure_a_un_type_connu_et_une_echelle_valide():
+    types = {"speed", "rpm", "power", "pedal", "pressure", "fuel", "temperature", "neutral"}
+    identifiants = [m["id"] for m in measures.MEASURES]
     assert len(identifiants) == len(set(identifiants))
-    for panel in measures.PANELS:
-        mesures = [measures.MEASURE_BY_ID[s["m"]] for s in panel["series"]]
-        assert 1 <= len(mesures) <= 4
-        assert {m["unit"] for m in mesures} == {panel["unit"]} and {m["type"] for m in mesures} == {panel["type"]}
+    for mesure in measures.MEASURES:
+        assert mesure["type"] in types, mesure["id"]
+        if "range" in mesure:
+            assert mesure["range"][0] < mesure["range"][1], mesure["id"]
+    assert not hasattr(measures, "PANELS") and not hasattr(measures, "COCKPIT")
 
 
 def test_statuts_apres_les_trajets_du_07_11(defs):
@@ -481,12 +504,25 @@ def test_aucune_temperature_d_huile_presentee():
 
 
 def test_accelerations_et_frein_presentes():
-    panneau = next(p for p in measures.PANELS if p["id"] == "acceleration")
-    assert [s["m"] for s in panneau["series"]] == ["lat_g", "long_g"] and panneau["unit"] == "g"
-    frein = next(p for p in measures.PANELS if p["id"] == "brake")
-    assert frein["type"] == "other" and frein["unit"] == "raw"  # unité inconnue : pas une pression en bar
-    assert {"brake", "lat_g"} <= set(measures.TILES)
+    assert {"lat_g", "long_g"} <= set(measures.MEASURE_BY_ID)
+    frein = measures.MEASURE_BY_ID["brake"]
+    # Échelle supposée : la valeur brute divisée par deux, plafonnée à 100 %.
+    assert frein["type"] == "pedal" and frein["unit"] == "%" and frein["cap"] == 100
+    assert frein["sources"] == [{"s": "brake_pressure", "k": 0.5}] and "assumed" in frein["title"]
+    assert measures.scaled(frein, frein["sources"][0], 80.0) == 40.0
+    assert measures.scaled(frein, frein["sources"][0], 254.0) == 100
+    assert measures.scaled(measures.MEASURE_BY_ID["rpm"], {"s": "rpm"}, 900.0) == 900.0
     assert {"brake_switch", "yaw_rate"} <= measures.DIAGNOSTIC_ONLY
+    # L'embrayage n'a pas de mesure : seule la page lui garde une place vide.
+    assert "clutch" not in measures.MEASURE_BY_ID
+
+
+def test_frein_plafonne_dans_les_statistiques():
+    # 5 s à 30 %, puis 15 s au-delà du plafond : médiane et moyenne plafonnées aussi.
+    series = {"brake_pressure": ([T0, T0 + 5], [60.0, 250.0])}
+    lignes = {r["id"]: r for r in measure_rows(series, {}, frozenset(), T0, T0 + 20)}
+    assert lignes["brake"]["min"] == 30.0 and lignes["brake"]["max"] == 100
+    assert lignes["brake"]["median"] == 100 and lignes["brake"]["mean"] == 100
 
 
 def test_22bd_n_est_plus_interroge_et_5c_l_est(defs):
@@ -527,14 +563,25 @@ def test_une_unite_par_type_de_mesure():
 
 def test_chaque_type_de_mesure_a_sa_couleur():
     feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
+    dessin = (webserver.STATIC_DIR / "plot.js").read_text(encoding="utf-8")
     for type_ in {m["type"] for m in measures.MEASURES}:
-        assert f"--t-{type_}:" in feuille, type_
+        assert f"--c-{type_}:" in feuille and f'[data-g="{type_}"]' in feuille, type_
+        assert f'"{type_}"' in dessin.split("const TYPES = ", 1)[1].split("\n", 1)[0], type_
 
 
-def test_tuiles_et_panneaux_designent_des_mesures_existantes():
-    for tuile in measures.TILES:
-        assert tuile in measures.MEASURE_BY_ID
-    assert set(measures.COCKPIT) <= {p["id"] for p in measures.PANELS}
+def test_tableau_de_bord_et_page_des_mesures_designent_des_mesures_existantes():
+    dash = (webserver.STATIC_DIR / "dash.js").read_text(encoding="utf-8")
+    base = (webserver.STATIC_DIR / "base.js").read_text(encoding="utf-8")
+    connues = set(measures.MEASURE_BY_ID) | {"clutch"}
+    choix = re.search(r"const PICK = \{(.*?)\};", dash, re.S).group(1)
+    for ident in re.findall(r'"([a-z_0-9]+)"', choix):
+        assert ident in connues, ident
+    ordre = re.findall(r'"([a-z_0-9]+)"', re.search(r"const MEAS_ORDER = \[(.*?)\];", dash, re.S).group(1))
+    assert len(ordre) == 25 == len(set(ordre)) and set(ordre) <= connues  # grille 5 × 5
+    icones = re.search(r"const MEASURE_ICON = \{(.*?)\};", base, re.S).group(1)
+    for ident in connues:
+        assert re.search(rf"\b{ident}: ", icones), ident
+    assert 'const CLUTCH = { id: "clutch"' in base and "sources: [] }" in base  # pas de signal : barre vide
 
 
 # ----------------------------------------------------------------- sessions ----
@@ -607,27 +654,36 @@ def test_journal_brut_indique(racine, defs):
 # ------------------------------------------------------------------- serveur ----
 
 
-@pytest.mark.parametrize("chemin", ["/", "/app.js", "/video.js", "/style.css", "/uPlot.iife.min.js", "/uPlot.min.css"])
+@pytest.mark.parametrize("chemin", ["/", "/app.js", "/dash.js", "/plot.js", "/stats.js", "/style.css"])
 def test_fichiers_de_l_interface(serveur, chemin):
     status, body, _ = get(serveur, chemin)
     assert status == 200 and body
 
 
+@pytest.mark.parametrize(
+    "chemin", ["/video.js", "/compare.js", "/uPlot.iife.min.js", "/api/compare?a=x&b=y", "/api/video"]
+)
+def test_comparaison_et_video_retirees(serveur, chemin):
+    assert get(serveur, chemin)[0] == 404
+
+
 def test_interface_sans_ressource_externe():
     """Dans la voiture, pas de réseau : tout doit être servi localement."""
     page = (webserver.STATIC_DIR / "index.html").read_text(encoding="utf-8")
-    scripts = [p.read_text(encoding="utf-8") for p in webserver.STATIC_DIR.glob("*.js") if "uPlot" not in p.name]
-    assert len(scripts) >= 11
+    scripts = [p.read_text(encoding="utf-8") for p in webserver.STATIC_DIR.glob("*.js")]
+    assert len(scripts) == len(webserver.SCRIPTS) == 10
     for texte in (page, *scripts):
         assert "http://" not in texte and "https://" not in texte
 
 
 def test_chaque_script_de_la_page_est_servi():
     page = (webserver.STATIC_DIR / "index.html").read_text(encoding="utf-8")
-    for chemin in re.findall(r'<script src="([^"]+)"', page):
+    chemins = re.findall(r'<script src="([^"]+)"', page)
+    for chemin in chemins:
         assert chemin in webserver.STATIC_FILES
         assert (webserver.STATIC_DIR / webserver.STATIC_FILES[chemin][0]).is_file()
-    assert page.index('"/base.js"') < page.index('"/app.js"') < page.index('"/video.js"')
+    assert chemins == [f"/{nom}.js" for nom in webserver.SCRIPTS]
+    assert page.index('"/base.js"') < page.index('"/plot.js"') < page.index('"/view.js"') < page.index('"/app.js"')
 
 
 def test_chemin_hors_interface_refuse(serveur):
@@ -667,8 +723,18 @@ def test_ecoute_sur_autre_adresse_ne_filtre_pas(store):
 
 def test_api_sessions(serveur):
     data = get_json(serveur, "/api/sessions")
-    assert data["defs_version"] and data["panels"] and data["tiles"] and data["measures"] and data["cockpit"]
+    assert data["defs_version"] and data["measures"] and set(data) == {"sessions", "defs_version", "measures"}
     assert "20261107T100000Z" in {x["id"] for x in data["sessions"]}
+    assert {m["id"]: m for m in data["measures"]}["brake"]["cap"] == 100
+
+
+@pytest.mark.parametrize("methode", ["POST", "DELETE"])
+def test_serveur_en_lecture_seule(serveur, methode):
+    conn = http.client.HTTPConnection("127.0.0.1", serveur.server_address[1], timeout=5)
+    conn.request(methode, "/api/sessions", body=b"{}")
+    response = conn.getresponse()
+    assert response.status == 405 and json.loads(response.read()) == {"error": "read-only"}
+    conn.close()
 
 
 def test_api_donnees(serveur):
@@ -731,12 +797,13 @@ def test_les_libelles_viennent_des_definitions_actuelles(tmp_path, defs):
     assert catalogue["ancien"]["label"] == "Ancien signal"  # retiré des définitions : on garde ce qui est connu
 
 
-def test_api_comparer(serveur):
-    data = get_json(serveur, "/api/compare?a=20261107T100000Z&b=20261107T090000Z")
-    assert data["a"]["kpis"]["duration_s"] == 60
-    assert data["a"]["stats"]["rpm"]["max"] == 1400.0 and "torque" in data["a"]["curves"]
-    assert data["a"]["stats"]["boost"]["unit"] == "bar"
-    assert data["b"]["session"]["id"] == "20261107T090000Z"
+def test_api_statistiques_situent_les_extremes(serveur):
+    lignes = {r["id"]: r for r in get_json(serveur, "/api/session/20261107T100000Z/stats")["table"]}
+    regime = lignes["rpm"]
+    assert (regime["min_t"], regime["max_t"]) == (0.0, 60.0)  # en secondes depuis le début : la page y saute
+    assert "min_ts" not in regime and regime["p05"] <= regime["median"] <= regime["p95"]
+    portion = {r["id"]: r for r in get_json(serveur, "/api/session/20261107T100000Z/stats?from=20&to=30")["table"]}
+    assert (portion["rpm"]["min_t"], portion["rpm"]["max_t"]) == (20.0, 30.0)
 
 
 @pytest.mark.parametrize(
@@ -850,20 +917,22 @@ def test_redecode_ecraser_refuse_une_session_d_origine(tmp_path, capsys):
     assert "--overwrite" in capsys.readouterr().err
 
 
-def test_puissance_en_chevaux_et_tableau_de_bord():
+def test_puissance_en_chevaux():
     mesure = measures.MEASURE_BY_ID["power"]
     assert mesure["unit"] == "hp" and mesure["sources"] == [{"s": "power_kw", "k": measures.KW_TO_METRIC_HP}]
     assert 66 * mesure["sources"][0]["k"] == pytest.approx(90, abs=0.5)  # fiche du moteur : 66 kW, 90 ch
-    assert measures.COCKPIT[:4] == ("speed", "rpm", "pedal", "boost") and {"torque", "power"} <= set(measures.COCKPIT)
-    assert len(measures.COCKPIT) % 3 == 0  # rangées pleines sur 3 colonnes
+    # Cadrans du tableau de bord : vitesse, régime, puissance, couple, dans cet ordre.
+    dash = (webserver.STATIC_DIR / "dash.js").read_text(encoding="utf-8")
+    assert 'dialCard("speed"), dialCard("rpm"), dialCard("power"), dialCard("torque"), gCard(), pedalsCard()' in dash
 
 
 def test_titre_de_la_page():
     assert "<title>dCipher</title>" in (webserver.STATIC_DIR / "index.html").read_text(encoding="utf-8")
 
 
-def test_bibliotheques_embarquees_avec_licence():
-    assert "MIT License" in (webserver.STATIC_DIR / "uPlot.LICENSE").read_text(encoding="utf-8")
+def test_polices_embarquees_avec_licence():
+    assert "SIL Open Font License" in (webserver.STATIC_DIR / "Barlow.LICENSE").read_text(encoding="utf-8")
+    assert not list(webserver.STATIC_DIR.glob("uPlot*"))  # dessin maison sur canvas : plus de bibliothèque
 
 
 def test_pid_49_reserve_au_diagnostic():
@@ -989,12 +1058,13 @@ def test_trajet_en_direct_jamais_garde(tmp_path, defs, monkeypatch):
         thread.join(5)
 
 
-def test_comparaison_gardee(serveur, monkeypatch):
-    chemin = "/api/compare?a=20261107T100000Z&b=20261107T090000Z"
-    assert get_json(serveur, chemin) == get_json(serveur, chemin)
-    appels = compter_lectures(monkeypatch)
-    get_json(serveur, chemin)
-    assert appels == []
+def test_centiles_du_cumul():
+    lignes = {r["id"]: r for r in merge_totals(deux_trajets(), {})["table"]}
+    regime = lignes["rpm"]
+    # A : 800 à 1 390 tr/min, une seconde chacun ; B : 2 000 tr/min pendant 120 s. Cases de 25 tr/min.
+    assert regime["median"] == 2000.0 and regime["p95"] == 2000.0
+    assert regime["p05"] == 887.5  # 9e seconde de A : 880 tr/min, milieu de sa case
+    assert lignes["speed"]["p05"] <= lignes["speed"]["median"] <= lignes["speed"]["p95"]
 
 
 def test_mesures_en_memoire_bornees(store, monkeypatch):
@@ -1055,9 +1125,94 @@ def test_gros_fichier_compresse_une_fois():
     assert make_payload(b"a", 6).etag == make_payload(b"a", None).etag != make_payload(b"b", 6).etag
 
 
-def test_barre_de_lecture_garde_sa_colonne_centrale():
-    """Un trait de 1 px réparti sur deux colonnes voit sa crête varier du simple au double : il pulse."""
+def test_pistes_sans_bibliotheque_et_dessinees_par_couches():
+    """Fond d'une piste (grille, courbes) gardé hors écran : chaque image ne redessine que curseur et sélection."""
+    dessin = (webserver.STATIC_DIR / "plot.js").read_text(encoding="utf-8")
+    assert "canvas._base" in dessin and "if (canvas._key !== key) { drawStripBase(" in dessin
+    assert "new ResizeObserver(" in dessin  # tailles suivies, jamais lues à chaque image
+    vue = (webserver.STATIC_DIR / "view.js").read_text(encoding="utf-8")
+    assert "uPlot" not in dessin + vue and 'addEventListener("dblclick", resetZoom)' in (
+        webserver.STATIC_DIR / "app.js"
+    ).read_text(encoding="utf-8")
+
+
+# ------------------------------------------------------- moniteur et thèmes ----
+
+
+def test_api_compteurs_de_la_liaison_comme_les_evenements(serveur):
+    """Le direct suit les manques et trames d'erreur sans relire tous les échantillons."""
+    compteurs = get_json(serveur, "/api/session/20261107T100000Z/counts")
+    assert compteurs == get_json(serveur, "/api/session/20261107T100000Z/events")["counts"]
+    assert compteurs["miss"] == 2
+    assert get(serveur, "/api/session/inconnue/counts")[0] == 404
+
+
+def test_une_seule_piste_sur_telephone():
+    """Sur téléphone, seule la dernière piste choisie reste : le tableau de bord tient dans l'écran."""
     feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
-    regle = feuille[feuille.index(".playhead {") :].split("}", 1)[0]
-    assert "width: 3px" in regle and "rgb(244, 244, 242) 1px 2px" in regle
-    assert "var(--a, 1)) 1px" in regle and "var(--b, 0)) 2px" in regle
+    telephone = feuille[feuille.index("@media (max-width: 600px) {\n") :]
+    assert (
+        ".a-strips .strip { display: none;" in telephone and ".a-strips .strip:last-child { display: grid;" in telephone
+    )
+    assert (
+        ".meas { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 9.5em; overflow: auto;" in telephone
+    )
+
+
+def test_bureau_sans_defilement():
+    feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
+    corps = feuille[feuille.index("body {") :].split("}", 1)[0]
+    assert "overflow: hidden" in corps and "height: 100dvh" in corps
+    assert ".all { flex: 1; min-height: 0; overflow: hidden;" in feuille
+
+
+def test_theme_sombre_redefinit_chaque_couleur():
+    """Thème sombre : chaque couleur du thème clair est redéfinie, sinon du texte sombre resterait sur fond sombre."""
+    feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
+    blocs = re.findall(r":root[^{]*\{([^}]*)\}", feuille)
+
+    def couleurs(bloc):  # les polices (entre guillemets) ne changent pas avec le thème
+        return {nom for nom, valeur in re.findall(r"--([\w-]+):\s*([^;]+);", bloc) if '"' not in valeur}
+
+    clair = couleurs(blocs[0])
+    assert {"bg", "surface", "ink", "ink3", "c-speed", "c-temperature", "alert"} <= clair
+    assert couleurs(blocs[1]) == clair and couleurs(blocs[2]) == clair  # préférence du système, puis choix explicite
+    assert '@media (prefers-color-scheme: dark) {\n  :root:not([data-theme="light"])' in feuille
+    assert ':root[data-theme="dark"]' in feuille
+
+
+def test_polices_embarquees(serveur):
+    """Dans la voiture, pas de réseau : les polices sont servies par le tableau de bord, avec leur licence."""
+    feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
+    for nom in webserver.FONTS:
+        assert f'url("/{nom}.woff2")' in feuille
+        status, body, kind = get(serveur, f"/{nom}.woff2")
+        assert status == 200 and kind == "font/woff2" and body[:4] == b"wOF2"
+    assert "SIL Open Font License" in (webserver.STATIC_DIR / "Barlow.LICENSE").read_text(encoding="utf-8")
+
+
+def test_echelle_de_l_interface_selon_la_fenetre():
+    """1rem = 16 px en 1920×1080 et 1920×1200, 19 px en 2560×1440, 14 px sur téléphone."""
+    feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
+    motif = r"html \{ font-size: clamp\(([\d.]+)px, min\(100vw / ([\d.]+), 100vh / ([\d.]+)\), ([\d.]+)px\);"
+    bas, largeur, hauteur, haut = map(float, re.search(motif, feuille).groups())
+
+    def rem(w, h):
+        return min(max(bas, min(w / largeur, h / hauteur)), haut)
+
+    assert rem(1920, 1080) == pytest.approx(16) and rem(1920, 1200) == pytest.approx(16)
+    assert rem(2560, 1440) == pytest.approx(19)
+    assert "@media (max-width: 600px) { html { font-size: 14px; } }" in feuille
+
+
+def test_aide_en_infobulle_plutot_qu_en_phrase():
+    """Pas de phrase dans la page : icônes d'abord, explications dans des infobulles (data-tip)."""
+    scripts = {p.name: p.read_text(encoding="utf-8") for p in webserver.STATIC_DIR.glob("*.js")}
+    feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
+    assert not any('class: "hint"' in code for code in scripts.values()) and ".hint" not in feuille
+    for nom in ["dash.js", "stats.js", "view.js", "board.js"]:
+        assert '"data-tip"' in scripts[nom] or "dataset.tip" in scripts[nom], nom
+    assert "kpi(" in scripts["diagnostics.js"]  # chiffres clés en icône + infobulle, comme les statistiques
+    assert ".tip {" in feuille
+    # Une boîte de dialogue modale passe au-dessus de #tip : la bulle y entre le temps de s'afficher.
+    assert 'closest("dialog[open]")' in scripts["base.js"]

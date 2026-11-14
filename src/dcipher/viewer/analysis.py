@@ -7,7 +7,6 @@ Et leur cumul sur tous les trajets : chaque trajet est résumé une fois (`trip_
 from __future__ import annotations
 
 import math
-import statistics
 from bisect import bisect_right
 from collections import deque
 from itertools import pairwise
@@ -17,6 +16,7 @@ from .measures import (
     COUNTER_ML_PER_COUNT,
     MEASURE_BY_ID,
     MEASURES,
+    scaled,
     source_of,
 )
 
@@ -75,10 +75,33 @@ HISTOGRAMS = {
 }
 
 
-PEDAL_CURVE_EDGES = (0, 5, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 101)
-
-
-PEDAL_CURVE_MEASURES = ("torque", "boost", "fuel_lh", "fuel_qty", "maf", "rpm")
+# Tous trajets confondus, les centiles se lisent sur un histogramme additionnable : chaque trajet compte son temps
+# par case de cette largeur (unité de la mesure), le cumul additionne les cases. Précision : une demi-case.
+PERCENTILE_STEP = {
+    "speed": 1.0,
+    "rpm": 25.0,
+    "power": 1.0,
+    "torque": 2.0,
+    "pedal": 1.0,
+    "load": 1.0,
+    "brake": 1.0,
+    "boost": 0.01,
+    "boost_sp": 0.01,
+    "rail": 10.0,
+    "baro": 0.005,
+    "maf": 1.0,
+    "fuel_lh": 0.1,
+    "fuel_l100": 0.5,
+    "fuel_qty": 0.5,
+    "coolant": 1.0,
+    "intake": 1.0,
+    "ambient": 1.0,
+    "battery": 0.05,
+    "odometer": 1.0,
+    "soot": 0.05,
+    "lat_g": 0.01,
+    "long_g": 0.01,
+}
 
 
 MIN_DISTANCE_FOR_L100_KM = 0.2
@@ -101,12 +124,12 @@ def measure_rows(
         stats = weighted_stats(*series[name], start, end, cap_for(name, changes))
         if stats is None:
             continue
-        k = source.get("k", 1.0)
-        scaled = {key: stats[key] * k for key in ("min", "max", "mean", "stddev", "p05", "median", "p95")}
+        values = {key: scaled(measure, source, stats[key]) for key in ("min", "max", "mean", "p05", "median", "p95")}
         rows.append(
             {
                 **stats,
-                **scaled,
+                **values,
+                "stddev": stats["stddev"] * source.get("k", 1.0),
                 "id": measure["id"],
                 "name": name,
                 "label": measure["title"],
@@ -165,25 +188,31 @@ def counter_total(values: list[float]) -> float:
     return sum(step for step in ((b - a) % COUNTER_MODULO for a, b in pairwise(values)) if step <= COUNTER_MAX_STEP)
 
 
+def weighted_pairs(
+    ts: list[float], vs: list[float], start: float, end: float, cap: float = HOLD_CAP_SECONDS
+) -> tuple[list[tuple[float, float]], list[int]]:
+    """Chaque valeur et sa durée de validité dans [start, end], et les indices des mesures vues."""
+    first = max(bisect_right(ts, start) - 1, 0)
+    pairs: list[tuple[float, float]] = []
+    seen: list[int] = []  # min et max couvrent toutes les mesures, même sans poids dans la moyenne
+    for i in range(first, len(ts)):
+        if ts[i] > end:
+            break
+        seen.append(i)
+        begin = max(ts[i], start)
+        stop = min(ts[i + 1] if i + 1 < len(ts) else end, end, ts[i] + cap)
+        if stop > begin:
+            pairs.append((vs[i], stop - begin))
+    return pairs, seen
+
+
 def weighted_stats(
     ts: list[float], vs: list[float], start: float, end: float, cap: float = HOLD_CAP_SECONDS
 ) -> dict[str, Any] | None:
     """Statistiques pondérées par le temps : une valeur compte tant qu'elle reste la dernière connue."""
     if not ts or end <= start:
         return None
-    first = max(bisect_right(ts, start) - 1, 0)
-    pairs: list[tuple[float, float]] = []
-    seen: list[float] = []  # min et max couvrent toutes les mesures, même sans poids dans la moyenne
-    count = 0
-    for i in range(first, len(ts)):
-        if ts[i] > end:
-            break
-        count += ts[i] >= start
-        seen.append(vs[i])
-        begin = max(ts[i], start)
-        stop = min(ts[i + 1] if i + 1 < len(ts) else end, end, ts[i] + cap)
-        if stop > begin:
-            pairs.append((vs[i], stop - begin))
+    pairs, seen = weighted_pairs(ts, vs, start, end, cap)
     if not pairs:
         return None
     total = sum(d for _, d in pairs)
@@ -200,17 +229,43 @@ def weighted_stats(
                 return value
         return ordered[-1][0]
 
+    low = min(seen, key=vs.__getitem__)
+    high = max(seen, key=vs.__getitem__)
     return {
-        "count": count,
+        "count": sum(1 for i in seen if ts[i] >= start),
         "covered_s": round(total, 1),
-        "min": min(seen),
-        "max": max(seen),
+        "min": vs[low],
+        "min_ts": ts[low],
+        "max": vs[high],
+        "max_ts": ts[high],
         "mean": mean,
         "stddev": math.sqrt(variance),
         "p05": quantile(0.05),
         "median": quantile(0.5),
         "p95": quantile(0.95),
     }
+
+
+def value_bins(pairs: list[tuple[float, float]], step: float) -> dict[int, float]:
+    """Temps passé par case de largeur `step` : l'histogramme additionnable d'une mesure."""
+    bins: dict[int, float] = {}
+    for value, duration in pairs:
+        key = math.floor(value / step + 1e-9)
+        bins[key] = bins.get(key, 0.0) + duration
+    return bins
+
+
+def bins_quantile(bins: dict[int, float], step: float, q: float, low: float, high: float) -> float | None:
+    """Centile approché par le cumul des cases : le milieu de la case atteinte, borné par le min et le max vrais."""
+    total = sum(bins.values())
+    if total <= 0:
+        return None
+    target, accumulated = q * total, 0.0
+    for key in sorted(bins):
+        accumulated += bins[key]
+        if accumulated >= target:
+            return min(max((key + 0.5) * step, low), high)
+    return high
 
 
 def hold_column(
@@ -275,9 +330,9 @@ def measure_column(
     source = source_of(MEASURE_BY_ID[measure_id], series)
     if source is None:
         return [None] * n
-    k = source.get("k", 1.0)
+    measure = MEASURE_BY_ID[measure_id]
     column = hold_column(*series[source["s"]], start, n, cap=cap_for(source["s"], on_change))
-    return [None if v is None else v * k for v in column]
+    return [None if v is None else scaled(measure, source, v) for v in column]
 
 
 def heat_measure(series: dict[str, tuple[list[float], list[float]]]) -> str | None:
@@ -419,43 +474,6 @@ def compute_kpis(
     }
 
 
-def pedal_curves(
-    series: dict[str, tuple[list[float], list[float]]],
-    start: float,
-    end: float,
-    on_change: frozenset[str] = frozenset(),
-) -> dict[str, Any]:
-    """Valeur moyenne de chaque grandeur par tranche de pédale, moteur tournant : effet du mode éco."""
-    n = max(int(end - start), 0)
-    if "pedal_pct" not in series:
-        return {}
-    pedal = hold_column(*series["pedal_pct"], start, n, cap=cap_for("pedal_pct", on_change))
-    rpm_name = _first_present(series, "rpm", "rpm_can")
-    rpm = (
-        hold_column(*series[rpm_name], start, n, cap=cap_for(rpm_name, on_change)) if rpm_name in series else [None] * n
-    )
-    result: dict[str, Any] = {}
-    for measure_id in PEDAL_CURVE_MEASURES:
-        source = source_of(MEASURE_BY_ID[measure_id], series)
-        if source is None:
-            continue
-        name, k = source["s"], source.get("k", 1.0)
-        column = hold_column(*series[name], start, n, cap=cap_for(name, on_change))
-        groups: list[list[float]] = [[] for _ in range(len(PEDAL_CURVE_EDGES) - 1)]
-        for p, r, v in zip(pedal, rpm, column, strict=False):
-            if p is not None and v is not None and r is not None and r >= ENGINE_RUNNING_RPM:
-                groups[bisect_right(PEDAL_CURVE_EDGES, p) - 1].append(v * k)
-        result[measure_id] = [
-            {
-                "pedal": (PEDAL_CURVE_EDGES[i] + min(PEDAL_CURVE_EDGES[i + 1], 100)) / 2,
-                "mean": statistics.fmean(g) if g else None,
-                "seconds": len(g),
-            }
-            for i, g in enumerate(groups)
-        ]
-    return result
-
-
 SUMMED_KPIS = ("duration_s", "moving_s", "running_s", "idle_s", "cut_s", "distance_km")
 
 
@@ -478,15 +496,20 @@ def trip_totals(
         ts, vs = series[row["name"]]
         low = min(range(len(vs)), key=vs.__getitem__)
         high = max(range(len(vs)), key=vs.__getitem__)
+        measure = MEASURE_BY_ID[row["id"]]
+        source = next(src for src in measure["sources"] if src["s"] == row["name"])
+        pairs, _ = weighted_pairs(ts, vs, start, end, cap_for(row["name"], on_change))
+        step = PERCENTILE_STEP.get(row["id"], 10.0 ** -measure["digits"])
         moments[row["id"]] = {
             "source": row["name"],
             "covered_s": row["covered_s"],
             "mean": row["mean"],
             "stddev": row["stddev"],
-            "min": row["min"],
+            "min": scaled(measure, source, vs[low]),
             "min_ts": ts[low],
-            "max": row["max"],
+            "max": scaled(measure, source, vs[high]),
             "max_ts": ts[high],
+            "bins": value_bins([(scaled(measure, source, v), d) for v, d in pairs], step),
         }
     return {
         "kpis": compute_kpis(series, start, end, on_change),
@@ -499,8 +522,12 @@ def trip_totals(
 
 def _merge_moments(table: dict[str, dict[str, Any]], trip_id: str, t0: float, moments: dict[str, Any]) -> None:
     for measure_id, m in moments.items():
-        acc = table.setdefault(measure_id, {"trips": 0, "covered_s": 0.0, "sum": 0.0, "squares": 0.0, "sources": []})
+        acc = table.setdefault(
+            measure_id, {"trips": 0, "covered_s": 0.0, "sum": 0.0, "squares": 0.0, "sources": [], "bins": {}}
+        )
         acc["trips"] += 1
+        for key, seconds in m["bins"].items():
+            acc["bins"][key] = acc["bins"].get(key, 0.0) + seconds
         acc["covered_s"] += m["covered_s"]
         acc["sum"] += m["covered_s"] * m["mean"]
         acc["squares"] += m["covered_s"] * (m["stddev"] ** 2 + m["mean"] ** 2)
@@ -573,6 +600,11 @@ def merge_totals(trips: list[tuple[dict[str, Any], dict[str, Any]]], statuses: d
             continue
         covered = acc["covered_s"]
         mean = acc["sum"] / covered if covered else None
+        step = PERCENTILE_STEP.get(measure["id"], 10.0 ** -measure["digits"])
+        quantiles = {
+            key: bins_quantile(acc["bins"], step, q, acc["min"], acc["max"])
+            for key, q in (("p05", 0.05), ("median", 0.5), ("p95", 0.95))
+        }
         measures.append(
             {
                 "id": measure["id"],
@@ -585,6 +617,7 @@ def merge_totals(trips: list[tuple[dict[str, Any], dict[str, Any]]], statuses: d
                 "covered_s": round(covered, 1),
                 "mean": mean,
                 "stddev": math.sqrt(max(acc["squares"] / covered - mean**2, 0.0)) if mean is not None else None,
+                **quantiles,
                 **{key: acc[key] for key in ("min", "min_trip", "min_t", "max", "max_trip", "max_t")},
             }
         )
