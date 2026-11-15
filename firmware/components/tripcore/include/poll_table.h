@@ -1,8 +1,8 @@
 /* Généré par tools/gen_tables.py depuis definitions.yaml : ne pas modifier à la main. */
 #pragma once
 
-/* Liste d'interrogation de secours, au format servi par le NAS (GET /api/poll?format=text) : la carte s'en sert
- * tant qu'elle n'en a reçu aucune. */
+/* Liste d'interrogation de secours, au format servi par le NAS (GET /api/poll?format=text) :
+ * la carte s'en sert tant qu'elle n'en a reçu aucune. */
 #define TC_POLL_PLAN_DEFAULT \
     "dcipher-poll 1\n" \
     "etag d6a0c2ccf70a2934\n" \

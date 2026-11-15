@@ -13,6 +13,7 @@ puis brancher le WiCAN sur la prise OBD. --sans-flash s'arrête en mode téléch
 """
 
 import argparse
+import contextlib
 import fcntl
 import glob
 import os
@@ -104,10 +105,8 @@ def main() -> int:
             esp = detect_chip(port, connect_mode="no-reset")
         except Exception as e:  # port perdu : le firmware a basculé l'USB avant nous
             print(f"Tentative {attempt} perdue ({type(e).__name__}) : débrancher le WiCAN, rebrancher.", flush=True)
-            try:
+            with contextlib.suppress(Exception):
                 port.close()
-            except Exception:
-                pass
             while serial_a() is not None and time.monotonic() < deadline:
                 time.sleep(0.05)
             continue
@@ -115,11 +114,8 @@ def main() -> int:
         if args.sans_flash:
             port.close()
             return 0
-        esptool.main(
-            ["--chip", "esp32s3", "-b", "921600", "--before", "no-reset", "--after", "hard-reset", "write-flash"]
-            + flash_args(args.build),
-            esp=esp,
-        )
+        options = ["--chip", "esp32s3", "-b", "921600", "--before", "no-reset", "--after", "hard-reset", "write-flash"]
+        esptool.main([*options, *flash_args(args.build)], esp=esp)
         return 0
     print("Échéance atteinte sans reprendre la main.", file=sys.stderr)
     return 1
