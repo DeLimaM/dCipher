@@ -33,7 +33,7 @@
 #define BOARD_SD_D3 GPIO_NUM_48
 #define BOARD_SD_DETECT GPIO_NUM_40
 #else
-#define BOARD_HAS_SLEEP 0 /* ni mesure de tension, ni moyen de couper son alimentation (autonome.md) */
+#define BOARD_HAS_SLEEP 0 /* ni mesure de tension, ni moyen de couper son alimentation (standalone.md) */
 #define BOARD_LED_RGB false /* une LED verte : motifs réseau seulement */
 #define BOARD_NAME "waveshare"
 #define BOARD_FW_SUFFIX ""

@@ -3,7 +3,7 @@
  * wican-fw v4.52p (© 2022 Meatpi Electronics, GPL-3.0 ou ultérieure), avec ses réglages d'usine : sous 13,1 V
  * pendant 5 min, la carte s'endort ; au-dessus de 13,2 V pendant 1 s, elle redémarre. Écart voulu : un ordinateur
  * branché sur l'USB empêche la veille (session au laptop, contact mis et moteur coupé). Pas de réveil périodique
- * (désactivé en usine). Description : firmware/veille.md.
+ * (désactivé en usine). Description : firmware/sleep.md.
  */
 #pragma once
 

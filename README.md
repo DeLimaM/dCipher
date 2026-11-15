@@ -1,94 +1,94 @@
 # dCipher
 
-Lecture, enregistrement et visualisation des données moteur d'une Dacia Sandero 1.5 dCi par la prise OBD.
-**Lecture seule** : services autorisés codés en liste blanche, `src/dcipher/core/whitelist.py` et `firmware/components/slcan/slcan.c`.
+Reads, records and visualises engine data from a Dacia Sandero 1.5 dCi through the OBD port.
+**Read-only**: allowed services are hard-coded in a whitelist, `src/dcipher/core/whitelist.py` and `firmware/components/slcan/slcan.c`.
 
-## Vue d'ensemble
+## Overview
 
 ```mermaid
 flowchart TB
-    subgraph CAR["Voiture"]
-        BUS(("Bus CAN<br/>500 kbit/s"))
+    subgraph CAR["Car"]
+        BUS(("CAN bus<br/>500 kbit/s"))
     end
-    subgraph BOARD["Carte ESP32-S3"]
+    subgraph BOARD["ESP32-S3 board"]
         direction LR
-        BRIDGE["Pont slcan"]
-        AUTO["Enregistreur autonome<br/>bus entier, archive microSD"]
+        BRIDGE["slcan bridge"]
+        AUTO["Standalone recorder<br/>whole bus, microSD archive"]
     end
     subgraph LAPTOP["Laptop"]
         REC["dcipher record"]
-        LDASH["Tableau de bord local"]
+        LDASH["Local dashboard"]
         SYNC["dcipher sync, board"]
     end
     subgraph NAS["NAS"]
-        INGEST["ingest<br/>réception, découpage en trajets"]
-        STORE[("Trajets")]
-        DASH["Tableau de bord"]
+        INGEST["ingest<br/>reception, split into trips"]
+        STORE[("Trips")]
+        DASH["Dashboard"]
     end
     BACKUP[("Hetzner")]
 
     BUS <-->|"OBD-II, UDS"| BRIDGE
-    BUS -->|"écoute seule"| AUTO
-    BRIDGE <-->|"USB : slcan"| REC
+    BUS -->|"listen-only"| AUTO
+    BRIDGE <-->|"USB: slcan"| REC
     REC --> LDASH
     REC --> SYNC
-    AUTO -->|"USB : état"| SYNC
-    AUTO -->|"Wi-Fi ou partage : HTTP"| INGEST
+    AUTO -->|"USB: status"| SYNC
+    AUTO -->|"Wi-Fi or hotspot: HTTP"| INGEST
     SYNC <-->|"HTTP"| INGEST
     INGEST --> STORE --> DASH
-    STORE -->|"chaque nuit"| BACKUP
+    STORE -->|"nightly"| BACKUP
 ```
 
-Deux chemins amènent un trajet au NAS, tous deux décodés par le même code :
+Two paths bring a trip to the NAS, both decoded by the same code:
 
 ```mermaid
 sequenceDiagram
-    participant B as Bus CAN
-    participant C as Carte
+    participant B as CAN bus
+    participant C as Board
     participant L as Laptop
     participant N as NAS
 
     rect rgba(127, 127, 127, 0.12)
-    Note over B,N: A. Laptop en voiture, bus entier
-    B->>C: trames
-    C->>L: slcan sur USB
-    L->>L: décodage en direct, .log + .sqlite
-    L->>N: dcipher sync, à la fin et toutes les 15 min
+    Note over B,N: A. Laptop in the car, whole bus
+    B->>C: frames
+    C->>L: slcan over USB
+    L->>L: live decoding, .log + .sqlite
+    L->>N: dcipher sync, at the end and every 15 min
     end
 
     rect rgba(127, 127, 127, 0.12)
-    Note over B,N: B. Carte seule, bus entier
-    B->>C: toutes les trames, vers l'archive (microSD)
-    C->>N: PUT /api/archive, du plus ancien au plus récent, Wi-Fi connu ou partage de connexion
-    N->>N: découpage en trajets, décodage, .bin + .log + .sqlite
-    N-->>C: empreinte confirmée, la carte libère les secteurs
+    Note over B,N: B. Board alone, whole bus
+    B->>C: every frame, into the archive (microSD)
+    C->>N: PUT /api/archive, oldest first, known Wi-Fi or phone hotspot
+    N->>N: split into trips, decoding, .bin + .log + .sqlite
+    N-->>C: hash confirmed, the board frees the sectors
     end
 ```
 
-Détails : [`docs/architecture.md`](docs/architecture.md) pour l'assemblage, [`docs/protocoles.md`](docs/protocoles.md) pour les échanges.
+Details: [`docs/architecture.md`](docs/architecture.md) for how it fits together, [`docs/protocols.md`](docs/protocols.md) for the exchanges.
 
 ## Modules
 
-| Module | Rôle | Peut dépendre de |
+| Module | Role | May depend on |
 |---|---|---|
-| `src/dcipher/core` | signaux, décodage, stockage, format et dossier des trajets | rien |
-| `src/dcipher/logger` | interrogation et enregistrement sur le bus, simulateur. **Seul module qui atteint le bus** | `core` |
-| `src/dcipher/viewer` | tableau de bord : API (`webserver`, `sessions`, `analysis`, `measures`) et interface (`web/`), identiques sur laptop et NAS | `core` |
-| `src/dcipher/server` | NAS seulement : réception des trajets (`ingest`) | `core`, `viewer` |
-| `src/dcipher/sync` | laptop : synchro avec le NAS, état de la carte par USB | `core` |
-| `src/dcipher/cli.py` | la commande `dcipher` : assemble les modules | tous |
-| `firmware/` | ESP32-S3 (ESP-IDF) : pont slcan et enregistrement autonome | `definitions.yaml` |
-| `banc/` | scripts système : `vcan0`, `can0`, enregistrement | `logger` |
+| `src/dcipher/core` | signals, decoding, storage, trip format and trip folder | nothing |
+| `src/dcipher/logger` | polling and recording on the bus, simulator. **Only module that reaches the bus** | `core` |
+| `src/dcipher/viewer` | dashboard: API (`webserver`, `sessions`, `analysis`, `measures`) and UI (`web/`), identical on laptop and NAS | `core` |
+| `src/dcipher/server` | NAS only: trip reception (`ingest`) | `core`, `viewer` |
+| `src/dcipher/sync` | laptop: sync with the NAS, board status over USB | `core` |
+| `src/dcipher/cli.py` | the `dcipher` command: wires the modules together | all |
+| `firmware/` | ESP32-S3 (ESP-IDF): slcan bridge and standalone recording | `definitions.yaml` |
+| `banc/` | system scripts: `vcan0`, `can0`, recording | `logger` |
 | `deploy/` | NAS (Docker, TrueNAS), laptop (systemd) | |
 
 ```mermaid
 flowchart TB
     CLI["cli.py"]
-    LOGGER["logger<br/>seul à atteindre le bus"]
+    LOGGER["logger<br/>only one to reach the bus"]
     SERVER["server<br/>NAS"]
     SYNC["sync<br/>laptop"]
-    VIEWER["viewer<br/>laptop et NAS"]
-    CORE["core<br/>socle sans bus"]
+    VIEWER["viewer<br/>laptop and NAS"]
+    CORE["core<br/>bus-free base"]
     DEFS[("definitions.yaml")]
     FW["firmware"]
 
@@ -102,37 +102,37 @@ flowchart TB
     SYNC --> CORE
     VIEWER --> CORE
     DEFS --> CORE
-    DEFS -->|"tables générées"| FW
+    DEFS -->|"generated tables"| FW
 ```
 
-`definitions.yaml` est la source de vérité des signaux : lue par le Python, elle génère aussi les tables du firmware (`firmware/tools/gen_tables.py`).
-Les frontières sont vérifiées par `tests/test_architecture.py` : un import interdit fait échouer les tests.
+`definitions.yaml` is the source of truth for signals: read by the Python code, it also generates the firmware tables (`firmware/tools/gen_tables.py`).
+Boundaries are checked by `tests/test_architecture.py`: a forbidden import makes the tests fail.
 
-## Protocoles
+## Protocols
 
 ```mermaid
 flowchart TB
-    subgraph BUS["Sur le bus"]
-        SIG["Signaux : formules de definitions.yaml"]
-        OBD["OBD-II : modes 01, 03, 09"]
-        UDS["UDS : services 19, 22"]
+    subgraph BUS["On the bus"]
+        SIG["Signals: formulas from definitions.yaml"]
+        OBD["OBD-II: modes 01, 03, 09"]
+        UDS["UDS: services 19, 22"]
         ISO["ISO-TP"]
-        CAN["CAN 500 kbit/s, 11 bits"]
-        BC["Trames diffusées"]
+        CAN["CAN 500 kbit/s, 11-bit"]
+        BC["Broadcast frames"]
         SIG --> OBD --> ISO --> CAN
         SIG --> UDS --> ISO
         SIG --> BC --> CAN
     end
-    subgraph LINKS["Entre les machines"]
-        SL["slcan : texte sur USB ou TCP"]
-        XS["Commandes X : service USB"]
-        ING["HTTP + jeton : trajets, synchro"]
-        API["HTTP, gzip, ETag, SSE : tableau de bord"]
+    subgraph LINKS["Between machines"]
+        SL["slcan: text over USB or TCP"]
+        XS["X commands: USB service"]
+        ING["HTTP + token: trips, sync"]
+        API["HTTP, gzip, ETag, SSE: dashboard"]
     end
-    subgraph FILES["Fichiers"]
-        BIN[".bin : trajet binaire"]
-        LOG[".log : format candump"]
-        SQL[".sqlite : mesures, en WAL"]
+    subgraph FILES["Files"]
+        BIN[".bin: binary trip"]
+        LOG[".log: candump format"]
+        SQL[".sqlite: measurements, WAL"]
     end
     CAN -.-> SL
     SL -.-> LOG
@@ -142,7 +142,7 @@ flowchart TB
     SQL -.-> API
 ```
 
-Formats exacts, séquences et machines à états : [`docs/protocoles.md`](docs/protocoles.md).
+Exact formats, sequences and state machines: [`docs/protocols.md`](docs/protocols.md).
 
 ## Installation
 
@@ -151,28 +151,28 @@ python3 -m venv .venv
 .venv/bin/pip install -e '.[dev,banc,logger]'
 ```
 
-Extras : `logger` (python-can, pour parler au bus), `banc` (pyserial), `dev` (tests). Sans `logger`, les commandes du bus sont absentes.
+Extras: `logger` (python-can, to talk to the bus), `banc` (pyserial), `dev` (tests). Without `logger`, the bus commands are missing.
 
-## Tests et qualité
+## Tests and quality
 
 ```sh
 .venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests
-.venv/bin/python -m pytest          # couverture minimale : 90 %
-make -C firmware/test/host          # cœur du firmware, sans ESP-IDF
+.venv/bin/python -m pytest          # minimum coverage: 90 %
+make -C firmware/test/host          # firmware core, without ESP-IDF
 ```
 
-Le JavaScript n'a pas de tests automatiques : à vérifier dans un navigateur (`docs/tableau-de-bord.md`, « Vérifier »).
+The JavaScript has no automated tests: check it in a browser (`docs/dashboard.md`, "Checking").
 
 ## Documentation
 
-- `docs/architecture.md` : schémas de la stack : machines, NAS, réseau, modules, firmware
-- `docs/protocoles.md` : schémas des protocoles : CAN, ISO-TP, OBD, UDS, slcan, formats, API
-- `docs/application.md` : commandes, enregistrement, limites
-- `docs/tableau-de-bord.md` : tableau de bord (direct, rejeu, pages, thèmes, mesures)
-- `docs/tous-les-trajets.md` : All trips, cumul de tous les trajets
-- `docs/synchro.md` : synchro NAS, carte en USB, réception
-- `docs/performance.md` : cache, rendu, comment mesurer
-- `firmware/README.md` : pont slcan, sécurité, construire et flasher
-- `firmware/autonome.md` : enregistreur autonome, envoi au NAS, service USB
-- `firmware/wican.md`, `firmware/veille.md`, `firmware/led.md`, `firmware/microsd.md` : WiCAN Pro, veille, LED, archive microSD
-- `deploy/nas/README.md` : déploiement sur le NAS
+- `docs/architecture.md`: stack diagrams: machines, NAS, network, modules, firmware
+- `docs/protocols.md`: protocol diagrams: CAN, ISO-TP, OBD, UDS, slcan, formats, API
+- `docs/application.md`: commands, recording, limits
+- `docs/dashboard.md`: dashboard (live, replay, pages, themes, measurements)
+- `docs/all-trips.md`: All trips, totals across every trip
+- `docs/sync.md`: NAS sync, board over USB, reception
+- `docs/performance.md`: cache, rendering, how to measure
+- `firmware/README.md`: slcan bridge, safety, build and flash
+- `firmware/standalone.md`: standalone recorder, upload to the NAS, USB service
+- `firmware/wican.md`, `firmware/sleep.md`, `firmware/led.md`, `firmware/microsd.md`: WiCAN Pro, sleep, LED, microSD archive
+- `deploy/nas/README.md`: deployment on the NAS

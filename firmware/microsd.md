@@ -1,81 +1,81 @@
-# microSD du WiCAN Pro : archive du bus entier
+# WiCAN Pro microSD: whole-bus archive
 
-La carte archive **toutes** les trames 11 bits du bus, puis les envoie au NAS par le lien du moment (réseau connu ou
-partage de connexion). Sur le WiCAN Pro, l'archive va sur la microSD ; sans carte (ou carte en panne), dans la
-mémoire interne, ~20 min de bus seulement (`autonome.md`). La Waveshare n'a pas de lecteur (`XD none`) : toujours la
-mémoire interne.
+The board archives **every** 11-bit frame on the bus, then sends them to the NAS over whatever link is available
+(known network or phone hotspot). On the WiCAN Pro, the archive goes on the microSD; without a card (or with a failed
+card), into internal memory, only ~20 min of bus (`standalone.md`). The Waveshare has no reader (`XD none`): always
+internal memory.
 
-## Mise en service
+## Commissioning
 
-1. **Capacité réelle** (contrefaçons fréquentes). Avec un lecteur USB : `lsblk`, puis
-   `sudo f3probe --destructive --time-ops /dev/sdX`. Sans lecteur : le WiCAN le fait (étape 4).
-2. Carte insérée **avant** de brancher le WiCAN : elle n'est cherchée qu'au démarrage. La fente est sur la face avant,
-   sans ouvrir le boîtier.
-3. Flash, WiCAN sur l'OBD contact coupé, USB-C au laptop (NVS conservée) :
+1. **Real capacity** (counterfeits are common). With a USB reader: `lsblk`, then
+   `sudo f3probe --destructive --time-ops /dev/sdX`. Without a reader: the WiCAN does it (step 4).
+2. Card inserted **before** plugging in the WiCAN: it is only looked for at boot. The slot is on the front face, no need
+   to open the case.
+3. Flash, WiCAN on the OBD port with ignition off, USB-C to the laptop (NVS kept):
    `cd firmware && BOARD=wican ./idf.sh -p /dev/ttyACM0 flash`.
-4. `dcipher board status` : `archive on SD card`. `dcipher board sd` : `SD card: ready, 29.x GB, archive xxxxxxxx
-   (new)`. Puis `dcipher board sd-check --erase` : `SD card OK: 80 blocks written and read back…`. `FAILED` : carte à
-   rendre. `absent` : carte non vue (mal insérée).
-5. Premier essai : laptop débranché, **WiCAN débranché puis rebranché sur l'OBD** (sinon il reste en pont, qui n'archive
-   rien), contact mis 1 à 2 min, contact coupé, puis laptop rebranché **sans attendre la veille** (en veille, l'USB ne
-   le réveille pas) : `dcipher board status` doit montrer des secteurs (~185 par minute de bus entier) en attente du
-   NAS.
-6. À portée d'un réseau connu : `archive/<carte>/` se remplit sur le NAS, le tableau de bord montre `Archive`
-   (`SD card, 29.x GB`), `Waiting for the NAS`, `Uploads since start`, `Records lost` (attendu : 0).
+4. `dcipher board status`: `archive on SD card`. `dcipher board sd`: `SD card: ready, 29.x GB, archive xxxxxxxx
+   (new)`. Then `dcipher board sd-check --erase`: `SD card OK: 80 blocks written and read back…`. `FAILED`: return the
+   card. `absent`: card not seen (badly inserted).
+5. First test: laptop unplugged, **WiCAN unplugged and plugged back into the OBD port** (otherwise it stays in bridge
+   mode, which archives nothing), ignition on for 1 to 2 min, ignition off, then plug the laptop back in **without
+   waiting for sleep** (asleep, USB does not wake it): `dcipher board status` should show sectors (~185 per minute of
+   whole bus) waiting for the NAS.
+6. Within range of a known network: `archive/<card>/` fills up on the NAS, the dashboard shows `Archive`
+   (`SD card, 29.x GB`), `Waiting for the NAS`, `Uploads since start`, `Records lost` (expected: 0).
 
-## Sur la carte (`components/tripcore/tcarchive.c`)
+## On the card (`components/tripcore/tcarchive.c`)
 
-- Pas de système de fichiers : un anneau de secteurs de 4 Ko à partir du bloc 2048 (1 Mio), écrits à la suite. Une
-  coupure n'abîme que le secteur en cours (CRC). Le FAT d'origine est écrasé.
-- En-tête de secteur (32 octets) : `DCAR`, identifiant de l'archive (tiré au formatage), numéro croissant, numéro de
-  la capture depuis le démarrage, longueur, drapeaux (premier secteur),
-  CRC32, puis `0xFF`. Un secteur d'un ancien formatage ou d'un tour précédent n'est jamais pris pour un neuf.
-- Point de reprise (blocs 0 et 1, alternés, le plus récent valide l'emporte) : tête, prochain numéro, premier numéro
-  pas encore confirmé par le NAS, secteurs écrasés. Écrit tous les 256 secteurs écrits (1 Mo, ~80 s de bus), tous les
-  256 secteurs confirmés par le NAS, avant la veille, et avant de réutiliser un secteur dont l'envoi n'est pas encore
-  noté. Un accusé perdu à la coupure fait renvoyer des secteurs que le NAS reconnaît. Au démarrage, seuls les secteurs
-  écrits depuis sont relus : balayer 32 Go prendrait une heure.
-- Carte pleine de secteurs non envoyés : les plus anciens sont écrasés et comptés (`overwritten`). 32 Go ≈ 700 h de bus.
-- Contenu : chaque capture au format des trajets (`src/dcipher/core/tripfile.py`), **sans filtre** : toutes les
-  trames 11 bits, les événements, un repère d'heure par morceau.
-- Même anneau dans la mémoire interne (`ta_flash_dev`) : points de reprise dans les deux premiers secteurs de la
-  partition, données ensuite, chaque secteur effacé avant d'être écrit.
-- Brochage (`hw_config.h` de wican-fw v4.52p) : CLK 21, CMD 47, D0 à D3 = 14, 13, 12, 48, détection 40 (lue pour
-  `XD`, pas utilisée pour décider), 4 bits, 40 MHz.
+- No file system: a ring of 4 KB sectors starting at block 2048 (1 MiB), written one after another. A power cut only
+  damages the current sector (CRC). The original FAT is overwritten.
+- Sector header (32 bytes): `DCAR`, archive identifier (drawn at formatting), increasing number, capture number since
+  boot, length, flags (first sector), CRC32, then `0xFF`. A sector from an old format or from a previous lap is never
+  taken for a new one.
+- Checkpoint (blocks 0 and 1, alternating, the most recent valid one wins): head, next number, first number not yet
+  confirmed by the NAS, overwritten sectors. Written every 256 sectors written (1 MB, ~80 s of bus), every 256 sectors
+  confirmed by the NAS, before sleep, and before reusing a sector whose upload is not yet recorded. An acknowledgement
+  lost in a power cut causes sectors to be sent again, which the NAS recognises. At boot, only the sectors written
+  since then are reread: scanning 32 GB would take an hour.
+- Card full of unsent sectors: the oldest are overwritten and counted (`overwritten`). 32 GB ≈ 700 h of bus.
+- Content: each capture in the trip format (`src/dcipher/core/tripfile.py`), **unfiltered**: every 11-bit frame,
+  events, one time anchor per chunk.
+- Same ring in internal memory (`ta_flash_dev`): checkpoints in the partition's first two sectors, data after them,
+  each sector erased before being written.
+- Pinout (wican-fw v4.52p `hw_config.h`): CLK 21, CMD 47, D0 to D3 = 14, 13, 12, 48, card detect 40 (read for `XD`,
+  not used to decide), 4-bit, 40 MHz.
 
-## Dans le firmware (`main/archive.c`, `main/auto_mode.c`)
+## In the firmware (`main/archive.c`, `main/auto_mode.c`)
 
-- L'enregistreur n'attend jamais la carte : il remplit des tampons pris à un réservoir de 256 (1 Mo en PSRAM, ~80 s
-  de bus entier) et les rend à la tâche `archive` (cœur 1, priorité 7, sous l'enregistreur). Plus de tampon libre : la
-  capture est coupée entre deux enregistrements, puis reprend en un morceau neuf (en-tête, puis événement
-  `archive_gap` = 6, nombre d'enregistrements perdus, compté dans `archive_lost`).
-- 3 écritures ratées de suite sur la microSD : l'archive passe à la mémoire interne jusqu'au prochain démarrage
-  (`store: flash`, `sd: failed`), la capture reprend en un morceau neuf. Mémoire interne en panne aussi :
-  `state: failed`, plus rien n'est gardé (LED de défaut, `led.md`).
-- Envoi par la tâche réseau, sur le lien du moment : un réseau connu, ou à défaut le **partage de connexion** (données
-  mobiles, ~45 Mo par heure de conduite), du plus ancien secteur au plus récent. Morceaux de 64 secteurs (256 Ko), 16
-  (64 Ko) par le partage, relus et contrôlés sur la carte, empreinte SHA-256. Le NAS refuse ou ne répond pas comme
-  attendu : rien n'est marqué, nouvel essai dans 10 min. Un secteur illisible en tête est sauté (`skipped`) : le NAS
-  voit un trou.
-- Veille et bascule en pont : capture fermée, tampons écrits, point de reprise posé, puis arrêt de la tâche `archive`
-  (l'hôte SDMMC reste initialisé, la carte reste alimentée).
-- Le pont (laptop branché) n'archive rien : le laptop enregistre lui-même le bus entier.
+- The recorder never waits for the card: it fills buffers taken from a pool of 256 (1 MB in PSRAM, ~80 s of whole bus)
+  and hands them to the `archive` task (core 1, priority 7, below the recorder). No free buffer left: the capture is
+  cut between two records, then resumes as a new chunk (header, then `archive_gap` event = 6, number of lost records,
+  counted in `archive_lost`).
+- 3 failed writes in a row on the microSD: the archive switches to internal memory until the next boot
+  (`store: flash`, `sd: failed`), the capture resumes as a new chunk. Internal memory failing too: `state: failed`,
+  nothing is kept any more (fault LED, `led.md`).
+- Upload by the network task, over whatever link is available: a known network, or failing that the **phone hotspot**
+  (mobile data, ~45 MB per hour of driving), from the oldest sector to the newest. Chunks of 64 sectors (256 KB), 16
+  (64 KB) over the hotspot, reread and checked on the board, SHA-256 hash. If the NAS refuses or does not answer as
+  expected: nothing is marked, new attempt in 10 min. An unreadable sector at the head is skipped (`skipped`): the NAS
+  sees a gap.
+- Sleep and switch to bridge mode: capture closed, buffers written, checkpoint set, then the `archive` task stops (the
+  SDMMC host stays initialised, the card stays powered).
+- The bridge (laptop plugged in) archives nothing: the laptop records the whole bus itself.
 
-## Commandes USB (pont, canal fermé)
+## USB commands (bridge, channel closed)
 
-| Commande | Réponse |
+| Command | Response |
 |---|---|
-| `XD` | `XD ready détection Mo carte secteurs prochain premier_non_envoyé écrasés relus neuve` ; `XD absent`, `XD failed`, `XD none` (Waveshare) |
-| `XT erase` | Contrôle de capacité **destructif** : 80 blocs (carte de 32 Go) marqués de leur adresse (positions qui se recouvrent sur une fausse carte de 2^k blocs, balayage régulier, dernier bloc), relus ; points de reprise effacés, archive neuve. `XT ok 80 0 Mo` ou `XT bad 80 n Mo` |
+| `XD` | `XD ready detect MB card sectors next first_unsent overwritten reread new`; `XD absent`, `XD failed`, `XD none` (Waveshare) |
+| `XT erase` | **Destructive** capacity check: 80 blocks (32 GB card) stamped with their address (positions that overlap on a fake card of 2^k blocks, regular sweep, last block), read back; checkpoints erased, new archive. `XT ok 80 0 MB` or `XT bad 80 n MB` |
 
-`XI` donne le stockage en service (`sd`, `flash`). Côté laptop : `dcipher board status`, `dcipher board sd`,
+`XI` gives the storage in use (`sd`, `flash`). On the laptop: `dcipher board status`, `dcipher board sd`,
 `dcipher board sd-check --erase` (`src/dcipher/sync/board.py`).
 
-## Sur le NAS (`src/dcipher/core/archive.py`, `PUT /api/archive`)
+## On the NAS (`src/dcipher/core/archive.py`, `PUT /api/archive`)
 
-- Chaque morceau est contrôlé en entier (CRC, identifiant, numéros consécutifs) avant d'écrire quoi que ce soit.
-- Chaque capture devient `archive/<carte>/<numéro du premier secteur>.bin`, lisible par `parse_trip`. Un trou ferme
-  la capture en cours ; la suite sans début est écartée (`orphans` dans `state.json`). Renvoi d'un morceau déjà reçu :
-  ignoré (`duplicate`). Coupure entre données et état : réparée au morceau suivant.
-- Avec `dcipher ingest --trips-from archive` (réglage du NAS, `deploy/nas/compose.yaml`), les trajets, le direct et
-  le tableau de bord sont tirés de l'archive (`../docs/synchro.md`).
+- Each chunk is checked in full (CRC, identifier, consecutive numbers) before anything is written.
+- Each capture becomes `archive/<card>/<number of the first sector>.bin`, readable by `parse_trip`. A gap closes the
+  current capture; the continuation without a start is set aside (`orphans` in `state.json`). A chunk sent again:
+  ignored (`duplicate`). A cut between data and state: repaired on the next chunk.
+- With `dcipher ingest --trips-from archive` (the NAS setting, `deploy/nas/compose.yaml`), trips, the live view and
+  the dashboard are derived from the archive (`../docs/sync.md`).

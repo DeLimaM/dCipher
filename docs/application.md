@@ -1,81 +1,81 @@
-# dCipher : commandes, enregistrement
+# dCipher: commands, recording
 
-Vue d'ensemble des modules, installation, tests : `README.md` à la racine. Schémas : [`architecture.md`](architecture.md), [`protocoles.md`](protocoles.md). Transport ISO-TP : module noyau `can-isotp`
-(socket Python native, pas de bibliothèque).
+Module overview, installation, tests: `README.md` at the root. Diagrams: [`architecture.md`](architecture.md), [`protocols.md`](protocols.md). ISO-TP transport: the `can-isotp` kernel module
+(native Python socket, no library).
 
-## Enregistrement
+## Recording
 
 ```
-poller ──(IsoTpClient.request : liste blanche)──► socket ISO-TP noyau ──► bus
-                                                                          │
-recorder ◄── socket CAN brute (python-can) ◄──────────────────────────────┘
-   ├─ couche brute  : <session>.log  (format candump -l, rejouable par canplayer)
-   └─ ISO-TP passif → décodeur → <session>.sqlite
+poller ──(IsoTpClient.request: whitelist)──► kernel ISO-TP socket ──► bus
+                                                                       │
+recorder ◄── raw CAN socket (python-can) ◄─────────────────────────────┘
+   ├─ raw layer     : <session>.log  (candump -l format, replayable with canplayer)
+   └─ passive ISO-TP → decoder → <session>.sqlite
 ```
 
-Le décodage se fait **en écoutant le bus**, pas à partir des réponses du
-poller : le même chemin (`core/frames.py`) sert en direct, en écoute seule, pour `redecode` et pour les trajets de la carte.
+Decoding is done **by listening to the bus**, not from the poller's
+responses: the same path (`core/frames.py`) serves live, listen-only, `redecode` and the board's trips.
 
-| Fichier | Rôle |
+| File | Role |
 |---|---|
-| `core/whitelist.py` | Services autorisés 0x01, 0x03, 0x09, 0x19, 0x22 ; ID 0x7DF, 0x7E0–0x7E7 |
-| `core/definitions.py` + `definitions.yaml` | Signaux, formules, périodes, versionnés |
-| `core/formula.py` | Évaluation sûre des formules (AST, pas d'`eval`) |
-| `core/decoder.py` | Réponses → échantillons (+ dérivés : suralimentation, L/100 km) et événements (VIN, PIDs supportés, défauts, refus) |
-| `core/isotp_passive.py` | Réassemblage ISO-TP depuis les trames brutes |
-| `core/frames.py` | Trame → couche brute et couche décodée, sans accès au bus |
-| `core/storage.py` | Fichier candump + SQLite (tables `session`, `signal`, `sample`, `event`, WAL) |
-| `core/identification.py` | Noms ISO 14229 F180–F19F, rendu texte/hexa, fiche d'identification |
-| `core/tripfile.py`, `core/tripstore.py` | Format des trajets de la carte, dossier des trajets |
-| `logger/transport.py` | `IsoTpClient.request` = seul chemin d'émission ; gère NRC 0x78 |
-| `logger/poller.py` | Identification (VIN, masques de PIDs) puis boucle ; ≥ `min_interval` entre requêtes ; comptage des manques |
-| `logger/recorder.py` | Branche `core/frames.py` sur python-can |
-| `logger/dids.py` | Inventaire des DID annoncés (lecture seule), comparaison à une base sans extraction |
-| `logger/sim.py` | Calculateur simulé ; refuse toute interface autre que vcan |
-| `viewer/` | Tableau de bord : direct, rejeu, statistiques d'un trajet ou de tous. Lecture seule, sans bibliothèque |
+| `core/whitelist.py` | Allowed services 0x01, 0x03, 0x09, 0x19, 0x22; IDs 0x7DF, 0x7E0–0x7E7 |
+| `core/definitions.py` + `definitions.yaml` | Signals, formulas, periods, versioned |
+| `core/formula.py` | Safe formula evaluation (AST, no `eval`) |
+| `core/decoder.py` | Responses → samples (+ derived: boost, L/100 km) and events (VIN, supported PIDs, faults, refusals) |
+| `core/isotp_passive.py` | ISO-TP reassembly from raw frames |
+| `core/frames.py` | Frame → raw layer and decoded layer, without bus access |
+| `core/storage.py` | candump file + SQLite (tables `session`, `signal`, `sample`, `event`, WAL) |
+| `core/identification.py` | ISO 14229 F180–F19F names, text/hex rendering, identification sheet |
+| `core/tripfile.py`, `core/tripstore.py` | Board trip format, trip folder |
+| `logger/transport.py` | `IsoTpClient.request` = the only transmit path; handles NRC 0x78 |
+| `logger/poller.py` | Identification (VIN, PID masks) then loop; ≥ `min_interval` between requests; counts misses |
+| `logger/recorder.py` | Plugs `core/frames.py` into python-can |
+| `logger/dids.py` | Inventory of advertised DIDs (read-only), comparison with a database without extraction |
+| `logger/sim.py` | Simulated ECU; refuses any interface other than vcan |
+| `viewer/` | Dashboard: live, replay, statistics for one trip or all of them. Read-only, no library |
 
-## Commandes
+## Commands
 
 ```sh
 L=.venv/bin/dcipher
-$L sim --iface vcan0                            # terminal 1 : calculateur simulé
-$L record --iface vcan0 --duration 60           # terminal 2 : session
-$L record --iface can0 --listen-only            # n'émet rien
-$L identify --iface can0 --transmit-on-real-bus # fiche d'identification seule
-$L record --iface can0 --transmit-on-real-bus   # interrogation sur le vrai bus : lancée à la main
-$L redecode <session>.log                       # nouvelle couche décodée depuis la brute
-$L dash                                         # tableau de bord : http://127.0.0.1:8765/
-$L dids --iface can0 --transmit-on-real-bus     # inventaire : masques de DID et 4 identifiants
-$L dids-compare <x>.dids.json <base>.zip        # compare aux fichiers de même logiciel
+$L sim --iface vcan0                            # terminal 1: simulated ECU
+$L record --iface vcan0 --duration 60           # terminal 2: session
+$L record --iface can0 --listen-only            # transmits nothing
+$L identify --iface can0 --transmit-on-real-bus # identification sheet only
+$L record --iface can0 --transmit-on-real-bus   # polling on the real bus: started by hand
+$L redecode <session>.log                       # new decoded layer from the raw one
+$L dash                                         # dashboard: http://127.0.0.1:8765/
+$L dids --iface can0 --transmit-on-real-bus     # inventory: DID masks and 4 identifiers
+$L dids-compare <x>.dids.json <base>.zip        # compare with files of the same software
 ```
 
-- Identification (début de `record`, ou `identify` seule) : mode 09 (VIN,
-  CALID, nom), masques de PIDs, puis UDS 0x22 F180–F19F (32 requêtes,
-  ≥ `min_interval` entre chacune). Balayage arrêté si NRC 0x11 (service non
-  supporté) ou 3 silences d'affilée. `--no-uds` pour s'en passer.
-- Sessions dans `~/.local/share/voiture-ecu/sessions/` (hors Nextcloud),
-  `--out` pour changer.
-- `record` refuse d'émettre sur une interface non-vcan sans
-  `--transmit-on-real-bus` (type lu par `ip -d -j link`).
-- Rejeu d'une capture : `dcipher record --listen-only` d'un côté,
-  `canplayer -I <session>.log vcan0=can0` (ou `vcan0=vcan0`) de l'autre.
+- Identification (start of `record`, or `identify` alone): mode 09 (VIN,
+  CALID, name), PID masks, then UDS 0x22 F180–F19F (32 requests,
+  ≥ `min_interval` between each). The sweep stops on NRC 0x11 (service not
+  supported) or 3 silences in a row. `--no-uds` to skip it.
+- Sessions in `~/.local/share/voiture-ecu/sessions/` (outside Nextcloud),
+  `--out` to change it.
+- `record` refuses to transmit on a non-vcan interface without
+  `--transmit-on-real-bus` (type read with `ip -d -j link`).
+- Replaying a capture: `dcipher record --listen-only` on one side,
+  `canplayer -I <session>.log vcan0=can0` (or `vcan0=vcan0`) on the other.
 
 ## Tests
 
-`test_vcan_integration.py` (simulateur + logger + redecode sur le vrai noyau, vcan0 + can-isotp) est sauté si vcan0 est
-absent. `tests/tooling/` couvre le banc avec des bouchons et un pont simulé.
+`test_vcan_integration.py` (simulator + logger + redecode on the real kernel, vcan0 + can-isotp) is skipped when vcan0 is
+missing. `tests/tooling/` covers the bench scripts with stubs and a simulated bridge.
 
-## Limites connues
+## Known limits
 
-- Requêtes mono-PID (le décodeur sait déjà lire les réponses multi-PID).
-- Trames diffusées : toutes enregistrées en brut ; seules celles de la section
-  `broadcast` de `definitions.yaml` sont décodées (mode éco, pédale réelle, compteur de carburant, ordinateur de bord).
-- Pas de reprise après déconnexion du pont.
+- Single-PID requests (the decoder already reads multi-PID responses).
+- Broadcast frames: all recorded raw; only those in the
+  `broadcast` section of `definitions.yaml` are decoded (eco mode, actual pedal, fuel counter, trip computer).
+- No recovery after the bridge disconnects.
 
-## Tableau de bord (`dcipher dash`)
+## Dashboard (`dcipher dash`)
 
-Direct, rejeu, pages, thèmes, mesures : [`tableau-de-bord.md`](tableau-de-bord.md).
+Live, replay, pages, themes, measurements: [`dashboard.md`](dashboard.md).
 
-## Synchro, carte en USB, réception sur le NAS
+## Sync, board over USB, reception on the NAS
 
-Voir [`synchro.md`](synchro.md) : `dcipher sync`, `push`, `pull`, `dcipher board`, bouton « Board », `dcipher ingest`.
+See [`sync.md`](sync.md): `dcipher sync`, `push`, `pull`, `dcipher board`, "Board" button, `dcipher ingest`.

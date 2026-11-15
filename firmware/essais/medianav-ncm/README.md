@@ -1,61 +1,62 @@
-# Sonde NCM pour le MediaNav
+# NCM probe for the MediaNav
 
-La Waveshare se présente comme une **carte réseau USB (CDC-NCM)** et note ce que l'hôte en fait. Question posée :
-le MediaNav Evolution (pile USB Jungo, pilote `jcdc_ncm` vu dans le paquet 9.1.3) accepte-t-il une carte réseau USB,
-demande-t-il une adresse, répond-il en IP ?
+The Waveshare presents itself as a **USB network card (CDC-NCM)** and records what the host does with it. Question:
+does the MediaNav Evolution (Jungo USB stack, `jcdc_ncm` driver seen in the 9.1.3 package) accept a USB network card,
+ask for an address, answer over IP?
 
-- **Rien n'est modifié sur le MediaNav** : la sonde sert une adresse en DHCP (`192.168.77.0/24`, sans passerelle ni
-  DNS), répond à l'ARP, puis, une fois l'adresse donnée, envoie 4 pings et tente une connexion TCP sur 21, 23, 80, 990,
-  5678 et 5679 (FTP, Telnet, HTTP, ActiveSync).
-- **Aucun bus de la voiture** : le TWAI n'est pas démarré (TX tenu récessif), le RS485 reste coupé.
-- Chaque mise sous tension = une session, gardée en NVS (espace `sonde`, 8 dernières). L'espace `voiture` du firmware
-  dCipher et le journal des trajets ne sont pas touchés : même table de partitions, `app-flash` seulement.
+- **Nothing is changed on the MediaNav**: the probe hands out an address over DHCP (`192.168.77.0/24`, without gateway
+  or DNS), answers ARP, then, once the address is given, sends 4 pings and tries a TCP connection on 21, 23, 80, 990,
+  5678 and 5679 (FTP, Telnet, HTTP, ActiveSync).
+- **No car bus**: the TWAI is not started (TX held recessive), RS485 stays off.
+- Each power-up = one session, kept in NVS (namespace `sonde`, last 8). The dCipher firmware's `voiture` namespace and
+  the trip log are not touched: same partition table, `app-flash` only.
 
-## Construire
+## Build
 
-TinyUSB vient du registre Espressif, versions figées, rangé hors de Nextcloud dans `~/.cache/voiture-ecu/components/`
-(`esp_tinyusb` 2.4.0, `tinyusb` 0.21.0~2 ; liens dans `VERSIONS.txt` du même dossier). Le dossier `tinyusb` doit porter
-ce nom exact : `esp_tinyusb` le cherche ainsi quand le gestionnaire de composants est coupé.
-
-```sh
-./ncm.sh build                       # build dans ~/.cache/voiture-ecu/firmware-build-ncm
-make -C test                         # tests hôte de main/trames.c (gcc, sanitizers, gcov)
-```
-
-## Flasher, revenir au firmware dCipher
+TinyUSB comes from the Espressif registry, pinned versions, stored outside Nextcloud in
+`~/.cache/voiture-ecu/components/` (`esp_tinyusb` 2.4.0, `tinyusb` 0.21.0~2; links in `VERSIONS.txt` in the same
+folder). The `tinyusb` folder must have exactly that name: `esp_tinyusb` looks for it that way when the component
+manager is disabled.
 
 ```sh
-./ncm.sh -p /dev/ttyACM0 app-flash                 # Waveshare sur l'USB du laptop
-cd ../.. && ./idf.sh -p /dev/ttyACM0 app-flash     # retour au firmware dCipher
+./ncm.sh build                       # build in ~/.cache/voiture-ecu/firmware-build-ncm
+make -C test                         # host tests of main/trames.c (gcc, sanitizers, gcov)
 ```
 
-Sous la sonde, l'USB natif sert à TinyUSB : le port `/dev/ttyACM0` disparaît. Pour reflasher : **maintenir BOOT, appuyer
-RESET, relâcher BOOT** (mode téléchargement de la ROM), puis la commande.
+## Flash, go back to the dCipher firmware
 
-## Essai au banc (PC Linux), avant la voiture
+```sh
+./ncm.sh -p /dev/ttyACM0 app-flash                 # Waveshare on the laptop's USB
+cd ../.. && ./idf.sh -p /dev/ttyACM0 app-flash     # back to the dCipher firmware
+```
 
-1. Brancher la Waveshare : une interface réseau apparaît (souvent `enx02dc1f000001`) et NetworkManager prend une adresse en
-   `192.168.77.x` (sinon : `nmcli device connect enx02dc1f000001`).
-2. `curl http://192.168.77.1/` : la session courante doit montrer le PC (DHCP, bail, ping, ports).
-3. `curl http://192.168.77.1/clear` vide les sessions gardées avant de partir.
+Under the probe, the native USB is used by TinyUSB: the `/dev/ttyACM0` port disappears. To reflash: **hold BOOT, press
+RESET, release BOOT** (ROM download mode), then run the command.
 
-## Essai dans la voiture
+## Bench test (Linux PC), before the car
 
-1. Contact mis, MediaNav allumé. Brancher la Waveshare sur la **prise USB du MediaNav** (câble USB-A vers USB-C).
-2. Regarder la LED verte pendant 2 minutes, et noter ce que l'écran affiche (message « périphérique non pris en charge » ?).
-3. Débrancher, puis lire au PC (essai au banc, étapes 1 et 2) : la session « MediaNav » est la précédente.
+1. Plug in the Waveshare: a network interface appears (often `enx02dc1f000001`) and NetworkManager takes an address in
+   `192.168.77.x` (otherwise: `nmcli device connect enx02dc1f000001`).
+2. `curl http://192.168.77.1/`: the current session should show the PC (DHCP, lease, ping, ports).
+3. `curl http://192.168.77.1/clear` empties the stored sessions before leaving.
 
-| LED verte | Étape atteinte |
+## Test in the car
+
+1. Ignition on, MediaNav on. Plug the Waveshare into the **MediaNav's USB port** (USB-A to USB-C cable).
+2. Watch the green LED for 2 minutes, and note what the screen shows ("unsupported device" message?).
+3. Unplug, then read it on the PC (bench test, steps 1 and 2): the "MediaNav" session is the previous one.
+
+| Green LED | Step reached |
 |---|---|
-| éteinte | aucun hôte n'a configuré la carte |
-| lente (1 Hz) | configurée par l'hôte, rien reçu |
-| rapide (5 Hz) | l'hôte envoie des trames, pas d'adresse |
-| fixe | adresse attribuée |
-| fixe, coupure brève toutes les 2 s | l'hôte répond au ping : **liaison IP par USB établie** |
+| off | no host configured the board |
+| slow (1 Hz) | configured by the host, nothing received |
+| fast (5 Hz) | the host sends frames, no address |
+| solid | address assigned |
+| solid, brief cut every 2 s | the host answers ping: **IP link over USB established** |
 
-La ligne `Verdict` du compte rendu dit la même chose en une phrase. Le compteur `NCM init` reste toujours à 0 : le
-pilote NCM de TinyUSB 0.21 n'appelle pas `tud_network_init_cb()`. Le verdict n'en
-dépend pas en pratique, les étapes USB, trames, DHCP et ping sont comptées à part.
+The report's `Verdict` line says the same thing in one sentence. The `NCM init` counter always stays at 0: TinyUSB
+0.21's NCM driver does not call `tud_network_init_cb()`. In practice the verdict does not depend on it, the USB,
+frame, DHCP and ping steps are counted separately.
 
-Les adresses sources, ports UDP et options DHCP (nom, fournisseur, paramètres) renseignent sur la pile réseau de
-l'hôte, même sans bail.
+Source addresses, UDP ports and DHCP options (name, vendor, parameters) tell about the host's network stack, even
+without a lease.

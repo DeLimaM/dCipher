@@ -1,82 +1,82 @@
-# Déploiement sur le NAS : réception des trajets et tableau de bord
+# Deployment on the NAS: trip reception and dashboard
 
-Custom App TrueNAS `dcipher` (`compose.yaml`) : deux conteneurs, `ingest` (réception de la carte et synchro du laptop)
-et `dash` (tableau de bord). Schéma des conteneurs et des montages :
-[`docs/architecture.md`](../../docs/architecture.md#3-déploiement-sur-le-nas).
+TrueNAS Custom App `dcipher` (`compose.yaml`): two containers, `ingest` (reception from the board and laptop sync)
+and `dash` (dashboard). Diagram of the containers and mounts:
+[`docs/architecture.md`](../../docs/architecture.md#3-deployment-on-the-nas).
 
-## Où sont les données
+## Where the data lives
 
-Dataset **`apps/dCipher`** (SSD, lz4) : petits fichiers SQLite lus souvent. Volume par heure de conduite, bus
-entier (trajets du laptop ou tirés de l'archive de la carte) : ~230 à 320 Mo (surtout le `.log`), plus l'archive
-elle-même (~45 Mo), environ trois fois moins sur disque en lz4. Renommer le dataset exige
-`force: true` dans `pool.dataset.rename` : vérifier d'abord partages, tâches et apps.
+Dataset **`apps/dCipher`** (SSD, lz4): small SQLite files read often. Volume per hour of driving, whole bus (laptop
+trips or trips derived from the board's archive): ~230 to 320 MB (mostly the `.log`), plus the archive itself
+(~45 MB), about three times less on disk with lz4. Renaming the dataset requires `force: true` in
+`pool.dataset.rename`: check shares, tasks and apps first.
 
 ```
 /mnt/apps/dCipher/
-├── src/               copie du dépôt : le code exécuté (pas de .venv ni de .git)
+├── src/               copy of the repository: the code that runs (no .venv nor .git)
 ├── config/
-│   └── ingest-token   jeton partagé avec la carte (32 caractères au moins)
-└── data/              seul ce qui est irremplaçable : à sauvegarder
-    ├── sessions/      <id>.bin (reçu de la carte), <id>.log, <id>.sqlite ; aussi les trajets du laptop
-    ├── rejected/      fichiers reçus illisibles, gardés
-    ├── captures/      captures filtrées (PUT /api/trip), gardées sans donner de trajet ; la carte n'en envoie pas
-    ├── archive/       bus entier envoyé par la carte, créé au premier envoi (`firmware/microsd.md`)
-    ├── bus/           découpage de l'archive en trajets (`--trips-from archive`, `docs/synchro.md`)
-    ├── index/         une empreinte SHA-256 par fichier reçu (renvois sans doublon)
-    └── status/        device.json (dernier état envoyé par la carte), boots.jsonl (une ligne par démarrage de la
-                       carte, raison comprise), clock.json (calage du compteur de minutes)
+│   └── ingest-token   token shared with the board (32 characters at least)
+└── data/              only what cannot be replaced: to back up
+    ├── sessions/      <id>.bin (received from the board), <id>.log, <id>.sqlite; also the laptop's trips
+    ├── rejected/      unreadable received files, kept
+    ├── captures/      filtered captures (PUT /api/trip), kept without producing a trip; the board sends none
+    ├── archive/       whole bus sent by the board, created on the first upload (`firmware/microsd.md`)
+    ├── bus/           splitting of the archive into trips (`--trips-from archive`, `docs/sync.md`)
+    ├── index/         one SHA-256 hash per received file (resends without duplicates)
+    └── status/        device.json (last status sent by the board), boots.jsonl (one line per board boot, reason
+                       included), clock.json (minute counter calibration)
 ```
 
-Droits : propriétaire `apps` (568) 770, entrée ACL nommée `truenas_admin` rwx, héritées. Le tableau de bord monte
-`data/sessions` et `data/status` **en lecture seule** ; seul `ingest` écrit dans `data/`, `dash` n'écrit nulle part
-(système de fichiers en lecture seule, `/tmp` en mémoire).
+Permissions: owner `apps` (568) 770, named ACL entry `truenas_admin` rwx, inherited. The dashboard mounts
+`data/sessions` and `data/status` **read-only**; only `ingest` writes to `data/`, `dash` writes nowhere (read-only file
+system, `/tmp` in memory).
 
-## Réseau
+## Network
 
-| Service | Écoute | Qui y accède |
+| Service | Listens on | Who reaches it |
 |---|---|---|
-| `dash` (tableau de bord) | `0.0.0.0:30130` ; `--allowed-host` n'accepte que les adresses et noms listés dans `compose.yaml` | par l'IP Tailscale du NAS (filtrée par les ACL) et par son IP locale (LAN, sans filtre ni authentification) |
-| `ingest` (réception et synchro) | `0.0.0.0:30131`, jeton | la carte, depuis un Wi-Fi connu ou par le tailnet ; le laptop par l'IP Tailscale du NAS (`dcipher sync`) |
+| `dash` (dashboard) | `0.0.0.0:30130`; `--allowed-host` only accepts the addresses and names listed in `compose.yaml` | through the NAS's Tailscale IP (filtered by ACLs) and its local IP (LAN, no filter nor authentication) |
+| `ingest` (reception and sync) | `0.0.0.0:30131`, token | the board, from a known Wi-Fi or over the tailnet; the laptop through the NAS's Tailscale IP (`dcipher sync`) |
 
-Réseau hôte, comme radarr/sonarr. Écoute sur toutes les interfaces : le démarrage ne dépend pas de Tailscale. Servi
-**depuis le NAS, sur son adresse Tailscale** (pas de nœud ni de fonction tailnet dédiés). Aucun nom tailnet
-(`*.ts.net`) dans `--allowed-host`. Pas d'authentification : nginx (reverse proxy) et les ACL Tailscale limitent
-l'accès. Derrière nginx, le nom de domaine doit être dans `--allowed-host`, sinon le tableau de bord refuse la requête
-(403).
+Host network, like radarr/sonarr. Listens on every interface: startup does not depend on Tailscale. Served **from the
+NAS, on its Tailscale address** (no dedicated tailnet node or feature). No tailnet name (`*.ts.net`) in
+`--allowed-host`. No authentication: nginx (reverse proxy) and Tailscale ACLs restrict access. Behind nginx, the
+domain name must be in `--allowed-host`, otherwise the dashboard refuses the request (403).
 
-## Installation (dans l'ordre)
+## Installation (in order)
 
-1. Dataset et droits, **sans sudo**, dans cet ordre : `pool.dataset.create` (`acltype` POSIX, `aclmode` DISCARD) ;
-   `midclt call -j filesystem.setacl` avec `uid`/`gid` 568 et l'ACL d'un dataset d'app existant (`filesystem.getacl`),
-   **avant** le `mkdir` car la racine neuve appartient à root ; `mkdir` de `src`, `config`, `data/sessions`. Option des
-   jobs : `-j`, pas `-job`.
-2. Jeton dans `config/ingest-token`, copié dans `~/.config/voiture-ecu/board.env` (laptop, droits 600), puis
-   `midclt call -j filesystem.chown` récursif en 568 : sans lui, le fichier appartient à `truenas_admin` et les
-   conteneurs (568) ne peuvent pas le lire. **À refaire après chaque `rsync`** vers le dataset.
-3. Sources (sans sudo), puis image (**sudo, à lancer à la main**). Code 23 de `rsync` sur la date du dossier racine :
-   sans conséquence, l'utilisateur n'en est pas propriétaire. Les sources sont en 660 et `COPY` garde ces droits : le
-   `chmod -R a+rX /app` du Dockerfile est indispensable (sans lui : `Permission denied` sur `/app/definitions.yaml`,
-   conteneurs arrêtés aussitôt, app `STOPPED`).
+1. Dataset and permissions, **without sudo**, in this order: `pool.dataset.create` (`acltype` POSIX, `aclmode`
+   DISCARD); `midclt call -j filesystem.setacl` with `uid`/`gid` 568 and the ACL of an existing app dataset
+   (`filesystem.getacl`), **before** the `mkdir` because the new root belongs to root; `mkdir` of `src`, `config`,
+   `data/sessions`. Job option: `-j`, not `-job`.
+2. Token in `config/ingest-token`, copied into `~/.config/voiture-ecu/board.env` (laptop, mode 600), then a recursive
+   `midclt call -j filesystem.chown` to 568: without it, the file belongs to `truenas_admin` and the containers (568)
+   cannot read it. **Redo after every `rsync`** to the dataset.
+3. Sources (without sudo), then the image (**sudo, run by hand**). `rsync` exit code 23 on the root folder's date: no
+   consequence, the user does not own it. Sources are 660 and `COPY` keeps those permissions: the Dockerfile's
+   `chmod -R a+rX /app` is required (without it: `Permission denied` on `/app/definitions.yaml`, containers stopped
+   immediately, app `STOPPED`).
    ```sh
-   rsync -a --delete --chmod=D770,F660 --no-owner --no-group --exclude .git --exclude .venv --exclude '__pycache__' --exclude '*.egg-info' ./ nas:/mnt/apps/dCipher/src/   # depuis la racine du dépôt
+   rsync -a --delete --chmod=D770,F660 --no-owner --no-group --exclude .git --exclude .venv --exclude '__pycache__' --exclude '*.egg-info' ./ nas:/mnt/apps/dCipher/src/   # from the repository root
    ssh -t nas sudo docker build -f /mnt/apps/dCipher/src/deploy/nas/Dockerfile -t dcipher:<tag> /mnt/apps/dCipher/src
    ```
-4. Application : `midclt call app.create` avec `custom_app: true`, `app_name: dcipher` (TrueNAS et Docker refusent les
-   majuscules) et le contenu de `compose.yaml` (`custom_compose_config_string`). `pull_policy: never` : l'image est
-   locale.
-5. Trajets du laptop : `dcipher sync` (`docs/synchro.md`), propriétaire et droits corrects sans `chown`. À la main,
-   sans les `-wal`/`-shm` (le tableau de bord ouvre en `immutable` sur le montage en lecture seule et ignorerait un
-   WAL : vérifier qu'ils sont vides avant) :
+4. Application: `midclt call app.create` with `custom_app: true`, `app_name: dcipher` (TrueNAS and Docker refuse
+   uppercase) and the content of `compose.yaml` (`custom_compose_config_string`). `pull_policy: never`: the image is
+   local.
+5. Laptop trips: `dcipher sync` (`docs/sync.md`), correct owner and permissions without `chown`. By hand, without the
+   `-wal`/`-shm` files (the dashboard opens with `immutable` on the read-only mount and would ignore a WAL: check they
+   are empty first):
    `rsync -a --chmod=D770,F660 --no-owner --no-group --exclude '*-wal' --exclude '*-shm' ~/.local/share/voiture-ecu/sessions/ nas:/mnt/apps/dCipher/data/sessions/`,
-   puis le `chown` de l'étape 2.
-6. Contrôles : `curl http://<IP locale du NAS>:30131/api/health` depuis le LAN (200 ; 401 sans jeton sur les autres
-   routes), le tableau de bord depuis le tailnet.
-7. Sauvegarde : tâche cloudsync de `data/` vers le stockage distant, chiffrée, quotidienne. Le jeton (`config/`)
-   n'est pas sauvegardé : il se régénère, à reporter sur la carte.
+   then the `chown` from step 2.
+6. Checks: `curl http://<NAS local IP>:30131/api/health` from the LAN (200; 401 without a token on the other routes),
+   the dashboard from the tailnet.
+7. Backup: cloudsync task of `data/` to the remote storage, encrypted, daily. The token (`config/`) is not backed up:
+   it can be regenerated, then set on the board again.
 
-**Mise à jour du code, sans sudo** : le code et `definitions.yaml` sont lus dans `/mnt/apps/dCipher/src`, monté en
-lecture seule (`PYTHONPATH=/src/src`) ; les conteneurs lancent `python -m dcipher.cli`, l'image n'apporte que Python. Il suffit du `rsync` de l'étape 3, du `chown` de l'étape 2, puis de `app.redeploy`.
+**Updating the code, without sudo**: the code and `definitions.yaml` are read from `/mnt/apps/dCipher/src`, mounted
+read-only (`PYTHONPATH=/src/src`); the containers run `python -m dcipher.cli`, the image only provides Python. The
+`rsync` from step 3, the `chown` from step 2, then `app.redeploy` are enough.
 
-**Nouvelle image, sudo** : seulement si le Dockerfile ou les dépendances changent (`pyproject.toml`).
-Étape 3, puis changer le tag dans `compose.yaml` et `app.update`. Le tag ne change pas tant que l'image ne change pas,
-même si le code ou les définitions évoluent.
+**New image, sudo**: only if the Dockerfile or the dependencies change (`pyproject.toml`). Step 3, then change the tag
+in `compose.yaml` and `app.update`. The tag does not change as long as the image does not, even if the code or the
+definitions evolve.

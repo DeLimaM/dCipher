@@ -68,7 +68,7 @@ CLOCK_RESET_SECONDS = 86400.0
 
 
 # Heure réelle = décalage + minutes du compteur × 60. Valeur de départ tirée des captures du laptop ; le compteur
-# dérive : chaque trajet bien daté le recale (TripStore.calibrate, docs/synchro.md).
+# dérive : chaque trajet bien daté le recale (TripStore.calibrate, docs/sync.md).
 CLOCK_SEED_OFFSET_S = 1465097376.7
 
 
