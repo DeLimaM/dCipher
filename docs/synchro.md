@@ -1,31 +1,29 @@
 # Synchro, carte en USB, réception sur le NAS
 
-Schémas des échanges : [`protocoles.md`](protocoles.md), sections 12 à 15. Code : `sync/` (synchro, carte par USB),
-`viewer/boardstatus.py`, `server/ingest.py`, `core/captures.py`, `core/tripcut.py`, `core/tripstore.py`.
+Schémas des échanges : [`protocoles.md`](protocoles.md), sections 11 à 15. Code : `sync/` (synchro, carte par USB),
+`viewer/boardstatus.py`, `server/ingest.py`, `core/archive.py`, `core/captures.py`, `core/tripcut.py`,
+`core/tripstore.py`.
 
-## Réception des captures de la carte (`dcipher ingest`)
+## Réception de l'archive de la carte (`dcipher ingest`)
 
-La carte n'envoie que des *captures* brutes (`../firmware/autonome.md`) ; **le NAS seul en tire les trajets**.
+La carte n'envoie que le bus entier, en secteurs bruts de son archive (`../firmware/autonome.md`) ; **le NAS seul en
+tire les trajets, les signaux et le direct**.
 
-- `server/ingest.py` : `PUT /api/trip?sha256=…&boot=…&uptime_ms=…` (capture fermée) et
-  `POST /api/trip/live?boot&session&offset&uptime_ms` (capture en cours, 64 Kio au plus par morceau), avec un jeton.
-  Corps au format `tripfile.py` (écrit par `firmware/components/tripcore`). La taille du fichier reçu est l'offset
-  confirmé ; 409 dit où reprendre. `PUT /api/trip` n'ajoute que la fin manquante, après contrôle que le début est
-  identique. Renvoi du même fichier : reconnu par son empreinte, pas de doublon. Fichier illisible : gardé dans
-  `rejected/`, accusé quand même (la carte libère sa flash).
-- Chaque capture est gardée brute dans `data/captures/`, jamais effacée (`core/captures.py`). Après un redémarrage du
-  service, l'état se recalcule depuis la dernière capture (`latest`, `prior` dans son `.json`) ; `captures/trips/` évite
-  de republier un trajet.
+- `server/ingest.py` : `PUT /api/archive?card&first&count&sha256&boot&uptime_ms`, avec un jeton. Chaque morceau est
+  contrôlé en entier (CRC, identifiant, numéros consécutifs) avant d'être écrit (`core/archive.py`) ; chaque capture
+  devient `data/archive/<carte>/<premier secteur>.bin`, au format `tripfile.py`. Renvoi d'un morceau déjà reçu :
+  reconnu, pas de doublon. Formats : `protocoles.md`, sections 10, 11 et 13.
+- Avec `dcipher ingest --trips-from archive` (réglage du NAS), chaque morceau reçu est découpé et décodé au fil de
+  l'eau (`core/captures.py`, état dans `data/bus/<carte>/`) : direct, trajets et tableau de bord viennent du bus
+  entier. Datation d'une capture : sur son premier morceau reçu (repère d'heure, même démarrage de la carte grâce à
+  `boot` et `uptime_ms`, compteur de minutes du véhicule, heure de réception).
+- `GET /api/poll?format=text` : liste d'interrogation de la carte, tirée de `definitions.yaml` (`core/pollplan.py`).
+- `POST /api/device` : état de la carte dans `status/device.json`. `GET /api/health` donne `now_ms`.
+- `PUT /api/trip` et `POST /api/trip/live` reçoivent des captures filtrées, gardées dans `data/captures/` ; avec
+  `--trips-from captures` (défaut de la commande), les trajets en sont tirés et l'archive est seulement gardée. La
+  carte ne s'en sert pas.
 - Base d'un trajet ouvert en journal classique (pas de WAL) : le tableau de bord la lit en direct depuis un montage en
   lecture seule.
-- `POST /api/device` : état de la carte dans `status/device.json`. `GET /api/health` donne `now_ms`.
-- `PUT /api/archive` : archive du bus entier de la microSD (`../firmware/microsd.md`).
-- **Source des trajets** : `dcipher ingest --trips-from captures` (défaut) ou `archive`. Avec `archive`, chaque morceau
-  reçu de l'archive est découpé et décodé au fil de l'eau (`core/captures.py`, état dans `data/bus/<carte>/`, captures
-  lues dans `data/archive/<carte>/`) : direct, trajets et tableau de bord viennent du bus entier, sans filtre. Les
-  captures filtrées sont alors gardées et accusées sans donner de trajet ; avec `captures`, c'est l'archive qui est
-  seulement gardée. Datation d'une capture de l'archive : sur son premier morceau reçu (repère d'heure, même démarrage
-  de la carte si `boot` et `uptime_ms` sont fournis, compteur de minutes du véhicule, heure de réception).
 - Les captures se relisent par blocs (`TripReader`) et un trajet fermé s'écrit au fil de l'eau (`TripWriter`) : la
   mémoire du service ne dépend pas de la longueur d'un trajet.
 - Déploiement : `../deploy/nas/README.md`.
@@ -54,24 +52,18 @@ marquée approchée, seulement si le compteur manque ou donne une date invraisem
 
 Heure = décalage + minutes × 60. Décalage de départ `CLOCK_SEED_OFFSET_S`, recalé à chaque trajet bien daté
 (`calibrate`, `status/clock.json`) : le compteur dérive. Un vieux trajet renvoyé ne recule pas le calage ; un écart de
-plus d'un jour (compteur remis à zéro) le force. `dcipher board sync` reprend le calage du NAS (`/api/health`). Le
-compteur est précis à la minute : deux captures hors réseau ne se recollent qu'à cette précision.
+plus d'un jour (compteur remis à zéro) le force. Le compteur est précis à la minute : deux captures hors réseau ne se recollent qu'à cette précision.
 
 ## Carte branchée en USB (`dcipher board`)
 
 Carte branchée au laptop, canal CAN fermé (aucun enregistrement en cours). Port trouvé seul (`--port` sinon).
-`board.py` parle aux commandes de service `X` du firmware (`../firmware/autonome.md`).
+`board.py` parle aux commandes de service `X` du firmware (`../firmware/autonome.md`). Les captures ne passent pas par
+l'USB : elles partent au NAS par le réseau.
 
 | Commande | Effet |
 |---|---|
-| `dcipher board status` | Firmware, captures en attente, compteurs du journal |
-| `dcipher board list` | Captures non envoyées |
-| `dcipher board pull` | Copie de sécurité dans `board-captures/`, sans décodage, **n'efface rien** |
-| `dcipher board sync` | Envoie les captures brutes au NAS, puis libère la carte **une fois l'empreinte confirmée par le NAS** (`/api/trip-status`) ; la carte la recalcule avant d'effacer |
+| `dcipher board status` | Firmware, version de la liste d'interrogation, stockage de l'archive (microSD ou mémoire interne), secteurs en attente du NAS, écrasés, erreurs d'écriture ; code 1 si rien n'est gardé |
 | `dcipher board sd`, `sd-check --erase` | microSD du WiCAN Pro (`../firmware/microsd.md`) |
-
-NAS injoignable ou capture non confirmée : code 3 ou erreur, rien n'est effacé. Une capture déjà reçue par le Wi-Fi
-(accusé perdu) est libérée sans second envoi.
 
 ## Synchro avec le NAS (`dcipher sync`, `push`, `pull`)
 
@@ -92,14 +84,16 @@ dans `board.env` : `SYNC_URL` (adresse du NAS sur le tailnet, repli sur `INGEST_
 
 Bouton « Board » dans l'en-tête, sur le NAS seulement (`--board-status`, `/api/board` ; absent sans cette option) ; un
 clic ouvre le détail. `boardstatus.py` décide de tout, `board.js` affiche (actualisé toutes les 10 s). Par priorité :
-envoi en cours (blanc pulsé), alerte (ambre : erreurs flash, captures écrasées, bus-off, trames perdues), captures en
-attente, tout envoyé. `last_error` n'alerte pas seul : la carte garde sa dernière erreur même après un envoi réussi.
-Pendant un envoi, la carte envoie `state: "uploading"`, `upload_done`, `upload_total` ; pendant le direct,
-`state: "live"`. Sans message pendant 2 min, l'envoi n'est plus affiché en cours.
+rattrapage en cours, direct, alerte (archive en panne, erreurs d'écriture, secteurs écrasés avant envoi,
+enregistrements perdus, bus-off, trames perdues), secteurs en attente, tout envoyé. `last_error` n'alerte pas seul : la
+carte garde sa dernière erreur même après un envoi réussi. Pendant un rattrapage, la carte envoie
+`state: "uploading"`, `upload_done`, `upload_total` (en secteurs, affichés en Mo) ; à jour pendant une capture,
+`state: "live"`. Sans message pendant 2 min, l'envoi n'est plus affiché en cours. Le détail montre aussi le stockage
+de l'archive et l'origine de la liste d'interrogation (NAS ou firmware).
 
 ## Repli en écoute seule, accès
 
 En écoute seule, les PIDs manquent : `rpm_can`, `speed_can`, `torque_can`, `coolant_can`, `ambient_can` (trames
-diffusées, `min_period` pour ne pas tout garder à 100 Hz) servent de source de repli dans `MEASURES`.
+diffusées, un échantillon au plus par `min_period` au décodage) servent de source de repli dans `MEASURES`.
 Tableau de bord sur une autre adresse : `--allowed-host` limite les noms acceptés ; sur un dossier non inscriptible,
 les bases sont ouvertes en `immutable=1`.

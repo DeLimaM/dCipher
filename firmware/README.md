@@ -26,13 +26,15 @@ laisser **ouvert** sur la voiture, dont le bus est déjà terminé).
 | Fichier | Rôle |
 |---|---|
 | `components/slcan/` | Protocole slcan + garde lecture seule, C pur sans ESP-IDF |
-| `components/tripcore/` | Journal, captures (`tripcore`), décisions réseau et LED (`tripnet`), service USB (`tripusb`), veille (`tripsleep`), archive microSD (`tcarchive`), C pur |
+| `components/tripcore/` | Captures et liste d'interrogation (`tripcore`), décisions réseau et LED (`tripnet`), veille (`tripsleep`), archive en anneau (`tcarchive`), C pur |
 | `main/main.c` | TWAI, USB, tâches FreeRTOS |
 | `main/board.{h,c}` | Broches, veille du transceiver, LED, puce OBD et tension batterie selon la carte |
 | `main/auto_mode.c` | Enregistreur autonome : `autonome.md` |
 | `main/status_led.c`, `tn_led_rgb` dans `tripnet.c` | LED d'état, couleurs et motifs : `led.md` |
 | `main/sleep_mode.c`, `components/tripcore/tripsleep.c` | Veille du WiCAN Pro, d'après wican-fw (GPL-3.0) : `veille.md` |
-| `main/archive_sd.c`, `components/tripcore/tcarchive.c` | Archive du bus entier sur la microSD du WiCAN Pro : `microsd.md` |
+| `main/archive.c`, `components/tripcore/tcarchive.c` | Archive du bus entier : microSD du WiCAN Pro, sinon mémoire interne (`microsd.md`) |
+| `main/poll_plan.c` | Liste d'interrogation reçue du NAS, gardée en NVS (`autonome.md`) |
+| `main/board_service.c` | Commandes de service USB `X…` (`autonome.md`) |
 | `sdkconfig.wican` | Ajout pour le WiCAN Pro (`CONFIG_DCIPHER_BOARD_WICAN_PRO`) |
 | `sdkconfig.defaults` | Seule config versionnée (console sur UART0, USB réservé à slcan) |
 | `idf.sh` | Enveloppe d'`idf.py` : build et sdkconfig dans `~/.cache/voiture-ecu/` |

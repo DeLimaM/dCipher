@@ -8,7 +8,10 @@
  *
  * Balayer 32 Go au démarrage prendrait une heure : deux copies d'un point de reprise (blocs 0 et 1) disent où l'on en
  * était, et le montage relit seulement les secteurs écrits depuis. Le NAS reçoit les secteurs dans l'ordre ; seul
- * compte le numéro du premier secteur pas encore confirmé (`sent_seq`).
+ * compte le numéro du premier secteur pas encore confirmé (`sent_seq`). Il n'est écrit dans le point de reprise que
+ * de loin en loin : après une coupure, quelques secteurs déjà reçus repartent, et le NAS les reconnaît.
+ *
+ * Sans microSD, le même anneau vit dans la flash interne (ta_flash_dev).
  *
  * Contenu d'une capture : le format des trajets (tripcore.h, src/dcipher/core/tripfile.py), sans filtre. Côté NAS :
  * src/dcipher/core/archive.py. Les deux doivent changer ensemble.
@@ -44,6 +47,7 @@ typedef struct {
     uint32_t head;       /* prochain secteur à écrire */
     uint32_t next_seq;   /* numéro du prochain secteur */
     uint32_t sent_seq;   /* tout secteur de numéro inférieur est au NAS (ou perdu) */
+    uint32_t sent_saved; /* sent_seq du dernier point de reprise écrit */
     uint32_t generation; /* point de reprise : la copie la plus récente l'emporte */
     uint32_t since_checkpoint;
     uint32_t overwritten;  /* secteurs écrasés avant d'avoir été envoyés, depuis le formatage */
@@ -65,7 +69,8 @@ uint32_t ta_unsent(const ta_t *a);
 /* Secteur `seq` lu dans a->io, en-tête compris, contrôlé (identifiant, numéro, CRC). Faux s'il n'est plus ou pas encore
  * sur la carte, ou s'il est abîmé. */
 bool ta_read(ta_t *a, uint32_t seq);
-/* Le NAS a tout jusqu'à `upto` exclu : point de reprise écrit. Une valeur hors de ce qui est écrit est bornée. */
+/* Le NAS a tout jusqu'à `upto` exclu. Point de reprise écrit seulement si TA_CHECKPOINT_EVERY secteurs ont été
+ * confirmés depuis le dernier. Une valeur hors de ce qui est écrit est bornée. */
 bool ta_mark_sent(ta_t *a, uint32_t upto);
 /* Secteur illisible à l'envoi : compté, puis sauté (le NAS voit un trou dans les numéros). */
 bool ta_skip(ta_t *a, uint32_t seq);
@@ -78,6 +83,24 @@ bool ta_skip(ta_t *a, uint32_t seq);
  */
 #define TA_PROBE_MAX 128u
 int32_t ta_probe(const ta_dev_t *dev, uint8_t *io, uint32_t nonce, uint32_t *positions);
+
+/* ------------------------------------------------------------------------------------------ flash interne ---- */
+
+typedef struct {
+    void *ctx;
+    uint32_t size; /* octets */
+    bool (*read)(void *ctx, uint32_t offset, void *buf, size_t len);
+    bool (*write)(void *ctx, uint32_t offset, const void *buf, size_t len); /* NOR : ne fait passer que 1 → 0 */
+    bool (*erase)(void *ctx, uint32_t offset);                              /* TA_SECTOR_SIZE octets, remis à 1 */
+} ta_flash_t;
+
+/*
+ * Périphérique en blocs au-dessus d'une flash NOR : chaque copie du point de reprise a son propre secteur de flash (les
+ * deux premiers), les secteurs de l'archive suivent. Une écriture efface d'abord le secteur de flash qu'elle remplit :
+ * seules sont acceptées celles de ta_checkpoint (un bloc, 0 ou 1) et de ta_write (un secteur entier, aligné).
+ * `flash` doit vivre aussi longtemps que `dev`.
+ */
+void ta_flash_dev(ta_dev_t *dev, ta_flash_t *flash);
 
 /* ------------------------------------------------------------------------------------------- écriture au fil ---- */
 

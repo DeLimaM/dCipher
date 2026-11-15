@@ -6,10 +6,9 @@ et `dash` (tableau de bord). Schéma des conteneurs et des montages :
 
 ## Où sont les données
 
-Dataset **`apps/dCipher`** (SSD, lz4) : petits fichiers SQLite lus souvent. Volume par heure de conduite : carte
-(capture filtrée, ~0,57 Ko/s) ~2 Mo pour le `.bin`, ~20 Mo avec `.log` et base ; bus entier, comme les trajets du
-laptop ou trajets tirés de l'archive, ~230 à 320 Mo (surtout le `.log`), plus l'archive elle-même (~45 Mo), environ
-trois fois moins sur disque en lz4. Renommer le dataset exige
+Dataset **`apps/dCipher`** (SSD, lz4) : petits fichiers SQLite lus souvent. Volume par heure de conduite, bus
+entier (trajets du laptop ou tirés de l'archive de la carte) : ~230 à 320 Mo (surtout le `.log`), plus l'archive
+elle-même (~45 Mo), environ trois fois moins sur disque en lz4. Renommer le dataset exige
 `force: true` dans `pool.dataset.rename` : vérifier d'abord partages, tâches et apps.
 
 ```
@@ -20,8 +19,8 @@ trois fois moins sur disque en lz4. Renommer le dataset exige
 └── data/              seul ce qui est irremplaçable : à sauvegarder
     ├── sessions/      <id>.bin (reçu de la carte), <id>.log, <id>.sqlite ; aussi les trajets du laptop
     ├── rejected/      fichiers reçus illisibles, gardés
-    ├── captures/      captures filtrées de la carte, jamais effacées, gardées sans donner de trajet
-    ├── archive/       bus entier de la microSD du WiCAN, créé au premier envoi (`firmware/microsd.md`)
+    ├── captures/      captures filtrées (PUT /api/trip), gardées sans donner de trajet ; la carte n'en envoie pas
+    ├── archive/       bus entier envoyé par la carte, créé au premier envoi (`firmware/microsd.md`)
     ├── bus/           découpage de l'archive en trajets (`--trips-from archive`, `docs/synchro.md`)
     ├── index/         une empreinte SHA-256 par fichier reçu (renvois sans doublon)
     └── status/        device.json (dernier état envoyé par la carte), clock.json (calage du compteur de minutes)

@@ -23,7 +23,7 @@
 #define BOARD_FW_SUFFIX "-wican"
 #define BOARD_CAN_TX GPIO_NUM_2
 #define BOARD_CAN_RX GPIO_NUM_1
-/* Lecteur microSD en SDMMC 4 bits (hw_config.h de wican-fw v4.52p) : archive du bus entier (archive_sd.c). */
+/* Lecteur microSD en SDMMC 4 bits (hw_config.h de wican-fw v4.52p) : archive du bus entier (archive.c). */
 #define BOARD_HAS_SD 1
 #define BOARD_SD_CLK GPIO_NUM_21
 #define BOARD_SD_CMD GPIO_NUM_47

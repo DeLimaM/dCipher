@@ -122,7 +122,7 @@ def _engine_gate(poll: dict[str, Any]) -> EngineGate | None:
         raise DefinitionError("poll.engine : must be a mapping")
     where = "poll.engine"
     first_byte = _int(entry, "first_byte", 0, 7, where)
-    nbytes = _int(entry, "bytes", 1, 8 - first_byte, where)
+    nbytes = _int(entry, "bytes", 1, min(4, 8 - first_byte), where)  # la carte lit au plus 32 bits
     can_id = _int(entry, "can_id", 0, 0x7FF, where)
     return EngineGate(can_id, first_byte, nbytes, _int(entry, "min_raw", 0, (1 << 8 * nbytes) - 1, where))
 

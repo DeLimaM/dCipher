@@ -1,4 +1,4 @@
-/* Commandes de service USB en mode pont (tripusb.h) : le journal n'est monté qu'à la première demande. */
+/* Commandes de service USB en mode pont (« X… », canal CAN fermé) : état de la carte, de la veille, de l'archive. */
 #pragma once
 
 #include <stddef.h>

@@ -24,7 +24,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from ..core.archive import CARD_ID, SECTOR_SIZE, ArchiveFormatError
-from ..core.pollplan import PollPlanError, poll_plan
+from ..core.pollplan import PollPlanError, poll_plan, poll_plan_text
 from ..core.tripfile import TripFormatError
 from ..core.tripstore import (
     BAD_HASH,
@@ -150,7 +150,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
             elif not self._authorized():
                 self._refuse(HTTPStatus.UNAUTHORIZED, "jeton refusé")
             elif path == "/api/poll":
-                self._send_poll_plan()
+                self._send_poll_plan(parse_qs(urlsplit(self.path).query).get("format", ["json"])[0])
             elif file_match is not None:
                 self._send_session_file(file_match.group(1))
             elif path == "/api/trip-status":
@@ -158,14 +158,25 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
             else:
                 self._json({"files": store.list_files()})
 
-        def _send_poll_plan(self) -> None:
-            if plan is None:
+        def _send_poll_plan(self, fmt: str) -> None:
+            # `format=text` : la forme lue par la carte (tripcore.h), même contenu et même ETag que le JSON.
+            if fmt not in ("json", "text"):
+                self._refuse(HTTPStatus.BAD_REQUEST, "format : json ou text")
+            elif plan is None:
                 self._json({"error": plan_error}, HTTPStatus.SERVICE_UNAVAILABLE)
             elif self.headers.get("If-None-Match", "").strip('"') == plan["etag"]:
                 self.send_response(HTTPStatus.NOT_MODIFIED)
                 self.send_header("ETag", f'"{plan["etag"]}"')
                 self.send_header("Content-Length", "0")
                 self.end_headers()
+            elif fmt == "text":
+                body = poll_plan_text(plan).encode()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("ETag", f'"{plan["etag"]}"')
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
             else:
                 self._json(plan, etag=plan["etag"])
 

@@ -227,38 +227,6 @@ class Nas:
         except (ValueError, KeyError, TypeError) as exc:
             raise SyncError(f"invalid inventory from the NAS: {exc}") from exc
 
-    def trip_known(self, sha256: str) -> bool:
-        """Le NAS détient-il ce trajet, d'après son empreinte ? Seule preuve qui autorise l'effacement sur la carte."""
-        conn = self._connect(INVENTORY_TIMEOUT)
-        try:
-            conn.request("GET", f"/api/trip-status?sha256={sha256}", headers=self.headers)
-            response = conn.getresponse()
-            body = response.read()
-        except NETWORK_ERRORS as exc:
-            raise Unreachable(str(exc)) from exc
-        finally:
-            conn.close()
-        if response.status != 200:
-            raise SyncError(f"NAS refused the trip check (HTTP {response.status})")
-        try:
-            return json.loads(body)["known"] is True
-        except (ValueError, KeyError, TypeError) as exc:
-            raise SyncError(f"invalid answer from the NAS: {exc}") from exc
-
-    def upload_capture(self, body: bytes, sha256: str) -> str | None:
-        """Envoie une capture lue sur la carte : le NAS en tire les trajets. None si reçue, sinon la raison."""
-        conn = self._connect(TRANSFER_TIMEOUT)
-        try:
-            # boot 0 : jamais celui de la capture, le NAS la date avec ses repères (heure notée, compteur du véhicule).
-            conn.request("PUT", f"/api/trip?sha256={sha256}&boot=0&uptime_ms=0", body=body, headers=self.headers)
-            response = conn.getresponse()
-            response.read()
-        except NETWORK_ERRORS as exc:
-            raise Unreachable(str(exc)) from exc
-        finally:
-            conn.close()
-        return None if response.status == 200 else f"HTTP {response.status}"
-
     def upload(self, path: Path) -> str | None:
         """None si le NAS a le fichier ; sinon la raison du refus. Une coupure réseau remonte en exception."""
         conn = self._connect(TRANSFER_TIMEOUT)

@@ -4,8 +4,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* Avant la veille, le mode en cours range ses affaires (enregistreur : journal écrit, CAN fermé, Wi-Fi coupé ; pont :
- * tâches arrêtées, CAN fermé). Appelée une fois, depuis la tâche de veille. */
+/* Avant la veille, le mode en cours range ses affaires (enregistreur : capture écrite dans l'archive, CAN fermé,
+ * Wi-Fi coupé ; pont : tâches arrêtées, CAN fermé). Appelée une fois, depuis la tâche de veille. */
 typedef void (*sleep_prepare_t)(void);
 
 /* Surveillance de la tension et veille, WiCAN Pro seulement (BOARD_HAS_SLEEP) ; sans effet sur la Waveshare. */

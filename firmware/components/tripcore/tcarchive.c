@@ -114,6 +114,7 @@ bool ta_checkpoint(ta_t *a)
     bool ok = a->dev.write(a->dev.ctx, a->generation & 1u, b, 1);
     if (ok) {
         a->since_checkpoint = 0;
+        a->sent_saved = a->sent_seq;
     }
     return ok;
 }
@@ -172,6 +173,7 @@ bool ta_mount(ta_t *a, const ta_dev_t *dev, uint8_t *io, uint32_t new_card_id)
     a->head = best.head;
     a->next_seq = best.next_seq;
     a->sent_seq = best.sent_seq;
+    a->sent_saved = best.sent_seq;
     a->overwritten = best.overwritten;
     while (a->rolled < a->sectors && read_at(a, a->head, a->next_seq)) {
         a->head = (a->head + 1) % a->sectors;
@@ -190,9 +192,18 @@ bool ta_write(ta_t *a, uint32_t session, uint8_t flags, const void *payload, uin
     if (len > TA_SECTOR_PAYLOAD) {
         len = TA_SECTOR_PAYLOAD;
     }
+    /* Le secteur qui va être écrasé est envoyé, mais le dernier point de reprise le croit encore à envoyer : le montage
+     * le compterait comme perdu. ta_mark_sent n'écrit pas de point de reprise à chaque envoi. */
+    if (a->next_seq - a->sent_saved >= a->sectors && a->sent_saved != a->sent_seq) {
+        ta_checkpoint(a);
+    }
     if (a->next_seq - a->sent_seq >= a->sectors) {
+        bool noted = a->sent_saved == a->sent_seq;
         a->sent_seq = a->next_seq - a->sectors + 1; /* carte pleine de secteurs non envoyés : le plus ancien part */
         a->overwritten++;
+        if (noted) {
+            a->sent_saved = a->sent_seq; /* le montage refait ce décompte de lui-même : rien de plus à noter */
+        }
     }
     uint8_t *h = a->io;
     memset(h, 0xFF, TA_SECTOR_HEADER);
@@ -244,7 +255,7 @@ bool ta_mark_sent(ta_t *a, uint32_t upto)
         return true;
     }
     a->sent_seq = upto;
-    return ta_checkpoint(a);
+    return a->sent_seq - a->sent_saved < TA_CHECKPOINT_EVERY || ta_checkpoint(a);
 }
 
 bool ta_skip(ta_t *a, uint32_t seq)
@@ -312,6 +323,55 @@ int32_t ta_probe(const ta_dev_t *dev, uint8_t *io, uint32_t nonce, uint32_t *pos
     }
     memset(io, 0, 2 * TA_BLOCK);
     return dev->write(dev->ctx, 0, io, 2) ? bad : -1;
+}
+
+/* ------------------------------------------------------------------------------------------ flash interne ---- */
+
+#define FLASH_SB_SECTORS 2u /* un secteur de flash par copie du point de reprise */
+
+static bool flash_offset(const ta_flash_t *f, uint32_t lba, uint32_t count, uint32_t *off)
+{
+    if (lba < FLASH_SB_SECTORS && count == 1) {
+        *off = lba * TA_SECTOR_SIZE;
+        return true;
+    }
+    if (lba < TA_DATA_LBA) {
+        return false;
+    }
+    uint64_t start = (uint64_t)FLASH_SB_SECTORS * TA_SECTOR_SIZE + (uint64_t)(lba - TA_DATA_LBA) * TA_BLOCK;
+    if (start + (uint64_t)count * TA_BLOCK > f->size) {
+        return false;
+    }
+    *off = (uint32_t)start;
+    return true;
+}
+
+static bool flash_read(void *ctx, uint32_t lba, void *buf, uint32_t count)
+{
+    ta_flash_t *f = ctx;
+    uint32_t off;
+    return flash_offset(f, lba, count, &off) && f->read(f->ctx, off, buf, (size_t)count * TA_BLOCK);
+}
+
+static bool flash_write(void *ctx, uint32_t lba, const void *buf, uint32_t count)
+{
+    ta_flash_t *f = ctx;
+    uint32_t off;
+    bool whole = lba < FLASH_SB_SECTORS || (count == TA_SECTOR_BLOCKS && (lba - TA_DATA_LBA) % TA_SECTOR_BLOCKS == 0);
+    return whole && flash_offset(f, lba, count, &off) && f->erase(f->ctx, off) &&
+           f->write(f->ctx, off, buf, (size_t)count * TA_BLOCK);
+}
+
+void ta_flash_dev(ta_dev_t *dev, ta_flash_t *flash)
+{
+    uint32_t sectors = flash->size / TA_SECTOR_SIZE;
+    uint32_t data = sectors > FLASH_SB_SECTORS ? sectors - FLASH_SB_SECTORS : 0;
+    *dev = (ta_dev_t){
+        .ctx = flash,
+        .blocks = data == 0 ? 0 : TA_DATA_LBA + (uint64_t)data * TA_SECTOR_BLOCKS,
+        .read = flash_read,
+        .write = flash_write,
+    };
 }
 
 /* ------------------------------------------------------------------------------------------- écriture au fil ---- */

@@ -1,4 +1,4 @@
-"""Les tables du firmware autonome suivent definitions.yaml (seule source de l'interprétation)."""
+"""La liste d'interrogation de secours du firmware suit definitions.yaml (seule source de l'interprétation)."""
 
 import importlib.util
 from pathlib import Path
@@ -18,16 +18,11 @@ def test_poll_table_a_jour():
     assert gen.OUT.read_text(encoding="utf-8") == gen.render(), "lancer firmware/tools/gen_tables.py"
 
 
-def test_tables_contiennent_les_requetes_et_les_trames_decodees():
+def test_liste_de_secours_identique_a_celle_du_nas():
     texte = generateur().render()
-    assert "{0x01, 0x0C, 500}, /* rpm */" in texte and "{0x22, 0x2806, 1000}, /* fuel_qty_mg */" in texte
-    assert "{0x186, 100}" in texte and "{0x66A, 0}" in texte and "eco_request" not in texte
-
-
-def test_capteur_inertiel_et_frein_gardes_a_100_ms():
-    texte = generateur().render()
-    assert "{0x12E, 100}, /* lat_g, long_g, yaw_rate */" in texte and "{0x352, 100}, /* brake_pressure */" in texte
-    assert "{0x350, 100}, /* brake_switch, vehicle_minutes */" in texte  # la plus fine des deux cadences
+    assert '    "dcipher-poll 1\\n" \\' in texte
+    assert '    "req 01 0C 500\\n" \\' in texte and '    "req 22 2806 1000\\n" \\' in texte
+    assert '    "engine 186 0 2 2400\\n" \\' in texte and texte.rstrip().endswith('\\n"')
 
 
 def test_ecriture(tmp_path, monkeypatch, capsys):

@@ -13,7 +13,7 @@ flowchart TB
     subgraph BOARD["Carte ESP32-S3"]
         direction LR
         BRIDGE["Pont slcan"]
-        AUTO["Enregistreur autonome<br/>journal flash"]
+        AUTO["Enregistreur autonome<br/>bus entier, archive microSD"]
     end
     subgraph LAPTOP["Laptop"]
         REC["dcipher record"]
@@ -21,7 +21,7 @@ flowchart TB
         SYNC["dcipher sync, board"]
     end
     subgraph NAS["NAS"]
-        INGEST["ingest<br/>réception des trajets"]
+        INGEST["ingest<br/>réception, découpage en trajets"]
         STORE[("Trajets")]
         DASH["Tableau de bord"]
     end
@@ -32,14 +32,14 @@ flowchart TB
     BRIDGE <-->|"USB : slcan"| REC
     REC --> LDASH
     REC --> SYNC
-    AUTO -->|"USB : commandes X"| SYNC
-    AUTO -->|"Wi-Fi : HTTP"| INGEST
+    AUTO -->|"USB : état"| SYNC
+    AUTO -->|"Wi-Fi ou partage : HTTP"| INGEST
     SYNC <-->|"HTTP"| INGEST
     INGEST --> STORE --> DASH
     STORE -->|"chaque nuit"| BACKUP
 ```
 
-Trois chemins amènent un trajet au NAS, tous décodés par le même code :
+Deux chemins amènent un trajet au NAS, tous deux décodés par le même code :
 
 ```mermaid
 sequenceDiagram
@@ -57,19 +57,11 @@ sequenceDiagram
     end
 
     rect rgba(127, 127, 127, 0.12)
-    Note over B,N: B. Carte seule, envoi Wi-Fi
-    B->>C: trames filtrées vers le journal flash
-    C->>N: PUT /api/trip dès qu'un Wi-Fi connu est visible
-    N->>N: décodage, .bin + .log + .sqlite
-    N-->>C: empreinte confirmée, la carte libère le trajet
-    end
-
-    rect rgba(127, 127, 127, 0.12)
-    Note over B,N: C. Carte seule, lecture USB
-    B->>C: trames filtrées vers le journal flash
-    C->>L: dcipher board sync
-    L->>L: décodage
-    L->>N: envoi, puis libération de la carte
+    Note over B,N: B. Carte seule, bus entier
+    B->>C: toutes les trames, vers l'archive (microSD)
+    C->>N: PUT /api/archive, du plus ancien au plus récent, Wi-Fi connu ou partage de connexion
+    N->>N: découpage en trajets, décodage, .bin + .log + .sqlite
+    N-->>C: empreinte confirmée, la carte libère les secteurs
     end
 ```
 
@@ -83,7 +75,7 @@ Détails : [`docs/architecture.md`](docs/architecture.md) pour l'assemblage, [`d
 | `src/dcipher/logger` | interrogation et enregistrement sur le bus, simulateur. **Seul module qui atteint le bus** | `core` |
 | `src/dcipher/viewer` | tableau de bord : API (`webserver`, `sessions`, `analysis`, `measures`) et interface (`web/`), identiques sur laptop et NAS | `core` |
 | `src/dcipher/server` | NAS seulement : réception des trajets (`ingest`) | `core`, `viewer` |
-| `src/dcipher/sync` | laptop : synchro avec le NAS, lecture de la carte par USB | `core` |
+| `src/dcipher/sync` | laptop : synchro avec le NAS, état de la carte par USB | `core` |
 | `src/dcipher/cli.py` | la commande `dcipher` : assemble les modules | tous |
 | `firmware/` | ESP32-S3 (ESP-IDF) : pont slcan et enregistrement autonome | `definitions.yaml` |
 | `banc/` | scripts système : `vcan0`, `can0`, enregistrement | `logger` |

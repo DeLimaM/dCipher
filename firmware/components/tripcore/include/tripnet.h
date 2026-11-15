@@ -26,13 +26,12 @@ typedef struct {
 int tn_pick_network(const char *const *known, size_t known_count, const tn_ap_t *aps, size_t ap_count);
 
 typedef struct {
-    uint32_t pending;
+    uint32_t unsent; /* secteurs de l'archive pas encore confirmés par le NAS (0 aussi s'il les a refusés il y a peu) */
     bool capturing;
     bool time_known;
     bool status_due;
     bool configured;
-    bool hotspot_ready;       /* partage de connexion et Tailscale réglés */
-    bool archive_pending;     /* bus entier à envoyer (microSD) : réseau connu de préférence, partage à défaut */
+    bool hotspot_ready;          /* partage de connexion et Tailscale réglés */
     uint32_t capture_elapsed_ms; /* depuis le début de la capture ouverte */
 } tn_inputs_t;
 
@@ -42,7 +41,7 @@ typedef struct {
 } tn_t;
 
 void tn_init(tn_t *n);
-/* Y a-t-il une raison de se connecter : capture en cours ou à envoyer, état à donner, heure à obtenir ? */
+/* Y a-t-il une raison de se connecter : capture en cours, secteurs à envoyer, état à donner, heure à obtenir ? */
 bool tn_wants_connection(const tn_inputs_t *in);
 bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms);
 /* Délai entre deux recherches : court au début d'une capture si le partage de connexion est réglé. */
@@ -56,15 +55,13 @@ void tn_scan_request(tn_t *n);
 bool tn_ap_visible(const char *ssid, const tn_ap_t *aps, size_t ap_count);
 
 typedef enum { TN_LINK_NONE, TN_LINK_KNOWN, TN_LINK_HOTSPOT } tn_link_t;
-/* Un réseau connu passe toujours avant le partage de connexion. Les deux envoient la même chose : tout ce qui
- * attend, captures filtrées comme archive du bus entier. */
+/* Un réseau connu passe toujours avant le partage de connexion. Les deux envoient la même chose : l'archive du bus
+ * entier, du plus ancien secteur au plus récent. */
 tn_link_t tn_choose_link(const tn_inputs_t *in, bool hotspot_seen, int best_known);
 
 bool tn_parse_now_ms(const char *json, uint64_t *out);
 
 typedef enum { TN_ACK_ERROR, TN_ACK_OK, TN_ACK_REFUSED } tn_ack_t;
-/* Réponse du NAS à un morceau du direct. OK (200 ou 409) : *offset est l'endroit d'où reprendre. REFUSED : inutile d'insister sur cette capture. */
-tn_ack_t tn_parse_live_ack(int http_status, const char *json, uint32_t *offset);
 /* Accusé d'un morceau d'archive (PUT /api/archive) : statut 200, la même empreinte, et le NAS a tout jusqu'à `upto`. */
 bool tn_parse_archive_ack(int http_status, const char *json, const char *sha256, uint32_t upto);
 
@@ -78,14 +75,14 @@ bool tn_led_finished(tn_led_t pattern, uint32_t elapsed_ms);
  *   éteinte                 veille (ou carte non alimentée)
  *   bleu, éclat / 2 s       pont slcan (ordinateur branché), canal fermé
  *   bleu fixe               pont slcan, canal ouvert
- *   vert, éclat / 2 s       enregistreur éveillé, pas de trajet en cours
- *   vert fixe               trajet en cours, gardé dans le journal
- *   cyan fixe               trajet en cours, envoyé en direct
- *   jaune, clignote lent    cherche un réseau, des trajets attendent
- *   jaune, clignote vite    connexion, envoi des trajets en attente
+ *   vert, éclat / 2 s       enregistreur éveillé, bus muet
+ *   vert fixe               capture en cours, gardée dans l'archive
+ *   cyan fixe               capture en cours, archive envoyée au fil de l'eau (rien en retard)
+ *   jaune, clignote lent    cherche un réseau, des secteurs attendent
+ *   jaune, clignote vite    connexion, envoi des secteurs en retard
  *   blanc fixe 5 s          envoi terminé
  *   rouge, 3 impulsions     envoi échoué
- *   rouge, éclat ou fixe    journal indisponible : rien ne s'enregistre
+ *   rouge, éclat ou fixe    archive indisponible (ni microSD, ni flash interne) : rien ne s'enregistre
  * Éclat = carte éveillée au repos, fixe = au travail. Sur une LED d'une seule couleur (Waveshare, rgb = false) : les
  * motifs réseau seuls (tn_led_on). */
 typedef struct {
@@ -95,8 +92,8 @@ typedef struct {
 typedef struct {
     bool bridge;    /* pont slcan ; sinon enregistreur autonome */
     bool can_open;  /* pont : canal ouvert */
-    bool capturing; /* enregistreur : trajet en cours */
-    bool fault;     /* enregistreur : journal indisponible */
+    bool capturing; /* enregistreur : capture en cours */
+    bool fault;     /* enregistreur : archive indisponible */
     tn_led_t net;   /* enregistreur : motif réseau en cours, et son âge */
     uint32_t net_elapsed_ms;
 } tn_status_t;

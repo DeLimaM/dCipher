@@ -750,15 +750,17 @@ def test_serveur_referme_les_trajets_et_survit_a_une_erreur(tmp_path, monkeypatc
     server.server_close()
 
 
-def lire_liste(server, etag=None, token=TOKEN):
+def lire_liste(server, etag=None, token=TOKEN, fmt=None):
     conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
     headers = {"Authorization": f"Bearer {token}"}
     if etag is not None:
         headers["If-None-Match"] = etag
-    conn.request("GET", "/api/poll", headers=headers)
+    conn.request("GET", "/api/poll" + (f"?format={fmt}" if fmt else ""), headers=headers)
     reponse = conn.getresponse()
     corps = reponse.read()
     conn.close()
+    if fmt == "text" and reponse.status == 200:
+        return reponse.status, reponse.getheader("ETag"), corps.decode()
     return reponse.status, reponse.getheader("ETag"), json.loads(corps) if corps else None
 
 
@@ -770,6 +772,17 @@ def test_liste_d_interrogation_servie_a_la_carte(serveur):
     assert lire_liste(serveur, liste["etag"])[0] == 304
     assert lire_liste(serveur, '"autre"')[0] == 200
     assert lire_liste(serveur, token="x" * 40)[0] == 401
+
+
+def test_liste_d_interrogation_au_format_de_la_carte(serveur):
+    _, etag_json, liste = lire_liste(serveur)
+    code, etag, texte = lire_liste(serveur, fmt="text")
+    assert code == 200 and etag == etag_json  # même contenu, même empreinte
+    assert texte.startswith("dcipher-poll 1\n") and f"etag {liste['etag']}\n" in texte
+    assert "\nreq 01 0C 500\n" in texte and texte.endswith(f"end {len(liste['requests'])}\n")
+    assert lire_liste(serveur, etag, fmt="text") == (304, etag, None)
+    code, _, reponse = lire_liste(serveur, fmt="xml")
+    assert code == 400 and "format" in reponse["error"]
 
 
 def test_liste_d_interrogation_invalide_non_servie(magasin, capsys):

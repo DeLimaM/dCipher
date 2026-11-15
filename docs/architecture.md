@@ -19,8 +19,8 @@ flowchart TB
 
     subgraph ADAPTER["Adaptateur"]
         direction LR
-        WS["Waveshare ESP32-S3<br/>pont slcan ou enregistreur autonome<br/>journal flash 14,6 Mo"]
-        WICAN["WiCAN Pro<br/>à venir, remplace la Waveshare"]
+        WICAN["WiCAN Pro, firmware dCipher<br/>pont slcan ou enregistreur autonome<br/>archive du bus entier sur microSD"]
+        WS["Waveshare ESP32-S3<br/>banc et repli<br/>archive en mémoire interne 14,6 Mo"]
     end
 
     subgraph LAPTOP["Laptop t14sg4"]
@@ -32,7 +32,6 @@ flowchart TB
         TIMER["dcipher sync<br/>timer 15 min"]
         CAN0 --> REC --> LOCAL --> DASHL
         LOCAL <--> TIMER
-        USBC --> LOCAL
     end
 
     subgraph NAS["NAS TrueNAS"]
@@ -45,21 +44,22 @@ flowchart TB
     HETZNER[("Hetzner Storage Box<br/>sauvegarde chiffrée")]
     BROWSER["Navigateur"]
 
-    OBD <-->|"câble OBD"| WS
-    OBD -.-> WICAN
-    WS <-->|"USB : slcan"| CAN0
-    WS -->|"USB : commandes X"| USBC
-    WICAN -.->|"TCP : slcan"| CAN0
-    WS -->|"Wi-Fi : HTTP PUT"| INGEST
+    OBD <--> WICAN
+    OBD -.->|"câble OBD"| WS
+    WICAN <-->|"USB : slcan"| CAN0
+    WS -.->|"USB : slcan"| CAN0
+    WICAN -->|"USB : commandes X, état"| USBC
+    WICAN -->|"Wi-Fi ou partage iPhone : PUT /api/archive"| INGEST
     TIMER <-->|"HTTP + jeton"| INGEST
     DATA -->|"chaque nuit"| HETZNER
     DASHN --> BROWSER
     DASHL --> BROWSER
 ```
 
-## 2. Les trois chemins d'un trajet
+## 2. Les deux chemins d'un trajet
 
-Un trajet peut arriver au NAS par trois chemins. Tous passent par le même code de décodage (`core/frames.py`) et produisent les mêmes fichiers.
+Un trajet arrive au NAS par deux chemins. Tous deux passent par le même code de décodage (`core/frames.py`) et
+produisent les mêmes fichiers.
 
 ```mermaid
 flowchart TB
@@ -71,34 +71,26 @@ flowchart TB
         A3 --> A4["dcipher sync<br/>à la fin et toutes les 15 min"]
     end
 
-    subgraph B["B. Carte seule, Wi-Fi"]
-        B1["Enregistreur autonome<br/>trames filtrées"] --> B2["Journal flash"]
-        B2 --> B3["PUT /api/trip<br/>dès qu'un Wi-Fi connu est visible"]
-    end
-
-    subgraph C["C. Carte seule, USB"]
-        C1["Journal flash"] --> C2["dcipher board sync<br/>commandes X"]
-        C2 --> C3["Décodé sur le laptop"]
-        C3 --> C4["dcipher push"]
+    subgraph B["B. Carte seule"]
+        B1["Enregistreur autonome<br/>bus entier, sans filtre"] --> B2["Archive<br/>microSD ou mémoire interne"]
+        B2 --> B3["PUT /api/archive<br/>plus ancien d'abord, Wi-Fi connu ou partage"]
     end
 
     BUS --> A1
     BUS --> B1
-    BUS --> C1
 
     STORE[("NAS : data/sessions<br/>.bin, .log, .sqlite")]
     A4 -->|"PUT /api/session-file"| STORE
-    B3 -->|"décodé par ingest"| STORE
-    C4 -->|"PUT /api/session-file"| STORE
+    B3 -->|"ingest : archive, découpage, décodage"| STORE
     STORE --> VIEW["Tableau de bord"]
 ```
 
-| | A. Laptop | B. Carte, Wi-Fi | C. Carte, USB |
-|---|---|---|---|
-| Trames gardées | toutes (~205 Mo/h) | diagnostic + diffusées filtrées (~2 Mo/h) | comme B |
-| Interroge le calculateur | oui | non par défaut (`POLL=1` pour oui) | comme B |
-| Décodage | en direct, sur le laptop | sur le NAS, à la réception | sur le laptop, à l'import |
-| Effacement de la carte | sans objet | NAS a renvoyé l'empreinte | NAS confirme l'empreinte, la carte la recalcule |
+| | A. Laptop | B. Carte seule |
+|---|---|---|
+| Trames gardées | toutes (~205 Mo/h) | toutes (~45 Mo/h, format binaire) |
+| Interroge le calculateur | oui | non par défaut (`POLL=1` pour oui), liste fournie par le NAS |
+| Découpage, décodage | en direct, sur le laptop | sur le NAS, au fil de la réception |
+| Libération de la carte | sans objet | secteurs marqués envoyés quand le NAS renvoie l'empreinte |
 
 ## 3. Déploiement sur le NAS
 
@@ -526,76 +518,80 @@ flowchart TB
     GUARD -->|"accepté"| POOL["Pool d'émission<br/>8 trames, 16 essais au plus"]
     GUARD -->|"refusé"| BELL["BELL, rien sur le bus"]
     POOL --> TWAI
-    PARSE -->|"lignes X, canal fermé"| SVC["tripusb : service USB"]
-    SVC --> RING[("Journal flash")]
+    PARSE -->|"lignes X, canal fermé"| SVC["board_service : état, microSD, veille"]
 ```
 
 ### Mode autonome
 
 ```mermaid
 flowchart TB
-    subgraph LOGGER["logger_task : cœur 1, priorité 6"]
-        Q["File TWAI"] --> TRIP["tc_trip_frame<br/>début, fin de trajet"]
-        TRIP --> FILTER["tc_filter_keep<br/>diagnostic, diffusées listées"]
-        FILTER --> ENC["Encodage du trajet"]
-        POLL["tc_poll_next<br/>si POLL=1, 50 ms au moins"]
-        HK["housekeeping<br/>débordements, fin de trajet"]
+    subgraph LOGGER["logger_task : cœur 1, priorité 8"]
+        Q["File TWAI"] --> CAP["tc_capture_frame<br/>début, fin de capture"]
+        CAP --> ENC["Encodage, toutes les trames"]
+        POLL["tc_poll_next<br/>si POLL=1, moteur tournant, 50 ms au moins"]
+        HK["housekeeping<br/>débordements, repère d'heure, fin de capture"]
+    end
+
+    subgraph WRITER["archive : cœur 1, priorité 7"]
+        BUF["Tampons de 4 Ko<br/>réservoir de 256 en PSRAM"] --> STOREC{"microSD ?"}
+        STOREC -->|oui| SD[("microSD<br/>anneau de secteurs")]
+        STOREC -->|"non, ou 3 échecs"| FLASH[("Partition trips<br/>14,6 Mo")]
     end
 
     subgraph NET["net_task : cœur 0, priorité 4"]
-        SCAN["Recherche Wi-Fi<br/>toutes les 30 s"] --> PICK["Réseau connu le plus fort"]
-        PICK --> SESSION["Heure, trajets, état"]
+        SCAN["Recherche<br/>toutes les 30 s, 5 s en début de capture"] --> PICK["Réseau connu le plus fort,<br/>sinon partage par Tailscale"]
+        PICK --> SESSION["Heure, liste d'interrogation,<br/>archive du plus ancien au plus récent, état"]
     end
 
     LED["led_task<br/>priorité 2"]
-    LOCK{{"Verrou du journal<br/>un secteur à la fois"}}
-    RING[("Partition trips<br/>14,6 Mo, secteurs de 4 Ko")]
     NAS["NAS : ingest"]
     TWAIT["TWAI"]
+    NVS[("NVS : liste d'interrogation")]
 
     TWAIT --> Q
     POLL -->|"slcan_tx_allowed"| TWAIT
-    ENC --> LOCK --> RING
-    SESSION --> LOCK
+    ENC --> BUF
+    SD --> SESSION
+    FLASH --> SESSION
     SESSION <-->|"HTTP"| NAS
+    SESSION --> NVS
+    NVS --> POLL
     SESSION --> LED
 ```
 
-### Vie d'un trajet sur la carte
+### Vie d'un secteur de l'archive
+
+Une *capture* va de la première trame jusqu'à 10 s de bus muet ; les trajets sont découpés par le NAS.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Attente
-    Attente --> EnTrajet: régime 186 au moins 300 tr/min
-    EnTrajet --> Fermeture: moteur coupé 2 min
-    EnTrajet --> Fermeture: moteur coupé 5 s, Wi-Fi connu vu sous 45 s
-    EnTrajet --> Fermeture: bus muet 10 s
-    Fermeture --> Attente
-    Fermeture --> EnAttenteEnvoi: secteurs écrits
+    [*] --> EnRAM: trames de la capture
+    EnRAM --> Ecrit: tampon plein, capture fermée, veille
+    EnRAM --> Perdu: plus de tampon libre, compté (archive_lost)
 
-    state EnAttenteEnvoi {
-        [*] --> Journal
-        Journal --> Envoi: Wi-Fi connu visible
-        Envoi --> Journal: échec, nouvel essai
+    state Ecrit {
+        [*] --> EnAttente
+        EnAttente --> Envoi: lien au NAS
+        Envoi --> EnAttente: échec, nouvel essai
     }
 
-    EnAttenteEnvoi --> Envoye: empreinte confirmée
-    EnAttenteEnvoi --> Ecrase: journal plein, plus ancien non envoyé
-    Envoye --> [*]: secteurs réutilisés
-    Ecrase --> [*]: compté dans l'état
+    Ecrit --> Envoye: empreinte confirmée par le NAS
+    Ecrit --> Ecrase: anneau plein, plus ancien non envoyé, compté
+    Envoye --> [*]: secteur réutilisé
+    Ecrase --> [*]
 ```
 
-Motifs de la LED verte (GPIO17) en mode autonome :
+Motifs de la LED verte de la Waveshare (GPIO17) en mode autonome ; WiCAN Pro : `firmware/led.md`.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Eteinte
-    Eteinte --> Lente: trajets en attente, recherche
+    Eteinte --> Lente: secteurs en attente, recherche
     Lente --> Rapide: envoi
     Rapide --> Fixe5s: fini
     Rapide --> Impulsions3: échec
     Fixe5s --> Eteinte: plus rien en attente
-    Fixe5s --> Lente: trajets encore en attente
+    Fixe5s --> Lente: secteurs encore en attente
     Impulsions3 --> Lente
 ```
 
@@ -607,11 +603,11 @@ stateDiagram-v2
 flowchart TB
     S["device.json"] --> NEVER{"Reçu au moins une fois ?"}
     NEVER -->|non| N["never : aucun contact"]
-    NEVER -->|oui| UP{"state uploading<br/>depuis moins de 2 min ?"}
-    UP -->|oui| U["uploading : blanc pulsé"]
-    UP -->|non| AL{"Erreurs flash, trajets écrasés,<br/>bus-off, trames perdues ?"}
-    AL -->|oui| A["alert : ambre"]
-    AL -->|non| PE{"Trajets en attente ?"}
+    NEVER -->|oui| UP{"state uploading ou live<br/>depuis moins de 2 min ?"}
+    UP -->|oui| U["uploading ou live"]
+    UP -->|non| AL{"Archive en panne, erreurs d'écriture,<br/>secteurs écrasés, pertes, bus-off,<br/>trames perdues ?"}
+    AL -->|oui| A["alert"]
+    AL -->|non| PE{"Secteurs en attente ?"}
     PE -->|oui| W["waiting"]
     PE -->|non| O["ok : tout envoyé"]
 ```

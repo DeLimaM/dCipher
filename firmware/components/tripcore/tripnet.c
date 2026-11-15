@@ -37,8 +37,7 @@ void tn_init(tn_t *n)
 
 bool tn_wants_connection(const tn_inputs_t *in)
 {
-    return in->configured &&
-           (in->capturing || in->pending > 0 || in->status_due || !in->time_known || in->archive_pending);
+    return in->configured && (in->capturing || in->unsent > 0 || in->status_due || !in->time_known);
 }
 
 bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms)
@@ -131,19 +130,6 @@ bool tn_parse_now_ms(const char *json, uint64_t *out)
     return true;
 }
 
-tn_ack_t tn_parse_live_ack(int http_status, const char *json, uint32_t *offset)
-{
-    if (http_status == 422) {
-        return TN_ACK_REFUSED;
-    }
-    uint64_t value;
-    if ((http_status != 200 && http_status != 409) || !parse_number(json, "\"offset\":", &value) || value > UINT32_MAX) {
-        return TN_ACK_ERROR;
-    }
-    *offset = (uint32_t)value;
-    return TN_ACK_OK;
-}
-
 bool tn_parse_archive_ack(int http_status, const char *json, const char *sha256, uint32_t upto)
 {
     uint64_t next;
@@ -189,7 +175,7 @@ tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms, bool rgb)
     if (!rgb) {
         return net_on ? white : off;
     }
-    if (!s->bridge && !s->fault) { /* le réseau passe devant l'état de fond, sauf panne du journal */
+    if (!s->bridge && !s->fault) { /* le réseau passe devant l'état de fond, sauf panne de l'archive */
         switch (s->net) {
         case TN_LED_SEARCH:
         case TN_LED_UPLOAD:
