@@ -10,7 +10,7 @@ DEFS_PATH = Path(__file__).resolve().parents[1] / "definitions.yaml"
 
 
 def segment(payload: bytes, pad: int = 0x55) -> list[bytes]:
-    """Découpe un message en trames ISO-TP de 8 octets (côté émetteur)."""
+    """Splits a message into 8-byte ISO-TP frames (sender side)."""
     if len(payload) <= 7:
         return [bytes([len(payload), *payload]).ljust(8, bytes([pad]))]
     frames = [bytes([0x10 | (len(payload) >> 8), len(payload) & 0xFF, *payload[:6]])]

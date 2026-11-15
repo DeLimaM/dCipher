@@ -84,7 +84,7 @@ def test_invalid(body, message):
 
 
 def test_definitions_reelles_lisent_le_maximum_de_pression_collecteur():
-    """0x4F octet D × 10 kPa : sert à valider l'échelle du PID 0x0B."""
+    """0x4F byte D × 10 kPa: used to validate the scale of PID 0x0B."""
     defs = load(Path(__file__).resolve().parents[2] / "definitions.yaml")
     signal = next(s for s in defs.signals if s.name == "map_max_kpa")
     assert signal.ident == 0x4F
@@ -161,11 +161,11 @@ def test_nom_partage_entre_derive_et_trame_diffusee_refuse():
 @pytest.mark.parametrize(
     ("can_id", "trame", "attendu"),
     [
-        (0x646, "00410A2881562AA0", {"trip_l100": 6.5, "trip_km": 520.0, "trip_fuel_l": 34.2}),  # écran de bord
+        (0x646, "00410A2881562AA0", {"trip_l100": 6.5, "trip_km": 520.0, "trip_fuel_l": 34.2}),  # dashboard display
         (0x186, "00002F9320FA22", {"pedal_pct": 100.0, "rpm_can": 0.0, "torque_can": -19.5}),
         (0x186, "00002F93200022", {"pedal_pct": 0.0, "rpm_can": 0.0, "torque_can": -19.5}),
         (0x66A, "05FE006363C00000", {"fuel_counter": 99.0}),
-        # 12E en virage à droite, puis en freinage : latéral, longitudinal et lacet du capteur de l'ESP
+        # 12E in a right turn, then braking: lateral, longitudinal and yaw from the ESP sensor
         (0x12E, "B67F9B6A60FFFF00", {"lat_g": -101 * 0.00444, "long_g": -17 * 0.00474, "yaw_rate": -346 * 0.1119}),
         (0x12E, "8A80088100FFFF00", {"lat_g": 8 * 0.00444, "long_g": -61 * 0.00474, "yaw_rate": 16 * 0.1119}),
         (0x352, "5D00003D", {"brake_pressure": 61.0}),
@@ -209,7 +209,7 @@ def test_identifiants_ddt(did, nom, octets, attendu):
 def test_puissance_calculee_depuis_le_couple_et_le_regime():
     derive = {d.name: d for d in load(REELLES).derived}
     assert derive["power_kw"].unit == "kW"
-    # 220 Nm à 1750 tr/min : couple maximal annoncé du K9K 90 ch, 40 kW ; négative en frein moteur.
+    # 220 Nm at 1750 rpm: rated maximum torque of the K9K 90 hp, 40 kW; negative under engine braking.
     assert derive["power_kw"].formula({"torque_can": 220.0, "rpm_can": 1750.0}) == pytest.approx(40.32, abs=0.01)
     assert derive["power_kw"].formula({"torque_can": -20.0, "rpm_can": 2000.0}) == pytest.approx(-4.19, abs=0.01)
 
@@ -223,5 +223,5 @@ def test_consommation_calculee_depuis_la_quantite_injectee():
 
 def test_cadence_totale_sous_la_limite_du_poller():
     defs = load(REELLES)
-    absents = {"fuel_rate", "fuel_level"}  # non annoncés par la voiture
+    absents = {"fuel_rate", "fuel_level"}  # not announced by the car
     assert sum(1 / s.period for s in defs.signals if s.name not in absents) < 1 / defs.min_interval

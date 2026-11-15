@@ -1,6 +1,6 @@
-"""Identification du calculateur : OBD mode 09 et UDS 0x22 F180–F19F.
+"""ECU identification: OBD mode 09 and UDS 0x22 F180–F19F.
 
-Noms des identifiants : ISO 14229-1 annexe C, repris de udsoncan
+Identifier names: ISO 14229-1 annex C, taken from udsoncan
 (`udsoncan/common/dids.py`).
 """
 
@@ -45,7 +45,7 @@ UDS_ID_NAMES: dict[int, str] = {
     0xF19F: "Entity",
 }
 
-# Infotypes du mode 09 lus à l'identification → type d'événement
+# Mode 09 infotypes read at identification → event type
 OBD_TEXT_INFOTYPES: dict[int, str] = {0x02: "vin", 0x04: "calid", 0x0A: "ecu_name"}
 
 NRC_NAMES: dict[int, str] = {
@@ -59,13 +59,13 @@ NRC_NAMES: dict[int, str] = {
     0x7F: "service not supported in this session",
 }
 
-# Bourrage des champs texte d'identification. Pas 0x55 : c'est « U », qui
-# peut terminer un VIN ou une référence.
+# Padding of identification text fields. Not 0x55: that is "U", which
+# can end a VIN or a part number.
 _PAD = b"\x00\x20\xff"
 
 
 def render(data: bytes) -> str:
-    """Texte ASCII si imprimable une fois le bourrage retiré, sinon hexadécimal."""
+    """ASCII text if printable once the padding is removed, hexadecimal otherwise."""
     core = data.strip(_PAD)
     if core and all(0x20 <= b < 0x7F for b in core):
         return core.decode("ascii")
@@ -84,7 +84,7 @@ class Identification:
     uds_stopped: str | None = None
 
     def summary(self) -> str:
-        """Résumé d'une ligne pour la table `event`."""
+        """One-line summary for the `event` table."""
         ok = ",".join(f"{d:04X}" for d in self.uds)
         refused = ",".join(f"{d:04X}:{n:02X}" for d, n in self.uds_refused.items())
         silent = ",".join(f"{d:04X}" for d in self.uds_silent)
@@ -92,7 +92,7 @@ class Identification:
         return f"read={ok or '-'} refused={refused or '-'} silent={silent or '-'}{stop}"
 
     def report(self) -> str:
-        """Fiche d'identification lisible."""
+        """Readable identification sheet."""
         lines = ["== Identification =="]
         lines.append(f"VIN (09 02)            : {self.vin or 'no response'}")
         lines.append(f"Calibration (09 04)    : {self.calid or 'no response'}")

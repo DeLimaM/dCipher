@@ -7,7 +7,7 @@
 #define LED_SENDING_HALF_MS 100u
 #define LED_IDLE_PERIOD_MS 2000u
 #define LED_IDLE_ON_MS 100u
-#define LED_LEVEL 200u /* sur 255 : niveau de wican-fw */
+#define LED_LEVEL 200u /* out of 255: wican-fw level */
 
 int tn_pick_network(const char *const *known, size_t known_count, const tn_ap_t *aps, size_t ap_count)
 {
@@ -89,7 +89,7 @@ tn_link_t tn_choose_link(const tn_inputs_t *in, bool hotspot_seen, int best_know
     return hotspot_seen && in->hotspot_ready ? TN_LINK_HOTSPOT : TN_LINK_NONE;
 }
 
-/* Le nombre qui suit "clé": dans une réponse JSON du NAS. */
+/* The number following "key": in a JSON answer from the NAS. */
 static bool parse_number(const char *json, const char *key, uint64_t *out)
 {
     const char *p = strstr(json, key);
@@ -216,7 +216,7 @@ bool tn_host_switch_due(tn_host_t *h, bool connected, uint64_t now_ms)
         return false;
     }
     if (!connected) {
-        h->present = false; /* une seule absence et le délai repart de zéro */
+        h->present = false; /* a single absence and the delay starts over */
         if (!h->armed) {
             if (!h->absent) {
                 h->absent = true;

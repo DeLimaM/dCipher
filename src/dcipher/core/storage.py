@@ -1,4 +1,4 @@
-"""Stockage d'une session : couche brute (candump) + couche décodée (SQLite)."""
+"""Session storage: raw layer (candump) + decoded layer (SQLite)."""
 
 from __future__ import annotations
 
@@ -25,20 +25,20 @@ class RawFrame:
     data: bytes
 
 
-# ---------------------------------------------------------------- brute ----
+# ------------------------------------------------------------------ raw ----
 
 _LINE = re.compile(r"^\((\d+\.\d+)\)\s+(\S+)\s+([0-9A-Fa-f]{3}|[0-9A-Fa-f]{8})#(R\d?|[0-9A-Fa-f]*)\s*$")
 
 
 def format_raw(frame: RawFrame) -> str:
-    """Format `candump -l`, relu par `canplayer`."""
+    """`candump -l` format, read back by `canplayer`."""
     ident = f"{frame.can_id:08X}" if frame.ext else f"{frame.can_id:03X}"
     payload = "R" if frame.rtr else frame.data.hex().upper()
     return f"({frame.ts:.6f}) {frame.iface} {ident}#{payload}\n"
 
 
 def parse_raw(line: str) -> RawFrame | None:
-    """Ligne candump → trame ; None pour les lignes vides ou non reconnues."""
+    """candump line → frame; None for empty or unrecognised lines."""
     m = _LINE.match(line)
     if m is None:
         return None
@@ -79,7 +79,7 @@ class RawLog:
             self._fh.close()
 
 
-# -------------------------------------------------------------- décodée ----
+# -------------------------------------------------------------- decoded ----
 
 SCHEMA = """
 CREATE TABLE session (
@@ -107,7 +107,7 @@ def utc_iso(ts: float | None = None) -> str:
 
 
 class SessionDb:
-    """Une base SQLite par session. Écritures groupées, sûres entre threads."""
+    """One SQLite database per session. Grouped writes, thread-safe."""
 
     def __init__(
         self,
@@ -126,8 +126,8 @@ class SessionDb:
         self.path = path
         self._lock = threading.Lock()
         self._db = sqlite3.connect(path, check_same_thread=False)
-        # WAL : lecture en direct par le tableau de bord. Journal classique quand le lecteur est sur un montage en
-        # lecture seule, où SQLite ne peut pas créer le -shm du WAL (direct servi par le NAS).
+        # WAL: live reading by the dashboard. Classic journal when the reader is on a read-only mount, where SQLite
+        # cannot create the WAL's -shm (live view served by the NAS).
         self._db.execute(f"PRAGMA journal_mode={'DELETE' if rollback_journal else 'WAL'}")
         self._db.executescript(SCHEMA)
         self._db.execute(
@@ -165,7 +165,7 @@ class SessionDb:
             self._db.commit()
 
     def suspend(self) -> None:
-        """Ferme sans marquer la fin : la session pourra reprendre, ou rester « interrompue »."""
+        """Closes without marking the end: the session can resume, or stay "interrupted"."""
         with self._lock:
             self._db.commit()
             self._db.close()

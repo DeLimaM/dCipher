@@ -1,4 +1,4 @@
-"""Ce que toutes les commandes partagent : emplacements par défaut, erreur à afficher, arrêt propre."""
+"""What all commands share: default locations, error to display, clean shutdown."""
 
 from __future__ import annotations
 

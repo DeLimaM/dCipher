@@ -1,5 +1,5 @@
-/* Thème : celui du système par défaut, clair ou sombre au choix (bouton ou touche T), retenu par le navigateur.
-   Chargé dans <head>, avant la feuille de style : la page s'affiche d'emblée dans le bon thème, sans éclair. */
+/* Theme: the system one by default, light or dark by choice (button or T key), remembered by the browser.
+   Loaded in <head>, before the stylesheet: the page shows in the right theme straight away, without a flash. */
 "use strict";
 
 const THEME_KEY = "dcipher-theme";
@@ -9,7 +9,7 @@ function storedTheme() {
     const value = localStorage.getItem(THEME_KEY);
     return value === "light" || value === "dark" ? value : null;
   } catch (error) {
-    return null; // stockage refusé (navigation privée) : le thème du système
+    return null; // storage refused (private browsing): the system theme
   }
 }
 function effectiveTheme() {

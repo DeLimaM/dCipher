@@ -1,4 +1,4 @@
-"""Tableau de bord : calculs, lecture des sessions, serveur. Aucun bus, aucun navigateur."""
+"""Dashboard: computations, session reading, server. No bus, no browser."""
 
 import gzip
 import http.client
@@ -124,11 +124,11 @@ def get_json(server, path):
     return json.loads(body)
 
 
-# ------------------------------------------------------------------ calculs ----
+# ------------------------------------------------------------------ computations ----
 
 
 def test_stats_ponderees_par_le_temps():
-    # 10 s à 0 puis 30 s à 100 : la moyenne simple dirait 50.
+    # 10 s at 0 then 30 s at 100: the plain mean would say 50.
     stats = weighted_stats([0.0, 10.0], [0.0, 100.0], 0.0, 40.0)
     assert stats["mean"] == pytest.approx(75.0)
     assert (stats["min"], stats["max"], stats["median"], stats["count"]) == (0.0, 100.0, 100.0, 2)
@@ -184,7 +184,7 @@ def test_taux_du_compteur_passe_a_zero_en_coupure_et_ignore_la_remise_a_zero():
     rate.feed(0.5, 101.0)
     apres_trou = rate.feed(10.0, 102.0)
     assert (1.5, 0.0) in apres_trou and (9.9, 0.0) in apres_trou
-    remise = rate.feed(11.5, 0.0)  # 102 → 0 : remise à zéro, pas 154 comptes
+    remise = rate.feed(11.5, 0.0)  # 102 → 0: reset, not 154 counts
     assert remise[-1][1] < 2.0
 
 
@@ -206,7 +206,7 @@ def test_carte_de_chaleur():
     assert carte["max"] == 2 and carte["y_min"] == 10.0
     assert carte["cells"][0][4] == 2 and carte["cells"][-1][-1] == 1
     assert heatmap([100.0], [1.0], "x") is None
-    assert heatmap([1000.0], [5.0], "x")["max"] == 1  # une seule valeur en y
+    assert heatmap([1000.0], [5.0], "x")["max"] == 1  # a single value in y
 
 
 def test_reduction_garde_les_extremes():
@@ -237,7 +237,7 @@ def test_indicateurs_du_trajet():
     assert k["cut_s"] == 10
     assert k["fuel_calc_l"] == pytest.approx(0.06)
     assert k["l100_calc"] == pytest.approx(12.0)
-    assert k["trip_km_delta"] == 0.0  # grille à 1 Hz : la mesure de t = 60 s tombe hors de la portion
+    assert k["trip_km_delta"] == 0.0  # 1 Hz grid: the measure at t = 60 s falls outside the span
     assert k["eco_share"] == 1.0
     assert k["counter_counts"] == 120.0
 
@@ -284,7 +284,7 @@ def test_coupure_detectee_par_la_quantite_si_disponible():
 
 def test_paires_ponderees_par_le_temps():
     paires, vues = weighted_pairs([0.0, 10.0, 50.0], [1.0, 2.0, 3.0], 5.0, 60.0, cap=30.0)
-    # 1 tenu de 5 à 10 ; 2 tenu 30 s au plus ; 3 de 50 jusqu'à la fin de la portion.
+    # 1 held from 5 to 10; 2 held 30 s at most; 3 from 50 to the end of the span.
     assert paires == [(1.0, 5.0), (2.0, 30.0), (3.0, 10.0)] and vues == [0, 1, 2]
     assert weighted_pairs([0.0], [1.0], 5.0, 5.0) == ([], [0])
 
@@ -292,13 +292,13 @@ def test_paires_ponderees_par_le_temps():
 def test_centiles_par_cases_additionnables():
     cases = value_bins([(10.0, 10.0), (20.0, 30.0), (21.0, 10.0)], 1.0)
     assert cases == {10: 10.0, 20: 30.0, 21: 10.0}
-    assert value_bins([(0.3, 1.0)], 0.1) == {3: 1.0}  # pas de case perdue à l'arrondi
+    assert value_bins([(0.3, 1.0)], 0.1) == {3: 1.0}  # no cell lost to rounding
     assert bins_quantile(cases, 1.0, 0.1, 10.0, 21.0) == 10.5
     assert bins_quantile(cases, 1.0, 0.5, 10.0, 21.0) == 20.5
-    assert bins_quantile(cases, 1.0, 0.95, 10.0, 21.0) == 21.0  # milieu de case borné par le vrai maximum
+    assert bins_quantile(cases, 1.0, 0.95, 10.0, 21.0) == 21.0  # middle of the cell bounded by the true maximum
     assert bins_quantile(cases, 1.0, 0.0, 10.2, 21.0) == 10.5
     assert bins_quantile({}, 1.0, 0.5, 0.0, 1.0) is None
-    assert bins_quantile({1: 1.0}, 1.0, 1.5, 0.0, 9.0) == 9.0  # au-delà du total : le maximum
+    assert bins_quantile({1: 1.0}, 1.0, 1.5, 0.0, 9.0) == 9.0  # beyond the total: the maximum
 
 
 def test_stats_ponderees_situent_les_extremes():
@@ -313,9 +313,9 @@ def test_signaux_a_changement():
     assert cap_for("a", noms) == math.inf and cap_for("b", noms) == HOLD_CAP_SECONDS
 
 
-# ------------------------------------------------------- tous trajets confondus ----
+# ------------------------------------------------------- over all trips ----
 
-# Un second trajet en écoute seule : trames diffusées, carburant par le compteur 66A, mode normal.
+# A second trip in listen-only mode: broadcast frames, fuel from counter 66A, normal mode.
 DIFFUSE = [
     *[(float(t), "rpm_can", 2000.0) for t in range(0, 121)],
     *[(float(t), "speed_can", 72.0) for t in range(0, 121)],
@@ -341,11 +341,11 @@ def test_cumul_des_indicateurs_de_deux_trajets():
     assert k["trips"] == 2 and k["duration_s"] == 180 and k["moving_s"] == 170 and k["idle_s"] == 10
     assert k["distance_km"] == pytest.approx(0.5 + 2.4)
     assert k["avg_speed_moving"] == pytest.approx(2.9 / (170 / 3600))
-    # Carburant : quantité injectée pour A (0,06 L), 240 comptes du 66A pour B.
+    # Fuel: injected quantity for A (0.06 L), 240 counts of 66A for B.
     assert k["fuel_l"] == pytest.approx(0.06 + 240 * 0.081 / 1000)
     assert k["fuel_sources"] == {"injection": 1, "counter": 1} and k["fuel_km"] == pytest.approx(2.9)
     assert k["l100"] == pytest.approx(100 * k["fuel_l"] / 2.9)
-    assert k["eco_share"] == pytest.approx(60 / 180)  # pondéré par le temps : 60 s en éco sur 180
+    assert k["eco_share"] == pytest.approx(60 / 180)  # time-weighted: 60 s in eco out of 180
     assert [(r["id"], r["top_speed"], r["eco_known_s"]) for r in tout["trips"]] == [("A", 36.0, 60), ("B", 72.0, 120)]
 
 
@@ -355,7 +355,7 @@ def test_cumul_des_bandes_et_de_la_carte():
     assert sum(b["seconds"] for b in vitesse["bands"]) == 180 and vitesse["trips"] == 2
     assert {b["label"]: b["seconds"] for b in vitesse["bands"]}["70–90"] == 120
     assert vitesse["title"] == "Time by speed" and vitesse["unit"] == "km/h" and vitesse["type"] == "speed"
-    assert tout["histograms"]["boost"]["trips"] == 1  # B n'a pas la suralimentation
+    assert tout["histograms"]["boost"]["trips"] == 1  # B has no boost
     carte = tout["heatmap"]
     assert carte["y_label"] == "Torque (Nm)" and carte["trips"] == 2
     assert sum(map(sum, carte["cells"])) == 180 and len(carte["cells"]) <= 16
@@ -372,7 +372,7 @@ def test_cumul_des_mesures_pondere_et_situe_les_extremes():
     assert (regime["min"], regime["min_trip"], regime["min_t"]) == (800.0, "A", 0.0)
     assert (regime["max"], regime["max_trip"], regime["max_t"]) == (2000.0, "B", 0.0)
     couple = merge_totals([({"id": "C", "t0": T0 - 0.00049, "started": "c"}, trajets[0][1])], {})["table"]
-    assert {r["id"]: r for r in couple}["rpm"]["max_t"] == 60.0  # au millième, comme les instants envoyés à la page
+    assert {r["id"]: r for r in couple}["rpm"]["max_t"] == 60.0  # to the thousandth, like the times sent to the page
     assert regime["trips"] == 2 and regime["stddev"] > a["stddev"]
     assert lignes["torque"]["status"] == "unverified" and lignes["rpm"]["status"] == ""
     assert lignes["boost"]["trips"] == 1 and lignes["boost"]["unit"] == "bar"
@@ -389,11 +389,11 @@ def test_cumul_sans_trajet():
 
 def test_cases_fines_de_la_carte_regroupees_sans_chevauchement():
     cases = heat_cells([1000.0, 1000.0, 2100.0, 100.0, None, 99999.0], [12.0, 13.0, -7.0, 50.0, 1.0, 0.0], 5.0)
-    assert cases == {(4, 2): 2, (8, -2): 1, (19, 0): 1}  # sous 300 tr/min ou sans valeur : rien
+    assert cases == {(4, 2): 2, (8, -2): 1, (19, 0): 1}  # below 300 rpm or without a value: nothing
     carte = heat_from_cells(cases, 5.0, "Torque (Nm)")
     assert (carte["y_min"], carte["y_step"], len(carte["cells"]), carte["max"]) == (-10.0, 5.0, 5, 2)
     assert carte["cells"][4][4] == 2 and carte["cells"][0][8] == 1
-    large = heat_from_cells({(0, -9): 3, (1, 40): 4}, 5.0, "x")  # 50 cases fines : regroupées par 4
+    large = heat_from_cells({(0, -9): 3, (1, 40): 4}, 5.0, "x")  # 50 fine cells: grouped by 4
     assert len(large["cells"]) == 13 and large["y_step"] == 20.0 and large["y_min"] == -45.0
     assert sum(map(sum, large["cells"])) == 7
     assert heat_from_cells({}, 5.0, "x") is None
@@ -406,8 +406,8 @@ SUIE = [(0.0, "soot_g", 5.0), (60.0, "soot_g", 5.5)]
 def garage(tmp_path, defs):
     session(tmp_path / "20261107T100000Z.sqlite", defs, TRAJET)
     session(tmp_path / "20261107T110000Z.sqlite", defs, [(t + 0.0, "speed", 54.0) for t in range(0, 121)] + SUIE)
-    session(tmp_path / "20261107T120000Z.sqlite", defs, [(0.0, "rpm", 800.0), (5.0, "rpm", 800.0)])  # à l'arrêt
-    session(tmp_path / "20261107T130000Z.sqlite", defs, TRAJET, ended=False)  # en direct
+    session(tmp_path / "20261107T120000Z.sqlite", defs, [(0.0, "rpm", 800.0), (5.0, "rpm", 800.0)])  # stationary
+    session(tmp_path / "20261107T130000Z.sqlite", defs, TRAJET, ended=False)  # live
     return tmp_path
 
 
@@ -418,10 +418,10 @@ def test_stats_globales_sans_direct_ni_arret_calculees_une_fois(garage, defs, mo
     tout = magasin.overall(magasin.finished_trips())
     assert tout["totals"]["trips"] == 2 and tout["totals"]["distance_km"] == pytest.approx(0.5 + 1.8)
     suie = {r["id"]: r for r in tout["table"]}["soot"]
-    assert suie["status"] == "unverified" and suie["trips"] == 1  # statut des définitions actuelles
+    assert suie["status"] == "unverified" and suie["trips"] == 1  # status from the current definitions
     assert (suie["max"], suie["max_trip"], suie["max_t"]) == (5.5, "20261107T110000Z", 60.0)
     magasin.overall(magasin.finished_trips())
-    assert len(appels) == 2  # un calcul par trajet, pas par requête
+    assert len(appels) == 2  # one computation per trip, not per request
 
 
 def test_stats_globales_reprennent_les_mesures_deja_en_memoire(garage, defs, monkeypatch):
@@ -457,16 +457,16 @@ def test_chaque_page_est_connue_et_rendue():
     vue = (webserver.STATIC_DIR / "view.js").read_text(encoding="utf-8")
     boutons = re.findall(r'data-page="([a-z]+)"', page)
     connues = re.findall(r'"([a-z]+)"', re.search(r"const PAGES = \[([^\]]+)\]", base).group(1))
-    assert boutons == ["dash", "meas", "stats"] and connues == [*boutons, "diag"]  # diagnostics : par l'icône du lien
-    for nom in connues[:-1]:  # la dernière est la branche « sinon »
+    assert boutons == ["dash", "meas", "stats"] and connues == [*boutons, "diag"]  # diagnostics: through the link icon
+    for nom in connues[:-1]:  # the last one is the "else" branch
         assert f'S.page === "{nom}"' in vue
     assert re.findall(r'data-scope="([a-z]+)"', page) == ["live", "trip", "all"]
-    # Anciens liens partagés : leurs onglets mènent à la page qui les remplace.
+    # Old shared links: their tabs lead to the page that replaces them.
     assert 'OLD_TABS = { dashboard: "dash", charts: "meas", stats: "stats", diagnostics: "diag" }' in vue
     assert 'tab === "overall"' in vue
 
 
-# ----------------------------------------------------- définitions ↔ interface ----
+# ----------------------------------------------------- definitions ↔ interface ----
 
 
 def test_chaque_signal_a_sa_place_dans_l_interface(defs):
@@ -496,7 +496,7 @@ def test_statuts_apres_les_trajets_du_07_11(defs):
 
 
 def test_aucune_temperature_d_huile_presentee():
-    """DID 2007 et PID 0x5C suivent tous deux l'eau : diagnostic seulement."""
+    """DID 2007 and PID 0x5C both follow the coolant: diagnostics only."""
     assert "oil" not in measures.MEASURE_BY_ID
     assert {"oil_pid", "oil_temp"} <= measures.DIAGNOSTIC_ONLY
     sources = {s["s"] for m in measures.MEASURES for s in m["sources"]}
@@ -506,19 +506,19 @@ def test_aucune_temperature_d_huile_presentee():
 def test_accelerations_et_frein_presentes():
     assert {"lat_g", "long_g"} <= set(measures.MEASURE_BY_ID)
     frein = measures.MEASURE_BY_ID["brake"]
-    # Échelle supposée : la valeur brute divisée par deux, plafonnée à 100 %.
+    # Assumed scale: the raw value divided by two, capped at 100 %.
     assert frein["type"] == "pedal" and frein["unit"] == "%" and frein["cap"] == 100
     assert frein["sources"] == [{"s": "brake_pressure", "k": 0.5}] and "assumed" in frein["title"]
     assert measures.scaled(frein, frein["sources"][0], 80.0) == 40.0
     assert measures.scaled(frein, frein["sources"][0], 254.0) == 100
     assert measures.scaled(measures.MEASURE_BY_ID["rpm"], {"s": "rpm"}, 900.0) == 900.0
     assert {"brake_switch", "yaw_rate"} <= measures.DIAGNOSTIC_ONLY
-    # L'embrayage n'a pas de mesure : seule la page lui garde une place vide.
+    # The clutch has no measure: only the page keeps an empty slot for it.
     assert "clutch" not in measures.MEASURE_BY_ID
 
 
 def test_frein_plafonne_dans_les_statistiques():
-    # 5 s à 30 %, puis 15 s au-delà du plafond : médiane et moyenne plafonnées aussi.
+    # 5 s at 30 %, then 15 s above the ceiling: median and mean capped too.
     series = {"brake_pressure": ([T0, T0 + 5], [60.0, 250.0])}
     lignes = {r["id"]: r for r in measure_rows(series, {}, frozenset(), T0, T0 + 20)}
     assert lignes["brake"]["min"] == 30.0 and lignes["brake"]["max"] == 100
@@ -577,11 +577,11 @@ def test_tableau_de_bord_et_page_des_mesures_designent_des_mesures_existantes():
     for ident in re.findall(r'"([a-z_0-9]+)"', choix):
         assert ident in connues, ident
     ordre = re.findall(r'"([a-z_0-9]+)"', re.search(r"const MEAS_ORDER = \[(.*?)\];", dash, re.S).group(1))
-    assert len(ordre) == 25 == len(set(ordre)) and set(ordre) <= connues  # grille 5 × 5
+    assert len(ordre) == 25 == len(set(ordre)) and set(ordre) <= connues  # 5 × 5 grid
     icones = re.search(r"const MEASURE_ICON = \{(.*?)\};", base, re.S).group(1)
     for ident in connues:
         assert re.search(rf"\b{ident}: ", icones), ident
-    assert 'const CLUTCH = { id: "clutch"' in base and "sources: [] }" in base  # pas de signal : barre vide
+    assert 'const CLUTCH = { id: "clutch"' in base and "sources: [] }" in base  # no signal: empty bar
 
 
 # ----------------------------------------------------------------- sessions ----
@@ -651,7 +651,7 @@ def test_journal_brut_indique(racine, defs):
     assert magasin.find("20261107T100000Z")["raw_path"] is None
 
 
-# ------------------------------------------------------------------- serveur ----
+# -------------------------------------------------------------------- server ----
 
 
 @pytest.mark.parametrize("chemin", ["/", "/app.js", "/dash.js", "/plot.js", "/stats.js", "/style.css"])
@@ -668,7 +668,7 @@ def test_comparaison_et_video_retirees(serveur, chemin):
 
 
 def test_interface_sans_ressource_externe():
-    """Dans la voiture, pas de réseau : tout doit être servi localement."""
+    """No network in the car: everything must be served locally."""
     page = (webserver.STATIC_DIR / "index.html").read_text(encoding="utf-8")
     scripts = [p.read_text(encoding="utf-8") for p in webserver.STATIC_DIR.glob("*.js")]
     assert len(scripts) == len(webserver.SCRIPTS) == 10
@@ -752,8 +752,8 @@ def test_api_statistiques_entiere_et_portion(serveur):
     lignes = {r["id"]: r for r in entiere["table"]}
     assert lignes["rpm"]["max"] == 1400.0 and lignes["rpm"]["unit"] == "rpm" and lignes["rpm"]["type"] == "rpm"
     assert lignes["boost"]["mean"] == pytest.approx(0.5) and lignes["boost"]["unit"] == "bar"
-    assert lignes["boost"]["name"] == "boost_rel_bar"  # et une seule ligne, pas aussi map_kpa ni boost_kpa
-    assert lignes["pedal"]["covered_s"] == 60.0  # signal à changement : tenu jusqu'au bout
+    assert lignes["boost"]["name"] == "boost_rel_bar"  # and a single line, not map_kpa or boost_kpa as well
+    assert lignes["pedal"]["covered_s"] == 60.0  # on-change signal: held to the end
     assert "eco" not in lignes
     assert sum(b["seconds"] for b in entiere["histograms"]["speed"]["bands"]) == 60
     assert entiere["heatmap"]["y_label"] == "Torque (Nm)"
@@ -794,13 +794,13 @@ def test_les_libelles_viennent_des_definitions_actuelles(tmp_path, defs):
     magasin = SessionStore(tmp_path, defs)
     catalogue = magasin.session_data(magasin.find("20261107T100000Z"))["catalog"]
     assert catalogue["rpm"]["label"] == "Engine speed" and catalogue["rpm"]["unit"] == "rpm"
-    assert catalogue["ancien"]["label"] == "Ancien signal"  # retiré des définitions : on garde ce qui est connu
+    assert catalogue["ancien"]["label"] == "Ancien signal"  # removed from the definitions: what is known is kept
 
 
 def test_api_statistiques_situent_les_extremes(serveur):
     lignes = {r["id"]: r for r in get_json(serveur, "/api/session/20261107T100000Z/stats")["table"]}
     regime = lignes["rpm"]
-    assert (regime["min_t"], regime["max_t"]) == (0.0, 60.0)  # en secondes depuis le début : la page y saute
+    assert (regime["min_t"], regime["max_t"]) == (0.0, 60.0)  # in seconds since the start: the page jumps there
     assert "min_ts" not in regime and regime["p05"] <= regime["median"] <= regime["p95"]
     portion = {r["id"]: r for r in get_json(serveur, "/api/session/20261107T100000Z/stats?from=20&to=30")["table"]}
     assert (portion["rpm"]["min_t"], portion["rpm"]["max_t"]) == (20.0, 30.0)
@@ -863,7 +863,7 @@ def test_direct_entretient_la_connexion_et_supporte_la_deconnexion(tmp_path, def
         response = conn.getresponse()
         assert response.readline().startswith(b":")
         conn.close()
-        time.sleep(0.1)  # le serveur écrit dans une connexion fermée : il doit s'arrêter sans erreur
+        time.sleep(0.1)  # the server writes to a closed connection: it must stop without error
     finally:
         db.close()
         server.shutdown()
@@ -901,7 +901,7 @@ def test_redecode_ecraser(tmp_path, capsys):
     brut.write_text("(1000000.000000) can0 5DE#0000000000000041\n")
     cible = tmp_path / "s.redecode.sqlite"
     assert cli.main(["redecode", str(brut)]) == 0
-    assert cli.main(["redecode", str(brut)]) == 2  # sans l'option : refus
+    assert cli.main(["redecode", str(brut)]) == 2  # without the option: refused
     assert cli.main(["redecode", "--overwrite", str(brut)]) == 0
     assert cible.exists()
     capsys.readouterr()
@@ -920,8 +920,8 @@ def test_redecode_ecraser_refuse_une_session_d_origine(tmp_path, capsys):
 def test_puissance_en_chevaux():
     mesure = measures.MEASURE_BY_ID["power"]
     assert mesure["unit"] == "hp" and mesure["sources"] == [{"s": "power_kw", "k": measures.KW_TO_METRIC_HP}]
-    assert 66 * mesure["sources"][0]["k"] == pytest.approx(90, abs=0.5)  # fiche du moteur : 66 kW, 90 ch
-    # Cadrans du tableau de bord : vitesse, régime, puissance, couple, dans cet ordre.
+    assert 66 * mesure["sources"][0]["k"] == pytest.approx(90, abs=0.5)  # engine data sheet: 66 kW, 90 hp
+    # Dashboard gauges: speed, engine speed, power, torque, in this order.
     dash = (webserver.STATIC_DIR / "dash.js").read_text(encoding="utf-8")
     assert 'dialCard("speed"), dialCard("rpm"), dialCard("power"), dialCard("torque"), gCard(), pedalsCard()' in dash
 
@@ -932,7 +932,7 @@ def test_titre_de_la_page():
 
 def test_polices_embarquees_avec_licence():
     assert "SIL Open Font License" in (webserver.STATIC_DIR / "Barlow.LICENSE").read_text(encoding="utf-8")
-    assert not list(webserver.STATIC_DIR.glob("uPlot*"))  # dessin maison sur canvas : plus de bibliothèque
+    assert not list(webserver.STATIC_DIR.glob("uPlot*"))  # home-made canvas drawing: no more library
 
 
 def test_pid_49_reserve_au_diagnostic():
@@ -940,7 +940,7 @@ def test_pid_49_reserve_au_diagnostic():
     assert "pedal" not in {src["s"] for m in measures.MEASURES for src in m["sources"]}
 
 
-# ------------------------------------------------------- cache et compression ----
+# ------------------------------------------------------- cache and compression ----
 
 SESSION_ID = "20261107T100000Z"
 DONNEES = f"/api/session/{SESSION_ID}/data"
@@ -971,7 +971,7 @@ def test_compression_si_le_navigateur_l_accepte(serveur, chemin):
     compresse, corps = demande(serveur, chemin, Accept_Encoding="gzip, deflate")
     assert compresse.getheader("Content-Encoding") == "gzip" and len(corps) < len(attendu)
     assert gzip.decompress(corps) == attendu
-    assert compresse.getheader("ETag") != brut.getheader("ETag")  # deux représentations, deux empreintes
+    assert compresse.getheader("ETag") != brut.getheader("ETag")  # two representations, two hashes
 
 
 def test_petite_reponse_non_compressee(serveur):
@@ -1003,7 +1003,7 @@ def test_trajet_termine_calcule_une_seule_fois(serveur, monkeypatch):
     appels = compter_lectures(monkeypatch)
     premier = demande(serveur, DONNEES)[1]
     assert demande(serveur, DONNEES)[1] == premier
-    assert demande(serveur, f"/api/session/{SESSION_ID}/stats")[0].status == 200  # mêmes mesures : déjà en mémoire
+    assert demande(serveur, f"/api/session/{SESSION_ID}/stats")[0].status == 200  # same measures: already in memory
     assert len(appels) == 1
 
 
@@ -1061,9 +1061,9 @@ def test_trajet_en_direct_jamais_garde(tmp_path, defs, monkeypatch):
 def test_centiles_du_cumul():
     lignes = {r["id"]: r for r in merge_totals(deux_trajets(), {})["table"]}
     regime = lignes["rpm"]
-    # A : 800 à 1 390 tr/min, une seconde chacun ; B : 2 000 tr/min pendant 120 s. Cases de 25 tr/min.
+    # A: 800 to 1,390 rpm, one second each; B: 2,000 rpm for 120 s. 25 rpm cells.
     assert regime["median"] == 2000.0 and regime["p95"] == 2000.0
-    assert regime["p05"] == 887.5  # 9e seconde de A : 880 tr/min, milieu de sa case
+    assert regime["p05"] == 887.5  # 9th second of A: 880 rpm, middle of its cell
     assert lignes["speed"]["p05"] <= lignes["speed"]["median"] <= lignes["speed"]["p95"]
 
 
@@ -1072,10 +1072,10 @@ def test_mesures_en_memoire_bornees(store, monkeypatch):
     premier, second = store.find("20261107T100000Z"), store.find("20261107T090000Z")
     appels = compter_lectures(monkeypatch)
     store.load_series(premier)
-    store.load_series(premier)  # le plus récent reste
+    store.load_series(premier)  # the most recent one stays
     assert len(appels) == 1
     store.load_series(second)
-    store.load_series(premier)  # le premier a été retiré
+    store.load_series(premier)  # the first one was removed
     assert len(appels) == 3
 
 
@@ -1085,16 +1085,16 @@ def test_cache_de_reponses_borne_en_octets():
 
     def corps(nom):
         calculs.append(nom)
-        return nom.encode() * 50  # 50 à 100 octets : sous le seuil de compression
+        return nom.encode() * 50  # 50 to 100 bytes: below the compression threshold
 
     cache.fetch(("a",), lambda: corps("a"))
     cache.fetch(("b",), lambda: corps("b"))
-    cache.fetch(("a",), lambda: corps("a"))  # déjà là : devient le plus récent
+    cache.fetch(("a",), lambda: corps("a"))  # already there: becomes the most recent
     assert calculs == ["a", "b"] and cache.size == 100
     cache.fetch(("gros",), lambda: b"x" * 280)
     assert cache.size <= 300
     cache.fetch(("a",), lambda: corps("a"))
-    assert calculs == ["a", "b", "a"]  # retiré par manque de place
+    assert calculs == ["a", "b", "a"]  # removed for lack of room
 
 
 def test_reponse_trop_grosse_pour_le_cache_servie_quand_meme():
@@ -1126,21 +1126,21 @@ def test_gros_fichier_compresse_une_fois():
 
 
 def test_pistes_sans_bibliotheque_et_dessinees_par_couches():
-    """Fond d'une piste (grille, courbes) gardé hors écran : chaque image ne redessine que curseur et sélection."""
+    """Track background (grid, curves) kept off-screen: each frame only redraws cursor and selection."""
     dessin = (webserver.STATIC_DIR / "plot.js").read_text(encoding="utf-8")
     assert "canvas._base" in dessin and "if (canvas._key !== key) { drawStripBase(" in dessin
-    assert "new ResizeObserver(" in dessin  # tailles suivies, jamais lues à chaque image
+    assert "new ResizeObserver(" in dessin  # sizes observed, never read on each frame
     vue = (webserver.STATIC_DIR / "view.js").read_text(encoding="utf-8")
     assert "uPlot" not in dessin + vue and 'addEventListener("dblclick", resetZoom)' in (
         webserver.STATIC_DIR / "app.js"
     ).read_text(encoding="utf-8")
 
 
-# ------------------------------------------------------- moniteur et thèmes ----
+# ------------------------------------------------------- monitor and themes ----
 
 
 def test_api_compteurs_de_la_liaison_comme_les_evenements(serveur):
-    """Le direct suit les manques et trames d'erreur sans relire tous les échantillons."""
+    """The live view follows misses and error frames without rereading all the samples."""
     compteurs = get_json(serveur, "/api/session/20261107T100000Z/counts")
     assert compteurs == get_json(serveur, "/api/session/20261107T100000Z/events")["counts"]
     assert compteurs["miss"] == 2
@@ -1148,7 +1148,7 @@ def test_api_compteurs_de_la_liaison_comme_les_evenements(serveur):
 
 
 def test_une_seule_piste_sur_telephone():
-    """Sur téléphone, seule la dernière piste choisie reste : le tableau de bord tient dans l'écran."""
+    """On a phone, only the last chosen track stays: the dashboard fits the screen."""
     feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
     telephone = feuille[feuille.index("@media (max-width: 600px) {\n") :]
     assert (
@@ -1167,22 +1167,22 @@ def test_bureau_sans_defilement():
 
 
 def test_theme_sombre_redefinit_chaque_couleur():
-    """Thème sombre : chaque couleur du thème clair est redéfinie, sinon du texte sombre resterait sur fond sombre."""
+    """Dark theme: each light theme colour is redefined, otherwise dark text would stay on a dark background."""
     feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
     blocs = re.findall(r":root[^{]*\{([^}]*)\}", feuille)
 
-    def couleurs(bloc):  # les polices (entre guillemets) ne changent pas avec le thème
+    def couleurs(bloc):  # fonts (in quotes) do not change with the theme
         return {nom for nom, valeur in re.findall(r"--([\w-]+):\s*([^;]+);", bloc) if '"' not in valeur}
 
     clair = couleurs(blocs[0])
     assert {"bg", "surface", "ink", "ink3", "c-speed", "c-temperature", "alert"} <= clair
-    assert couleurs(blocs[1]) == clair and couleurs(blocs[2]) == clair  # préférence du système, puis choix explicite
+    assert couleurs(blocs[1]) == clair and couleurs(blocs[2]) == clair  # system preference, then explicit choice
     assert '@media (prefers-color-scheme: dark) {\n  :root:not([data-theme="light"])' in feuille
     assert ':root[data-theme="dark"]' in feuille
 
 
 def test_polices_embarquees(serveur):
-    """Dans la voiture, pas de réseau : les polices sont servies par le tableau de bord, avec leur licence."""
+    """No network in the car: fonts are served by the dashboard, with their licence."""
     feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
     for nom in webserver.FONTS:
         assert f'url("/{nom}.woff2")' in feuille
@@ -1192,7 +1192,7 @@ def test_polices_embarquees(serveur):
 
 
 def test_echelle_de_l_interface_selon_la_fenetre():
-    """1rem = 16 px en 1920×1080 et 1920×1200, 19 px en 2560×1440, 14 px sur téléphone."""
+    """1rem = 16 px at 1920×1080 and 1920×1200, 19 px at 2560×1440, 14 px on phones."""
     feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
     motif = r"html \{ font-size: clamp\(([\d.]+)px, min\(100vw / ([\d.]+), 100vh / ([\d.]+)\), ([\d.]+)px\);"
     bas, largeur, hauteur, haut = map(float, re.search(motif, feuille).groups())
@@ -1206,13 +1206,13 @@ def test_echelle_de_l_interface_selon_la_fenetre():
 
 
 def test_aide_en_infobulle_plutot_qu_en_phrase():
-    """Pas de phrase dans la page : icônes d'abord, explications dans des infobulles (data-tip)."""
+    """No sentences in the page: icons first, explanations in tooltips (data-tip)."""
     scripts = {p.name: p.read_text(encoding="utf-8") for p in webserver.STATIC_DIR.glob("*.js")}
     feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
     assert not any('class: "hint"' in code for code in scripts.values()) and ".hint" not in feuille
     for nom in ["dash.js", "stats.js", "view.js", "board.js"]:
         assert '"data-tip"' in scripts[nom] or "dataset.tip" in scripts[nom], nom
-    assert "kpi(" in scripts["diagnostics.js"]  # chiffres clés en icône + infobulle, comme les statistiques
+    assert "kpi(" in scripts["diagnostics.js"]  # key figures as icon + tooltip, like the statistics
     assert ".tip {" in feuille
-    # Une boîte de dialogue modale passe au-dessus de #tip : la bulle y entre le temps de s'afficher.
+    # A modal dialog goes above #tip: the bubble goes inside it while it is shown.
     assert 'closest("dialog[open]")' in scripts["base.js"]

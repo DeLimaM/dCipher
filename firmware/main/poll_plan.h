@@ -1,6 +1,6 @@
 /*
- * Liste d'interrogation de la carte : la dernière reçue du NAS (GET /api/poll?format=text), gardée en NVS (espace
- * « voiture », clé « plan »), ou à défaut celle compilée dans le firmware (poll_table.h). Format : tripcore.h.
+ * The board's poll list: the last one received from the NAS (GET /api/poll?format=text), kept in NVS ("voiture"
+ * namespace, "plan" key), or failing that the one compiled into the firmware (poll_table.h). Format: tripcore.h.
  */
 #pragma once
 
@@ -9,7 +9,7 @@
 
 #include "tripcore.h"
 
-/* Vrai si la liste vient du NAS ; sinon *out reçoit la liste compilée. */
+/* True if the list comes from the NAS; otherwise *out receives the compiled list. */
 bool poll_plan_load(tc_poll_plan_t *out);
-/* Garde `text`, déjà lu par tc_poll_plan_parse, pour les démarrages suivants. */
+/* Keeps `text`, already read by tc_poll_plan_parse, for the following boots. */
 bool poll_plan_save(const char *text, size_t len);

@@ -1,4 +1,4 @@
-"""Carte par USB : dialogue avec la carte (simulée), état de la carte et de son archive, microSD."""
+"""Board over USB: dialogue with the (simulated) board, status of the board and its archive, microSD."""
 
 import hashlib
 import threading
@@ -20,7 +20,7 @@ REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
 
 
 class CarteSimulee:
-    """Même dialogue que board_service.c, derrière l'interface de pyserial."""
+    """Same dialogue as board_service.c, behind the pyserial interface."""
 
     def __init__(self):
         self.tampon = bytearray()
@@ -191,7 +191,7 @@ def test_pyserial_absent(monkeypatch):
         open_port(None)
 
 
-# ---------------------------------------------------------- commandes ----
+# ----------------------------------------------------------- commands ----
 
 
 def test_commande_status(carte, capsys):
@@ -235,12 +235,12 @@ def test_microsd_etat_illisible(reponse):
 
 
 def test_microsd_controle(carte, capsys):
-    assert lance("sd-check") == 2  # sans --erase : rien n'est envoyé à la carte
+    assert lance("sd-check") == 2  # without --erase: nothing is sent to the board
     assert "--erase" in capsys.readouterr().err and not carte.delais
     erase = ["board", "sd-check", "--erase"]
     assert cli.main(erase) == 0
     assert "SD card OK: 86 blocks written and read back across 29.7 GB" in capsys.readouterr().out
-    assert carte.delais == [board_module.SD_CHECK_TIMEOUT] and carte.timeout == 3.0  # délai long le temps du contrôle
+    assert carte.delais == [board_module.SD_CHECK_TIMEOUT] and carte.timeout == 3.0  # long timeout during the check
     carte.xt = "XT bad 86 12 30436"
     assert cli.main(erase) == 1
     assert "12 of 86 blocks read back wrong across 29.7 GB" in capsys.readouterr().err
@@ -269,7 +269,7 @@ def test_carte_absente(monkeypatch, capsys):
     assert "not found" in capsys.readouterr().err
 
 
-# ------------------------------------------- côté NAS : trajet détenu ----
+# ------------------------------------------- NAS side: trip held ----
 
 
 def test_etat_d_un_trajet(nas):
@@ -305,4 +305,4 @@ def test_bin_recu_du_laptop_memorise_meme_deja_present(nas):
     sql = "20270101T100000Z.sqlite"
     sha2 = hashlib.sha256(b"abc").hexdigest()
     appel(server, "PUT", f"/api/session-file/{sql}?sha256={sha2}&mtime_ns=1", b"abc")
-    assert store.known_trip(sha2) is None  # seul le .bin identifie un trajet
+    assert store.known_trip(sha2) is None  # only the .bin identifies a trip

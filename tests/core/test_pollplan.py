@@ -1,4 +1,4 @@
-"""Liste d'interrogation servie à la carte : tirée des définitions, contrôlée, bornée comme le firmware."""
+"""Poll list served to the board: drawn from the definitions, checked, bounded like the firmware."""
 
 import dataclasses
 import re

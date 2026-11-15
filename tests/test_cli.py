@@ -18,8 +18,8 @@ from dcipher.logger.sim import SimulatedEcu
 
 def test_check_emission_allowed():
     logger_commands.check_emission_allowed("vcan0", "vcan", False, False)
-    logger_commands.check_emission_allowed("can0", "can", True, False)  # écoute seule
-    logger_commands.check_emission_allowed("can0", "can", False, True)  # lancé explicitement
+    logger_commands.check_emission_allowed("can0", "can", True, False)  # listen-only
+    logger_commands.check_emission_allowed("can0", "can", False, True)  # started explicitly
     with pytest.raises(cli.CliError, match="--transmit-on-real-bus"):
         logger_commands.check_emission_allowed("can0", "can", False, False)
 
@@ -58,7 +58,7 @@ def test_redecode(tmp_path, capsys):
         "redecode",
         "2024-10-27T03:33:20.000+00:00",
     )
-    # une seconde fois : le fichier existe déjà → erreur propre
+    # a second time: the file already exists → clean error
     assert cli.main(["redecode", str(raw)]) == 2
 
 
@@ -69,8 +69,8 @@ def test_redecode_empty(tmp_path, capsys):
 
 
 class FakeEcuLink:
-    """Socket ISO-TP simulée : répond comme le simulateur et publie les trames
-    correspondantes sur un bus virtuel python-can, comme le ferait le noyau."""
+    """Simulated ISO-TP socket: answers like the simulator and publishes the matching
+    frames on a python-can virtual bus, as the kernel would."""
 
     def __init__(self, channel):
         self.tester, self.ecu_side = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -190,7 +190,7 @@ def test_identify_with_simulated_ecu(monkeypatch, tmp_path, capsys):
     assert "(identify)" in out and "== Identification ==" in out
     assert "F187 VehicleManufacturerSparePartNumber" in out and "SIM-0000000000" in out
     assert "refused NRC 31" in out
-    assert "/s  missed" not in out  # pas de boucle d'interrogation
+    assert "/s  missed" not in out  # no polling loop
     con = sqlite3.connect(next(tmp_path.glob("*.sqlite")))
     assert con.execute("SELECT mode, vin FROM session").fetchone() == ("identify", "SIMULATEUR0000001")
     kinds = {k for (k,) in con.execute("SELECT kind FROM event")}

@@ -1,4 +1,4 @@
-"""Réception des trajets de la carte : format, intégrité, reprise après coupure."""
+"""Reception of the board's trips: format, integrity, recovery after a cut."""
 
 import dataclasses
 import hashlib
@@ -49,10 +49,10 @@ def trip_bytes(records=b"", boot=7, start=1000, mode=1, firmware=b"t1"):
 
 TRAJET = b"".join(
     [
-        frame(0, 0x186, bytes.fromhex("3200400000000000")),  # 1600 tr/min : le trajet commence ici
-        frame(0, 0x354, bytes.fromhex("0FA0")),  # 40,00 km/h
+        frame(0, 0x186, bytes.fromhex("3200400000000000")),  # 1600 rpm: the trip starts here
+        frame(0, 0x354, bytes.fromhex("0FA0")),  # 40.00 km/h
         frame(100, 0x186, bytes.fromhex("3200400000000000")),
-        frame(100, 0x7E8, bytes.fromhex("03410D2A55555555")),  # PID 0D : 42 km/h
+        frame(100, 0x7E8, bytes.fromhex("03410D2A55555555")),  # PID 0D: 42 km/h
         event(50, 1, b"\x02\x00\x00\x00"),
         frame(50, 0x5DE, bytes.fromhex("0000000000000002")),
     ]
@@ -97,8 +97,8 @@ def test_evenement_et_mode_inconnus_ne_bloquent_pas():
 def test_heure_du_trajet_donnee_par_le_serveur():
     trip = parse_trip(trip_bytes(TRAJET, boot=7, start=1000))
     assert trip_start(trip, 7, 61000, NOW)[:2] == (NOW - 60, False)
-    assert trip_start(trip, 8, 61000, NOW)[:2] == (NOW - 0.3, True)  # redémarrée : seule la durée reste sûre
-    assert trip_start(trip, 7, 500, NOW)[:2] == (NOW - 0.3, True)  # horloge incohérente
+    assert trip_start(trip, 8, 61000, NOW)[:2] == (NOW - 0.3, True)  # restarted: only the duration stays reliable
+    assert trip_start(trip, 7, 500, NOW)[:2] == (NOW - 0.3, True)  # inconsistent clock
 
 
 @pytest.fixture
@@ -114,7 +114,7 @@ def test_un_trajet_devient_une_session_lisible_par_le_tableau_de_bord(magasin, t
     assert base.with_suffix(".bin").read_bytes() == trip_bytes(TRAJET)
     assert "esp32 354#0FA0" in base.with_suffix(".log").read_text()
     db = sqlite3.connect(base.with_suffix(".sqlite"))
-    assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"  # lisible sur un montage en lecture seule
+    assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"  # readable on a read-only mount
     db.close()
     lecteur = SessionStore(tmp_path / "sessions", load(REELLES))
     info = lecteur.find(resultat.session_id)
@@ -125,7 +125,7 @@ def test_un_trajet_devient_une_session_lisible_par_le_tableau_de_bord(magasin, t
     )
     assert lecteur.session_events(info)["counts"]["rx_overrun"] == 1
     tableau = {r["id"]: r for r in lecteur.session_stats(info, info["t0"], info["t1"])["table"]}
-    assert tableau["speed"]["name"] == "speed"  # le PID prime sur la trame diffusée
+    assert tableau["speed"]["name"] == "speed"  # the PID takes precedence over the broadcast frame
 
 
 def test_session_en_ecoute_seule_sans_pid(magasin, tmp_path):
@@ -181,7 +181,7 @@ def test_longueur_absente_et_envoi_coupe(serveur):
     conn.putheader("Content-Length", "100")
     conn.endheaders()
     conn.send(b"{")
-    conn.close()  # le serveur voit la fin de la connexion : rien n'est écrit, il continue
+    conn.close()  # the server sees the end of the connection: nothing is written, it carries on
     assert appel(serveur, "GET", "/api/health")[0] == 200
 
 
@@ -261,7 +261,7 @@ def test_etat_de_la_carte_enregistre(serveur, tmp_path):
 
 
 def test_chaque_demarrage_de_la_carte_garde_dans_l_historique(serveur, tmp_path):
-    """Une ligne par démarrage : la raison d'un redémarrage en route survit aux états suivants."""
+    """One line per boot: the reason for a restart on the road survives the following statuses."""
     plante = {"boot": 1, "uptime_ms": 31000, "reset": "panic", "crash": {"reason": "LoadProhibited"}, "rssi": -40}
     for etat in (plante, {**plante, "uptime_ms": 61000}, {"boot": 2, "reset": "sleep"}, {"fw": "sans boot"}):
         assert appel(serveur, "POST", "/api/device", json.dumps(etat).encode())[0] == 200
@@ -269,7 +269,7 @@ def test_chaque_demarrage_de_la_carte_garde_dans_l_historique(serveur, tmp_path)
     assert [(x["boot"], x["reset"]) for x in lignes] == [(1, "panic"), (2, "sleep")]
     assert lignes[0]["crash"] == {"reason": "LoadProhibited"} and lignes[0]["uptime_ms"] == 31000
     assert "rssi" not in lignes[0] and lignes[0]["received"]
-    assert appel(serveur, "POST", "/api/device", json.dumps({"boot": 2}).encode())[0] == 200  # après un état sans boot
+    assert appel(serveur, "POST", "/api/device", json.dumps({"boot": 2}).encode())[0] == 200  # after a status, no boot
     assert len((tmp_path / "status" / "boots.jsonl").read_text().splitlines()) == 3
 
 
@@ -319,7 +319,7 @@ def test_commande_ingest(monkeypatch, tmp_path, capsys):
     assert "trip reception" in capsys.readouterr().out
 
 
-# ------------------------------------------------------------ captures et découpage ----
+# ------------------------------------------------------------ captures and cutting ----
 
 
 def trip_store(tmp_path):
@@ -370,7 +370,7 @@ def test_capture_sans_moteur_ne_donne_aucun_trajet(tmp_path):
     corps = trip_bytes(vitesse(0) + vitesse(1000))
     resultat = store.store(corps, 7, 61000, now=NOW)
     assert resultat.session_id == "capture-7-3" and bins(store) == []
-    assert (store.captures.folder / "7-3.bin").read_bytes() == corps  # la capture brute reste
+    assert (store.captures.folder / "7-3.bin").read_bytes() == corps  # the raw capture stays
     assert store.known_trip(hashlib.sha256(corps).hexdigest()) == "capture-7-3"
 
 
@@ -397,7 +397,7 @@ def test_la_fin_s_arrete_peu_apres_le_dernier_regime(tmp_path):
 def test_trajet_fini_dans_le_morceau_recu(tmp_path):
     store = trip_store(tmp_path)
     store.captures.append(7, 3, 0, trip_bytes(moteur(0)) + vitesse(130000) + moteur(10)[:4], 300000, NOW)
-    assert len(bins(store)) == 1  # la fin coupée de la capture ne concerne pas ce trajet
+    assert len(bins(store)) == 1  # the cut end of the capture does not concern this trip
     with sqlite3.connect(store.sessions / f"{bins(store)[0].stem}.sqlite") as db:
         assert db.execute("SELECT count(*) FROM event WHERE kind = 'truncated_trip'").fetchone() == (0,)
 
@@ -438,7 +438,7 @@ def test_capture_mal_datee_ne_se_recolle_pas(tmp_path):
 def test_direct_remplit_le_trajet_au_fil_de_l_eau(tmp_path):
     store = trip_store(tmp_path)
     corps = trip_bytes(TRAJET)
-    moitie = 60  # le premier régime est arrivé en entier
+    moitie = 60  # the first engine speed arrived whole
     a = store.captures.append(7, 3, 0, corps[:moitie], 1500, NOW)
     assert a.accepted and a.offset == moitie and a.session_id
     b = store.captures.append(7, 3, moitie, corps[moitie:], 1500, NOW + 1)
@@ -457,7 +457,7 @@ def test_direct_decale_rend_l_offset_du_nas(tmp_path):
     corps = trip_bytes(TRAJET)
     assert store.captures.append(7, 3, 5, corps, 1500, NOW) == (0, None, False)
     premier = store.captures.append(7, 3, 0, corps[:50], 1500, NOW)
-    renvoi = store.captures.append(7, 3, 0, corps[:50], 1500, NOW)  # accusé perdu : la carte renvoie
+    renvoi = store.captures.append(7, 3, 0, corps[:50], 1500, NOW)  # acknowledgement lost: the board resends
     assert not renvoi.accepted and renvoi.offset == 50 and renvoi.session_id == premier.session_id
 
 
@@ -482,7 +482,7 @@ def test_direct_donnees_invalides_capture_refusee_ensuite(tmp_path):
     invalide = varint(0) + (9 << 11 | 0x100).to_bytes(2, "little")
     with pytest.raises(TripFormatError):
         store.captures.append(7, 3, len(corps), invalide, 1500, NOW)
-    assert (store.captures.folder / "7-3.bin").read_bytes() == corps  # et la reprise ne bute pas dessus
+    assert (store.captures.folder / "7-3.bin").read_bytes() == corps  # and recovery does not trip over it
     assert trip_store(tmp_path).captures.session_ids()
     with pytest.raises(TripFormatError, match="déjà refusée"):
         store.captures.append(7, 3, len(corps), moteur(10), 1500, NOW)
@@ -535,7 +535,7 @@ def test_trajet_referme_quand_plus_rien_n_arrive(tmp_path):
     assert bins(store) == []
     store.captures.settle(NOW + SETTLE_SECONDS)
     assert len(bins(store)) == 1
-    store.captures.settle(NOW + 2 * SETTLE_SECONDS)  # rien d'ouvert : rien à faire
+    store.captures.settle(NOW + 2 * SETTLE_SECONDS)  # nothing open: nothing to do
     assert len(bins(store)) == 1
 
 
@@ -544,7 +544,7 @@ def frames_publiees(store):
 
 
 def test_direct_en_retard_apres_le_silence_recolle_le_trajet(tmp_path):
-    """Réception coupée plus de SETTLE_SECONDS, moteur jamais coupé : un seul trajet, même identifiant."""
+    """Reception cut for more than SETTLE_SECONDS, engine never off: a single trip, same identifier."""
     store = trip_store(tmp_path)
     a = trip_bytes(moteur(0) + moteur(1000))
     premier = store.captures.append(7, 3, 0, a, 1500, NOW)
@@ -552,7 +552,7 @@ def test_direct_en_retard_apres_le_silence_recolle_le_trajet(tmp_path):
     assert frames_publiees(store) == [[0, 1000]]
     suite = store.captures.append(7, 3, len(a), moteur(60000) + moteur(1000), 1500, NOW + SETTLE_SECONDS + 20)
     assert suite.accepted and suite.session_id == premier.session_id
-    assert store.captures.session_ids() == {premier.session_id}  # de nouveau en cours : hors synchro
+    assert store.captures.session_ids() == {premier.session_id}  # in progress again: excluded from sync
     assert ("rpm_can", 1600.0) in live_rows(store, premier.session_id)
     store.captures.flush()
     assert frames_publiees(store) == [[0, 1000, 61000, 62000]]
@@ -569,7 +569,7 @@ def test_direct_en_retard_apres_l_arret_du_moteur_ouvre_un_autre_trajet(tmp_path
     store.captures.append(7, 3, len(a), moteur(130000), 1500, NOW + SETTLE_SECONDS + 1)
     store.captures.flush()
     assert frames_publiees(store) == [[0], [0]]
-    assert bins(store)[0].stat().st_mtime_ns == avant  # le premier n'est pas republié
+    assert bins(store)[0].stat().st_mtime_ns == avant  # the first one is not published again
 
 
 def test_morceau_sans_trame_entiere_attend_le_suivant_pour_recoller(tmp_path):
@@ -599,7 +599,7 @@ def test_trajet_recolle_survit_a_un_redemarrage_du_service(tmp_path):
     store.captures.append(7, 3, 0, a, 1500, NOW)
     store.captures.settle(NOW + SETTLE_SECONDS)
     store.captures.append(7, 3, len(a), moteur(30000), 1500, NOW + SETTLE_SECONDS + 1)
-    relance = trip_store(tmp_path)  # même dossier, plus rien en mémoire
+    relance = trip_store(tmp_path)  # same folder, nothing left in memory
     relance.captures.flush()
     assert frames_publiees(relance) == [[0, 30000]]
 
@@ -609,7 +609,7 @@ def test_redemarrage_du_service_pendant_la_pause_recolle_aussi(tmp_path):
     store = trip_store(tmp_path)
     store.captures.append(7, 3, 0, a, 1500, NOW)
     store.captures.settle(NOW + SETTLE_SECONDS)
-    relance = trip_store(tmp_path)  # redémarré avant que la suite arrive
+    relance = trip_store(tmp_path)  # restarted before the rest arrived
     assert relance.captures.session_ids() == set()
     suite = relance.captures.append(7, 3, len(a), moteur(30000), 1500, NOW + SETTLE_SECONDS + 5)
     assert suite.session_id is not None and relance.captures.session_ids() == {suite.session_id}
@@ -621,7 +621,7 @@ def test_recollage_d_un_trajet_a_cheval_sur_deux_captures(tmp_path):
     store = trip_store(tmp_path)
     store.captures.append(7, 3, 0, trip_bytes(moteur(0), boot=7), 1500, NOW)
     b = trip_bytes(moteur(0), boot=8)
-    store.captures.append(8, 3, 0, b, 1500, NOW + 10)  # coupure de courant : la capture suivante continue
+    store.captures.append(8, 3, 0, b, 1500, NOW + 10)  # power cut: the next capture continues
     store.captures.settle(NOW + 10 + SETTLE_SECONDS)
     store.captures.append(8, 3, len(b), moteur(20000), 1500, NOW + 10 + SETTLE_SECONDS + 1)
     store.captures.flush()
@@ -631,9 +631,9 @@ def test_recollage_d_un_trajet_a_cheval_sur_deux_captures(tmp_path):
 
 def test_reprise_apres_redemarrage_du_service(tmp_path):
     corps = trip_bytes(TRAJET)
-    moitie = 60  # le premier régime est arrivé en entier
+    moitie = 60  # the first engine speed arrived whole
     a = trip_store(tmp_path).captures.append(7, 3, 0, corps[:moitie], 1500, NOW)
-    store = trip_store(tmp_path)  # même dossier, plus rien en mémoire
+    store = trip_store(tmp_path)  # same folder, nothing left in memory
     assert store.captures.session_ids() == {a.session_id}
     b = store.captures.append(7, 3, moitie, corps[moitie:], 1500, NOW + 1)
     assert b.accepted and b.session_id == a.session_id
@@ -697,7 +697,7 @@ def test_synchro_ignore_le_trajet_ouvert_jusqu_a_sa_fin(tmp_path):
 
 
 def test_direct_lu_comme_sur_le_montage_du_nas(tmp_path, monkeypatch):
-    """Dossier sans droit d'écriture : la base en journal classique se lit sans immutable, et voit les ajouts."""
+    """Read-only folder: the database with a classic journal is read without immutable, and sees additions."""
     store = trip_store(tmp_path)
     corps = trip_bytes(TRAJET)
     a = store.captures.append(7, 3, 0, corps[:60], 1500, time.time())
@@ -761,7 +761,7 @@ def test_serveur_referme_les_trajets_et_survit_a_une_erreur(tmp_path, monkeypatc
     appels = []
     monkeypatch.setattr(store, "settle", lambda: appels.append(1))
     server.service_actions()
-    server.service_actions()  # trop tôt : une fois suffit
+    server.service_actions()  # too early: once is enough
     assert appels == [1]
     server._settled_at = -1e9
     monkeypatch.setattr(store, "settle", lambda: (_ for _ in ()).throw(ValueError("x")))
@@ -797,7 +797,7 @@ def test_liste_d_interrogation_servie_a_la_carte(serveur):
 def test_liste_d_interrogation_au_format_de_la_carte(serveur):
     _, etag_json, liste = lire_liste(serveur)
     code, etag, texte = lire_liste(serveur, fmt="text")
-    assert code == 200 and etag == etag_json  # même contenu, même empreinte
+    assert code == 200 and etag == etag_json  # same content, same hash
     assert texte.startswith("dcipher-poll 1\n") and f"etag {liste['etag']}\n" in texte
     assert "\nreq 01 0C 500\n" in texte and texte.endswith(f"end {len(liste['requests'])}\n")
     assert lire_liste(serveur, etag, fmt="text") == (304, etag, None)

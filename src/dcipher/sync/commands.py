@@ -1,4 +1,4 @@
-"""Commandes de synchro avec le NAS et d'état de la carte par USB."""
+"""Commands for syncing with the NAS and reading the board status over USB."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from .sync import (
 EXIT_SYNC_INCOMPLETE = 1
 
 
-EXIT_SYNC_OFFLINE = 3  # NAS injoignable : normal sur un laptop, le timer systemd réessaiera
+EXIT_SYNC_OFFLINE = 3  # NAS unreachable: normal on a laptop, the systemd timer will retry
 
 
 SYNC_BUSY_ATTEMPTS = 15

@@ -1,1 +1,1 @@
-"""Le socle commun : signaux, décodage, stockage, format des trajets. Sans accès au bus, sans dépendance interne."""
+"""The common base: signals, decoding, storage, trip format. No bus access, no internal dependency."""

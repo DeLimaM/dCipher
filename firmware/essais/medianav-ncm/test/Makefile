@@ -1,4 +1,4 @@
-# Tests hôte de l'analyse des trames de la sonde NCM (gcc + gcov), sans ESP-IDF. Objets hors de Nextcloud.
+# Host tests of the NCM probe frame parsing (gcc + gcov), without ESP-IDF. Objects outside Nextcloud.
 BUILD ?= $(HOME)/.cache/voiture-ecu/firmware-host-tests-ncm
 SRC := ../main/trames.c
 CFLAGS := -std=c11 -Wall -Wextra -Werror -Wconversion -Wno-sign-conversion -O0 -g --coverage \

@@ -27,7 +27,7 @@ static int hex_val(char c)
     return -1;
 }
 
-/* Lit n chiffres hexadécimaux ; faux si un caractère n'est pas hexadécimal. */
+/* Reads n hexadecimal digits; false if a character is not hexadecimal. */
 static bool parse_hex(const char *p, size_t n, uint32_t *out)
 {
     uint32_t v = 0;
@@ -42,7 +42,7 @@ static bool parse_hex(const char *p, size_t n, uint32_t *out)
     return true;
 }
 
-/* Analyse t/T/r/R. Faux si la ligne est mal formée. */
+/* Parses t/T/r/R. False if the line is malformed. */
 static bool parse_frame(const char *line, size_t len, slcan_frame_t *f)
 {
     memset(f, 0, sizeof(*f));
@@ -91,10 +91,10 @@ bool slcan_tx_allowed(const slcan_frame_t *f)
     }
     uint8_t pci_type = f->data[0] >> 4;
     if (pci_type == 0x3) {
-        return true; /* contrôle de flux */
+        return true; /* flow control */
     }
     if (pci_type != 0x0) {
-        return false; /* première trame / trame consécutive : jamais émises */
+        return false; /* first frame / consecutive frame: never transmitted */
     }
     uint8_t sf_len = f->data[0] & 0x0F;
     if (sf_len < 1 || sf_len > 7 || sf_len + 1u > f->dlc) {
@@ -135,7 +135,7 @@ static void handle_transmit(slcan_t *s, const char *line, size_t len)
         return;
     }
     if (s->mode != SLCAN_MODE_NORMAL && s->mode != SLCAN_MODE_SELF_TEST) {
-        reply(s, ERR_REPLY); /* fermé ou écoute seule : on n'émet pas */
+        reply(s, ERR_REPLY); /* closed or listen-only: no transmission */
         return;
     }
     if (!slcan_tx_allowed(&f) || !s->hal.transmit(s->hal.ctx, &f)) {
@@ -149,19 +149,19 @@ void slcan_handle_line(slcan_t *s, const char *line, size_t len)
 {
     if (len > 0 && line[0] == 'X') {
         if (s->mode != SLCAN_MODE_CLOSED || s->hal.service == NULL) {
-            reply(s, ERR_REPLY); /* jamais pendant une session CAN */
+            reply(s, ERR_REPLY); /* never during a CAN session */
         } else {
             s->hal.service(s->hal.ctx, line, len);
         }
         return;
     }
     if (len == 0) {
-        return; /* ligne vide : rien à répondre */
+        return; /* empty line: nothing to answer */
     }
     char buf[8];
     switch (line[0]) {
     case 'S':
-        /* Seule la vitesse 500 kbit/s (S6) existe pour ce pont. */
+        /* Only the 500 kbit/s speed (S6) exists for this bridge. */
         if (len == 2 && line[1] == '6' && s->mode == SLCAN_MODE_CLOSED) {
             reply(s, OK_REPLY);
         } else {
@@ -178,7 +178,7 @@ void slcan_handle_line(slcan_t *s, const char *line, size_t len)
         handle_open(s, SLCAN_MODE_SELF_TEST, len);
         break;
     case 'C':
-        /* Idempotent : le pilote noyau envoie « C » à l'ouverture. */
+        /* Idempotent: the kernel driver sends "C" on open. */
         if (s->mode != SLCAN_MODE_CLOSED) {
             s->hal.close(s->hal.ctx);
             s->mode = SLCAN_MODE_CLOSED;
@@ -215,7 +215,7 @@ void slcan_handle_line(slcan_t *s, const char *line, size_t len)
         break;
     case 'M':
     case 'm': {
-        /* Filtres d'acceptation : acceptés mais ignorés (tout est reçu). */
+        /* Acceptance filters: accepted but ignored (everything is received). */
         uint32_t ignored;
         if (len == 9 && parse_hex(line + 1, 8, &ignored)) {
             reply(s, OK_REPLY);

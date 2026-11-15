@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Lance un enregistrement sur la voiture : retrouve la carte, monte can0, ouvre le tableau de bord,
-# enregistre jusqu'à Ctrl-C, puis referme le pont. Émission réelle (lectures de la liste blanche) :
-# à lancer par moi, jamais par Claude. Alias `dcipher` dans ~/.zshrc : sans argument, enregistre ;
-# avec des arguments (`dcipher sync`, `dcipher dash`…), les passe tels quels à la commande dcipher.
+# Starts a recording on the car: finds the board, brings up can0, opens the dashboard,
+# records until Ctrl-C, then closes the bridge. Real transmission (whitelisted reads):
+# to be run by me, never by Claude. `dcipher` alias in ~/.zshrc: without arguments, records;
+# with arguments (`dcipher sync`, `dcipher dash`…), passes them unchanged to the dcipher command.
 set -uo pipefail
 
 ici="$(cd "$(dirname "$0")" && pwd)"
@@ -11,7 +11,7 @@ logger="${ENREG_LOGGER:-$ici/../.venv/bin/dcipher}"
 
 [ "$#" -eq 0 ] || exec "$logger" "$@"
 tty_sys="${ENREG_TTY_SYS:-/sys/class/tty}"
-essais="${ENREG_ESSAIS:-150}" # 2 s entre chaque essai : la carte peut être branchée après le lancement
+essais="${ENREG_ESSAIS:-150}" # 2 s between attempts: the board can be plugged in after the start
 port="${ENREG_PORT:-8765}"
 dash_pid=""
 monte=""
@@ -23,7 +23,7 @@ trouver_carte() {
     for entree in "$tty_sys"/ttyACM*; do
         [ -e "$entree/device/../idVendor" ] || continue
         vendeur="$(cat "$entree/device/../idVendor" 2>/dev/null)"
-        if [ "$vendeur" = "303a" ]; then # Espressif, la carte Waveshare
+        if [ "$vendeur" = "303a" ]; then # Espressif, the Waveshare board
             echo "/dev/${entree##*/}"
             return 0
         fi
@@ -64,7 +64,7 @@ echo
 echo "Before continuing: OBD plug fully seated, ENGINE RUNNING, cable away from the pedals."
 pause "Enter when ready, before driving. "
 
-sudo "$pont" down >/dev/null 2>&1 # ancienne session éventuelle
+sudo "$pont" down >/dev/null 2>&1 # possible previous session
 if ! sudo "$pont" up --normal "$carte"; then
     echo "FAILED: could not bring up can0."
     pause "Enter to close. "
@@ -83,7 +83,7 @@ echo
 echo "Recording. Hands off while driving."
 echo "Once parked: Ctrl-C in this window, and only close it at the end."
 echo
-trap ':' INT # Ctrl-C n'arrête que l'enregistrement : la fermeture du pont doit suivre
+trap ':' INT # Ctrl-C only stops the recording: closing the bridge must follow
 "$logger" record --iface can0 --transmit-on-real-bus --no-uds
 resultat=$?
 trap - INT

@@ -1,17 +1,17 @@
-"""Le catalogue : une grandeur = une mesure, ses sources, son unité, sa couleur, son échelle."""
+"""The catalogue: one quantity = one measure, its sources, its unit, its colour, its scale."""
 
 from __future__ import annotations
 
 from typing import Any
 
-# Cheval-vapeur métrique (735,5 W), celui de la fiche du moteur : 66 kW = 90. Le hp anglo-saxon (745,7 W) donnerait 88.
+# Metric horsepower (735.5 W), the one on the engine data sheet: 66 kW = 90. The imperial hp (745.7 W) would give 88.
 KW_TO_METRIC_HP = 1.35962
 
 
 RATE_SIGNAL = "fuel_rate_cps"
 
 
-COUNTER_ML_PER_COUNT = 0.081  # 66A, calé sur les tics de trip_fuel_l
+COUNTER_ML_PER_COUNT = 0.081  # 66A, calibrated on the trip_fuel_l ticks
 
 
 COUNTER_LH_PER_CPS = COUNTER_ML_PER_COUNT * 3.6
@@ -20,10 +20,10 @@ COUNTER_LH_PER_CPS = COUNTER_ML_PER_COUNT * 3.6
 RATE_LABEL = {"name": RATE_SIGNAL, "label": "Fuel counter rate", "unit": "counts/s", "source": "computed"}
 
 
-# Une grandeur physique = une mesure, une unité, une couleur (son type). Les sources sont essayées dans l'ordre : la
-# première présente dans la session donne la valeur. Tout le reste (témoins, doublons) ne se voit qu'en diagnostic.
-# `range` : échelle des courbes, élargie aux valeurs du trajet sauf si `clip` (consommation instantanée : pics à
-# l'arrêt) ; absente, l'échelle suit les valeurs. `cap` : plafond appliqué après le facteur de la source.
+# One physical quantity = one measure, one unit, one colour (its type). Sources are tried in order: the first one
+# present in the session gives the value. Everything else (indicators, duplicates) is only seen in diagnostics.
+# `range`: scale of the curves, widened to the trip values unless `clip` (instantaneous consumption: spikes when
+# stopped); without it, the scale follows the values. `cap`: ceiling applied after the source factor.
 MEASURES: tuple[dict[str, Any], ...] = (
     {
         "id": "speed",
@@ -82,7 +82,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "range": (0, 100),
         "sources": [{"s": "load"}],
     },
-    # Pression de freinage brute ramenée en % par ÷ 2, plafonnée à 100 ; le titre signale l'échelle provisoire.
+    # Raw brake pressure brought to % by ÷ 2, capped at 100; the title flags the provisional scale.
     {
         "id": "brake",
         "title": "Brake pedal (scale assumed)",
@@ -259,7 +259,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
 MEASURE_BY_ID = {m["id"]: m for m in MEASURES}
 
 
-# Signaux enregistrés mais visibles seulement en diagnostic : doublons, témoins, valeurs constantes ou réfutées.
+# Signals recorded but only visible in diagnostics: duplicates, indicators, constant or refuted values.
 DIAGNOSTIC_ONLY = frozenset(
     {
         "boost_mbar",
@@ -285,12 +285,12 @@ DIAGNOSTIC_ONLY = frozenset(
 
 
 def source_of(measure: dict[str, Any], series: dict[str, tuple[list[float], list[float]]]) -> dict[str, Any] | None:
-    """La source qui donne la valeur de cette mesure dans cette session : la première présente."""
+    """The source giving this measure's value in this session: the first one present."""
     return next((src for src in measure["sources"] if src["s"] in series and series[src["s"]][0]), None)
 
 
 def scaled(measure: dict[str, Any], source: dict[str, Any], value: float) -> float:
-    """Valeur brute de la source ramenée dans l'unité de la mesure : facteur, puis plafond éventuel."""
+    """Raw value of the source brought to the measure's unit: factor, then optional ceiling."""
     value *= source.get("k", 1.0)
     cap = measure.get("cap")
     return min(value, cap) if cap is not None else value

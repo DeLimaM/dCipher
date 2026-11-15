@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Sonde d'émission : nos requêtes atteignent-elles le bus, et qui répond ?
+"""Transmission probe: do our requests reach the bus, and who answers?
 
-SocketCAN renvoie en local ce qu'on émet : voir 7E0 dans une capture ne prouve
-pas que la trame est sortie. Cette sonde parle directement au pont en slcan,
-émet deux requêtes OBD 01 00 (0x7DF puis 0x7E0) et lit après chacune les
-indicateurs du firmware (commande F), que can0 ne remonte pas.
+SocketCAN echoes locally what is transmitted: seeing 7E0 in a capture does not
+prove that the frame went out. This probe talks slcan directly to the bridge,
+transmits two OBD 01 00 requests (0x7DF then 0x7E0) and reads after each one the
+firmware flags (F command), which can0 does not report.
 
-À lancer par moi, jamais par Claude, can0 démonté :
+To be run by me, never by Claude, with can0 down:
 
     sudo banc/pont.sh down
     .venv/bin/python banc/sonde_emission.py --transmit-on-real-bus
 
-Le pont est refermé à la fin dans tous les cas.
+The bridge is closed at the end in every case.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ ETAT = re.compile(r"^F([0-9A-F]{2})$")
 
 @dataclass
 class Lecture:
-    """Ce que le pont a renvoyé pendant une fenêtre d'écoute."""
+    """What the bridge sent back during a listening window."""
 
     trames: list[tuple[int, str]] = field(default_factory=list)
     acceptes: int = 0
@@ -76,7 +76,7 @@ class Resultat:
 
 
 def trame_requete(tx_id: int, service_pid: bytes) -> bytes:
-    """Requête ISO-TP en trame unique, passée par la liste blanche du logger."""
+    """Single-frame ISO-TP request, checked against the logger whitelist."""
     check_tx_id(tx_id)
     check_request(service_pid)
     donnees = bytes([len(service_pid)]) + service_pid
@@ -96,7 +96,7 @@ def ouvrir(ser, attente: float) -> None:
     ser.write(b"C\rS6\rO\r")
     if ecouter(ser, attente).refus:
         raise RuntimeError("the bridge refused to open in normal mode")
-    ser.write(b"F\r")  # efface les indicateurs avant la première émission
+    ser.write(b"F\r")  # clears the flags before the first transmission
     ecouter(ser, attente)
 
 
@@ -152,7 +152,7 @@ def can0_monte(racine: Path = Path("/sys/class/net")) -> bool:
     return (racine / "can0").exists()
 
 
-def main(argv: list[str] | None = None) -> int:  # pragma: no cover - matériel
+def main(argv: list[str] | None = None) -> int:  # pragma: no cover - hardware
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("port", nargs="?", default="/dev/ttyACM0")
     parser.add_argument(

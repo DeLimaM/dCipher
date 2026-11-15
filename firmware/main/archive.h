@@ -1,11 +1,11 @@
 /*
- * Archive du bus entier (format : tcarchive.h), seul stockage de l'enregistreur : la microSD du WiCAN Pro, ou à défaut
- * (pas de lecteur, pas de carte, carte en panne) la partition « trips » de la flash interne, 14,6 Mo.
+ * Whole-bus archive (format: tcarchive.h), the recorder's only storage: the WiCAN Pro's microSD or, failing that (no
+ * reader, no card, failed card), the "trips" partition of the internal flash, 14.6 MB.
  *
- * Trois côtés, chacun dans sa tâche :
- * - l'enregistreur remplit des tampons pris au réservoir (ta_stream_t), sans jamais attendre le stockage ;
- * - la tâche « archive » monte le stockage puis écrit les tampons rendus ;
- * - la tâche réseau lit les secteurs pas encore envoyés et marque ceux que le NAS a confirmés.
+ * Three sides, each in its own task:
+ * - the recorder fills buffers taken from the pool (ta_stream_t), without ever waiting for the storage;
+ * - the "archive" task mounts the storage then writes the buffers handed back;
+ * - the network task reads the sectors not sent yet and marks those the NAS has confirmed.
  */
 #pragma once
 
@@ -15,35 +15,35 @@
 
 #include "tcarchive.h"
 
-#define ARCHIVE_CHUNK_SECTORS 64u /* un envoi : 256 Ko */
+#define ARCHIVE_CHUNK_SECTORS 64u /* one upload: 256 KB */
 
-/* Enregistreur autonome : réservoir de tampons et tâche d'écriture. Le stockage est monté par cette tâche. */
+/* Standalone recorder: buffer pool and writer task. The storage is mounted by that task. */
 void archive_start(void);
-/* Rappels du flux branchés sur le réservoir. Faux si le réservoir n'a pas pu être créé ou si rien ne peut stocker. */
+/* Stream callbacks wired to the pool. False if the pool could not be created or if nothing can store. */
 bool archive_stream_init(ta_stream_t *s);
-/* Faux quand plus aucun tampon ne peut servir : ni microSD, ni flash interne. */
+/* False when no buffer can be used any more: neither microSD nor internal flash. */
 bool archive_accepting(void);
-/* Change à chaque bascule de stockage (microSD en panne, flash interne prise à sa place) : la capture ouverte doit
- * repartir d'un morceau neuf, le stockage suivant n'a pas son début. */
+/* Changes on each storage switch (failed microSD, internal flash taken instead): the open capture must restart from a
+ * new chunk, the next storage does not have its start. */
 uint32_t archive_epoch(void);
-/* Tampons en attente écrits, point de reprise posé, tâche d'écriture arrêtée (avant la veille). */
+/* Pending buffers written, checkpoint set, writer task stopped (before sleep). */
 void archive_park(uint32_t timeout_ms);
 
 uint32_t archive_unsent(void);
 /*
- * Jusqu'à `max` secteurs bruts (TA_SECTOR_SIZE chacun, en-têtes compris) à partir du premier non confirmé, copiés dans
- * `out` ; *card_id reçoit l'archive lue, *first le numéro du premier. Un secteur illisible en tête est sauté. Rend le
- * nombre de secteurs.
+ * Up to `max` raw sectors (TA_SECTOR_SIZE each, headers included) from the first unconfirmed one, copied into `out`;
+ * *card_id receives the archive read, *first the number of the first one. An unreadable sector at the head is skipped.
+ * Returns the number of sectors.
  */
 uint32_t archive_read_chunk(uint8_t *out, uint32_t max, uint32_t *card_id, uint32_t *first);
-/* Sans effet (faux) si le stockage a changé depuis la lecture : `card_id` n'est plus celui monté. */
+/* No effect (false) if the storage changed since the read: `card_id` is no longer the mounted one. */
 bool archive_mark_sent(uint32_t card_id, uint32_t upto);
-/* Champ « archive » de l'état envoyé au NAS, virgule en tête. */
+/* "archive" field of the status sent to the NAS, with a leading comma. */
 size_t archive_status_json(char *out, size_t size);
 
-/* Service USB (pont) : stockage monté à la demande. XI : version, liste d'interrogation, archive. */
+/* USB service (bridge): storage mounted on demand. XI: version, poll list, archive. */
 size_t archive_info(char *out, size_t size, const char *firmware, const char *plan_version);
-/* XD : la microSD seule, puis une ligne d'état. */
+/* XD: the microSD only, then a status line. */
 size_t archive_report(char *out, size_t size);
-/* XT erase : contrôle de capacité de la microSD (ta_probe), destructif, puis archive neuve. Une ligne. */
+/* XT erase: microSD capacity check (ta_probe), destructive, then a new archive. One line. */
 size_t archive_probe(char *out, size_t size);

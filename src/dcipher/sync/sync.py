@@ -1,9 +1,9 @@
-"""Synchro des trajets entre cet ordinateur et le NAS, par `ingest` : chaque côté reçoit ce qui lui manque.
+"""Trip sync between this computer and the NAS, through `ingest`: each side receives what it is missing.
 
-Un trajet terminé ne change plus, et son nom vient de sa date : copier ce qui manque ne peut pas créer de conflit.
-Aucune suppression n'est propagée. Les fichiers `.redecode.sqlite` peuvent changer : le plus récent gagne. Un trajet
-de la carte peut aussi être complété par le NAS après que le laptop l'a tiré (carte qui reprend l'envoi) : le laptop
-prend la version du NAS si le NAS confirme que son `.bin` et son `.log` prolongent les siens octet pour octet.
+A finished trip no longer changes, and its name comes from its date: copying what is missing cannot create a conflict.
+No deletion is propagated. `.redecode.sqlite` files can change: the most recent one wins. A board trip can also be
+completed by the NAS after the laptop pulled it (board resuming its upload): the laptop takes the NAS version if the
+NAS confirms that its `.bin` and `.log` extend the laptop's byte for byte.
 """
 
 from __future__ import annotations
@@ -27,8 +27,8 @@ from ..core.tripstore import READ_CHUNK, REPLACEABLE_SUFFIX, SESSION_FILE
 
 DEFAULT_ENV = Path.home() / ".config" / "voiture-ecu" / "board.env"
 BOTH, PUSH, PULL = "both", "push", "pull"
-BUSY_SECONDS = 600.0  # session sans fin notée mais sans écriture depuis ce délai : interrompue, on peut l'envoyer
-INVENTORY_TIMEOUT = 10.0  # laptop hors réseau : on le sait vite
+BUSY_SECONDS = 600.0  # session without a recorded end but not written for this long: interrupted, it can be sent
+INVENTORY_TIMEOUT = 10.0  # laptop off the network: known quickly
 TRANSFER_TIMEOUT = 60.0
 FILE_ORDER = (
     "bin",
@@ -36,8 +36,8 @@ FILE_ORDER = (
     "dids.json",
     "sqlite",
     "redecode.sqlite",
-)  # la base en dernier : elle fait apparaître le trajet
-GROWING = ("bin", "log")  # ce qu'un trajet complété par le NAS prolonge ; sa base, elle, est refaite
+)  # the database last: it makes the trip appear
+GROWING = ("bin", "log")  # what a trip completed by the NAS extends; its database is rebuilt
 NETWORK_ERRORS = (OSError, http.client.HTTPException)
 
 
@@ -70,7 +70,7 @@ class SyncPlan:
     push: list[str] = field(default_factory=list)
     pull: list[str] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
-    completed: dict[str, list[str]] = field(default_factory=dict)  # trajet plus long sur le NAS : fichiers à reprendre
+    completed: dict[str, list[str]] = field(default_factory=dict)  # longer trip on the NAS: files to take back
 
 
 @dataclass
@@ -87,7 +87,7 @@ class SyncReport:
 
 
 def load_sync_config(path: Path) -> SyncConfig:
-    """Lit `SYNC_URL` (repli : `INGEST_URL`) et le jeton dans le fichier de secrets, qui reste hors de Nextcloud."""
+    """Reads `SYNC_URL` (fallback: `INGEST_URL`) and the token from the secrets file, which stays outside Nextcloud."""
     try:
         if path.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
             raise SyncError(f"{path} is readable by others: chmod 600 {path}")
@@ -102,7 +102,7 @@ def load_sync_config(path: Path) -> SyncConfig:
     return SyncConfig(url.rstrip("/"), token)
 
 
-# --------------------------------------------------------- côté local ----
+# --------------------------------------------------------- local side ----
 
 
 def _db_ended(path: Path) -> bool:
@@ -124,7 +124,7 @@ def _checkpoint(path: Path) -> bool:
 
 
 def _db_ready(path: Path, now: float, apply: bool) -> bool:
-    """Base complète ? Une session coupée net n'a pas de fin notée et garde son journal : vidé une fois inactive."""
+    """Complete database? A session cut short has no recorded end and keeps its journal: emptied once inactive."""
     wal = path.with_name(path.name + "-wal")
     wal_info = wal.stat() if wal.exists() else None
     if (wal_info is None or wal_info.st_size == 0) and _db_ended(path):
@@ -142,21 +142,21 @@ def _file_ready(folder: Path, name: str, present: set[str], now: float, apply: b
     if kind in ("sqlite", "redecode.sqlite"):
         return _db_ready(folder / name, now, apply)
     if kind == "log":
-        if f"{stem}.sqlite" in present:  # le brut est complet quand sa base l'est
+        if f"{stem}.sqlite" in present:  # the raw file is complete when its database is
             return _db_ready(folder / f"{stem}.sqlite", now, apply)
         return now - (folder / name).stat().st_mtime >= BUSY_SECONDS
     return True
 
 
 def local_inventory(folder: Path, now: float, apply: bool) -> tuple[dict[str, FileInfo], set[str]]:
-    """Fichiers prêts à être comparés, et ceux d'une session encore en cours d'écriture."""
+    """Files ready to be compared, and those of a session still being written."""
     with os.scandir(folder) as entries:
         present = {e.name for e in entries if SESSION_FILE.fullmatch(e.name) and e.is_file()}
     files: dict[str, FileInfo] = {}
     busy: set[str] = set()
     for name in present:
         if _file_ready(folder, name, present, now, apply):
-            info = (folder / name).stat()  # après l'éventuel vidage du journal : la taille a pu changer
+            info = (folder / name).stat()  # after the possible journal checkpoint: the size may have changed
             files[name] = FileInfo(info.st_size, info.st_mtime_ns)
         else:
             busy.add(name)
@@ -184,7 +184,7 @@ def make_plan(local: dict[str, FileInfo], remote: dict[str, FileInfo], busy: set
             plan.push.append(name)
         elif here is None:
             plan.pull.append(name)
-        elif name.endswith(REPLACEABLE_SUFFIX):  # une base garde souvent la même taille : la date seule tranche
+        elif name.endswith(REPLACEABLE_SUFFIX):  # a database often keeps the same size: only the date decides
             _newer_wins(name, here, there, plan)
         elif here.size != there.size:
             plan.conflicts.append(name)
@@ -193,8 +193,8 @@ def make_plan(local: dict[str, FileInfo], remote: dict[str, FileInfo], busy: set
 
 
 def _completed_on_nas(plan: SyncPlan, local: dict[str, FileInfo], remote: dict[str, FileInfo], busy: set[str]) -> None:
-    """Conflits qui ne sont peut-être qu'un trajet complété par le NAS : `.bin` ou `.log` plus long là-bas, aucun
-    plus long ici, rien d'autre de différent. Candidats seulement : le NAS doit confirmer le prolongement."""
+    """Conflicts that may only be a trip completed by the NAS: `.bin` or `.log` longer there, none longer here,
+    nothing else different. Candidates only: the NAS must confirm the extension."""
     for stem in sorted({name.split(".", 1)[0] for name in plan.conflicts}):
         mine = [name for name in plan.conflicts if name.split(".", 1)[0] == stem]
         growing = [f"{stem}.{kind}" for kind in GROWING if f"{stem}.{kind}" in local and f"{stem}.{kind}" in remote]
@@ -202,7 +202,7 @@ def _completed_on_nas(plan: SyncPlan, local: dict[str, FileInfo], remote: dict[s
         base = f"{stem}.sqlite"
         names = growing + ([base] if base in local and base in remote else [])
         if (
-            f"{stem}.bin" not in growing  # seul un trajet de la carte est complété par le NAS
+            f"{stem}.bin" not in growing  # only a board trip gets completed by the NAS
             or any(name.split(".", 1)[0] == stem for name in busy)
             or any(here > there for here, there in sizes)
             or all(here == there for here, there in sizes)
@@ -215,7 +215,7 @@ def _completed_on_nas(plan: SyncPlan, local: dict[str, FileInfo], remote: dict[s
 
 @contextmanager
 def _exclusive(folder: Path) -> Iterator[None]:
-    """Le timer et la fin d'un enregistrement peuvent se croiser."""
+    """The timer and the end of a recording can overlap."""
     with (folder / ".sync.lock").open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -224,7 +224,7 @@ def _exclusive(folder: Path) -> Iterator[None]:
         yield
 
 
-# ------------------------------------------------------------- réseau ----
+# ------------------------------------------------------------- network ----
 
 
 class Nas:
@@ -254,7 +254,7 @@ class Nas:
             raise SyncError(f"invalid inventory from the NAS: {exc}") from exc
 
     def upload(self, path: Path) -> str | None:
-        """None si le NAS a le fichier ; sinon la raison du refus. Une coupure réseau remonte en exception."""
+        """None if the NAS has the file; otherwise the reason for the refusal. A network cut raises an exception."""
         conn = self._connect(TRANSFER_TIMEOUT)
         try:
             with path.open("rb") as fh:
@@ -271,7 +271,7 @@ class Nas:
         return None if response.status == 200 else f"HTTP {response.status}"
 
     def extends(self, path: Path) -> bool:
-        """Le fichier du NAS du même nom commence-t-il par le contenu de `path` ? Vérifié par le NAS, sans transfert."""
+        """Does the NAS file of the same name start with the content of `path`? Checked by the NAS, no transfer."""
         with path.open("rb") as fh:
             size = os.fstat(fh.fileno()).st_size
             digest = hashlib.file_digest(fh, "sha256").hexdigest()
@@ -292,7 +292,7 @@ class Nas:
         return error
 
     def fetch(self, target: Path) -> tuple[Path | None, str | None]:
-        """Le fichier du NAS, vérifié, à côté de `target` sous un nom temporaire : (chemin, None) ou (None, raison)."""
+        """The NAS file, verified, next to `target` under a temporary name: (path, None) or (None, reason)."""
         conn = self._connect(TRANSFER_TIMEOUT)
         try:
             conn.request("GET", f"/api/session-file/{target.name}", headers=self.headers)
@@ -328,12 +328,12 @@ def _receive(response: http.client.HTTPResponse, target: Path) -> tuple[Path | N
 
 def _install(temp: Path, target: Path) -> None:
     temp.replace(target)
-    if target.suffix == ".sqlite":  # les journaux de l'ancienne version ne valent plus rien
+    if target.suffix == ".sqlite":  # the journals of the old version are worthless now
         for suffix in ("-wal", "-shm"):
             target.with_name(target.name + suffix).unlink(missing_ok=True)
 
 
-# ------------------------------------------------------------ ensemble ----
+# ------------------------------------------------------------ together ----
 
 
 def _transfer(
@@ -355,7 +355,7 @@ def _transfer(
 def _take_completed(
     nas: Nas, folder: Path, plan: SyncPlan, sizes: tuple[dict[str, FileInfo], dict[str, FileInfo]], dry_run: bool
 ) -> tuple[int, list[str], list[str]]:
-    """Les trajets complétés par le NAS, chacun en entier ou pas du tout : (fichiers repris, erreurs, conflits)."""
+    """The trips completed by the NAS, each one entirely or not at all: (files taken back, errors, conflicts)."""
     local, remote = sizes
     taken, errors, conflicts = 0, [], []
     for stem, names in plan.completed.items():

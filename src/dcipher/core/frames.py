@@ -1,4 +1,4 @@
-"""Trames du bus → couche brute et couche décodée. Sans accès au bus : sert aussi aux trajets reçus et au recalcul."""
+"""Bus frames → raw layer and decoded layer. No bus access: also used for received trips and recomputation."""
 
 from __future__ import annotations
 

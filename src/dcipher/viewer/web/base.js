@@ -1,21 +1,21 @@
-/* État partagé, fonctions de base, icônes, formats, accès aux mesures, aide au survol. */
+/* Shared state, base functions, icons, formats, measure access, hover help. */
 "use strict";
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
-const WINDOWS = [60, 120, 300]; // s : fenêtre du direct
-const HOLD_CAP = 30; // s : une valeur n'est pas prolongée au-delà, sauf trame à changement (can:)
+const WINDOWS = [60, 120, 300]; // s: live window
+const HOLD_CAP = 30; // s: a value is not extended beyond this, except for on-change frames (can:)
 const HASH_DELAY = 250;
-const TIP_DELAY = 300; // ms de survol avant d'afficher une aide : un simple passage de la souris ne la montre pas
+const TIP_DELAY = 300; // ms of hover before showing help: simply moving the mouse over does not show it
 const TRIPS_PAGE = 100;
 const STATUS_LABEL = { unverified: "unverified", reduced_scale: "reduced scale", refuted: "refuted" };
 const PAGES = ["dash", "meas", "stats", "diag"];
-const COUNTS_POLL_MS = 5000; // compteurs de la liaison en direct
-const RATE_SPAN = 10; // s : débit d'échantillons du direct, sur les dernières secondes
+const COUNTS_POLL_MS = 5000; // live link counters
+const RATE_SPAN = 10; // s: live sample rate, over the last seconds
 const ECO_LABEL = { eco: "Eco", normal: "Normal", mixed: "Mixed" };
 const STATE_LABEL = { 1: "Eco", 2: "Normal" }; // eco_mode
 const PICKED_KEY = "dcipher-picked";
 const MAX_PICKED = 4;
-// L'embrayage n'a pas encore de mesure : sa place existe, vide, jusqu'à ce qu'un signal soit trouvé.
+// The clutch has no measure yet: its slot exists, empty, until a signal is found.
 const CLUTCH = { id: "clutch", title: "Clutch pedal", short: "Clutch", type: "pedal", unit: "%", digits: 0, range: [0, 100], sources: [] };
 
 const S = {
@@ -29,12 +29,12 @@ const S = {
 
 const $ = (id) => document.getElementById(id);
 
-/* Écrire la même valeur coûte quand même un recalcul de style : ces fonctions n'écrivent que ce qui change. */
+/* Writing the same value still costs a style recalculation: these functions only write what changes. */
 function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
 function setHidden(node, hidden) { if (node.hidden !== hidden) node.hidden = hidden; }
 function setPressed(node, on) { const v = String(!!on); if (node.getAttribute("aria-pressed") !== v) node.setAttribute("aria-pressed", v); }
 
-/* Texte toujours inséré avec textContent : les libellés viennent de fichiers. */
+/* Text always inserted with textContent: labels come from files. */
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
@@ -47,7 +47,7 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
-/* ---------- icônes : traits seuls, couleur du texte ---------- */
+/* ---------- icons: strokes only, text colour ---------- */
 const ICONS = {
   speed: '<path d="M4.5 18a8.5 8.5 0 1 1 15 0"/><path d="M12 14l4.2-5"/><circle cx="12" cy="15" r="1.2"/>',
   rpm: '<circle cx="12" cy="12" r="8.5"/><path d="M12 12l3.4-4"/><path d="M12 3.5v2M3.5 12h2M20.5 12h-2M6 6l1.4 1.4M18 6l-1.4 1.4"/>',
@@ -95,7 +95,7 @@ const ICONS = {
   warn: '<path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17v.2"/>',
   board: '<rect x="4" y="6" width="16" height="12" rx="2"/><path d="M8 6V3.5M12 6V3.5M16 6V3.5M8 20.5V18M12 20.5V18M16 20.5V18"/>',
 };
-// Icône de chaque mesure (identifiants de measures.py).
+// Icon of each measure (identifiers from measures.py).
 const MEASURE_ICON = {
   speed: "speed", rpm: "rpm", power: "power", torque: "torque", pedal: "pedal", load: "load", clutch: "clutch", brake: "brake",
   boost: "boost", boost_sp: "boost", rail: "rail", baro: "rail", maf: "wind", fuel_lh: "fuel", fuel_l100: "l100", fuel_qty: "inj",
@@ -106,7 +106,7 @@ function icon(name, cls = "") {
   const key = `${name}|${cls}`;
   if (!iconCache.has(key)) {
     const box = document.createElement("template");
-    box.innerHTML = `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`; // textes constants de ce fichier
+    box.innerHTML = `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`; // constant text from this file
     iconCache.set(key, box.content.firstChild);
   }
   return iconCache.get(key).cloneNode(true);
@@ -160,7 +160,7 @@ function tripFacts(info) {
   return info.kind === "trip" ? `${num(info.distance_km, 1)} km · ${duration(info.duration_s)}` : `stationary · ${duration(info.duration_s)}`;
 }
 
-/* ---------- données ---------- */
+/* ---------- data ---------- */
 function indexAt(xs, t) {
   let low = 0, high = xs.length - 1, found = -1;
   while (low <= high) {
@@ -179,7 +179,7 @@ function valueAt(name, t) {
   if (found < 0 || (t - series.t[found] > HOLD_CAP && !isOnChange(name))) return null;
   return series.v[found];
 }
-/* La source de cette mesure dans la session ouverte : la première présente. */
+/* The source of this measure in the open session: the first one present. */
 function resolve(id) {
   const measure = S.measures[id];
   if (!measure) return null;
@@ -206,7 +206,7 @@ function titleOf(id) {
 function fmt(id, value) { return num(value, (S.measures[id] || {}).digits ?? 1); }
 function stateText(value) { return value === null ? "–" : STATE_LABEL[value] || String(value); }
 
-/* Extrêmes d'un signal sur toute la session, dans l'unité de la mesure : élargit l'échelle des courbes. */
+/* Extremes of a signal over the whole session, in the measure's unit: widens the curve scale. */
 function extentOf(line) {
   const key = `${line.s}|${line.k}|${S.version}`;
   let found = S.extents.get(key);
@@ -231,7 +231,7 @@ function niceTicks(low, high, count = 3) {
   for (let v = Math.ceil(low / step - 1e-9) * step; v <= high + step * 1e-6; v += step) ticks.push(Math.abs(v) < step * 1e-9 ? 0 : +v.toPrecision(12));
   return ticks;
 }
-/* Échelle d'une mesure : celle du catalogue, élargie aux valeurs du trajet (sauf `clip`) ; sinon celle des valeurs. */
+/* Scale of a measure: the catalogue one, widened to the trip values (except `clip`); otherwise that of the values. */
 function scaleOf(id) {
   const measure = S.measures[id];
   const line = resolve(id);
@@ -247,7 +247,7 @@ function scaleOf(id) {
   return { low, high, ticks: niceTicks(low, high, 3) };
 }
 
-/* Min, médiane, moyenne et max d'une mesure sur [a, b], échantillons tels que reçus ; gardés tant que rien ne change. */
+/* Min, median, mean and max of a measure over [a, b], samples as received; kept as long as nothing changes. */
 const statsCache = new Map();
 function rangeStats(id, a, b) {
   const line = resolve(id);
@@ -277,22 +277,22 @@ function rangeStats(id, a, b) {
   return found;
 }
 
-/* ---------- aide au survol ----------
-   Tout élément qui porte data-tip montre ce texte dans #tip, au survol après TIP_DELAY ou au focus clavier : l'aide
-   reste hors de la page tant qu'on ne la cherche pas. */
+/* ---------- hover help ----------
+   Any element carrying data-tip shows that text in #tip, on hover after TIP_DELAY or on keyboard focus: help
+   stays out of the page until it is looked for. */
 const hoverTip = { owner: null, pending: null, timer: 0 };
 function tipOwner(node) { return node && node.closest ? node.closest("[data-tip]") : null; }
 function showHoverTip(owner) {
   const tip = $("tip");
   if (!owner.dataset.tip) return;
-  // Une boîte de dialogue modale passe au-dessus de tout : la bulle doit y entrer pour rester visible.
+  // A modal dialog goes above everything: the bubble must go inside it to stay visible.
   const host = owner.closest("dialog[open]") || document.body;
   if (tip.parentNode !== host) host.append(tip);
   tip.replaceChildren(owner.dataset.tip);
   tip.className = "tip text";
   tip.hidden = false;
   hoverTip.owner = owner;
-  // Sous l'élément, centrée, au-dessus s'il manque la place ; jamais hors de la fenêtre.
+  // Below the element, centred, above if there is no room; never outside the window.
   const margin = 8;
   const box = owner.getBoundingClientRect(), size = tip.getBoundingClientRect();
   const left = Math.min(Math.max(box.left + (box.width - size.width) / 2, margin), innerWidth - size.width - margin);
@@ -331,7 +331,7 @@ document.addEventListener("focusin", (event) => {
   if (owner && owner.matches(":focus-visible")) { hideHoverTip(); showHoverTip(owner); }
 });
 document.addEventListener("focusout", (event) => { if (tipOwner(event.target) === hoverTip.owner) hideHoverTip(); });
-// La bulle est en position fixe : elle ne suivrait pas un défilement. Un clic la ferme aussi (écran tactile).
+// The bubble has a fixed position: it would not follow scrolling. A click closes it too (touch screen).
 addEventListener("scroll", hideHoverTip, { passive: true, capture: true });
 document.addEventListener("pointerdown", hideHoverTip);
-document.addEventListener("close", hideHoverTip, true); // fermeture d'une boîte de dialogue (Échap compris)
+document.addEventListener("close", hideHoverTip, true); // closing a dialog (Escape included)

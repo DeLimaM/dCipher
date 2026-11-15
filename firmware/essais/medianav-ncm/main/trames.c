@@ -1,4 +1,5 @@
-/* Analyse des trames reçues de l'hôte : ARP, IPv4 (UDP, TCP, ICMP), IPv6, requêtes DHCP. Rien n'est renvoyé d'ici. */
+/* Parsing of frames received from the host: ARP, IPv4 (UDP, TCP, ICMP), IPv6, DHCP requests. Nothing is sent from
+ * here. */
 #include "trames.h"
 
 #include <string.h>
@@ -8,7 +9,7 @@ static void add_ip(session_t *s, const uint8_t *p)
     uint32_t ip;
     memcpy(&ip, p, 4);
     if (ip == 0) {
-        return; /* 0.0.0.0 : client DHCP sans adresse */
+        return; /* 0.0.0.0: DHCP client without an address */
     }
     for (int i = 0; i < s->n_src; i++) {
         if (s->src_ip[i] == ip) {
@@ -46,7 +47,7 @@ void trames_copy_text(char *dst, uint32_t cap, const uint8_t *src, uint32_t len)
     dst[n] = 0;
 }
 
-/* Requête d'un client DHCP : type (option 53), nom (12), fournisseur (60), paramètres demandés (55). */
+/* DHCP client request: type (option 53), name (12), vendor (60), requested parameters (55). */
 static void note_dhcp(session_t *s, const uint8_t *b, uint32_t n, uint32_t now_ms)
 {
     static const uint8_t cookie[4] = {99, 130, 83, 99};
@@ -67,7 +68,7 @@ static void note_dhcp(session_t *s, const uint8_t *b, uint32_t n, uint32_t now_m
         }
         uint8_t len = b[i++];
         if (i + len > n) {
-            break; /* option tronquée : on s'arrête là */
+            break; /* truncated option: stop here */
         }
         const uint8_t *v = b + i;
         if (code == 53 && len >= 1) {
@@ -138,7 +139,7 @@ void trames_note(session_t *s, const uint8_t *f, uint16_t len, uint32_t now_ms)
     if (type == 0x0806) {
         s->arp++;
         if (len >= 42) {
-            add_ip(s, f + 28); /* adresse de l'émetteur de l'ARP */
+            add_ip(s, f + 28); /* ARP sender address */
         }
     } else if (type == 0x86DD) {
         s->ipv6++;

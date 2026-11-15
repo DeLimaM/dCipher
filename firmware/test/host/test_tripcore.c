@@ -1,4 +1,4 @@
-/* Tests hôte de l'enregistreur autonome : encodage, captures, liste d'interrogation, interrogation, réseau, LED. */
+/* Host tests of the standalone recorder: encoding, captures, poll list, polling, network, LED. */
 #include "poll_table.h"
 #include "slcan.h"
 #include "tripcore.h"
@@ -28,9 +28,9 @@ static void test_encoding(void)
     CHECK(memcmp(out, "ETRP", 4) == 0 && out[4] == 1 && out[5] == 1 && out[8] == 4 && out[12] == 7);
     CHECK(out[16] == 0x55 && out[20] == 0x11 && memcmp(out + 24, "fw-very-long-nam", 16) == 0);
     tc_frame_t f = {.id = 0x186, .dlc = 2, .data = {0x32, 0x00}};
-    CHECK(tc_encode_frame(out, 300, &f) == 6); /* 300 ms : deux octets de varint */
+    CHECK(tc_encode_frame(out, 300, &f) == 6); /* 300 ms: two varint bytes */
     CHECK(out[0] == 0xAC && out[1] == 0x02 && out[2] == 0x86 && out[3] == 0x11 && out[4] == 0x32);
-    f.dlc = 12; /* tronqué à 8 */
+    f.dlc = 12; /* truncated to 8 */
     CHECK(tc_encode_frame(out, 0, &f) == 11);
     uint8_t payload[40] = {9};
     CHECK(tc_encode_event(out, 1, TC_EV_BUS_OFF, payload, 1) == 5 && out[1] == 0x02 && out[2] == 0x80 && out[4] == 9);
@@ -49,29 +49,29 @@ static void test_captures(void)
     tc_capture_init(&t);
     tc_frame_t idle = rpm_frame(0), run = rpm_frame(800), noise = {.id = 0x354, .dlc = 2}, short186 = {.id = 0x186};
     CHECK(tc_capture_tick(&t, 1000) == TC_CAPTURE_NONE && !t.capturing);
-    /* La capture démarre à la première trame, quelle qu'elle soit : le moteur n'y est pour rien. */
+    /* The capture starts at the first frame, whatever it is: the engine plays no part. */
     CHECK(tc_capture_frame(&t, &noise, 1000) == TC_CAPTURE_STARTED && t.capturing && !t.running);
     CHECK(tc_capture_frame(&t, &short186, 1500) == TC_CAPTURE_NONE && !t.running);
     CHECK(!tc_capture_take_engine_restart(&t));
     CHECK(tc_capture_frame(&t, &idle, 2000) == TC_CAPTURE_NONE && !tc_capture_take_engine_restart(&t));
     tc_frame_t below = rpm_frame(299), at = rpm_frame(300);
-    CHECK(tc_capture_frame(&t, &below, 2500) == TC_CAPTURE_NONE && !t.running); /* seuil d'usine : 300 tr/min */
+    CHECK(tc_capture_frame(&t, &below, 2500) == TC_CAPTURE_NONE && !t.running); /* factory threshold: 300 rpm */
     CHECK(tc_capture_frame(&t, &at, 2600) == TC_CAPTURE_NONE && t.running);
     CHECK(tc_capture_take_engine_restart(&t) && !tc_capture_take_engine_restart(&t));
     CHECK(tc_capture_frame(&t, &run, 3000) == TC_CAPTURE_NONE && t.running && !tc_capture_take_engine_restart(&t));
-    /* Moteur coupé longtemps : la capture continue, c'est au NAS de voir un trajet fini. */
+    /* Engine off for a long time: the capture continues, it is up to the NAS to see a finished trip. */
     for (uint64_t ms = 3000; ms < 603000; ms += 1000) {
         tc_capture_frame(&t, &idle, ms);
         CHECK(tc_capture_tick(&t, ms) == TC_CAPTURE_NONE);
     }
     CHECK(t.capturing && !t.running);
-    /* Relancé après un long arrêt : l'interrogation repart. Start/stop : rien. */
+    /* Restarted after a long stop: polling starts again. Start/stop: nothing. */
     tc_capture_frame(&t, &run, 603000);
     CHECK(tc_capture_take_engine_restart(&t));
     tc_capture_frame(&t, &idle, 604000);
     tc_capture_frame(&t, &run, 660000);
     CHECK(!tc_capture_take_engine_restart(&t));
-    /* Bus muet : la capture se ferme. */
+    /* Silent bus: the capture closes. */
     CHECK(tc_capture_tick(&t, 669999) == TC_CAPTURE_NONE);
     CHECK(tc_capture_tick(&t, 670000) == TC_CAPTURE_ENDED && !t.capturing && !t.running);
     CHECK(tc_capture_tick(&t, 680000) == TC_CAPTURE_NONE);
@@ -82,20 +82,20 @@ static void test_engine_gate(void)
 {
     tc_capture_t t;
     tc_capture_init(&t);
-    /* Condition fournie par le NAS : un octet à la position 6 de 0x123, au moins 10. */
+    /* Condition supplied by the NAS: one byte at position 6 of 0x123, at least 10. */
     tc_engine_t e = {.can_id = 0x123, .first_byte = 6, .bytes = 1, .min_raw = 10};
     tc_capture_set_engine(&t, &e);
     tc_frame_t rpm = rpm_frame(800), low = {.id = 0x123, .dlc = 7, .data = {[6] = 9}};
     tc_frame_t high = {.id = 0x123, .dlc = 7, .data = {[6] = 10}}, cut = {.id = 0x123, .dlc = 6, .data = {[5] = 99}};
     tc_capture_frame(&t, &rpm, 0);
-    CHECK(!t.running); /* 0x186 ne compte plus */
+    CHECK(!t.running); /* 0x186 no longer counts */
     tc_capture_frame(&t, &low, 10);
     CHECK(!t.running);
-    tc_capture_frame(&t, &cut, 20); /* trame trop courte pour l'octet 6 : ignorée */
+    tc_capture_frame(&t, &cut, 20); /* frame too short for byte 6: ignored */
     CHECK(!t.running);
     tc_capture_frame(&t, &high, 30);
     CHECK(t.running && tc_capture_take_engine_restart(&t));
-    /* Quatre octets, gros-boutiste. */
+    /* Four bytes, big-endian. */
     e = (tc_engine_t){.can_id = 0x200, .first_byte = 4, .bytes = 4, .min_raw = 0x01020304u};
     tc_capture_set_engine(&t, &e);
     tc_frame_t under = {.id = 0x200, .dlc = 8, .data = {[4] = 1, 2, 3, 3}};
@@ -108,7 +108,7 @@ static void test_engine_gate(void)
 static void test_time_anchor(void)
 {
     uint8_t out[TC_RECORD_MAX];
-    /* Même lecture que tripfile.py : 8 octets little-endian après délai, mot d'événement et longueur. */
+    /* Same reading as tripfile.py: 8 little-endian bytes after delay, event word and length. */
     CHECK(tc_encode_time_anchor(out, 1, 0x0102030405060708ull) == 12);
     CHECK(out[0] == 1 && out[1] == 5 && out[2] == 0x80 && out[3] == 8);
     CHECK(out[4] == 0x08 && out[11] == 0x01);
@@ -118,7 +118,7 @@ static void test_pick_network(void)
 {
     const char *known[] = {"maison", "", "secours"};
     tn_ap_t aps[] = {{"voisin", -30}, {"secours", -70}, {"maison", -60}, {"maison", -50}, {"", -20}};
-    CHECK(tn_pick_network(known, 3, aps, 5) == 0); /* meilleur signal parmi les réseaux connus */
+    CHECK(tn_pick_network(known, 3, aps, 5) == 0); /* best signal among the known networks */
     CHECK(tn_pick_network(known, 3, aps, 2) == 2);
     CHECK(tn_pick_network(known, 3, aps, 1) == -1);
     CHECK(tn_pick_network(known, 3, aps, 0) == -1);
@@ -126,7 +126,7 @@ static void test_pick_network(void)
     CHECK(tn_pick_network(known, 3, reverse, 2) == 2);
     const char *none[] = {""};
     tn_ap_t hidden[] = {{"", -20}};
-    CHECK(tn_pick_network(none, 1, hidden, 1) == -1); /* réseau masqué : jamais confondu avec un emplacement vide */
+    CHECK(tn_pick_network(none, 1, hidden, 1) == -1); /* hidden network: never mistaken for an empty slot */
 }
 
 static void test_net_decisions(void)
@@ -141,7 +141,7 @@ static void test_net_decisions(void)
     clock.time_known = false;
     trip.capturing = true;
     CHECK(tn_wants_connection(&unsent) && tn_wants_connection(&status) && tn_wants_connection(&clock));
-    CHECK(tn_wants_connection(&trip) && tn_scan_due(&n, &trip, 0)); /* une capture en cours : tout lien est bon à prendre */
+    CHECK(tn_wants_connection(&trip) && tn_scan_due(&n, &trip, 0)); /* a capture in progress: any link will do */
     CHECK(!tn_wants_connection(&off) && !tn_scan_due(&n, &off, 0));
     CHECK(tn_scan_due(&n, &unsent, 0));
     tn_scan_done(&n, 1000);
@@ -156,8 +156,8 @@ static void test_parse_time(void)
     CHECK(tn_parse_now_ms("{\"now_ms\":1794154104150}", &v));
     CHECK(!tn_parse_now_ms("{\"ok\": true}", &v));
     CHECK(!tn_parse_now_ms("{\"now_ms\": \"x\"}", &v));
-    CHECK(!tn_parse_now_ms("{\"now_ms\": 12}", &v)); /* avant 2020 */
-    CHECK(!tn_parse_now_ms("{\"now_ms\": 99999999999999999999999}", &v)); /* dépasse 64 bits */
+    CHECK(!tn_parse_now_ms("{\"now_ms\": 12}", &v)); /* before 2020 */
+    CHECK(!tn_parse_now_ms("{\"now_ms\": 99999999999999999999999}", &v)); /* exceeds 64 bits */
 }
 
 static void test_hotspot_decisions(void)
@@ -176,22 +176,22 @@ static void test_hotspot_decisions(void)
     tn_scan_done(&n, 1000);
     CHECK(!tn_scan_due(&n, &trip, 5999) && tn_scan_due(&n, &trip, 6000));
 
-    /* Sur le partage : un réseau connu le remplacerait, on le cherche à intervalle régulier. */
+    /* On the hotspot: a known network would replace it, it is looked for at regular intervals. */
     CHECK(!tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS - 1));
     CHECK(tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS));
 
     tn_ap_t aps[] = {{"voisin", -30}, {"iPhone", -50}};
     CHECK(tn_ap_visible("iPhone", aps, 2) && !tn_ap_visible("autre", aps, 2));
-    CHECK(!tn_ap_visible("", aps, 2)); /* pas de partage réglé : jamais vu, même face à un réseau masqué */
+    CHECK(!tn_ap_visible("", aps, 2)); /* no hotspot configured: never seen, even next to a hidden network */
     tn_ap_t hidden[] = {{"", -20}};
     CHECK(!tn_ap_visible("", hidden, 1));
 
-    /* Capture en cours : un réseau connu d'abord, le partage à défaut. */
+    /* Capture in progress: a known network first, the hotspot otherwise. */
     CHECK(tn_choose_link(&trip, true, 0) == TN_LINK_KNOWN);
     CHECK(tn_choose_link(&trip, true, -1) == TN_LINK_HOTSPOT);
     CHECK(tn_choose_link(&trip, false, 0) == TN_LINK_KNOWN);
     CHECK(tn_choose_link(&trip, false, -1) == TN_LINK_NONE);
-    /* Secteurs en retard, voiture garée : même règle, Wi-Fi ou partage ont le même effet. */
+    /* Sectors behind, car parked: same rule, Wi-Fi or hotspot have the same effect. */
     tn_inputs_t unsent = parked;
     unsent.unsent = 1;
     CHECK(tn_wants_connection(&unsent) && tn_scan_due(&n, &unsent, 1000000));
@@ -199,13 +199,13 @@ static void test_hotspot_decisions(void)
     CHECK(tn_choose_link(&unsent, true, -1) == TN_LINK_HOTSPOT);
     CHECK(tn_choose_link(&unsent, false, 2) == TN_LINK_KNOWN);
     CHECK(tn_choose_link(&unsent, false, -1) == TN_LINK_NONE);
-    tn_inputs_t status = parked; /* état à donner ou heure à obtenir : même règle */
+    tn_inputs_t status = parked; /* status to report or time to get: same rule */
     status.status_due = true;
     CHECK(tn_choose_link(&status, true, 1) == TN_LINK_KNOWN);
     CHECK(tn_choose_link(&status, true, -1) == TN_LINK_HOTSPOT);
-    /* À l'arrêt sans rien à envoyer : on ne réveille rien. */
+    /* Stopped with nothing to send: nothing is woken up. */
     CHECK(tn_choose_link(&parked, true, 0) == TN_LINK_NONE);
-    /* Partage vu, mais Tailscale absent du firmware ou non réglé. */
+    /* Hotspot seen, but Tailscale missing from the firmware or not configured. */
     tn_inputs_t unready = unsent;
     unready.hotspot_ready = false;
     CHECK(tn_choose_link(&unready, true, 1) == TN_LINK_KNOWN);
@@ -215,8 +215,8 @@ static void test_reset_reason(void)
 {
     CHECK(strcmp(tn_reset_name(1, false), "poweron") == 0);
     CHECK(strcmp(tn_reset_name(3, false), "sw") == 0);
-    CHECK(strcmp(tn_reset_name(3, true), "sleep") == 0); /* réveil de veille : esp_restart() */
-    CHECK(strcmp(tn_reset_name(4, true), "panic") == 0); /* le réveil ne compte que pour un redémarrage logiciel */
+    CHECK(strcmp(tn_reset_name(3, true), "sleep") == 0); /* wake-up from sleep: esp_restart() */
+    CHECK(strcmp(tn_reset_name(4, true), "panic") == 0); /* the wake-up only counts for a software restart */
     CHECK(strcmp(tn_reset_name(9, false), "brownout") == 0);
     CHECK(strcmp(tn_reset_name(15, false), "cpu_lockup") == 0);
     CHECK(strcmp(tn_reset_name(16, false), "unknown") == 0 && strcmp(tn_reset_name(-1, false), "unknown") == 0);
@@ -229,13 +229,13 @@ static void test_reset_reason(void)
     static const char WANT[] =
         ",\"reset\":\"panic\",\"crash\":{\"reason\":\"assert 'x'/ \",\"backtrace\":[\"0x42012345\",\"0x40380001\"]}";
     CHECK(n == strlen(WANT) && strcmp(out, WANT) == 0);
-    tn_crash_t empty = {.depth = 200}; /* profondeur lue en mémoire RTC : bornée */
+    tn_crash_t empty = {.depth = 200}; /* depth read from RTC memory: clamped */
     for (size_t k = 0; k < TN_CRASH_DEPTH; k++) {
         empty.pcs[k] = (uint32_t)k;
     }
     n = tn_reset_json(out, sizeof(out), "panic", &empty);
     CHECK(n > 0 && strstr(out, "\"0x00000007\"]}") != NULL && strstr(out, "\"reason\":\"\"") != NULL);
-    for (size_t size = 0; size < n; size++) { /* chaque coupure possible : jamais de JSON tronqué */
+    for (size_t size = 0; size < n; size++) { /* every possible cut: never truncated JSON */
         CHECK(tn_reset_json(out, size, "panic", &empty) == 0);
     }
     CHECK(tn_reset_json(out, n + 1, "panic", &empty) == n);
@@ -245,25 +245,25 @@ static void test_archive_ack(void)
 {
     static const char SHA[] = "ab12";
     CHECK(tn_parse_archive_ack(200, "{\"sha256\": \"ab12\", \"next\": 65}", SHA, 65));
-    CHECK(tn_parse_archive_ack(200, "{\"sha256\": \"ab12\", \"next\": 80}", SHA, 65)); /* le NAS en avait déjà plus */
-    CHECK(!tn_parse_archive_ack(200, "{\"sha256\": \"ab12\", \"next\": 64}", SHA, 65)); /* il manque un secteur */
+    CHECK(tn_parse_archive_ack(200, "{\"sha256\": \"ab12\", \"next\": 80}", SHA, 65)); /* the NAS already had more */
+    CHECK(!tn_parse_archive_ack(200, "{\"sha256\": \"ab12\", \"next\": 64}", SHA, 65)); /* one sector is missing */
     CHECK(!tn_parse_archive_ack(200, "{\"sha256\": \"ffff\", \"next\": 65}", SHA, 65));
     CHECK(!tn_parse_archive_ack(404, "{\"sha256\": \"ab12\", \"next\": 65}", SHA, 65));
     CHECK(!tn_parse_archive_ack(200, "{\"sha256\": \"ab12\"}", SHA, 65));
     CHECK(!tn_parse_archive_ack(200, "{\"sha256\": \"ab12\", \"next\": 4294967296}", SHA, 65));
-    CHECK(!tn_parse_archive_ack(200, "{\"next\": 65}", "", 65)); /* empreinte vide : trouvée partout, refusée */
+    CHECK(!tn_parse_archive_ack(200, "{\"next\": 65}", "", 65)); /* empty hash: found everywhere, refused */
 }
 
 static void test_sleep_voltage(void)
 {
-    /* read_ss_adc_voltage de wican-fw : moyenne × 11 / 1000 + 0,1 V, arrondie au dixième */
+    /* wican-fw read_ss_adc_voltage: average × 11 / 1000 + 0.1 V, rounded to a tenth */
     CHECK(ts_battery_mv(0, 0) == 0);
-    CHECK(ts_battery_mv(8 * 1182, 8) == 13100); /* 13,002 + 0,1 = 13,102 V → 13,1 */
-    CHECK(ts_battery_mv(1176, 1) == 13000);     /* 12,936 + 0,1 = 13,036 → 13,0 */
-    CHECK(ts_battery_mv(1186, 1) == 13100);     /* 13,046 + 0,1 = 13,146 → 13,1 */
-    CHECK(ts_battery_mv(1187, 1) == 13200);     /* 13,057 + 0,1 = 13,157 → 13,2 : arrondi au plus proche */
-    CHECK(ts_battery_mv(1182 + 1183, 2) == 13100); /* moyenne non entière : 1182,5 × 11 = 13,0075 → 13,1 */
-    CHECK(ts_battery_mv(UINT32_MAX, 1) > 0);       /* pas de débordement */
+    CHECK(ts_battery_mv(8 * 1182, 8) == 13100); /* 13.002 + 0.1 = 13.102 V → 13.1 */
+    CHECK(ts_battery_mv(1176, 1) == 13000);     /* 12.936 + 0.1 = 13.036 → 13.0 */
+    CHECK(ts_battery_mv(1186, 1) == 13100);     /* 13.046 + 0.1 = 13.146 → 13.1 */
+    CHECK(ts_battery_mv(1187, 1) == 13200);     /* 13.057 + 0.1 = 13.157 → 13.2: rounded to nearest */
+    CHECK(ts_battery_mv(1182 + 1183, 2) == 13100); /* non-integer average: 1182.5 × 11 = 13.0075 → 13.1 */
+    CHECK(ts_battery_mv(UINT32_MAX, 1) > 0);       /* no overflow */
 }
 
 static void test_sleep_states(void)
@@ -271,42 +271,42 @@ static void test_sleep_states(void)
     ts_t s;
     ts_init(&s);
     const uint64_t t0 = 1000000;
-    CHECK(ts_step(&s, 14400, false, t0) == TS_NONE && s.state == TS_NORMAL); /* moteur tournant */
+    CHECK(ts_step(&s, 14400, false, t0) == TS_NONE && s.state == TS_NORMAL); /* engine running */
     CHECK(ts_step(&s, 12600, false, t0 + 3000) == TS_NONE && s.state == TS_LOW_VOLTAGE);
-    CHECK(ts_step(&s, 13100, false, t0 + 6000) == TS_NONE && s.state == TS_LOW_VOLTAGE); /* entre 13,1 et 13,2 */
+    CHECK(ts_step(&s, 13100, false, t0 + 6000) == TS_NONE && s.state == TS_LOW_VOLTAGE); /* between 13.1 and 13.2 */
     CHECK(ts_step(&s, 12600, false, t0 + 3000 + TS_SLEEP_DELAY_MS - 1) == TS_NONE);
     CHECK(ts_step(&s, 12600, false, t0 + 3000 + TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && s.state == TS_SLEEPING);
-    CHECK(ts_step(&s, 12600, false, t0 + 400000) == TS_NONE && s.state == TS_SLEEPING); /* une seule fois */
-    CHECK(ts_step(&s, 13200, false, t0 + 402000) == TS_NONE && s.state == TS_WAKE_PENDING); /* démarrage */
-    CHECK(ts_step(&s, 12900, false, t0 + 404000) == TS_NONE && s.state == TS_SLEEPING);     /* retombée */
+    CHECK(ts_step(&s, 12600, false, t0 + 400000) == TS_NONE && s.state == TS_SLEEPING); /* only once */
+    CHECK(ts_step(&s, 13200, false, t0 + 402000) == TS_NONE && s.state == TS_WAKE_PENDING); /* boot */
+    CHECK(ts_step(&s, 12900, false, t0 + 404000) == TS_NONE && s.state == TS_SLEEPING);     /* dropped again */
     CHECK(ts_step(&s, 14300, false, t0 + 406000) == TS_NONE && s.state == TS_WAKE_PENDING);
     CHECK(ts_step(&s, 14300, false, t0 + 406000 + TS_WAKE_CONFIRM_MS - 1) == TS_NONE);
     CHECK(ts_step(&s, 14300, false, t0 + 406000 + TS_WAKE_CONFIRM_MS) == TS_WAKE);
-    CHECK(ts_step(&s, 14300, true, t0 + 410000) == TS_WAKE); /* endormi, l'ordinateur ne change rien */
+    CHECK(ts_step(&s, 14300, true, t0 + 410000) == TS_WAKE); /* asleep, the computer changes nothing */
 
-    ts_init(&s); /* tension remontée au-dessus du réveil : le délai repart de zéro */
+    ts_init(&s); /* voltage back above the wake-up level: the delay starts over */
     CHECK(ts_step(&s, 12600, false, 0) == TS_NONE && s.state == TS_LOW_VOLTAGE);
     CHECK(ts_step(&s, 13200, false, 200000) == TS_NONE && s.state == TS_NORMAL);
     CHECK(ts_step(&s, 12600, false, 250000) == TS_NONE && s.state == TS_LOW_VOLTAGE);
     CHECK(ts_step(&s, 12600, false, 250000 + TS_SLEEP_DELAY_MS - 1) == TS_NONE);
 
-    ts_init(&s); /* ordinateur branché : jamais de veille, et le délai repart à son départ */
+    ts_init(&s); /* computer plugged in: never sleep, and the delay starts over when it leaves */
     CHECK(ts_step(&s, 12600, true, 0) == TS_NONE && s.state == TS_NORMAL);
     CHECK(ts_step(&s, 12600, true, 10 * TS_SLEEP_DELAY_MS) == TS_NONE && s.state == TS_NORMAL);
     CHECK(ts_step(&s, 12600, false, 11 * TS_SLEEP_DELAY_MS) == TS_NONE && s.state == TS_LOW_VOLTAGE);
     CHECK(ts_step(&s, 12600, true, 11 * TS_SLEEP_DELAY_MS + 1000) == TS_NONE && s.state == TS_NORMAL);
 
-    ts_init(&s); /* XS : veille tout de suite, ordinateur branché ou non */
+    ts_init(&s); /* XS: sleep right away, computer plugged in or not */
     ts_force_sleep(&s);
     CHECK(ts_step(&s, 12600, true, 0) == TS_ENTER_SLEEP && s.state == TS_SLEEPING);
     ts_init(&s);
     CHECK(ts_step(&s, 12600, false, 0) == TS_NONE && s.state == TS_LOW_VOLTAGE);
     ts_force_sleep(&s);
     CHECK(ts_step(&s, 12600, false, 1000) == TS_ENTER_SLEEP);
-    ts_init(&s); /* moteur tournant : XS sans effet, la carte redémarrerait aussitôt */
+    ts_init(&s); /* engine running: XS has no effect, the board would restart right away */
     ts_force_sleep(&s);
     CHECK(ts_step(&s, 14400, false, 0) == TS_NONE && s.state == TS_NORMAL && !s.forced);
-    CHECK(ts_step(&s, 12600, false, 3000) == TS_NONE && s.state == TS_LOW_VOLTAGE); /* demande consommée */
+    CHECK(ts_step(&s, 12600, false, 3000) == TS_NONE && s.state == TS_LOW_VOLTAGE); /* request consumed */
     s.state = (ts_state_t)99;
     CHECK(ts_step(&s, 12600, false, 0) == TS_NONE);
 }
@@ -314,29 +314,29 @@ static void test_sleep_states(void)
 static void test_sleep_chip(void)
 {
     ts_chip_t c = {0};
-    CHECK(ts_chip_step(&c, true) == TS_CHIP_KEEP && c.retries == 0); /* endormie : rien à faire */
-    CHECK(ts_chip_step(&c, false) == TS_CHIP_RETRY && c.retries == 1); /* trouvée éveillée : on la rendort */
+    CHECK(ts_chip_step(&c, true) == TS_CHIP_KEEP && c.retries == 0); /* asleep: nothing to do */
+    CHECK(ts_chip_step(&c, false) == TS_CHIP_RETRY && c.retries == 1); /* found awake: put it back to sleep */
     CHECK(ts_chip_step(&c, false) == TS_CHIP_RETRY && c.retries == 2);
-    CHECK(ts_chip_step(&c, true) == TS_CHIP_KEEP && c.retries == 0); /* rendormie : le compte repart de zéro */
+    CHECK(ts_chip_step(&c, true) == TS_CHIP_KEEP && c.retries == 0); /* asleep again: the count starts over */
     for (unsigned i = 1; i <= TS_CHIP_RETRIES; i++) {
         CHECK(ts_chip_step(&c, false) == TS_CHIP_RETRY && c.retries == i);
     }
-    CHECK(ts_chip_step(&c, false) == TS_CHIP_GIVE_UP && c.given_up); /* six essais de suite sans effet : en reset */
-    CHECK(ts_chip_step(&c, false) == TS_CHIP_KEEP);                  /* rendu une seule fois */
-    CHECK(ts_chip_step(&c, true) == TS_CHIP_KEEP && c.given_up);     /* en reset, la broche ne dit plus rien */
+    CHECK(ts_chip_step(&c, false) == TS_CHIP_GIVE_UP && c.given_up); /* six attempts in a row with no effect: reset */
+    CHECK(ts_chip_step(&c, false) == TS_CHIP_KEEP);                  /* returned only once */
+    CHECK(ts_chip_step(&c, true) == TS_CHIP_KEEP && c.given_up);     /* in reset, the pin no longer tells anything */
 }
 
 static void test_host_switch(void)
 {
     tn_host_t h;
     tn_host_init(&h, true, true);
-    CHECK(!tn_host_switch_due(&h, false, 0) && !tn_host_switch_due(&h, false, 5000)); /* chargeur, rien de branché */
-    CHECK(!tn_host_switch_due(&h, true, 10000));                                       /* ordinateur qui arrive */
+    CHECK(!tn_host_switch_due(&h, false, 0) && !tn_host_switch_due(&h, false, 5000)); /* charger, nothing plugged in */
+    CHECK(!tn_host_switch_due(&h, true, 10000));                                       /* computer arriving */
     CHECK(!tn_host_switch_due(&h, true, 10999));
-    CHECK(tn_host_switch_due(&h, true, 11000)); /* présent sans interruption pendant TN_HOST_CONFIRM_MS */
+    CHECK(tn_host_switch_due(&h, true, 11000)); /* present without interruption for TN_HOST_CONFIRM_MS */
     CHECK(tn_host_switch_due(&h, true, 11005));
 
-    tn_host_init(&h, true, true); /* une absence relance le délai : pas de bascule sur des SOF isolés */
+    tn_host_init(&h, true, true); /* an absence restarts the delay: no switch on isolated SOFs */
     CHECK(!tn_host_switch_due(&h, true, 0));
     CHECK(!tn_host_switch_due(&h, true, 900));
     CHECK(!tn_host_switch_due(&h, false, 905));
@@ -344,22 +344,22 @@ static void test_host_switch(void)
     CHECK(!tn_host_switch_due(&h, true, 1909));
     CHECK(tn_host_switch_due(&h, true, 1910));
 
-    tn_host_init(&h, false, true); /* banc : jamais de bascule */
+    tn_host_init(&h, false, true); /* bench: never switches */
     CHECK(!tn_host_switch_due(&h, true, 0) && !tn_host_switch_due(&h, true, 60000));
     CHECK(!tn_host_switch_due(&h, false, 70000) && !tn_host_switch_due(&h, true, 80000));
     CHECK(!h.present);
 
-    /* Bascule ratée au démarrage précédent : l'ordinateur resté branché ne compte pas (pas de boucle de
-     * redémarrages) ; débranché TN_HOST_REARM_MS, un nouveau branchement bascule. */
+    /* Switch failed on the previous boot: the computer still plugged in does not count (no restart loop);
+     * unplugged for TN_HOST_REARM_MS, a new plug-in switches. */
     tn_host_init(&h, true, false);
     CHECK(!tn_host_switch_due(&h, true, 0) && !tn_host_switch_due(&h, true, 60000));
-    CHECK(!tn_host_switch_due(&h, false, 61000));                  /* absence trop courte */
+    CHECK(!tn_host_switch_due(&h, false, 61000));                  /* absence too short */
     CHECK(!tn_host_switch_due(&h, false, 61000 + TN_HOST_REARM_MS - 1));
-    CHECK(!tn_host_switch_due(&h, true, 67000) && !h.armed);       /* délai reparti de zéro */
+    CHECK(!tn_host_switch_due(&h, true, 67000) && !h.armed);       /* delay started over */
     CHECK(!tn_host_switch_due(&h, true, 90000));
     CHECK(!tn_host_switch_due(&h, false, 100000));
     CHECK(!tn_host_switch_due(&h, false, 100000 + TN_HOST_REARM_MS) && h.armed);
-    CHECK(!tn_host_switch_due(&h, false, 200000));                 /* déjà réarmé : rien ne change */
+    CHECK(!tn_host_switch_due(&h, false, 200000));                 /* already re-armed: nothing changes */
     CHECK(!tn_host_switch_due(&h, true, 300000));
     CHECK(tn_host_switch_due(&h, true, 300000 + TN_HOST_CONFIRM_MS));
 }
@@ -372,12 +372,12 @@ static bool rgb_is(tn_rgb_t c, unsigned r, unsigned g, unsigned b)
 static void test_led_rgb(void)
 {
     const unsigned L = 200;
-    /* Pont : bleu fixe, quoi que dise le reste ; LED d'une seule couleur : éteinte. */
+    /* Bridge: solid blue, whatever the rest says; single-colour LED: off. */
     tn_status_t bridge = {.bridge = true, .fault = true, .net = TN_LED_SENDING};
     CHECK(rgb_is(tn_led_rgb(&bridge, 0, true), 0, 0, L) && rgb_is(tn_led_rgb(&bridge, 150, true), 0, 0, L));
     CHECK(rgb_is(tn_led_rgb(&bridge, 1000, true), 0, 0, L) && rgb_is(tn_led_rgb(&bridge, 0, false), 0, 0, 0));
 
-    /* Tout est sur le NAS : vert, éclat de 100 ms toutes les 2 s au repos, fixe pendant une capture. */
+    /* Everything is on the NAS: green, 100 ms flash every 2 s when idle, solid during a capture. */
     tn_status_t logger = {.net = TN_LED_SYNCED};
     CHECK(rgb_is(tn_led_rgb(&logger, 0, true), 0, L, 0) && rgb_is(tn_led_rgb(&logger, 99, true), 0, L, 0));
     CHECK(rgb_is(tn_led_rgb(&logger, 100, true), 0, 0, 0) && rgb_is(tn_led_rgb(&logger, 1999, true), 0, 0, 0));
@@ -385,31 +385,31 @@ static void test_led_rgb(void)
     logger.capturing = true;
     CHECK(rgb_is(tn_led_rgb(&logger, 500, true), 0, L, 0) && rgb_is(tn_led_rgb(&logger, 1999, true), 0, L, 0));
 
-    /* Des données attendent : magenta, même rythme. */
+    /* Data is waiting: magenta, same rhythm. */
     logger.net = TN_LED_WAITING;
     CHECK(rgb_is(tn_led_rgb(&logger, 500, true), L, 0, L));
     logger.capturing = false;
     CHECK(rgb_is(tn_led_rgb(&logger, 50, true), L, 0, L) && rgb_is(tn_led_rgb(&logger, 500, true), 0, 0, 0));
 
-    /* Envoi du retard : magenta à 5 Hz, capture ou non. */
+    /* Sending the backlog: magenta at 5 Hz, capture or not. */
     logger.net = TN_LED_SENDING;
     CHECK(rgb_is(tn_led_rgb(&logger, 0, true), L, 0, L) && rgb_is(tn_led_rgb(&logger, 99, true), L, 0, L));
     CHECK(rgb_is(tn_led_rgb(&logger, 100, true), 0, 0, 0) && rgb_is(tn_led_rgb(&logger, 200, true), L, 0, L));
     logger.capturing = true;
     CHECK(rgb_is(tn_led_rgb(&logger, 100, true), 0, 0, 0));
 
-    /* Une seule couleur : le même rythme, en blanc. */
+    /* Single colour: the same rhythm, in white. */
     CHECK(rgb_is(tn_led_rgb(&logger, 0, false), L, L, L) && rgb_is(tn_led_rgb(&logger, 100, false), 0, 0, 0));
     logger.net = TN_LED_SYNCED;
     CHECK(rgb_is(tn_led_rgb(&logger, 1000, false), L, L, L));
 
-    /* Archive indisponible : rouge fixe, le réseau ne le masque pas. */
+    /* Archive unavailable: solid red, the network does not hide it. */
     tn_status_t fault = {.fault = true, .net = TN_LED_SENDING};
     CHECK(rgb_is(tn_led_rgb(&fault, 100, true), L, 0, 0) && rgb_is(tn_led_rgb(&fault, 1000, true), L, 0, 0));
     CHECK(rgb_is(tn_led_rgb(&fault, 1000, false), L, L, L));
 }
 
-/* ---- liste d'interrogation au format texte ---- */
+/* ---- poll list in text format ---- */
 static const char PLAN[] = "dcipher-poll 1\n"
                            "etag 0123456789abcdef\n"
                            "version t1\n"
@@ -421,14 +421,14 @@ static const char PLAN[] = "dcipher-poll 1\n"
                            "req 01 5E 500\n"
                            "end 3\n";
 
-/* PLAN où `from` est remplacé par `to`, puis lu. */
+/* PLAN with `from` replaced by `to`, then parsed. */
 static bool parse_with(const char *from, const char *to, tc_poll_plan_t *out)
 {
     static char buf[TC_POLL_PLAN_MAX_TEXT];
     const char *at = strstr(PLAN, from);
     if (at == NULL) {
         fprintf(stderr, "motif absent : %s\n", from);
-        return true; /* fait échouer le CHECK(!...) appelant */
+        return true; /* makes the calling CHECK(!...) fail */
     }
     size_t head = (size_t)(at - PLAN);
     snprintf(buf, sizeof(buf), "%.*s%s%s", (int)head, PLAN, to, at + strlen(from));
@@ -447,19 +447,19 @@ static void test_plan_parse(void)
     CHECK(p.count == 3 && p.entries[1].service == 0x22 && p.entries[1].ident == 0x2806 &&
           p.entries[1].period_ms == 1000 && p.entries[2].ident == 0x5E);
 
-    /* Tolérés : fins de ligne Windows, lignes vides, directives inconnues, dernière ligne sans saut, rien après end. */
+    /* Tolerated: Windows line endings, empty lines, unknown directives, no final newline, nothing after end. */
     static const char LOOSE[] = "\n\r\ndcipher-poll 1\r\netag ABCDEF\r\nversion 2026-11-11.1\r\nfutur 1 2 3\r\n"
                                 "  ecu 7DF 7EF -  \r\n\r\ntiming\t100 1000\r\nengine 186 6 2 65535\r\nend 0";
     CHECK(tc_poll_plan_parse(LOOSE, strlen(LOOSE), &p));
     CHECK(strcmp(p.etag, "ABCDEF") == 0 && strcmp(p.version, "2026-11-11.1") == 0);
     CHECK(p.tx_id == 0x7DF && p.rx_id == 0x7EF && !p.padded && p.min_interval_ms == 100 && p.count == 0);
     CHECK(p.engine.first_byte == 6 && p.engine.min_raw == 65535);
-    CHECK(tc_poll_plan_parse(PLAN, strlen(PLAN) - 6, &p) == false); /* tronquée avant end */
-    CHECK(parse_with("end 3\n", "end 3\ngarbage\n", &p));           /* tout ce qui suit end est ignoré */
+    CHECK(tc_poll_plan_parse(PLAN, strlen(PLAN) - 6, &p) == false); /* truncated before end */
+    CHECK(parse_with("end 3\n", "end 3\ngarbage\n", &p));           /* everything after end is ignored */
     CHECK(parse_with("engine 186 0 2 2400", "engine 200 4 4 4294967295", &p) && p.engine.min_raw == UINT32_MAX);
     CHECK(parse_with("ecu 7E0 7E8 55", "ecu 7E7 7E8 00", &p) && p.padded && p.padding == 0);
 
-    /* Refus : *out reste tel quel. */
+    /* Refusal: *out stays as it was. */
     tc_poll_plan_t keep = p;
     static const char *const bad[][2] = {
         {"dcipher-poll 1", "dcipher-poll 2"},
@@ -479,8 +479,8 @@ static void test_plan_parse(void)
         {"etag 0123456789abcdef", "etag a b"},
         {"version t1", "version"},
         {"version t1", "version a b"},
-        {"version t1", "version 012345678901234567890123"}, /* 24 caractères : mot trop long */
-        {"ecu 7E0 7E8 55", "ecu 7E8 7E8 55"},                /* émission vers une adresse de réponse */
+        {"version t1", "version 012345678901234567890123"}, /* 24 characters: word too long */
+        {"ecu 7E0 7E8 55", "ecu 7E8 7E8 55"},                /* transmission to a response address */
         {"ecu 7E0 7E8 55", "ecu 7DE 7E8 55"},
         {"ecu 7E0 7E8 55", "ecu 7E0 7E0 55"},
         {"ecu 7E0 7E8 55", "ecu 7E0 7F0 55"},
@@ -503,17 +503,17 @@ static void test_plan_parse(void)
         {"engine 186 0 2 2400", "engine 186 0 1 256"},
         {"engine 186 0 2 2400", "engine 800 0 2 1"},
         {"engine 186 0 2 2400", "engine 186 0 2"},
-        {"req 01 0C 500", "req 2E 2806 500"}, /* écriture : jamais */
+        {"req 01 0C 500", "req 2E 2806 500"}, /* write: never */
         {"req 01 0C 500", "req 31 0100 500"},
         {"req 01 0C 500", "req 04 00 500"},
-        {"req 01 0C 500", "req 01 100 500"}, /* PID sur deux octets */
-        {"req 01 0C 500", "req 01 0C 49"},   /* plus court que l'intervalle */
+        {"req 01 0C 500", "req 01 100 500"}, /* two-byte PID */
+        {"req 01 0C 500", "req 01 0C 49"},   /* shorter than the interval */
         {"req 01 0C 500", "req 01 0C 65536"},
         {"req 01 0C 500", "req 22 10000 500"},
         {"req 01 0C 500", "req 01 0C"},
         {"req 01 0C 500", "req 1FF 0C 500"},
-        {"req 01 0C 500", "req 01 0C 500 aaaaaaaaaaaaaaaaaaaaaaaa"}, /* mot de 24 caractères */
-        {"req 01 0C 500", "req 01 0C 500 1 2 3"},                    /* sept mots */
+        {"req 01 0C 500", "req 01 0C 500 aaaaaaaaaaaaaaaaaaaaaaaa"}, /* 24-character word */
+        {"req 01 0C 500", "req 01 0C 500 1 2 3"},                    /* seven words */
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         bool ok = parse_with(bad[i][0], bad[i][1], &p);
@@ -525,7 +525,7 @@ static void test_plan_parse(void)
     CHECK(memcmp(&p, &keep, sizeof(p)) == 0);
     CHECK(!tc_poll_plan_parse("", 0, &p));
 
-    /* Au-delà de 48 requêtes : refusée. */
+    /* More than 48 requests: refused. */
     static char big[TC_POLL_PLAN_MAX_TEXT * 2];
     size_t n = (size_t)snprintf(big, sizeof(big), "dcipher-poll 1\netag 1\nversion v\necu 7E0 7E8 -\ntiming 50 200\n"
                                                   "engine 186 0 2 2400\n");
@@ -570,33 +570,33 @@ static void test_poll(void)
     tc_frame_t out;
     int dropped;
     tc_poll_init(&p, &plan);
-    plan.count = 0; /* la liste est copiée : l'originale peut changer */
+    plan.count = 0; /* the list is copied: the original can change */
     tc_poll_reset(&p, 0);
     CHECK(tc_poll_next(&p, 0, &out, &dropped) && dropped == -1);
     CHECK(out.id == 0x7E0 && out.dlc == 8 && out.data[0] == 2 && out.data[1] == 0x01 && out.data[2] == 0x0C &&
           out.data[3] == 0x55 && out.data[7] == 0x55 && allowed(&out));
-    CHECK(!tc_poll_next(&p, 10, &out, NULL)); /* une seule requête à la fois */
+    CHECK(!tc_poll_next(&p, 10, &out, NULL)); /* one request at a time */
     tc_frame_t ok = reply("04410C1A2B555555");
-    answer(&p, "03410D2A55555555", 20, &dropped); /* pas celle attendue : ignorée */
+    answer(&p, "03410D2A55555555", 20, &dropped); /* not the expected one: ignored */
     CHECK(p.outstanding == 0);
     tc_frame_t other_ecu = ok;
     other_ecu.id = 0x7E9;
-    tc_poll_response(&p, &other_ecu, 20, NULL); /* un autre calculateur : ignoré */
+    tc_poll_response(&p, &other_ecu, 20, NULL); /* another ECU: ignored */
     CHECK(p.outstanding == 0);
     tc_poll_response(&p, &ok, 20, &dropped);
     CHECK(p.answers == 1 && p.outstanding == -1);
-    CHECK(!tc_poll_next(&p, 40, &out, NULL)); /* 50 ms entre deux requêtes */
+    CHECK(!tc_poll_next(&p, 40, &out, NULL)); /* 50 ms between two requests */
     CHECK(tc_poll_next(&p, 50, &out, NULL) && out.data[0] == 3 && out.data[1] == 0x22 && out.data[2] == 0x28 &&
           out.data[3] == 0x06 && allowed(&out));
     answer(&p, "05622806012C5555", 60, NULL);
     CHECK(p.answers == 2);
-    /* 0x5E ne répond jamais : abandonné au cinquième silence */
+    /* 0x5E never answers: dropped at the fifth silence */
     uint64_t now = 110;
     int gave_up = -1;
     for (int k = 0; k < 40 && gave_up < 0; k++) {
         bool sent = tc_poll_next(&p, now, &out, &dropped);
         if (!sent) {
-            /* rien à envoyer : le silence précédent a seulement été compté */
+            /* nothing to send: the previous silence was only counted */
         } else if (out.data[1] == 0x01 && out.data[2] == 0x0C) {
             tc_poll_response(&p, &ok, now + 5, NULL);
         } else if (out.data[1] == 0x22) {
@@ -608,7 +608,7 @@ static void test_poll(void)
         now += 210;
     }
     CHECK(gave_up == 2 && p.dropped[2] && p.timeouts == 5);
-    /* refus « hors plage » trois fois : abandon ; refus du service : tout s'arrête */
+    /* "out of range" refusal three times: dropped; service refusal: everything stops */
     tc_poll_reset(&p, now);
     for (int k = 0; k < 3; k++) {
         while (!tc_poll_next(&p, now, &out, NULL) || out.data[1] != 0x22) {
@@ -624,14 +624,14 @@ static void test_poll(void)
     tc_poll_next(&p, now, &out, NULL);
     answer(&p, "037F011155555555", now, NULL);
     CHECK(p.stopped && !tc_poll_next(&p, now + 5000, &out, NULL));
-    answer(&p, "1014490201555531", now, NULL); /* première trame d'une réponse longue : ignorée */
+    answer(&p, "1014490201555531", now, NULL); /* first frame of a long answer: ignored */
     tc_poll_reset(&p, now);
     CHECK(!p.stopped && !p.dropped[1] && tc_poll_next(&p, now, &out, NULL));
 }
 
 static void test_poll_plan_settings(void)
 {
-    /* Sans bourrage, vers 0x7DF, réponses de 0x7E9, 100 ms entre deux requêtes, 30 ms pour répondre. */
+    /* No padding, to 0x7DF, answers from 0x7E9, 100 ms between two requests, 30 ms to answer. */
     tc_poll_plan_t plan;
     CHECK(parse_with("ecu 7E0 7E8 55\ntiming 50 200", "ecu 7DF 7E9 -\ntiming 100 30", &plan));
     tc_poll_t p;
@@ -641,7 +641,7 @@ static void test_poll_plan_settings(void)
     CHECK(tc_poll_next(&p, 0, &out, NULL) && out.id == 0x7DF && out.dlc == 3 && out.data[3] == 0 && allowed(&out));
     tc_frame_t from_e8 = reply("04410C1A2B");
     tc_poll_response(&p, &from_e8, 5, NULL);
-    CHECK(p.outstanding == 0); /* 0x7E8 n'est plus le calculateur interrogé */
+    CHECK(p.outstanding == 0); /* 0x7E8 is no longer the polled ECU */
     tc_frame_t from_e9 = reply("04410C1A2B");
     from_e9.id = 0x7E9;
     from_e9.dlc = 5;
@@ -651,12 +651,12 @@ static void test_poll_plan_settings(void)
     tc_frame_t short_reply = reply("0362");
     short_reply.id = 0x7E9;
     short_reply.dlc = 2;
-    tc_poll_response(&p, &short_reply, 110, NULL); /* trop courte : ignorée */
+    tc_poll_response(&p, &short_reply, 110, NULL); /* too short: ignored */
     CHECK(p.outstanding == 1 && !tc_poll_next(&p, 129, &out, NULL) && p.timeouts == 0);
-    tc_poll_next(&p, 130, &out, NULL); /* 30 ms sans réponse : compté */
+    tc_poll_next(&p, 130, &out, NULL); /* 30 ms without an answer: counted */
     CHECK(p.timeouts == 1);
 
-    /* Liste bricolée hors du lecteur : bornée quand même. */
+    /* List crafted outside the parser: clamped anyway. */
     plan.count = 999;
     plan.min_interval_ms = 0;
     tc_poll_init(&p, &plan);
@@ -675,7 +675,7 @@ static void test_generated_tables(void)
     tc_poll_reset(&p, 0);
     uint64_t now = 0;
     for (size_t i = 0; i < p.plan.count; i++, now += 250) {
-        CHECK(tc_poll_next(&p, now, &out, NULL) && allowed(&out)); /* chaque requête passe la garde du pont */
+        CHECK(tc_poll_next(&p, now, &out, NULL) && allowed(&out)); /* every request goes through the bridge guard */
     }
 }
 

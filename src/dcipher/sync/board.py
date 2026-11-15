@@ -1,8 +1,8 @@
-"""La carte branchée en USB : son état et celui de son archive, sans passer par son Wi-Fi.
+"""The board plugged in over USB: its status and that of its archive, without going through its Wi-Fi.
 
-Parle aux commandes de service de `firmware/main/board_service.c`, canal CAN fermé : rien ne va sur le bus. L'archive
-du bus entier (`firmware/main/archive.c`) ne part au NAS que par le réseau. `XI` : version, liste d'interrogation et
-archive ; `XD` : la microSD du WiCAN ; `XT erase` : contrôle de capacité destructif de la microSD.
+Talks to the service commands of `firmware/main/board_service.c`, CAN channel closed: nothing goes on the bus. The
+whole-bus archive (`firmware/main/archive.c`) only goes to the NAS over the network. `XI`: version, poll list and
+archive; `XD`: the WiCAN's microSD; `XT erase`: destructive capacity check of the microSD.
 """
 
 from __future__ import annotations
@@ -12,9 +12,9 @@ from typing import Any
 
 ESPRESSIF_VID = 0x303A
 ANSWER_TIMEOUT = 3.0
-SD_CHECK_TIMEOUT = 60.0  # écriture puis relecture d'une centaine de blocs, montage d'une archive neuve
+SD_CHECK_TIMEOUT = 60.0  # writing then reading back about a hundred blocks, mounting a new archive
 SECTOR_KIB = 4
-MAX_LINE = 1024  # réponses d'une ligne
+MAX_LINE = 1024  # one-line answers
 BELL = b"\a"
 
 
@@ -25,9 +25,9 @@ class BoardError(Exception):
 @dataclass(frozen=True)
 class BoardInfo:
     firmware: str
-    plan: str  # version de la liste d'interrogation, celle du NAS ou celle du firmware
-    store: str  # sd, flash (flash interne, à défaut de microSD) ou none
-    unsent: int  # secteurs de l'archive pas encore confirmés par le NAS
+    plan: str  # version of the poll list, the NAS one or the firmware one
+    store: str  # sd, flash (internal flash, without a microSD) or none
+    unsent: int  # archive sectors not yet confirmed by the NAS
     sectors: int
     overwritten: int
     write_errors: int
@@ -35,8 +35,8 @@ class BoardInfo:
 
 @dataclass(frozen=True)
 class SdInfo:
-    state: str  # ready, absent (pas de carte qui réponde), failed (archive illisible), none (pas de lecteur)
-    detect: int | None = None  # broche de détection de la carte, brute
+    state: str  # ready, absent (no card answering), failed (unreadable archive), none (no reader)
+    detect: int | None = None  # card detect pin, raw
     size_mb: int = 0
     card_id: str = ""
     sectors: int = 0
@@ -55,12 +55,12 @@ class SdInfo:
 class SdCheck:
     ok: bool
     positions: int
-    bad: int  # -1 : une écriture a échoué
+    bad: int  # -1: a write failed
     size_mb: int
 
 
 def open_port(port: str | None) -> Any:
-    """Ouvre la carte. `pyserial` n'est importé qu'ici : le NAS n'en a pas besoin."""
+    """Opens the board. `pyserial` is only imported here: the NAS does not need it."""
     try:
         import serial  # noqa: PLC0415
         from serial.tools import list_ports  # noqa: PLC0415
@@ -82,7 +82,7 @@ def open_port(port: str | None) -> Any:
 class Board:
     def __init__(self, link: Any) -> None:
         self.link = link
-        link.write(b"\r")  # ferme une éventuelle ligne incomplète laissée par un autre programme
+        link.write(b"\r")  # closes a possible incomplete line left by another program
         link.flush()
         link.reset_input_buffer()
 
@@ -129,7 +129,7 @@ class Board:
         )
 
     def sd_check(self) -> SdCheck:
-        """Efface l'archive de la microSD : seulement sur demande explicite (`--erase`)."""
+        """Erases the microSD archive: only on explicit request (`--erase`)."""
         before = getattr(self.link, "timeout", None)
         self.link.timeout = SD_CHECK_TIMEOUT
         try:

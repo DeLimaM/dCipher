@@ -1,4 +1,4 @@
-"""Enregistreur branché sur le bus : chaque trame reçue par python-can va à `FrameRecorder`."""
+"""Recorder attached to the bus: every frame received by python-can goes to `FrameRecorder`."""
 
 from __future__ import annotations
 

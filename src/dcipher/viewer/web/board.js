@@ -1,5 +1,5 @@
-/* État de la carte d'enregistrement. Présent sur le NAS seulement : ailleurs, /api/board répond 404 et le bouton reste caché.
-   Le résumé vient du serveur (boardstatus.py) : rien n'est décidé ici. */
+/* Recording board status. Present on the NAS only: elsewhere, /api/board answers 404 and the button stays hidden.
+   The summary comes from the server (boardstatus.py): nothing is decided here. */
 "use strict";
 
 const BOARD_POLL_MS = 10000;

@@ -1,14 +1,14 @@
-# Sonde NCM pour le MediaNav, carte Waveshare ESP32-S3-RS485-CAN (le sdkconfig généré va hors Nextcloud).
+# NCM probe for the MediaNav, Waveshare ESP32-S3-RS485-CAN board (the generated sdkconfig goes outside Nextcloud).
 CONFIG_IDF_TARGET="esp32s3"
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 
-# L'USB natif sert à TinyUSB : console sur l'UART0 (non câblé).
+# The native USB is used by TinyUSB: console on UART0 (not wired).
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 CONFIG_LOG_DEFAULT_LEVEL_WARN=y
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 
-# Carte réseau USB seule : aucune autre classe, pour ne pas fausser l'essai.
+# USB network card only: no other class, so as not to skew the test.
 CONFIG_TINYUSB_NET_MODE_NCM=y
 # CONFIG_TINYUSB_CDC_ENABLED is not set
 # CONFIG_TINYUSB_MSC_ENABLED is not set
@@ -18,11 +18,11 @@ CONFIG_TINYUSB_DESC_PRODUCT_STRING="dCipher NCM probe"
 CONFIG_LWIP_DHCPS=y
 CONFIG_LWIP_DHCPS_REPORT_CLIENT_HOSTNAME=y
 
-# Mise en veille et réveil par l'hôte : notés dans le journal.
+# Suspend and resume by the host: recorded in the log.
 CONFIG_TINYUSB_SUSPEND_CALLBACK=y
 CONFIG_TINYUSB_RESUME_CALLBACK=y
 
-# Même table que le firmware dCipher (../../partitions.csv) : flasher la sonde ne remplace que l'application.
-# La NVS (espace « voiture ») et le journal des trajets restent en place ; la sonde écrit dans l'espace « sonde ».
+# Same table as the dCipher firmware (../../partitions.csv): flashing the probe only replaces the application.
+# The NVS ("voiture" namespace) and the trip log stay in place; the probe writes to the "sonde" namespace.
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../../partitions.csv"

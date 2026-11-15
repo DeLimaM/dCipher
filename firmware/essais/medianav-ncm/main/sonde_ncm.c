@@ -1,14 +1,14 @@
-/* Sonde NCM : la carte se présente comme une carte réseau USB (CDC-NCM) et note ce que l'hôte en fait.
+/* NCM probe: the board presents itself as a USB network card (CDC-NCM) and records what the host does with it.
  *
- * Question : le pilote jcdc_ncm de la pile USB Jungo du MediaNav configure-t-il une carte réseau
- * USB, demande-t-il une adresse, répond-il en IP ? Rien n'est modifié sur le MediaNav : la sonde répond (DHCP, ARP,
- * ping) et tente quelques connexions TCP une fois l'adresse donnée. Aucun bus de la voiture n'est touché.
+ * Question: does the jcdc_ncm driver of the MediaNav's Jungo USB stack configure a USB network card, ask for an
+ * address, answer over IP? Nothing is changed on the MediaNav: the probe answers (DHCP, ARP, ping) and tries a few
+ * TCP connections once the address is given. No car bus is touched.
  *
- * Une mise sous tension = une session, gardée en NVS (les 8 dernières). Lecture : brancher la carte sur un PC, qui
- * reçoit une adresse du même serveur DHCP, puis http://192.168.77.1/ ; /clear vide le journal.
+ * One power-up = one session, kept in NVS (the last 8). Reading: plug the board into a PC, which gets an address from
+ * the same DHCP server, then http://192.168.77.1/; /clear empties the log.
  *
- * LED verte (GPIO17, 0 = allumée) : éteinte = aucun hôte ; lente (1 Hz) = configurée par l'hôte ; rapide (5 Hz) =
- * trames reçues ; fixe = adresse attribuée ; fixe avec une coupure brève toutes les 2 s = l'hôte répond au ping.
+ * Green LED (GPIO17, 0 = on): off = no host; slow (1 Hz) = configured by the host; fast (5 Hz) = frames received;
+ * solid = address assigned; solid with a brief cut every 2 s = the host answers ping.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -39,16 +39,16 @@
 
 static const char *TAG = "sonde";
 
-#define LED_GPIO GPIO_NUM_17      /* LED verte « RS485 », cathode sur la broche : 0 l'allume */
-#define RS485_EN_GPIO GPIO_NUM_21 /* reste à 0 : le transceiver RS485 n'émet jamais */
-#define CAN_TX_GPIO GPIO_NUM_15   /* TWAI non utilisé : broche tenue au niveau récessif */
+#define LED_GPIO GPIO_NUM_17      /* green "RS485" LED, cathode on the pin: 0 turns it on */
+#define RS485_EN_GPIO GPIO_NUM_21 /* stays at 0: the RS485 transceiver never transmits */
+#define CAN_TX_GPIO GPIO_NUM_15   /* TWAI not used: pin held recessive */
 
 #define MAX_SESSIONS 8
 #define SAVE_PERIOD_MS 5000
 #define PROBE_DELAY_MS 2000
 #define PROBE_TIMEOUT_S 2
 
-/* FTP, Telnet, HTTP, RAPI, synchronisation ActiveSync : ce qu'une unité Windows CE pourrait écouter. */
+/* FTP, Telnet, HTTP, RAPI, ActiveSync synchronisation: what a Windows CE unit might listen on. */
 static const uint16_t PROBE_PORTS[TRAMES_N_PROBE] = {21, 23, 80, 990, 5678, 5679};
 
 static session_t s_cur;
@@ -57,7 +57,7 @@ static bool s_dirty;
 static esp_netif_t *s_netif;
 static TaskHandle_t s_probe_task;
 
-/* État de la connexion en cours, pour la LED : remis à zéro au débranchement. */
+/* State of the current connection, for the LED: reset on unplug. */
 static volatile bool s_mounted, s_link_rx, s_link_lease, s_link_ping;
 
 static uint32_t stamp(void)
@@ -77,7 +77,7 @@ static void unlock(void)
     xSemaphoreGive(s_lock);
 }
 
-/* ------------------------------------------------------------------ journal ---- */
+/* ---------------------------------------------------------------------- log ---- */
 
 static void session_key(uint32_t boot, char key[8])
 {
@@ -155,7 +155,7 @@ static void note_frame(const uint8_t *f, uint16_t len)
     unlock();
 }
 
-/* ------------------------------------------------------- USB et pile réseau ---- */
+/* ------------------------------------------------------- USB and network stack ---- */
 
 static esp_err_t netif_transmit(void *h, void *buffer, size_t len)
 {
@@ -245,7 +245,7 @@ static void on_lease(void *arg, esp_event_base_t base, int32_t id, void *data)
 
 static esp_err_t start_network(void)
 {
-    /* Deux adresses MAC distinctes : celle de la carte vue par l'hôte, celle de la pile lwIP derrière elle. */
+    /* Two distinct MAC addresses: the board's as seen by the host, and that of the lwIP stack behind it. */
     const tinyusb_net_config_t net_cfg = {
         .mac_addr = {0x02, 0xdc, 0x1f, 0x00, 0x00, 0x01},
         .on_recv_callback = usb_recv,
@@ -268,7 +268,7 @@ static esp_err_t start_network(void)
         .route_prio = 10,
     };
     esp_netif_driver_ifconfig_t driver = {
-        .handle = (void *)1, /* NCM : instance unique, poignée non nulle exigée */
+        .handle = (void *)1, /* NCM: single instance, non-null handle required */
         .transmit = netif_transmit,
         .driver_free_rx_buffer = l2_free,
     };
@@ -279,7 +279,7 @@ static esp_err_t start_network(void)
     const uint8_t lwip_mac[6] = {0x02, 0xdc, 0x1f, 0x00, 0x00, 0x02};
     esp_netif_set_mac(s_netif, (uint8_t *)lwip_mac);
 
-    /* Ni passerelle ni DNS proposés : un PC branché pour la lecture garde sa route par défaut. */
+    /* Neither gateway nor DNS offered: a PC plugged in for reading keeps its default route. */
     dhcps_offer_t none = 0;
     esp_netif_dhcps_option(s_netif, ESP_NETIF_OP_SET, ESP_NETIF_ROUTER_SOLICITATION_ADDRESS, &none, sizeof(none));
     esp_netif_dhcps_option(s_netif, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &none, sizeof(none));
@@ -291,7 +291,7 @@ static esp_err_t start_network(void)
     return ESP_OK;
 }
 
-/* ------------------------------------------------- sondage de l'hôte en IP ---- */
+/* ------------------------------------------------- probing the host over IP ---- */
 
 static SemaphoreHandle_t s_ping_done;
 
@@ -371,7 +371,7 @@ static uint8_t probe_port(uint32_t ip, uint16_t port)
     return state;
 }
 
-/* Une fois par adresse attribuée : ping, puis une connexion TCP par port de la liste. */
+/* Once per assigned address: ping, then one TCP connection per port in the list. */
 static void probe_task(void *arg)
 {
     for (;;) {
@@ -389,7 +389,7 @@ static void probe_task(void *arg)
     }
 }
 
-/* ------------------------------------------------------------------ compte rendu ---- */
+/* ------------------------------------------------------------------------ report ---- */
 
 static void ip_text(uint32_t ip, char out[16])
 {
@@ -492,7 +492,7 @@ static esp_err_t clear(httpd_req_t *req)
 {
     clear_sessions();
     lock();
-    unlock(); /* marque la session courante à réécrire */
+    unlock(); /* marks the current session to be rewritten */
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     return httpd_resp_sendstr(req, "Stored sessions erased. The current one is kept and saved again.\n");
 }
@@ -514,10 +514,10 @@ static void start_http(void)
 
 static void led_task(void *arg)
 {
-    for (uint32_t tick = 0;; tick++) { /* 50 ms par pas */
+    for (uint32_t tick = 0;; tick++) { /* 50 ms per step */
         bool on;
         if (s_link_ping) {
-            on = tick % 40 >= 2; /* fixe, coupure de 100 ms toutes les 2 s */
+            on = tick % 40 >= 2; /* solid, 100 ms cut every 2 s */
         } else if (s_link_lease) {
             on = true;
         } else if (s_link_rx) {
@@ -558,7 +558,7 @@ void app_main(void)
     s_ping_done = xSemaphoreCreateBinary();
     s_cur.version = TRAMES_RECORD_VERSION;
     s_cur.boot = next_boot();
-    save_session(); /* la session existe même si l'hôte ne fait rien */
+    save_session(); /* the session exists even if the host does nothing */
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());

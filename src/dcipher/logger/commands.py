@@ -1,4 +1,4 @@
-"""Commandes qui parlent au bus : enregistrement, identification, inventaire, simulateur."""
+"""Commands that talk to the bus: recording, identification, inventory, simulator."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def _periodic_commit(stop: threading.Event, raw: RawLog, db: SessionDb) -> None:
 
 
 def check_emission_allowed(iface: str, kind: str, listen_only: bool, real_bus_ok: bool) -> None:
-    """Règle du projet : émission libre sur vcan, ailleurs seulement sur demande explicite."""
+    """Project rule: free transmission on vcan, elsewhere only on explicit request."""
     if listen_only or kind == "vcan" or real_bus_ok:
         return
     raise CliError(
@@ -87,7 +87,7 @@ def cmd_record(args: argparse.Namespace) -> int:
                 client.close()
     finally:
         stop.set()
-        time.sleep(0.2)  # dernières trames en vol
+        time.sleep(0.2)  # last frames in flight
         notifier.stop()
         bus.shutdown()
         committer.join()

@@ -1,20 +1,20 @@
 /*
- * Pont slcan USB ↔ CAN pour Waveshare ESP32-S3-RS485-CAN et WiCAN Pro (board.h).
+ * USB ↔ CAN slcan bridge for the Waveshare ESP32-S3-RS485-CAN and the WiCAN Pro (board.h).
  *
- * - USB : périphérique USB-Serial-JTAG natif du S3 (/dev/ttyACM* côté Linux),
- *   utilisé en exclusivité par slcan (console renvoyée sur l'UART0).
- * - CAN : contrôleur TWAI, broches et transceiver selon la carte (board.h).
+ * - USB: native USB-Serial-JTAG peripheral of the S3 (/dev/ttyACM* on Linux),
+ *   used exclusively by slcan (console sent to UART0).
+ * - CAN: TWAI controller, pins and transceiver depending on the board (board.h).
  *
- * Au démarrage, deux usages exclusifs (README, « Enregistrement autonome ») :
- * - carte branchée à un ordinateur (USB actif) : pont slcan, comme avant ;
- * - sinon (bornier 12 V, chargeur USB) : enregistreur autonome, auto_mode.c.
+ * At boot, two exclusive uses (README, "Standalone recording"):
+ * - board plugged into a computer (USB active): slcan bridge;
+ * - otherwise (12 V terminal, USB charger): standalone recorder, auto_mode.c.
  *
- * Sécurité :
- * - au démarrage et en écoute seule, le TWAI ne pilote pas sa broche TX : elle
- *   est forcée au niveau haut (récessif) en GPIO simple ;
- * - transceiver en veille quand le CAN est fermé, s'il a une broche de veille ;
- * - pas de reprise automatique après bus-off : l'hôte doit fermer puis rouvrir ;
- * - la garde « lecture seule » de slcan_tx_allowed filtre toute émission.
+ * Safety:
+ * - at boot and in listen-only mode, the TWAI does not drive its TX pin: it
+ *   is forced high (recessive) as a plain GPIO;
+ * - transceiver in standby when the CAN is closed, if it has a standby pin;
+ * - no automatic recovery after bus-off: the host must close then reopen;
+ * - the read-only guard slcan_tx_allowed filters every transmission.
  */
 #include <string.h>
 
@@ -38,19 +38,19 @@
 #include "hal/usb_serial_jtag_ll.h"
 #include "slcan.h"
 
-/* Bit à 500 kbit/s posé à la main : 80 MHz (APB) / 8 = 20 quanta de 100 ns, échantillon après 1 + 16 quanta (85 %).
- * Le calcul du pilote (esp_twai.c) donne le même bit mais un SJW de 1 quantum (phase_seg2 / 2), trop court pour
- * suivre le bus de la Sandero : le TWAI décroche et perd des trames. SJW de 3 ici (README.md, « Timing du bit »). */
-#define CAN_SAMPLE_POINT_PERMILL 850 /* config. de base exigée par le pilote, remplacée par CAN_TIMING ensuite */
+/* 500 kbit/s bit set by hand: 80 MHz (APB) / 8 = 20 quanta of 100 ns, sample point after 1 + 16 quanta (85 %).
+ * The driver's computation (esp_twai.c) gives the same bit but a SJW of 1 quantum (phase_seg2 / 2), too short to
+ * follow the Sandero's bus: the TWAI loses sync and drops frames. SJW of 3 here (README.md, "Bit timing"). */
+#define CAN_SAMPLE_POINT_PERMILL 850 /* base config required by the driver, replaced by CAN_TIMING afterwards */
 static const twai_timing_advanced_config_t CAN_TIMING = {.brp = 8, .prop_seg = 0, .tseg_1 = 16, .tseg_2 = 3, .sjw = 3};
 _Static_assert(SLCAN_BITRATE == 80000000u / (8u * (1u + 16u + 3u)), "CAN_TIMING suppose 500 kbit/s sur l'APB à 80 MHz");
-/* Sur le S3 (twai_hal_v1.c, v6.0.3), toute valeur ≠ -1 veut dire tir unique : une
- * perte d'arbitrage abandonne la trame. Les tentatives sont donc comptées ici
- * (SLCAN_TX_MAX_ATTEMPTS) : -1 répéterait à l'infini. */
+/* On the S3 (twai_hal_v1.c, v6.0.3), any value ≠ -1 means single shot: a lost
+ * arbitration drops the frame. Attempts are therefore counted here
+ * (SLCAN_TX_MAX_ATTEMPTS): -1 would repeat forever. */
 #define CAN_TX_SINGLE_SHOT 0
 
 #define TX_POOL_SIZE 8
-#define TX_SLOT_WAIT_MS 20 /* attente max d'un emplacement libre */
+#define TX_SLOT_WAIT_MS 20 /* maximum wait for a free slot */
 #define RX_QUEUE_LEN 256
 #define USB_RX_BUF 1024
 #define USB_TX_BUF 4096
@@ -59,7 +59,7 @@ _Static_assert(SLCAN_BITRATE == 80000000u / (8u * (1u + 16u + 3u)), "CAN_TIMING 
 #define USB_SERVICE_CHUNK 1024u
 #define RX_BATCH_BYTES 512
 
-#define USB_DETECT_MS 1500 /* délai pour voir les trames de début de trame USB d'un ordinateur */
+#define USB_DETECT_MS 1500 /* delay to see a computer's USB start-of-frame packets */
 
 static twai_node_handle_t s_node;
 static QueueHandle_t s_rx_queue;
@@ -67,18 +67,18 @@ static SemaphoreHandle_t s_usb_lock;
 static slcan_t s_slcan;
 static TaskHandle_t s_bus_task, s_host_task;
 
-/* La file d'émission du pilote garde un pointeur vers la trame (pas de copie) :
- * chaque trame vit dans un emplacement du pool jusqu'à on_tx_done. */
+/* The driver's TX queue keeps a pointer to the frame (no copy):
+ * each frame lives in a pool slot until on_tx_done. */
 static twai_frame_t s_tx_frames[TX_POOL_SIZE];
 static uint8_t s_tx_data[TX_POOL_SIZE][8];
 static uint32_t s_tx_busy;
 static uint8_t s_tx_attempts[TX_POOL_SIZE];
-static volatile uint32_t s_tx_retry; /* échecs signalés par on_tx_done, repris par host_task */
+static volatile uint32_t s_tx_retry; /* failures reported by on_tx_done, handled by host_task */
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 
 static volatile twai_error_state_t s_state = TWAI_ERROR_ACTIVE;
 static volatile uint8_t s_latched_flags;
-static volatile uint32_t s_rx_dropped; /* file de réception pleine : trame perdue */
+static volatile uint32_t s_rx_dropped; /* RX queue full: frame lost */
 
 static IRAM_ATTR void latch_flag(uint8_t flag)
 {
@@ -95,11 +95,11 @@ static void usb_write(const char *buf, size_t len)
     int written = usb_serial_jtag_write_bytes(buf, len, USB_WRITE_TIMEOUT);
     xSemaphoreGive(s_usb_lock);
     if (written < (int)len) {
-        latch_flag(SLCAN_FLAG_DATA_OVERRUN); /* hôte absent ou trop lent */
+        latch_flag(SLCAN_FLAG_DATA_OVERRUN); /* host missing or too slow */
     }
 }
 
-/* Commandes de service : des Mo à envoyer, l'hôte lit au fil de l'eau. On attend, sans perte ; hôte parti : on abandonne. */
+/* Service commands: megabytes to send, the host reads as they come. Wait, without loss; host gone: give up. */
 static void usb_write_service(void *ctx, const char *buf, size_t len)
 {
     (void)ctx;
@@ -116,7 +116,7 @@ static void usb_write_service(void *ctx, const char *buf, size_t len)
     }
 }
 
-/* ------------------------------------------------------- Callbacks ISR ---- */
+/* ------------------------------------------------------- ISR callbacks ---- */
 
 static IRAM_ATTR bool on_rx_done(twai_node_handle_t node, const twai_rx_done_event_data_t *edata, void *user_ctx)
 {
@@ -135,7 +135,7 @@ static IRAM_ATTR bool on_rx_done(twai_node_handle_t node, const twai_rx_done_eve
     if (!item.frame.rtr) {
         memcpy(item.frame.data, buf, item.frame.dlc);
     }
-    item.ts_ms = (uint16_t)(rx.header.timestamp % 60000u); /* base de temps : 1 kHz */
+    item.ts_ms = (uint16_t)(rx.header.timestamp % 60000u); /* time base: 1 kHz */
     BaseType_t woken = pdFALSE;
     if (xQueueSendFromISR(s_rx_queue, &item, &woken) != pdTRUE) {
         s_rx_dropped++;
@@ -154,7 +154,7 @@ static IRAM_ATTR bool on_tx_done(twai_node_handle_t node, const twai_tx_done_eve
         if (edata->is_tx_success) {
             s_tx_busy &= ~(1u << idx);
         } else {
-            s_tx_retry |= (1u << idx); /* l'emplacement reste occupé jusqu'à la reprise */
+            s_tx_retry |= (1u << idx); /* the slot stays taken until the retry */
         }
     }
     portEXIT_CRITICAL_ISR(&s_lock);
@@ -195,7 +195,7 @@ static bool hal_open(void *ctx, slcan_mode_t mode, uint32_t bitrate)
     twai_onchip_node_config_t cfg = {
         .io_cfg =
             {
-                /* écoute seule : le TWAI ne reçoit même pas la broche TX */
+                /* listen-only: the TWAI does not even get the TX pin */
                 .tx = listen ? GPIO_NUM_NC : BOARD_CAN_TX,
                 .rx = BOARD_CAN_RX,
                 .quanta_clk_out = GPIO_NUM_NC,
@@ -240,8 +240,8 @@ static bool hal_open(void *ctx, slcan_mode_t mode, uint32_t bitrate)
         board_can_tx_recessive();
         return false;
     }
-    /* En écoute seule, la broche TX reste le GPIO simple au niveau haut posé au
-     * démarrage ou à la dernière fermeture : rien à faire. */
+    /* In listen-only mode, the TX pin stays the plain GPIO driven high at boot
+     * or at the last close: nothing to do. */
     board_transceiver(true);
     return true;
 }
@@ -249,7 +249,7 @@ static bool hal_open(void *ctx, slcan_mode_t mode, uint32_t bitrate)
 static void hal_close(void *ctx)
 {
     (void)ctx;
-    board_transceiver(false); /* bus relâché avant que le TWAI ne lâche sa broche TX */
+    board_transceiver(false); /* bus released before the TWAI lets go of its TX pin */
     if (s_node != NULL) {
         twai_node_disable(s_node);
         twai_node_delete(s_node);
@@ -278,9 +278,9 @@ static int claim_slot(void)
 static bool hal_transmit(void *ctx, const slcan_frame_t *f)
 {
     (void)ctx;
-    /* Pool plein : on patiente au lieu de refuser. Le pilote noyau slcan
-     * ignore les BELL, un refus serait une trame perdue en silence ; pendant
-     * l'attente, la FIFO USB n'est plus lue et l'hôte est freiné (NAK). */
+    /* Pool full: wait instead of refusing. The kernel slcan driver
+     * ignores BELL, a refusal would be a frame silently lost; while
+     * waiting, the USB FIFO is not read and the host is throttled (NAK). */
     int slot = -1;
     for (int waited = 0; waited <= TX_SLOT_WAIT_MS; waited++) {
         if (s_node == NULL || s_state == TWAI_ERROR_BUS_OFF) {
@@ -293,7 +293,7 @@ static bool hal_transmit(void *ctx, const slcan_frame_t *f)
         vTaskDelay(1);
     }
     if (slot < 0) {
-        return false; /* bus bloqué : plus de 20 ms sans libération */
+        return false; /* bus stuck: more than 20 ms without a release */
     }
     twai_frame_t *tx = &s_tx_frames[slot];
     memset(tx, 0, sizeof(*tx));
@@ -315,10 +315,10 @@ static bool hal_transmit(void *ctx, const slcan_frame_t *f)
 }
 
 /*
- * Réémet les trames en échec (arbitrage perdu le plus souvent : nos 0x7xx sont
- * les moins prioritaires du bus). Appelée par host_task seule, comme l'ouverture
- * et la fermeture : s_node ne peut pas disparaître pendant la reprise. Le bus
- * n'est signalé en erreur que si la trame est définitivement perdue.
+ * Retransmits failed frames (lost arbitration most often: our 0x7xx are
+ * the lowest priority on the bus). Called by host_task only, like open
+ * and close: s_node cannot disappear during the retry. The bus is only
+ * reported in error if the frame is lost for good.
  */
 static void tx_retry_pending(void)
 {
@@ -374,7 +374,7 @@ static void hal_write(void *ctx, const char *buf, size_t len)
     usb_write(buf, len);
 }
 
-/* ------------------------------------------- Accès pour auto_mode.c ---- */
+/* ------------------------------------------- Access for auto_mode.c ---- */
 
 bool can_open(slcan_mode_t mode)
 {
@@ -416,8 +416,8 @@ uint32_t can_rx_dropped(void)
     return s_rx_dropped;
 }
 
-/* Avant la veille en mode pont (ordinateur parti, ou XS) : plus aucune commande traitée, CAN fermé. La carte
- * redémarre au réveil. */
+/* Before sleep in bridge mode (computer gone, or XS): no more commands handled, CAN closed. The board
+ * restarts on wake-up. */
 static void bridge_park(void)
 {
     vTaskSuspend(s_host_task);
@@ -426,24 +426,24 @@ static void bridge_park(void)
     status_led_park();
 }
 
-/* ---------------------------------------------------------- Tâches ---- */
+/* ---------------------------------------------------------- Tasks ---- */
 
 /*
- * Réception sans perte. Le pilote ESP-IDF vide la FIFO USB dans son
- * interruption et jette le paquet si son tampon est plein (retour de
- * xRingbufferSendFromISR ignoré, usb_serial_jtag.c v6.0.3) : une rafale de
- * l'hôte perd des commandes, et deux fragments de lignes peuvent se
- * recoller (README.md).
- * Ici l'interruption de réception est coupée et la FIFO n'est lue qu'au
- * rythme du traitement : FIFO pleine → le matériel répond NAK et l'hôte
- * patiente (contrôle de flux USB). Latence ajoutée : 1 ms au plus.
+ * Lossless reception. The ESP-IDF driver empties the USB FIFO in its
+ * interrupt and drops the packet if its buffer is full (return value of
+ * xRingbufferSendFromISR ignored, usb_serial_jtag.c v6.0.3): a burst from
+ * the host loses commands, and two line fragments can get glued
+ * together (README.md).
+ * Here the RX interrupt is disabled and the FIFO is only read at the
+ * processing rate: FIFO full → the hardware answers NAK and the host
+ * waits (USB flow control). Added latency: 1 ms at most.
  */
 static void host_task(void *arg)
 {
     (void)arg;
     uint8_t buf[64];
     int n;
-    /* Octets éventuellement captés par le pilote avant la coupure. */
+    /* Bytes the driver may have captured before the interrupt was disabled. */
     while ((n = usb_serial_jtag_read_bytes(buf, sizeof(buf), 0)) > 0) {
         slcan_feed(&s_slcan, buf, (size_t)n);
     }
@@ -458,7 +458,7 @@ static void host_task(void *arg)
     }
 }
 
-/* Regroupe les trames reçues en blocs pour limiter le nombre d'écritures USB. */
+/* Groups received frames into blocks to limit the number of USB writes. */
 static void bus_task(void *arg)
 {
     (void)arg;
@@ -485,14 +485,14 @@ void app_main(void)
     s_usb_lock = xSemaphoreCreateMutex();
     usb_serial_jtag_driver_config_t usb_cfg = {.tx_buffer_size = USB_TX_BUF, .rx_buffer_size = USB_RX_BUF};
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb_cfg));
-    /* Réception reprise par host_task (voir plus haut). Aucune émission n'a
-     * encore eu lieu : l'interruption du pilote ne touche pas int_ena en même
-     * temps ; la section critique protège du même cœur par principe. */
+    /* Reception taken over by host_task (see above). No transmission has
+     * happened yet: the driver interrupt does not touch int_ena at the same
+     * time; the critical section protects against the same core on principle. */
     portENTER_CRITICAL(&s_lock);
     usb_serial_jtag_ll_disable_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_OUT_RECV_PKT);
     portEXIT_CRITICAL(&s_lock);
 
-    /* Configuration lue avant tout : le mode banc force l'enregistreur même branché à un ordinateur. */
+    /* Settings read first: bench mode forces the recorder even when plugged into a computer. */
     auto_config_t cfg;
     auto_config_load(&cfg);
     bool host_retried = auto_host_restart_marked();
@@ -505,8 +505,8 @@ void app_main(void)
         vTaskDelay(pdMS_TO_TICKS(50));
     }
     if (!host) {
-        /* Ordinateur branché plus tard : bascule en pont par redémarrage, sauf au banc (il force l'enregistreur, ce
-         * serait une boucle). Après une bascule ratée, il faut d'abord le débrancher (TN_HOST_REARM_MS). */
+        /* Computer plugged in later: switch to bridge by restarting, except on the bench (it forces the recorder, that
+         * would be a loop). After a failed switch, it must be unplugged first (TN_HOST_REARM_MS). */
         auto_mode_start(&cfg, !cfg.bench, !host_retried);
         sleep_mode_start(auto_mode_park);
         return;

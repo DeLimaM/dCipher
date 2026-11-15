@@ -1,9 +1,9 @@
-/* Le tableau de bord (mesures primaires : cadrans, pédales, tuiles, pistes choisies) et la page de toutes les mesures
-   du trajet. Ici, on ne fait que construire : les valeurs sont posées à chaque image par paintFrame (view.js), d'après
-   les attributs data-val, data-bar, data-st, data-state et data-alert. */
+/* The dashboard (primary measures: gauges, pedals, tiles, chosen tracks) and the page of all the trip's measures.
+   Here, things are only built: values are set on each frame by paintFrame (view.js), from the
+   data-val, data-bar, data-st, data-state and data-alert attributes. */
 "use strict";
 
-// Une entrée du tableau de bord peut superposer plusieurs mesures de même unité (trait plein, puis tirets).
+// A dashboard entry can overlay several measures with the same unit (solid line, then dashes).
 const PICK = {
   speed: ["speed"], rpm: ["rpm"], power: ["power"], torque: ["torque"], boost: ["boost", "boost_sp"], coolant: ["coolant"],
   g: ["lat_g", "long_g"], clutch: ["clutch"], brake: ["brake"], pedal: ["pedal", "load"], fuel_l100: ["fuel_l100"], battery: ["battery"],
@@ -13,8 +13,8 @@ const PICK_TIP = {
   pedal: "Accelerator pedal (solid) and engine load (dashed), %",
   boost: "Boost pressure (solid) and target (dashed), bar",
 };
-const TILES = ["boost", "coolant", "fuel_l100", "battery"]; // puis l'accélérateur et la charge, en double largeur
-// Page des mesures : 25 cartes, grille 5 × 5.
+const TILES = ["boost", "coolant", "fuel_l100", "battery"]; // then the accelerator and the load, double width
+// Measures page: 25 cards, 5 × 5 grid.
 const MEAS_ORDER = [
   "speed", "rpm", "power", "torque", "pedal", "load", "brake", "clutch", "boost", "boost_sp", "rail", "baro", "maf",
   "fuel_lh", "fuel_l100", "fuel_qty", "coolant", "intake", "ambient", "battery", "odometer", "soot", "lat_g", "long_g", "eco",
@@ -28,14 +28,14 @@ function loadPicked() {
       if (valid.length) S.picked = valid;
     }
   } catch (error) {
-    // choix gardé pour cette page seulement
+    // choice kept for this page only
   }
 }
 function togglePick(key) {
   const at = S.picked.indexOf(key);
   if (at >= 0) { if (S.picked.length > 1) S.picked.splice(at, 1); }
   else { S.picked.push(key); if (S.picked.length > MAX_PICKED) S.picked.shift(); }
-  try { localStorage.setItem(PICKED_KEY, JSON.stringify(S.picked)); } catch (error) { /* idem */ }
+  try { localStorage.setItem(PICKED_KEY, JSON.stringify(S.picked)); } catch (error) { /* same */ }
   render();
 }
 
@@ -51,7 +51,7 @@ function alertMark(id) {
   return el("span", { class: "alertmark", "data-alert": id, hidden: true }, icon("warn"));
 }
 
-/* ---------- tableau de bord ---------- */
+/* ---------------- dashboard ---------- */
 function dialCard(id) {
   return el("div", { ...pickAttrs(id, " card dial"), "data-g": typeOf(id) },
     el("canvas", { "data-k": "dial", "data-m": id }),
@@ -105,7 +105,7 @@ function renderDash(view) {
     el("div", { class: "card a-strips" }, ...strips)));
 }
 
-/* ---------- toutes les mesures ---------- */
+/* ---------------- all measures ---------- */
 function measureCard(id) {
   const measure = S.measures[id];
   if (!measure) return null;

@@ -1,4 +1,4 @@
-/* Tests hôte de l'analyse des trames de la sonde NCM (main/trames.c), sans ESP-IDF. */
+/* Host tests of the NCM probe frame parsing (main/trames.c), without ESP-IDF. */
 #include "trames.h"
 
 #include <stdio.h>
@@ -34,7 +34,7 @@ static size_t ether(uint8_t *f, uint16_t type)
     return 14;
 }
 
-/* En-tête IPv4 de 20 octets, puis `l4len` octets de couche 4 déjà écrits par l'appelant. */
+/* 20-byte IPv4 header, then `l4len` bytes of layer 4 already written by the caller. */
 static size_t ipv4(uint8_t *f, uint8_t proto, uint32_t src, size_t l4len)
 {
     size_t n = ether(f, 0x0800);
@@ -56,7 +56,7 @@ static size_t udp(uint8_t *f, uint32_t src, uint16_t dport, const uint8_t *paylo
     return ipv4(f, 17, src, 8 + len);
 }
 
-/* Message BOOTP d'un client avec les options données (sans l'option de fin, ajoutée ici). */
+/* BOOTP message from a client with the given options (without the end option, added here). */
 static size_t dhcp(uint8_t *b, const uint8_t *options, size_t len)
 {
     memset(b, 0, 240);
@@ -80,7 +80,7 @@ static void test_arp_note_l_hote(void)
     CHECK(s.arp == 1 && s.n_src == 1 && s.src_ip[0] == sender);
     CHECK(memcmp(s.host_mac, HOST_MAC, 6) == 0);
     trames_note(&s, f, (uint16_t)(n + 28), 9999);
-    CHECK(s.t_rx == 1234 && s.n_src == 1); /* première occurrence gardée, adresse non doublée */
+    CHECK(s.t_rx == 1234 && s.n_src == 1); /* first occurrence kept, address not duplicated */
 }
 
 static void test_dhcp_discover_puis_request(void)
@@ -92,7 +92,7 @@ static void test_dhcp_discover_puis_request(void)
     size_t n = udp(f, 0, 67, b, dhcp(b, discover, sizeof(discover)));
     trames_note(&s, f, (uint16_t)n, 50);
     CHECK(s.ipv4 == 1 && s.udp == 1 && s.n_udp == 1 && s.udp_port[0] == 67);
-    CHECK(s.n_src == 0); /* 0.0.0.0 n'est pas une adresse de l'hôte */
+    CHECK(s.n_src == 0); /* 0.0.0.0 is not a host address */
     CHECK(s.dhcp_discover == 1 && s.t_dhcp == 50);
     CHECK(strcmp(s.hostname, "WindowsCE") == 0 && strcmp(s.vendor, "MSFT 5.0") == 0);
     CHECK(s.n_params == 4 && s.params[0] == 1 && s.params[3] == 15);
@@ -112,27 +112,27 @@ static void test_dhcp_mal_forme_ignore_ou_tronque(void)
     uint8_t f[600], b[400];
     static const uint8_t opts[] = {53, 1, 1};
     size_t len = dhcp(b, opts, sizeof(opts));
-    b[236] = 0; /* mauvais cookie : pas du DHCP */
+    b[236] = 0; /* wrong cookie: not DHCP */
     trames_note(&s, f, (uint16_t)udp(f, 0, 67, b, len), 10);
     CHECK(s.t_dhcp == 0 && s.dhcp_discover == 0 && s.dhcp_other == 0);
-    trames_note(&s, f, (uint16_t)udp(f, 0, 67, b, 100), 10); /* trop court pour BOOTP */
+    trames_note(&s, f, (uint16_t)udp(f, 0, 67, b, 100), 10); /* too short for BOOTP */
     CHECK(s.t_dhcp == 0);
-    static const uint8_t cut[] = {53, 1, 1, 12, 200, 'x'}; /* longueur annoncée au-delà de la trame */
-    len = dhcp(b, cut, sizeof(cut)) - 1;                   /* sans l'option de fin */
+    static const uint8_t cut[] = {53, 1, 1, 12, 200, 'x'}; /* declared length beyond the frame */
+    len = dhcp(b, cut, sizeof(cut)) - 1;                   /* without the end option */
     trames_note(&s, f, (uint16_t)udp(f, 0, 67, b, len), 20);
     CHECK(s.dhcp_discover == 1 && s.hostname[0] == 0);
-    static const uint8_t end_early[] = {0, 0, 53};      /* bourrage puis option sans longueur */
+    static const uint8_t end_early[] = {0, 0, 53};      /* padding then option without length */
     len = dhcp(b, end_early, sizeof(end_early)) - 1;
     trames_note(&s, f, (uint16_t)udp(f, 0, 67, b, len), 30);
     CHECK(s.dhcp_other == 1);
-    static const uint8_t no_type[] = {53, 0, 12, 2, 0x01, 'A'}; /* type vide, nom non imprimable */
+    static const uint8_t no_type[] = {53, 0, 12, 2, 0x01, 'A'}; /* empty type, non-printable name */
     trames_note(&s, f, (uint16_t)udp(f, 0, 67, b, dhcp(b, no_type, sizeof(no_type))), 40);
     CHECK(s.dhcp_other == 2 && strcmp(s.hostname, "?A") == 0);
-    static const uint8_t unterminated[] = {53, 1, 3}; /* options jusqu'au bout de la trame, sans fin */
+    static const uint8_t unterminated[] = {53, 1, 3}; /* options up to the end of the frame, without an end option */
     trames_note(&s, f, (uint16_t)udp(f, 0, 67, b, dhcp(b, unterminated, sizeof(unterminated)) - 1), 50);
     CHECK(s.dhcp_request == 1);
     len = dhcp(b, opts, sizeof(opts));
-    b[0] = 2; /* réponse d'un serveur, pas une requête de l'hôte */
+    b[0] = 2; /* answer from a server, not a request from the host */
     trames_note(&s, f, (uint16_t)udp(f, 0, 67, b, len), 60);
     CHECK(s.dhcp_discover == 1 && s.dhcp_request == 1 && s.dhcp_other == 2);
 }
@@ -148,7 +148,7 @@ static void test_dhcp_parametres_plafonnes(void)
     }
     trames_note(&s, f, (uint16_t)udp(f, 0, 67, b, dhcp(b, opts, sizeof(opts))), 1);
     CHECK(s.n_params == sizeof(s.params) && s.params[19] == 20);
-    trames_note(&s, f, (uint16_t)ipv4(f, 17, ip4(10, 0, 0, 9), 4), 1); /* UDP tronqué : pas de port */
+    trames_note(&s, f, (uint16_t)ipv4(f, 17, ip4(10, 0, 0, 9), 4), 1); /* truncated UDP: no port */
     CHECK(s.udp == 1 && s.other_ip == 1);
 }
 
@@ -165,7 +165,7 @@ static void test_protocoles_et_plafonds(void)
     CHECK(s.tcp == 10 && s.n_tcp == TRAMES_MAX_PORTS && s.n_src == TRAMES_MAX_IPS);
     trames_note(&s, f, (uint16_t)ipv4(f, 1, ip4(10, 0, 0, 1), 8), 1);
     trames_note(&s, f, (uint16_t)ipv4(f, 2, ip4(10, 0, 0, 1), 8), 1); /* IGMP */
-    trames_note(&s, f, (uint16_t)ipv4(f, 6, ip4(10, 0, 0, 1), 2), 1); /* TCP tronqué */
+    trames_note(&s, f, (uint16_t)ipv4(f, 6, ip4(10, 0, 0, 1), 2), 1); /* truncated TCP */
     CHECK(s.icmp == 1 && s.other_ip == 2 && s.tcp == 10);
     for (int port = 1; port <= 10; port++) {
         static const uint8_t none[1];
@@ -176,15 +176,15 @@ static void test_protocoles_et_plafonds(void)
     trames_note(&s, f, (uint16_t)(n + 40), 1);
     n = ether(f, 0x88CC); /* LLDP */
     trames_note(&s, f, (uint16_t)(n + 10), 1);
-    trames_note(&s, f, 10, 1); /* plus court qu'un en-tête Ethernet */
+    trames_note(&s, f, 10, 1); /* shorter than an Ethernet header */
     n = ether(f, 0x0806);
-    trames_note(&s, f, (uint16_t)(n + 4), 1); /* ARP trop court pour l'adresse */
+    trames_note(&s, f, (uint16_t)(n + 4), 1); /* ARP too short for the address */
     n = ether(f, 0x0800);
-    trames_note(&s, f, (uint16_t)(n + 10), 1); /* IPv4 trop court */
+    trames_note(&s, f, (uint16_t)(n + 10), 1); /* IPv4 too short */
     CHECK(s.ipv6 == 1 && s.other_eth == 3 && s.arp == 1);
-    f[14] = 0x4f; /* IHL de 60 octets, au-delà de la trame */
+    f[14] = 0x4f; /* IHL of 60 bytes, beyond the frame */
     trames_note(&s, f, 40, 1);
-    f[14] = 0x41; /* IHL de 4 octets : invalide */
+    f[14] = 0x41; /* IHL of 4 bytes: invalid */
     trames_note(&s, f, 40, 1);
     CHECK(s.other_ip == 4);
 }

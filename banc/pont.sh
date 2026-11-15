@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# Monte / démonte le pont CAN en interface SocketCAN can0 (slcand).
-# Par défaut en ÉCOUTE SEULE (règle : première connexion à un bus inconnu).
+# Brings up / tears down the CAN bridge as the SocketCAN interface can0 (slcand).
+# LISTEN-ONLY by default (rule: first connection to an unknown bus).
 #
 #   sudo banc/pont.sh up [--normal] [/dev/ttyACM0]           # Waveshare, USB
 #   sudo banc/pont.sh up [--normal] --wican[=IP:PORT]        # WiCAN Pro, Wi-Fi
 #   sudo banc/pont.sh down
 #
-# --normal autorise l'émission. WiCAN : défaut 192.168.80.1:35000, firmware 4.52
-# réglé sur le protocole slcan.
+# --normal allows transmission. WiCAN: default 192.168.80.1:35000, firmware 4.52
+# set to the slcan protocol.
 set -euo pipefail
 action="${1:-}"; shift || true
-mode="-l"   # slcand -l : envoie « L » (écoute seule) au lieu de « O »
+mode="-l"   # slcand -l: sends "L" (listen-only) instead of "O"
 tty="/dev/ttyACM0"
 wican=""
-lien="${PONT_LIEN:-/dev/netcan0}"   # slcand n'accepte qu'un chemin sous /dev/
+lien="${PONT_LIEN:-/dev/netcan0}"   # slcand only accepts a path under /dev/
 for arg in "$@"; do
     case "$arg" in
         --normal) mode="-o" ;;
@@ -27,7 +27,7 @@ done
 ouvrir_tcp() {
     command -v socat >/dev/null || { echo "socat missing: sudo apt install socat" >&2; exit 1; }
     rm -f "$lien"
-    # TCP en premier : le lien n'existe qu'une fois le boîtier joint.
+    # TCP first: the link only exists once the device is joined.
     socat "tcp:$wican,connect-timeout=5" "pty,link=$lien,raw,echo=0" >/dev/null 2>&1 &
     local pid=$!
     for _ in $(seq 1 30); do
@@ -48,8 +48,8 @@ case "$action" in
             ouvrir_tcp
             tty="$lien"
         fi
-        # -s6 : 500 kbit/s (seule vitesse acceptée par notre firmware) ; -c : « C » à l'arrêt ;
-        # pas de -t hw : ni l'USB natif ni le TCP n'ont de contrôle de flux matériel.
+        # -s6: 500 kbit/s (the only speed our firmware accepts); -c: "C" on stop;
+        # no -t hw: neither the native USB nor TCP has hardware flow control.
         slcand "$mode" -c -s6 "$tty" can0
         for _ in 1 2 3 4 5 6 7 8 9 10; do ip link show can0 >/dev/null 2>&1 && break; sleep 0.2; done
         ip link set can0 txqueuelen 1000 up
@@ -59,7 +59,7 @@ case "$action" in
     down)
         ip link set can0 down 2>/dev/null || true
         pkill -f "slcand .* can0" || true
-        sleep 0.3   # laisse slcand envoyer « C » avant de couper le TCP
+        sleep 0.3   # lets slcand send "C" before closing TCP
         pkill -f "socat .*$lien" || true
         rm -f "$lien"
         echo "can0 down"

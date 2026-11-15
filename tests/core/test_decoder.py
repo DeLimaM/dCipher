@@ -44,7 +44,7 @@ def test_mode01_single_and_derived(defs):
     dec.decode(1.1, bytes([0x41, 0x33, 100]))
     samples, _ = dec.decode(1.2, bytes([0x41, 0x0B, 18]))
     assert ("boost_kpa", 80.0) in [(s.signal, s.value) for s in samples]
-    # conso : débit 6 L/h à 60 km/h → 10 L/100 km
+    # consumption: 6 L/h at 60 km/h → 10 L/100 km
     dec.decode(1.3, bytes([0x41, 0x0D, 60]))
     samples, _ = dec.decode(1.4, bytes([0x41, 0x5E, 0x00, 120]))
     assert dict((s.signal, s.value) for s in samples)["fuel_l100"] == pytest.approx(10.0)
@@ -166,7 +166,7 @@ derived: [{name: produit, formula: "x * y"}]
     dec = Decoder(defs)
     premier = dec.decode_broadcast(1.0, 0x100, bytes([3, 4]))[0]
     assert [(s.signal, s.value) for s in premier] == [("x", 3.0), ("y", 4.0), ("produit", 12.0)]
-    assert dec.decode_broadcast(1.1, 0x100, bytes([3, 4])) == ([], [])  # rien de nouveau : pas de dérivé non plus
+    assert dec.decode_broadcast(1.1, 0x100, bytes([3, 4])) == ([], [])  # nothing new: no derived signal either
     change = dec.decode_broadcast(1.2, 0x100, bytes([5, 4]))[0]
     assert [(s.signal, s.value) for s in change] == [("x", 5.0), ("produit", 20.0)]
 
@@ -189,5 +189,5 @@ def test_broadcast_limite_en_cadence():
     )
     decodeur = Decoder(defs)
     assert [s.value for s in decodeur.decode_broadcast(0.0, 0x100, b"\x01")[0]] == [1.0]
-    assert decodeur.decode_broadcast(0.2, 0x100, b"\x02")[0] == []  # trop tôt
+    assert decodeur.decode_broadcast(0.2, 0x100, b"\x02")[0] == []  # too early
     assert [s.value for s in decodeur.decode_broadcast(0.6, 0x100, b"\x03")[0]] == [3.0]

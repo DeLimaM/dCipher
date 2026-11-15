@@ -1,7 +1,7 @@
-/* Rendu général, peinture de chaque image, interactions (survol, sélection, zoom), lien partageable, direct. */
+/* Overall rendering, painting of each frame, interactions (hover, selection, zoom), shareable link, live. */
 "use strict";
 
-/* ---------- rendu général ---------- */
+/* ---------- overall rendering ---------- */
 function emptyView() {
   return el("div", { class: "empty big" }, icon("board"), el("span", { text: "No trips yet" }));
 }
@@ -41,7 +41,7 @@ function render() {
   afterRender();
   writeHash();
 }
-/* Une fois la page construite : relever les nœuds à peindre à chaque image, suivre la taille des canvas. */
+/* Once the page is built: collect the nodes to paint on each frame, follow the canvas sizes. */
 function afterRender() {
   const view = $("view");
   const pairs = (attr) => [...view.querySelectorAll(`[${attr}]`)].map((node) => [node, node.getAttribute(attr)]);
@@ -52,7 +52,7 @@ function afterRender() {
   paintFrame(true);
 }
 
-/* ---------- barre du haut ---------- */
+/* ---------------- top bar ---------- */
 function paintTop() {
   const live = S.sessions.find((s) => s.live);
   const onLive = S.scope === "live";
@@ -79,7 +79,7 @@ function paintAllChip() {
   setText($("allcount"), `${trips.length} trips`);
 }
 
-/* ---------- chaque image ---------- */
+/* ------------ each frame ---------- */
 function paintNodes() {
   const t = cursorT();
   const nodes = S.nodes;
@@ -159,12 +159,12 @@ function tick(now) {
       if (S.t >= end) { S.t = end; S.playing = false; }
     }
     if (S.playing || S.dirty) paintFrame(false);
-    else if (now - S.lastTransport > 1000) paintTransport(); // fraîcheur du direct, même sans données
-  } else if (S.dirty) paintFrame(false); // tous les trajets : la carte moteur, une fois sa taille connue
+    else if (now - S.lastTransport > 1000) paintTransport(); // live freshness, even without data
+  } else if (S.dirty) paintFrame(false); // all trips: the engine map, once its size is known
   requestAnimationFrame(tick);
 }
 
-/* ---------- position, sélection, zoom ---------- */
+/* ---------- position, selection, zoom ---------- */
 function seek(t) {
   S.t = clamp(t, 0, S.duration);
   if (S.scope === "live") S.follow = S.t >= S.duration - 1;
@@ -195,7 +195,7 @@ function afterSelection() {
   else { S.dirty = true; paintTransport(); }
   writeHash();
 }
-/* L'instant d'un min ou d'un max : dans le trajet ouvert, ou dans celui où il a eu lieu. */
+/* The instant of a min or a max: in the open trip, or in the one where it happened. */
 function openMoment(tripId, t) {
   S.page = "dash";
   if (S.info && S.info.id === tripId) {
@@ -212,7 +212,7 @@ function openMoment(tripId, t) {
   openSession(tripId, { t }).catch(() => {});
 }
 
-/* Pistes et cartes : survol = curseur, glisser = sélection, clic = position. Vue d'ensemble : glisser = zoom. */
+/* Tracks and maps: hover = cursor, drag = selection, click = position. Overview: drag = zoom. */
 const drag = { canvas: null, x: 0, from: 0, moved: false, zoom: null };
 const DRAGGABLE = new Set(["strip", "card", "mini"]);
 function pointerCanvas(event) {
@@ -251,7 +251,7 @@ function onPointerUp(event) {
   const t = timeAtPointer(canvas, event);
   if (!drag.moved) {
     if (canvas.dataset.k === "mini" && S.zoom && (t < S.zoom[0] || t > S.zoom[1])) {
-      const half = (S.zoom[1] - S.zoom[0]) / 2; // le zoom suit la position choisie
+      const half = (S.zoom[1] - S.zoom[0]) / 2; // the zoom follows the chosen position
       const centre = clamp(t, half, S.duration - half);
       S.zoom = [centre - half, centre + half];
     }
@@ -291,11 +291,11 @@ function resetZoom() {
   afterSelection();
 }
 
-/* ---------- lien partageable ---------- */
+/* ------------ shareable link ---------- */
 function writeHash(onlyTime) {
   clearTimeout(S.hashTimer);
   if (onlyTime) {
-    // Une écriture une fois le mouvement arrêté : le navigateur limite le nombre de replaceState et ralentit au-delà.
+    // One write once the movement stops: the browser limits replaceState calls and slows down beyond.
     if (!S.playing) S.hashTimer = setTimeout(writeHash, HASH_DELAY);
     return;
   }
@@ -312,7 +312,7 @@ function writeHash(onlyTime) {
   const hash = `#${params}`;
   if (location.hash !== hash) history.replaceState(null, "", hash);
 }
-// Anciens liens : onglets d'avant la refonte.
+// Old links: tabs from before the redesign.
 const OLD_TABS = { dashboard: "dash", charts: "meas", stats: "stats", diagnostics: "diag" };
 function readHash() {
   const params = new URLSearchParams(location.hash.slice(1));
@@ -334,7 +334,7 @@ function readHash() {
   };
 }
 
-/* ---------- direct ---------- */
+/* ------------ live ---------- */
 function closeStream() {
   if (S.source) { S.source.close(); S.source = null; }
 }
@@ -347,7 +347,7 @@ function openStream() {
     S.lastSampleAt = performance.now();
     for (const [t, name, value] of samples) {
       let series = S.data[name];
-      if (!series) { series = S.data[name] = { t: [], v: [] }; S.relayout = true; } // nouvelle mesure : refaire la page
+      if (!series) { series = S.data[name] = { t: [], v: [] }; S.relayout = true; } // new measure: rebuild the page
       series.t.push(t);
       series.v.push(value);
       if (t > S.duration) S.duration = t;
@@ -368,7 +368,7 @@ function openStream() {
   });
   S.source = source;
 }
-/* Compteurs de la liaison, dans l'aide de l'icône du lien : manques, refus, trames d'erreur, débit reçu. */
+/* Link counters, in the link icon's help: misses, refusals, error frames, received rate. */
 async function pollCounts() {
   if (!S.info || !S.info.live || document.hidden) return;
   try { S.counts = await api(`/api/session/${encodeURIComponent(S.info.id)}/counts`); } catch (error) { return; }

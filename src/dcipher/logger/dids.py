@@ -1,10 +1,10 @@
-"""Inventaire des identifiants UDS annoncés par le calculateur, et comparaison à une base.
+"""Inventory of the UDS identifiers announced by the ECU, and comparison with a database.
 
-Les masques « DIDs supported in range » fonctionnent comme les PIDs 0x00, 0x20… du
-mode 01 : 4 octets dont chaque bit annonce un identifiant. Seule lecture autorisée :
-service 0x22, par le chemin habituel `IsoTpClient.request`.
+The "DIDs supported in range" masks work like PIDs 0x00, 0x20… of
+mode 01: 4 bytes in which each bit announces an identifier. The only read allowed:
+service 0x22, through the usual path `IsoTpClient.request`.
 
-La comparaison montre quels identifiants existent, pas ce qu'ils signifient.
+The comparison shows which identifiers exist, not what they mean.
 """
 
 from __future__ import annotations
@@ -20,9 +20,9 @@ from typing import Any, Protocol
 from ..core.decoder import supported_pids
 
 UDS_READ_DID = 0x22
-MAX_SILENT = 5  # silences d'affilée : contact coupé ou calculateur muet
+MAX_SILENT = 5  # silences in a row: ignition off or silent ECU
 
-# Plages de masques (début, fin, pas de 0x20) relevées dans les fichiers EDC17C84 170B de la base.
+# Mask ranges (start, end, step of 0x20) found in the database's EDC17C84 170B files.
 MASK_RUNS = (
     (0x0100, 0x0100),
     (0x2000, 0x22A0),
@@ -46,7 +46,7 @@ MASK_RUNS = (
 MASK_DIDS = tuple(d for start, end in MASK_RUNS for d in range(start, end + 1, 0x20))
 MASK_SET = frozenset(MASK_DIDS)
 
-# Les 4 valeurs qui identifient un fichier de la base (même logique que DDT4All).
+# The 4 values that identify a database file (same logic as DDT4All).
 IDENT_DIDS = {"diagnostic": 0xF1A0, "fournisseur": 0xF18A, "logiciel": 0xF194, "version": 0xF195}
 
 
@@ -201,7 +201,7 @@ def _file_dids(document: dict[str, Any]) -> set[int]:
 
 
 def compare_with_base(scan: DidScan, base_zip: Path) -> list[Candidate]:
-    """Compare l'inventaire aux fichiers de même logiciel, sans rien extraire sur le disque."""
+    """Compares the inventory with the files of the same software, without extracting anything to disk."""
     announced = scan.announced
     covered = {base + i + 1 for base in scan.masks for i in range(32)}
     candidates = []

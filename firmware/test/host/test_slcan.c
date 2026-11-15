@@ -1,4 +1,4 @@
-/* Tests hôte du cœur slcan : gcc, sans ESP-IDF. Lancer « make » ici. */
+/* Host tests of the slcan core: gcc, without ESP-IDF. Run "make" here. */
 #include "slcan.h"
 
 #include <stdio.h>
@@ -17,7 +17,7 @@ static int checks;
         }                                                                                                              \
     } while (0)
 
-/* ---- HAL simulée ---- */
+/* ---- simulated HAL ---- */
 typedef struct {
     char out[512];
     size_t out_len;
@@ -79,7 +79,7 @@ static void setup(void)
     slcan_init(&s, &hal);
 }
 
-/* Envoie une chaîne et renvoie la réponse accumulée depuis l'appel. */
+/* Sends a string and returns the answer accumulated since the call. */
 static const char *send(const char *txt)
 {
     fake.out_len = 0;
@@ -105,7 +105,7 @@ static void test_bitrate(void)
     CHECK(strcmp(send("S\r"), "\a") == 0);
     CHECK(strcmp(send("S66\r"), "\a") == 0);
     send("O\r");
-    CHECK(strcmp(send("S6\r"), "\a") == 0); /* pas pendant que le bus est ouvert */
+    CHECK(strcmp(send("S6\r"), "\a") == 0); /* not while the bus is open */
 }
 
 static void test_open_modes(void)
@@ -114,7 +114,7 @@ static void test_open_modes(void)
     CHECK(strcmp(send("O\r"), "\r") == 0);
     CHECK(fake.last_mode == SLCAN_MODE_NORMAL);
     CHECK(fake.last_bitrate == 500000u);
-    CHECK(strcmp(send("O\r"), "\a") == 0); /* déjà ouvert */
+    CHECK(strcmp(send("O\r"), "\a") == 0); /* already open */
     CHECK(strcmp(send("C\r"), "\r") == 0);
     CHECK(fake.closes == 1);
     CHECK(strcmp(send("C\r"), "\r") == 0); /* idempotent */
@@ -136,43 +136,43 @@ static void test_open_modes(void)
 static void test_transmit_paths(void)
 {
     setup();
-    /* fermé : refus */
+    /* closed: refused */
     CHECK(strcmp(send("t7E0802010C0000000000\r"), "\a") == 0);
     CHECK(fake.transmits == 0);
 
-    /* écoute seule : refus, même pour une requête autorisée */
+    /* listen-only: refused, even for an allowed request */
     send("L\r");
     CHECK(strcmp(send("t7E0802010C0000000000\r"), "\a") == 0);
     CHECK(fake.transmits == 0);
     send("C\r");
 
-    /* normal : requête mode 01 autorisée */
+    /* normal: mode 01 request allowed */
     send("O\r");
     CHECK(strcmp(send("t7E0802010C0000000000\r"), "z\r") == 0);
     CHECK(fake.transmits == 1);
     CHECK(fake.last_tx.id == 0x7E0 && fake.last_tx.dlc == 8);
     CHECK(fake.last_tx.data[0] == 0x02 && fake.last_tx.data[1] == 0x01 && fake.last_tx.data[2] == 0x0C);
 
-    /* minuscules acceptées */
+    /* lowercase accepted */
     CHECK(strcmp(send("t7df80201000000000000\r"), "z\r") == 0);
 
-    /* service interdit (mode 04 : effacement des défauts) */
+    /* forbidden service (mode 04: clear trouble codes) */
     CHECK(strcmp(send("t7DF80104000000000000\r"), "\a") == 0);
-    /* UDS 0x2E (écriture) */
+    /* UDS 0x2E (write) */
     CHECK(strcmp(send("t7E0842EF19000000000\r"), "\a") == 0);
-    /* ID hors diagnostic */
+    /* non-diagnostic ID */
     CHECK(strcmp(send("t1238020100\r"), "\a") == 0);
-    /* trame étendue toujours refusée par la garde */
+    /* extended frame always refused by the guard */
     CHECK(strcmp(send("T18DB33F1802010C0000000000\r"), "\a") == 0);
-    /* RTR refusée */
+    /* RTR refused */
     CHECK(strcmp(send("r7E08\r"), "\a") == 0);
 
-    /* HAL qui refuse (file pleine) */
+    /* HAL that refuses (queue full) */
     fake.transmit_ok = false;
     CHECK(strcmp(send("t7E0802010C0000000000\r"), "\a") == 0);
     fake.transmit_ok = true;
 
-    /* auto-test : émission autorisée */
+    /* self-test: transmission allowed */
     send("C\r");
     send("Y\r");
     CHECK(strcmp(send("t7DF80201000000000000\r"), "z\r") == 0);
@@ -182,15 +182,15 @@ static void test_frame_parsing_errors(void)
 {
     setup();
     send("O\r");
-    CHECK(strcmp(send("t7E\r"), "\a") == 0);                     /* trop court */
-    CHECK(strcmp(send("t7EG80201000000000000\r"), "\a") == 0);   /* id non hexa */
+    CHECK(strcmp(send("t7E\r"), "\a") == 0);                     /* too short */
+    CHECK(strcmp(send("t7EG80201000000000000\r"), "\a") == 0);   /* non-hex id */
     CHECK(strcmp(send("t8000\r"), "\a") == 0);                   /* id > 0x7FF */
     CHECK(strcmp(send("t7E0902010C000000000000\r"), "\a") == 0); /* dlc > 8 */
-    CHECK(strcmp(send("t7E0X\r"), "\a") == 0);                   /* dlc non hexa */
-    CHECK(strcmp(send("t7E0802010C\r"), "\a") == 0);             /* données courtes */
-    CHECK(strcmp(send("t7E080201ZZ0000000000\r"), "\a") == 0);   /* donnée non hexa */
-    CHECK(strcmp(send("T200000000\r"), "\a") == 0);              /* id étendu > 29 bits */
-    CHECK(strcmp(send("T1\r"), "\a") == 0);                      /* étendu trop court */
+    CHECK(strcmp(send("t7E0X\r"), "\a") == 0);                   /* non-hex dlc */
+    CHECK(strcmp(send("t7E0802010C\r"), "\a") == 0);             /* short data */
+    CHECK(strcmp(send("t7E080201ZZ0000000000\r"), "\a") == 0);   /* non-hex data */
+    CHECK(strcmp(send("T200000000\r"), "\a") == 0);              /* extended id > 29 bits */
+    CHECK(strcmp(send("T1\r"), "\a") == 0);                      /* extended too short */
     CHECK(fake.transmits == 0);
 }
 
@@ -217,21 +217,21 @@ static void test_guard(void)
     f = frame(0x7E0, 3, fc);
     CHECK(slcan_tx_allowed(&f));
 
-    /* services interdits */
+    /* forbidden services */
     const uint8_t forbidden[] = {0x04, 0x10, 0x11, 0x14, 0x27, 0x2E, 0x2F, 0x31, 0x34, 0x36, 0x37, 0x3E, 0x85};
     for (size_t i = 0; i < sizeof(forbidden); i++) {
         uint8_t d[] = {0x02, forbidden[i], 0x00};
         f = frame(0x7E0, 3, d);
         CHECK(!slcan_tx_allowed(&f));
     }
-    /* première trame et trame consécutive */
+    /* first frame and consecutive frame */
     const uint8_t ff[] = {0x10, 0x0A, 0x22, 0xF1, 0x90, 0xF1, 0x91, 0xF1};
     const uint8_t cf[] = {0x21, 0x22, 0x00};
     f = frame(0x7E0, 8, ff);
     CHECK(!slcan_tx_allowed(&f));
     f = frame(0x7E0, 3, cf);
     CHECK(!slcan_tx_allowed(&f));
-    /* longueur SF incohérente */
+    /* inconsistent SF length */
     const uint8_t sf_zero[] = {0x00, 0x01};
     const uint8_t sf_long[] = {0x05, 0x01, 0x0C};
     const uint8_t sf_8[] = {0x08, 0x01, 0, 0, 0, 0, 0, 0};
@@ -241,12 +241,12 @@ static void test_guard(void)
     CHECK(!slcan_tx_allowed(&f));
     f = frame(0x7E0, 8, sf_8);
     CHECK(!slcan_tx_allowed(&f));
-    /* identifiants : bornes */
-    f = frame(0x7E8, 3, sf_01); /* ID de réponse : jamais émis */
+    /* identifiers: bounds */
+    f = frame(0x7E8, 3, sf_01); /* response ID: never transmitted */
     CHECK(!slcan_tx_allowed(&f));
     f = frame(0x7DE, 3, sf_01);
     CHECK(!slcan_tx_allowed(&f));
-    /* dlc nul, étendue, RTR */
+    /* zero dlc, extended, RTR */
     f = frame(0x7E0, 0, sf_01);
     CHECK(!slcan_tx_allowed(&f));
     f = frame(0x7E0, 3, sf_01);
@@ -262,7 +262,7 @@ static void test_misc_commands(void)
     setup();
     CHECK(strcmp(send("V\r"), "V0100\r") == 0);
     CHECK(strcmp(send("N\r"), "NVECU\r") == 0);
-    CHECK(strcmp(send("F\r"), "\a") == 0); /* fermé */
+    CHECK(strcmp(send("F\r"), "\a") == 0); /* closed */
     send("O\r");
     fake.flags = SLCAN_FLAG_DATA_OVERRUN | SLCAN_FLAG_BUS_ERROR;
     CHECK(strcmp(send("F\r"), "F88\r") == 0);
@@ -275,7 +275,7 @@ static void test_misc_commands(void)
     CHECK(strcmp(send("mFFFFFFFF\r"), "\r") == 0);
     CHECK(strcmp(send("M0000\r"), "\a") == 0);
     CHECK(strcmp(send("MGGGGGGGG\r"), "\a") == 0);
-    CHECK(strcmp(send("s031C\r"), "\a") == 0); /* temporisation libre refusée */
+    CHECK(strcmp(send("s031C\r"), "\a") == 0); /* free timing refused */
     CHECK(strcmp(send("?\r"), "\a") == 0);
 }
 
@@ -283,7 +283,7 @@ static void test_service_commands(void)
 {
     setup();
     CHECK(strcmp(send("XI\r"), "") == 0 && fake.services == 1 && fake.service_len == 2);
-    /* une empreinte tient dans une ligne de service, mais pas au-delà de la limite */
+    /* a hash fits in a service line, but not beyond the limit */
     char line[SLCAN_SERVICE_MAX_LINE + 8];
     memset(line, 'X', sizeof(line) - 1);
     line[SLCAN_SERVICE_MAX_LINE] = '\r';
@@ -293,13 +293,13 @@ static void test_service_commands(void)
     line[SLCAN_SERVICE_MAX_LINE + 1] = '\r';
     line[SLCAN_SERVICE_MAX_LINE + 2] = '\0';
     CHECK(strcmp(send(line), "\a") == 0 && fake.services == 2);
-    /* jamais pendant une session CAN */
+    /* never during a CAN session */
     send("S6\r");
     send("O\r");
     CHECK(strcmp(send("XI\r"), "\a") == 0 && fake.services == 2);
     send("C\r");
     CHECK(strcmp(send("XI\r"), "") == 0 && fake.services == 3);
-    /* ni l'autre mode ouvert, ni une carte sans service */
+    /* neither the other mode open, nor a board without service */
     send("S6\r");
     send("L\r");
     CHECK(strcmp(send("XL\r"), "\a") == 0);
@@ -312,12 +312,12 @@ static void test_service_commands(void)
 static void test_line_splitting(void)
 {
     setup();
-    /* lignes vides et LF ignorés, plusieurs commandes dans un même bloc */
+    /* empty lines and LF ignored, several commands in one block */
     CHECK(strcmp(send("\r\n\rV\r\nN\r"), "V0100\rNVECU\r") == 0);
-    /* commande coupée en deux blocs */
+    /* command split over two blocks */
     send("V");
     CHECK(strcmp(send("\r"), "V0100\r") == 0);
-    /* ligne trop longue : rejetée, puis l'analyse reprend normalement */
+    /* line too long: rejected, then parsing resumes normally */
     CHECK(strcmp(send("t7E0800000000000000000000000000000000000000\r"), "\a") == 0);
     CHECK(strcmp(send("V\r"), "V0100\r") == 0);
 }
@@ -350,13 +350,13 @@ static void test_format(void)
     out[n] = '\0';
     CHECK(strcmp(out, "R000001234\r") == 0);
 
-    /* dlc aberrant tronqué à 8 */
+    /* absurd dlc truncated to 8 */
     slcan_frame_t big = frame(0x100, 8, d);
     big.dlc = 12;
     n = slcan_format_frame(&big, false, 0, out, sizeof(out));
     CHECK(n == 1 + 3 + 1 + 16 + 1);
 
-    /* tampon trop petit */
+    /* buffer too small */
     CHECK(slcan_format_frame(&f, true, 0, out, 10) == 0);
 }
 

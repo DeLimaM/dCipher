@@ -1,4 +1,4 @@
-/* Veille du WiCAN Pro : voir tripsleep.h (d'après sleep_mode.c de wican-fw v4.52p, © 2022 Meatpi Electronics, GPL-3.0). */
+/* WiCAN Pro sleep: see tripsleep.h (after wican-fw v4.52p sleep_mode.c, © 2022 Meatpi Electronics, GPL-3.0). */
 #include "tripsleep.h"
 
 #include <string.h>
@@ -27,7 +27,7 @@ ts_action_t ts_step(ts_t *s, uint32_t battery_mv, bool host, uint64_t now_ms)
             return TS_ENTER_SLEEP;
         }
         if (host || battery_mv >= (s->state == TS_NORMAL ? TS_SLEEP_MV : wake_mv)) {
-            s->state = TS_NORMAL; /* tension remontée, ou ordinateur branché : le délai repartira de zéro */
+            s->state = TS_NORMAL; /* voltage back up, or computer plugged in: the delay will start over */
             return TS_NONE;
         }
         if (s->state == TS_NORMAL) {
@@ -48,7 +48,7 @@ ts_action_t ts_step(ts_t *s, uint32_t battery_mv, bool host, uint64_t now_ms)
         return TS_NONE;
     case TS_WAKE_PENDING:
         if (battery_mv < wake_mv) {
-            s->state = TS_SLEEPING; /* retombée : on se rendort */
+            s->state = TS_SLEEPING; /* dropped again: back to sleep */
             return TS_NONE;
         }
         if (now_ms - s->since_ms >= TS_WAKE_CONFIRM_MS) {
@@ -82,7 +82,7 @@ uint32_t ts_battery_mv(uint32_t sum_adc_mv, uint32_t samples)
     if (samples == 0) {
         return 0;
     }
-    /* (moyenne × 11 / 1000 + 0,1) V arrondi au dixième, en entiers : (Σ × 11 + 100 n + 50 n) / (100 n) × 100 mV */
+    /* (average × 11 / 1000 + 0.1) V rounded to a tenth, in integers: (Σ × 11 + 100 n + 50 n) / (100 n) × 100 mV */
     uint64_t n = samples;
     uint64_t tenths = ((uint64_t)sum_adc_mv * 11u + 150u * n) / (100u * n);
     return (uint32_t)(tenths * 100u);

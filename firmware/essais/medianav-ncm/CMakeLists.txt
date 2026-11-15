@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-# TinyUSB hors de Nextcloud, versions figées (voir README.md) : le gestionnaire de composants reste désactivé.
+# TinyUSB outside Nextcloud, pinned versions (see README.md): the component manager stays disabled.
 set(components_dir "$ENV{HOME}/.cache/voiture-ecu/components")
 if(NOT EXISTS "${components_dir}/esp_tinyusb/CMakeLists.txt" OR NOT EXISTS "${components_dir}/tinyusb/CMakeLists.txt")
     message(FATAL_ERROR "esp_tinyusb et tinyusb absents de ${components_dir} : voir README.md")

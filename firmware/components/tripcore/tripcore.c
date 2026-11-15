@@ -16,7 +16,7 @@ static void put32(uint8_t *p, uint32_t v)
     }
 }
 
-/* ---------------------------------------------------------- encodage ---- */
+/* ---------------------------------------------------------- encoding ---- */
 
 size_t tc_encode_header(uint8_t *out, uint8_t mode, uint32_t boot_id, uint32_t session, uint64_t start_uptime_ms,
                         const char *firmware)
@@ -88,7 +88,7 @@ void tc_capture_set_engine(tc_capture_t *t, const tc_engine_t *engine)
     t->engine = *engine;
 }
 
-/* Vrai si la trame est celle du moteur ; *raw reçoit la valeur lue. */
+/* True if the frame is the engine one; *raw receives the value read. */
 static bool engine_value(const tc_engine_t *e, const tc_frame_t *f, uint32_t *raw)
 {
     if (f->id != e->can_id || f->dlc < e->first_byte + e->bytes) {
@@ -139,7 +139,7 @@ bool tc_capture_take_engine_restart(tc_capture_t *t)
     return restarted;
 }
 
-/* ---------------------------------------------- liste d'interrogation ---- */
+/* ---------------------------------------------------------- poll list ---- */
 
 #define PLAN_MAX_WORDS 6
 #define PLAN_WORD_MAX 24
@@ -149,7 +149,7 @@ typedef struct {
     int count;
 } plan_line_t;
 
-/* Mots d'une ligne, séparés par des espaces. Faux si un mot ou leur nombre déborde. */
+/* Words of a line, separated by spaces. False if a word or their number overflows. */
 static bool split_line(const char *p, size_t len, plan_line_t *l)
 {
     l->count = 0;
@@ -181,7 +181,7 @@ static bool digit_of(char c, int base)
     return (c >= '0' && c <= '9') || (base == 16 && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')));
 }
 
-/* Entier non signé : le mot entier, chiffres seuls (ni signe, ni préfixe), au plus `max`. */
+/* Unsigned integer: the whole word, digits only (no sign, no prefix), at most `max`. */
 static bool number(const char *w, int base, uint32_t max, uint32_t *out)
 {
     for (const char *c = w; *c != '\0'; c++) {
@@ -282,7 +282,7 @@ static bool plan_line(const plan_line_t *l, tc_poll_plan_t *p, unsigned *seen)
         if (l->count != 2) {
             return false;
         }
-        strcpy(p->version, l->word[1]); /* mot de moins de PLAN_WORD_MAX = TC_POLL_VERSION_SIZE octets */
+        strcpy(p->version, l->word[1]); /* word shorter than PLAN_WORD_MAX = TC_POLL_VERSION_SIZE bytes */
         *seen |= SEEN_VERSION;
     } else if (strcmp(key, "ecu") == 0) {
         if (!plan_ecu(l, p)) {
@@ -302,7 +302,7 @@ static bool plan_line(const plan_line_t *l, tc_poll_plan_t *p, unsigned *seen)
     } else if (strcmp(key, "req") == 0) {
         return plan_request(l, p);
     }
-    return true; /* directive inconnue : ajoutée par un NAS plus récent, sans effet ici */
+    return true; /* unknown directive: added by a newer NAS, no effect here */
 }
 
 bool tc_poll_plan_parse(const char *text, size_t len, tc_poll_plan_t *out)
@@ -347,10 +347,10 @@ bool tc_poll_plan_parse(const char *text, size_t len, tc_poll_plan_t *out)
             return false;
         }
     }
-    return false; /* pas de ligne « end » : liste tronquée */
+    return false; /* no "end" line: truncated list */
 }
 
-/* ----------------------------------------------------- interrogation ---- */
+/* ----------------------------------------------------------- polling ---- */
 
 void tc_poll_init(tc_poll_t *p, const tc_poll_plan_t *plan)
 {
@@ -381,7 +381,7 @@ void tc_poll_reset(tc_poll_t *p, uint64_t now_ms)
 static void schedule(tc_poll_t *p, int i, uint64_t now_ms)
 {
     uint64_t next = p->due[i] + p->plan.entries[i].period_ms;
-    p->due[i] = next > now_ms ? next : now_ms; /* pas de rattrapage en rafale après un retard */
+    p->due[i] = next > now_ms ? next : now_ms; /* no burst to catch up after a delay */
 }
 
 static void drop(tc_poll_t *p, int i, int *dropped_index)
@@ -401,7 +401,7 @@ bool tc_poll_next(tc_poll_t *p, uint64_t now_ms, tc_frame_t *out, int *dropped_i
         if (now_ms - p->sent_ms < p->plan.timeout_ms) {
             return false;
         }
-        int i = p->outstanding; /* pas de réponse : un PID non pris en charge se tait aussi */
+        int i = p->outstanding; /* no answer: an unsupported PID stays silent too */
         p->outstanding = -1;
         p->timeouts++;
         if (++p->misses[i] >= TC_POLL_MAX_MISSES) {
@@ -436,7 +436,7 @@ bool tc_poll_next(tc_poll_t *p, uint64_t now_ms, tc_frame_t *out, int *dropped_i
     }
     uint8_t used = (uint8_t)(out->data[0] + 1);
     if (p->plan.padded) {
-        memset(out->data + used, p->plan.padding, 8u - used); /* trame de 8 octets, comme le logger */
+        memset(out->data + used, p->plan.padding, 8u - used); /* 8-byte frame, like the logger */
         out->dlc = 8;
     } else {
         out->dlc = used;
@@ -456,7 +456,7 @@ void tc_poll_response(tc_poll_t *p, const tc_frame_t *f, uint64_t now_ms, int *d
     }
     int i = p->outstanding;
     if (f->id != p->plan.rx_id || i < 0 || f->dlc < 3 || (f->data[0] >> 4) != 0) {
-        return; /* trame unique seulement : aucune réponse de la liste n'en demande plus */
+        return; /* single frame only: no answer in the list needs more */
     }
     const tc_poll_entry_t *e = &p->plan.entries[i];
     const uint8_t *d = f->data;
@@ -474,7 +474,7 @@ void tc_poll_response(tc_poll_t *p, const tc_frame_t *f, uint64_t now_ms, int *d
         p->refused++;
         uint8_t nrc = d[3];
         if (nrc == 0x11) {
-            p->stopped = true; /* service refusé : vu à la coupure du contact */
+            p->stopped = true; /* service refused: seen when the ignition is turned off */
         } else if (nrc == 0x31 && ++p->out_of_range[i] >= TC_POLL_MAX_OUT_OF_RANGE) {
             drop(p, i, dropped_index);
         }

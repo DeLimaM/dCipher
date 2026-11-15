@@ -9,7 +9,7 @@ def test_names_cover_range():
 def test_render():
     assert render(b"8200123456  \x00\x00") == "8200123456"
     assert render(b"\xff\xffABC") == "ABC"
-    assert render(b"VF1ABCDEFGH12345U") == "VF1ABCDEFGH12345U"  # « U » final conservé
+    assert render(b"VF1ABCDEFGH12345U") == "VF1ABCDEFGH12345U"  # final "U" kept
     assert render(b"\x01") == "01"
     assert render(b"AB\x01") == "414201"
     assert render(b"") == "(empty)"

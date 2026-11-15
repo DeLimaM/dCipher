@@ -3,19 +3,19 @@
 #include <string.h>
 
 /*
- * Point de reprise, un bloc : signature, version, identifiant, nombre de secteurs, génération, tête, numéros, secteurs
- * écrasés, CRC des 36 premiers octets. Génération paire au bloc 0, impaire au bloc 1 : une écriture coupée n'abîme que
- * la copie qu'elle remplaçait.
+ * Checkpoint, one block: signature, version, identifier, number of sectors, generation, head, numbers, overwritten
+ * sectors, CRC of the first 36 bytes. Even generation in block 0, odd in block 1: an interrupted write only damages
+ * the copy it was replacing.
  *
- * En-tête de secteur, 32 octets : signature, identifiant, numéro, capture, longueur utile, drapeaux, 0, CRC des 20
- * premiers octets et des données, puis 0xFF.
+ * Sector header, 32 bytes: signature, identifier, number, capture, payload length, flags, 0, CRC of the first 20
+ * bytes and of the data, then 0xFF.
  */
-#define SB_MAGIC 0x42534344u     /* « DCSB » */
-#define SECTOR_MAGIC 0x52414344u /* « DCAR » */
+#define SB_MAGIC 0x42534344u     /* "DCSB" */
+#define SECTOR_MAGIC 0x52414344u /* "DCAR" */
 #define SB_VERSION 1u
 #define SB_CRC_OFF 36u
 #define SECTOR_CRC_OFF 20u
-/* Adresses de bloc sur 32 bits : au-delà de 2 To, le reste de la carte est ignoré. */
+/* 32-bit block addresses: beyond 2 TB, the rest of the card is ignored. */
 #define MAX_SECTORS ((UINT32_MAX - TA_DATA_LBA) / TA_SECTOR_BLOCKS)
 
 static void put16(uint8_t *p, uint16_t v)
@@ -41,7 +41,7 @@ static uint32_t get32(const uint8_t *p)
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-/* CRC enchaîné, comme zlib.crc32(données, crc_précédent) côté NAS. */
+/* Chained CRC, like zlib.crc32(data, previous_crc) on the NAS side. */
 static uint32_t crc_more(uint32_t crc, const uint8_t *p, size_t n)
 {
     crc = ~crc;
@@ -59,13 +59,13 @@ static uint32_t sector_lba(uint32_t index)
     return TA_DATA_LBA + index * TA_SECTOR_BLOCKS;
 }
 
-/* Place du secteur `seq` dans l'anneau ; valable si `seq` est parmi les `sectors` derniers écrits. */
+/* Position of sector `seq` in the ring; valid if `seq` is among the last `sectors` written. */
 static uint32_t index_of(const ta_t *a, uint32_t seq)
 {
     return (a->head + a->sectors - (a->next_seq - seq)) % a->sectors;
 }
 
-/* ------------------------------------------------------------------------------------------ point de reprise ---- */
+/* ------------------------------------------------------------------------------------------------ checkpoint ---- */
 
 typedef struct {
     uint32_t card_id, sectors, generation, head, next_seq, sent_seq, overwritten;
@@ -119,9 +119,9 @@ bool ta_checkpoint(ta_t *a)
     return ok;
 }
 
-/* ---------------------------------------------------------------------------------------------- secteurs ---- */
+/* ----------------------------------------------------------------------------------------------- sectors ---- */
 
-/* Secteur dans a->io : celui qu'on attend, entier ? */
+/* Sector in a->io: the expected one, complete? */
 static bool sector_valid(const ta_t *a, uint32_t seq)
 {
     const uint8_t *h = a->io;
@@ -160,13 +160,13 @@ bool ta_mount(ta_t *a, const ta_dev_t *dev, uint8_t *io, uint32_t new_card_id)
     }
     if (!found) {
         if (unreadable) {
-            return false; /* une carte qu'on ne lit pas ne se formate pas */
+            return false; /* a card that cannot be read is not formatted */
         }
         a->card_id = new_card_id != 0 ? new_card_id : 1u;
         a->next_seq = 1;
         a->sent_seq = 1;
         a->formatted = true;
-        return ta_checkpoint(a) && ta_checkpoint(a); /* les deux copies : plus rien d'un usage précédent */
+        return ta_checkpoint(a) && ta_checkpoint(a); /* both copies: nothing left from a previous use */
     }
     a->card_id = best.card_id;
     a->generation = best.generation;
@@ -192,17 +192,17 @@ bool ta_write(ta_t *a, uint32_t session, uint8_t flags, const void *payload, uin
     if (len > TA_SECTOR_PAYLOAD) {
         len = TA_SECTOR_PAYLOAD;
     }
-    /* Le secteur qui va être écrasé est envoyé, mais le dernier point de reprise le croit encore à envoyer : le montage
-     * le compterait comme perdu. ta_mark_sent n'écrit pas de point de reprise à chaque envoi. */
+    /* The sector about to be overwritten has been sent, but the last checkpoint still believes it is pending: mounting
+     * would count it as lost. ta_mark_sent does not write a checkpoint on every upload. */
     if (a->next_seq - a->sent_saved >= a->sectors && a->sent_saved != a->sent_seq) {
         ta_checkpoint(a);
     }
     if (a->next_seq - a->sent_seq >= a->sectors) {
         bool noted = a->sent_saved == a->sent_seq;
-        a->sent_seq = a->next_seq - a->sectors + 1; /* carte pleine de secteurs non envoyés : le plus ancien part */
+        a->sent_seq = a->next_seq - a->sectors + 1; /* card full of unsent sectors: the oldest one goes */
         a->overwritten++;
         if (noted) {
-            a->sent_saved = a->sent_seq; /* le montage refait ce décompte de lui-même : rien de plus à noter */
+            a->sent_saved = a->sent_seq; /* mounting redoes this count by itself: nothing more to record */
         }
     }
     uint8_t *h = a->io;
@@ -223,10 +223,10 @@ bool ta_write(ta_t *a, uint32_t session, uint8_t flags, const void *payload, uin
     a->since_checkpoint++;
     if (!ok) {
         a->write_errors++;
-        a->since_checkpoint = TA_CHECKPOINT_EVERY; /* le montage s'arrêterait sur ce secteur : reprise dès que possible */
+        a->since_checkpoint = TA_CHECKPOINT_EVERY; /* mounting would stop on this sector: checkpoint ASAP */
         return false;
     }
-    /* Petite carte : un point de reprise avant d'en avoir fait le tour, sinon le montage ne retrouverait rien. */
+    /* Small card: a checkpoint before going all the way round, otherwise mounting would find nothing. */
     if (a->since_checkpoint >= TA_CHECKPOINT_EVERY || 2u * a->since_checkpoint >= a->sectors) {
         ta_checkpoint(a);
     }
@@ -267,10 +267,10 @@ bool ta_skip(ta_t *a, uint32_t seq)
     return ta_mark_sent(a, seq + 1);
 }
 
-/* ------------------------------------------------------------------------------------- contrôle de capacité ---- */
+/* ------------------------------------------------------------------------------------- capacity check ---- */
 
-#define PROBE_BASE 3u   /* hors des points de reprise, sous toute vraie capacité */
-#define PROBE_SWEEP 64u /* positions régulières */
+#define PROBE_BASE 3u   /* outside the checkpoints, below any real capacity */
+#define PROBE_SWEEP 64u /* regular positions */
 
 static uint32_t probe_positions(uint64_t blocks, uint32_t *lba)
 {
@@ -278,7 +278,7 @@ static uint32_t probe_positions(uint64_t blocks, uint32_t *lba)
     uint32_t n = 0;
     lba[n++] = PROBE_BASE;
     for (uint32_t bit = 11; bit < 32 && PROBE_BASE + ((uint64_t)1 << bit) < top; bit++) {
-        lba[n++] = PROBE_BASE + (1u << bit); /* fausse carte de 2^k blocs : toutes retombent sur PROBE_BASE */
+        lba[n++] = PROBE_BASE + (1u << bit); /* fake card of 2^k blocks: they all land on PROBE_BASE */
     }
     for (uint32_t k = 1; k < PROBE_SWEEP; k++) {
         lba[n++] = (uint32_t)(top / PROBE_SWEEP * k + 5u);
@@ -294,7 +294,7 @@ static void probe_pattern(uint8_t *b, uint32_t lba, uint32_t nonce)
         x = x * 1664525u + 1013904223u;
         put32(b + i, x);
     }
-    put32(b, 0x42525044u); /* « DPRB » */
+    put32(b, 0x42525044u); /* "DPRB" */
     put32(b + 4, lba);
     put32(b + 8, nonce);
 }
@@ -325,9 +325,9 @@ int32_t ta_probe(const ta_dev_t *dev, uint8_t *io, uint32_t nonce, uint32_t *pos
     return dev->write(dev->ctx, 0, io, 2) ? bad : -1;
 }
 
-/* ------------------------------------------------------------------------------------------ flash interne ---- */
+/* ------------------------------------------------------------------------------------------ internal flash ---- */
 
-#define FLASH_SB_SECTORS 2u /* un secteur de flash par copie du point de reprise */
+#define FLASH_SB_SECTORS 2u /* one flash sector per checkpoint copy */
 
 static bool flash_offset(const ta_flash_t *f, uint32_t lba, uint32_t count, uint32_t *off)
 {
@@ -374,7 +374,7 @@ void ta_flash_dev(ta_dev_t *dev, ta_flash_t *flash)
     };
 }
 
-/* ------------------------------------------------------------------------------------------- écriture au fil ---- */
+/* ------------------------------------------------------------------------------------------- streaming writes ---- */
 
 static void submit(ta_stream_t *s, uint32_t len)
 {
@@ -408,7 +408,7 @@ void ta_stream_begin(ta_stream_t *s, uint32_t session)
 
 static bool lose(ta_stream_t *s)
 {
-    close_buffer(s); /* ce qui est déjà là ne contient que des enregistrements entiers */
+    close_buffer(s); /* what is already there only contains whole records */
     s->broken = true;
     s->dropped++;
     return false;
@@ -426,7 +426,7 @@ bool ta_stream_append(ta_stream_t *s, const void *data, size_t len)
     const uint8_t *p = data;
     size_t room = TA_SECTOR_PAYLOAD - s->used;
     if (len > room) {
-        uint8_t *next = s->take(s->ctx); /* la suite de l'enregistrement a sa place avant d'en écrire le début */
+        uint8_t *next = s->take(s->ctx); /* the rest of the record has room before its start is written */
         if (next == NULL) {
             return lose(s);
         }

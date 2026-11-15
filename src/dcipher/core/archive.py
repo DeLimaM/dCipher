@@ -1,12 +1,12 @@
-"""Archive du bus entier, envoyée par la microSD du WiCAN (écrite par `firmware/components/tripcore/tcarchive.c`).
+"""Whole-bus archive, sent from the WiCAN's microSD (written by `firmware/components/tripcore/tcarchive.c`).
 
-La carte envoie ses secteurs bruts, dans l'ordre : en-tête de 32 octets, puis les données. Chaque capture de
-l'archive (premier secteur marqué) devient un fichier au format des trajets (`tripfile.py`), sans filtre :
-`<numéro du premier secteur>.bin` dans le dossier de la carte. Un trou dans les numéros (secteurs écrasés ou illisibles
-sur la carte) ferme la capture en cours : la suite, sans son début, ne se lirait pas.
+The board sends its raw sectors, in order: 32-byte header, then the data. Each capture in the archive (first sector
+flagged) becomes a file in the trip format (`tripfile.py`), unfiltered: `<number of the first sector>.bin` in the
+board's folder. A gap in the numbers (sectors overwritten or unreadable on the board) closes the current capture: the
+continuation, without its start, could not be read.
 
-Renvoyer un morceau déjà reçu ne change rien : l'accusé a pu se perdre. Une coupure entre l'écriture des données et
-celle de l'état est réparée au morceau suivant (fichier ramené à la taille notée dans l'état).
+Sending a chunk already received again changes nothing: the acknowledgement may have been lost. A cut between writing
+the data and writing the state is repaired on the next chunk (file brought back to the size recorded in the state).
 """
 
 from __future__ import annotations
@@ -22,18 +22,18 @@ from pathlib import Path
 from typing import Any
 
 SECTOR_SIZE = 4096
-SECTOR_HEADER = struct.Struct("<IIIIHBBI")  # signature, carte, numéro, capture, longueur, drapeaux, 0, CRC
+SECTOR_HEADER = struct.Struct("<IIIIHBBI")  # signature, card, number, capture, length, flags, 0, CRC
 HEADER_SIZE = 32
 PAYLOAD_MAX = SECTOR_SIZE - HEADER_SIZE
-SECTOR_MAGIC = 0x52414344  # « DCAR »
+SECTOR_MAGIC = 0x52414344  # "DCAR"
 FLAG_FIRST = 0x01
-CRC_COVERED = 20  # octets d'en-tête sous le CRC, avant lui
+CRC_COVERED = 20  # header bytes covered by the CRC, before it
 CARD_ID = re.compile(r"^[0-9a-f]{8}$")
 STATE = "state.json"
 
 
 class ArchiveFormatError(ValueError):
-    """Le morceau reçu n'est pas une suite de secteurs de cette carte."""
+    """The chunk received is not a run of sectors from this card."""
 
 
 @dataclass(frozen=True)
@@ -50,7 +50,7 @@ class ArchiveResult:
     stored: int
     duplicate: int
     gaps: int
-    # Ce qui vient d'être écrit, par capture : (nom du fichier sans `.bin`, offset dans le fichier, octets).
+    # What was just written, per capture: (file name without `.bin`, offset in the file, bytes).
     written: tuple[tuple[str, int, bytes], ...] = ()
 
 
@@ -69,7 +69,7 @@ def parse_sector(raw: bytes, card_id: int) -> Sector:
 
 
 def parse_chunk(card: str, first: int, body: bytes) -> list[Sector]:
-    """Tout le morceau contrôlé avant d'en écrire quoi que ce soit."""
+    """The whole chunk checked before anything is written."""
     if not CARD_ID.match(card):
         raise ArchiveFormatError("identifiant de carte refusé")
     if not body or len(body) % SECTOR_SIZE:
@@ -114,10 +114,10 @@ class ArchiveStore:
             out = None
             try:
                 if state["open"] is not None and not (folder / state["open"]).exists():
-                    self._close(None, state)  # fichier retiré à la main : la suite ne s'y rattache plus
+                    self._close(None, state)  # file removed by hand: the continuation no longer attaches to it
                 if state["open"] is not None:
                     out = (folder / state["open"]).open("r+b")
-                    out.truncate(state["size"])  # ce qu'une coupure aurait ajouté sans mettre l'état à jour
+                    out.truncate(state["size"])  # what a cut would have added without updating the state
                     out.seek(state["size"])
                 for sector in sectors:
                     expected = state["next"]
@@ -134,7 +134,7 @@ class ArchiveStore:
                         state["open"], state["size"], state["session"] = f"{sector.seq:010d}.bin", 0, sector.session
                         out = (folder / state["open"]).open("wb")
                     elif out is None or sector.session != state["session"]:
-                        state["orphans"] += 1  # suite d'une capture dont le début manque
+                        state["orphans"] += 1  # continuation of a capture whose start is missing
                         out = self._close(out, state)
                         continue
                     out.write(sector.payload)

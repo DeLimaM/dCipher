@@ -28,7 +28,7 @@ def test_forbidden_request_never_sent(pair):
         client.request(b"\x2e\xf1\x90\x00", 0.05)
     ecu_side.setblocking(False)
     with pytest.raises(BlockingIOError):
-        ecu_side.recv(100)  # rien n'a été émis
+        ecu_side.recv(100)  # nothing was transmitted
 
 
 def test_bad_tx_id(pair):
@@ -39,13 +39,13 @@ def test_bad_tx_id(pair):
 def test_request_reply_and_drain(pair):
     client_side, ecu_side = pair
     client = IsoTpClient(client_side, 0x7E0)
-    ecu_side.send(b"\x41\x0d\x10")  # réponse tardive d'une requête précédente
+    ecu_side.send(b"\x41\x0d\x10")  # late answer to a previous request
     ecu_side.send(b"\x41\x0d\x11")
 
     def ecu():
         assert ecu_side.recv(100) == b"\x01\x0c"
-        ecu_side.send(b"\x62\xf1\x90")  # réponse étrangère : ignorée
-        ecu_side.send(b"\x7f\x01\x78")  # réponse en attente
+        ecu_side.send(b"\x62\xf1\x90")  # foreign answer: ignored
+        ecu_side.send(b"\x7f\x01\x78")  # response pending
         ecu_side.send(b"\x41\x0c\x1a\xf8")
 
     t = threading.Thread(target=ecu)
@@ -57,11 +57,11 @@ def test_request_reply_and_drain(pair):
 def test_negative_reply_and_timeout(pair):
     client_side, ecu_side = pair
     client = IsoTpClient(client_side, 0x7E0)
-    ecu_side.send(b"\x7f\x22\x31")  # sera jeté par le vidage
+    ecu_side.send(b"\x7f\x22\x31")  # will be discarded by the flush
     assert client.request(b"\x22\xf1\x90", 0.05) is None
     ecu_side.recv(100)
     ecu_side.send(b"\x7f\x22\x31")
-    # la réponse est déjà là : le vidage la jette, donc la suivante compte
+    # the answer is already there: the flush discards it, so the next one counts
     t = threading.Timer(0.02, lambda: ecu_side.send(b"\x7f\x22\x31"))
     t.start()
     assert client.request(b"\x22\xf1\x90", 1.0) == b"\x7f\x22\x31"
@@ -98,11 +98,11 @@ def test_iface_kind(monkeypatch):
 
 
 def test_iface_kind_real_loopback():
-    assert iface_kind("lo") == "unknown"  # vrai appel à ip : pas de type CAN
+    assert iface_kind("lo") == "unknown"  # real call to ip: no CAN type
 
 
 class SocketAvecErreurs:
-    """Socket réelle dont send/recv lèvent d'abord les erreurs données (sk_err du noyau)."""
+    """Real socket whose send/recv first raise the given errors (kernel sk_err)."""
 
     def __init__(self, sock, *, send=(), recv=()):
         self._sock = sock
@@ -129,7 +129,7 @@ class SocketAvecErreurs:
 def test_erreur_d_un_echange_precedent_n_empeche_pas_la_requete(pair):
     client_side, ecu_side = pair
     client = IsoTpClient(SocketAvecErreurs(client_side, recv=[errno.ETIMEDOUT]), 0x7E0)
-    ecu_side.send(b"\x41\x0d\x10")  # rend la socket lisible : l'erreur sort au vidage
+    ecu_side.send(b"\x41\x0d\x10")  # makes the socket readable: the error comes out during the flush
 
     def ecu():
         assert ecu_side.recv(100) == b"\x01\x0c"
@@ -137,7 +137,7 @@ def test_erreur_d_un_echange_precedent_n_empeche_pas_la_requete(pair):
 
     t = threading.Thread(target=ecu)
     t.start()
-    # le vidage absorbe l'erreur puis la réponse tardive ; la requête part quand même
+    # the flush absorbs the error then the late answer; the request goes out anyway
     assert client.request(b"\x01\x0c", 1.0) == b"\x41\x0c\x1a\xf8"
     t.join()
 

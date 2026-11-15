@@ -1,8 +1,8 @@
-"""Liste d'interrogation de la carte, tirée de definitions.yaml et servie par le NAS (`GET /api/poll`).
+"""The board's poll list, drawn from definitions.yaml and served by the NAS (`GET /api/poll`).
 
-La carte la garde jusqu'à la suivante : changer les requêtes ne demande plus de flasher. Chaque requête repasse ici
-par la liste blanche (`whitelist.py`) ; la carte applique la sienne, figée dans le firmware, quoi que dise le NAS.
-Les bornes reprennent celles du firmware (`tripcore.h`) : une liste que la carte refuserait n'est jamais servie.
+The board keeps it until the next one: changing the requests no longer requires flashing. Each request goes through
+the whitelist again here (`whitelist.py`); the board applies its own, fixed in the firmware, whatever the NAS says.
+The limits match the firmware's (`tripcore.h`): a list the board would refuse is never served.
 """
 
 from __future__ import annotations
@@ -16,18 +16,18 @@ from .definitions import OBD_CURRENT_DATA, UDS_READ_DID, Definitions
 from .whitelist import ForbiddenRequest, check_request, check_tx_id
 
 POLL_MAX = 48  # TC_POLL_MAX
-MIN_INTERVAL_MS = 50  # TC_POLL_MIN_INTERVAL_MS : la carte n'interroge jamais plus vite
-PERIOD_MAX_MS = 0xFFFF  # période sur 16 bits dans la table de la carte
+MIN_INTERVAL_MS = 50  # TC_POLL_MIN_INTERVAL_MS: the board never polls faster
+PERIOD_MAX_MS = 0xFFFF  # 16-bit period in the board's table
 TIMEOUT_MAX_MS = 0xFFFF
-POLL_SERVICES = (OBD_CURRENT_DATA, UDS_READ_DID)  # la carte n'émet que ces deux formes de requête
-RX_IDS = (0x7E8, 0x7EF)  # réponses que la carte accepte
-PLAN_MAX_TEXT = 4096  # TC_POLL_PLAN_MAX_TEXT : place réservée par la carte pour garder la liste
-VERSION_TEXT = re.compile(r"[A-Za-z0-9._:-]{1,23}")  # un seul mot, plus court que TC_POLL_VERSION_SIZE
+POLL_SERVICES = (OBD_CURRENT_DATA, UDS_READ_DID)  # the board only sends these two request forms
+RX_IDS = (0x7E8, 0x7EF)  # answers the board accepts
+PLAN_MAX_TEXT = 4096  # TC_POLL_PLAN_MAX_TEXT: room reserved by the board to keep the list
+VERSION_TEXT = re.compile(r"[A-Za-z0-9._:-]{1,23}")  # a single word, shorter than TC_POLL_VERSION_SIZE
 TEXT_FORMAT = "dcipher-poll 1"
 
 
 class PollPlanError(ValueError):
-    """Liste d'interrogation que la carte ne doit pas recevoir."""
+    """Poll list the board must not receive."""
 
 
 def _ms(seconds: float) -> int:
@@ -35,7 +35,7 @@ def _ms(seconds: float) -> int:
 
 
 def poll_plan(defs: Definitions) -> dict[str, Any]:
-    """La liste, prête à servir en JSON. `etag` : empreinte du reste, pour ne la renvoyer que si elle change."""
+    """The list, ready to serve as JSON. `etag`: hash of the rest, so it is only sent again when it changes."""
     try:
         check_tx_id(defs.tx_id)
     except ForbiddenRequest as exc:
@@ -81,7 +81,7 @@ def poll_plan(defs: Definitions) -> dict[str, Any]:
         },
         "requests": requests,
     }
-    # Sans defs_sha256 : un commentaire changé dans le fichier ne fait pas recharger la carte.
+    # Without defs_sha256: a comment changed in the file does not make the board reload.
     content = {k: v for k, v in plan.items() if k != "defs_sha256"}
     canonical = json.dumps(content, sort_keys=True, separators=(",", ":")).encode()
     plan["etag"] = hashlib.sha256(canonical).hexdigest()[:16]
@@ -91,8 +91,8 @@ def poll_plan(defs: Definitions) -> dict[str, Any]:
 
 
 def poll_plan_text(plan: dict[str, Any]) -> str:
-    """La même liste au format texte lu par la carte (`tc_poll_plan_parse`, `tripcore.h`) : une directive par ligne,
-    nombres en hexadécimal sans préfixe pour les identifiants, en décimal pour les durées et les seuils."""
+    """The same list in the text format read by the board (`tc_poll_plan_parse`, `tripcore.h`): one directive per line,
+    numbers in hexadecimal without prefix for identifiers, in decimal for durations and thresholds."""
     ecu, engine = plan["ecu"], plan["engine"]
     padding = "-" if ecu["padding"] is None else f"{ecu['padding']:02X}"
     lines = [

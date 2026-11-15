@@ -1,4 +1,4 @@
-"""Synchro laptop ↔ NAS : ce qui est copié, ce qui ne l'est jamais, et les pannes."""
+"""Laptop ↔ NAS sync: what is copied, what never is, and failures."""
 
 import hashlib
 import http.client
@@ -49,7 +49,7 @@ def laptop(tmp_path):
 
 
 def session(dossier, nom=A, *, finie=True, quand=ANCIEN, contenu="brut\n"):
-    """Une session telle que `record` la laisse, datée de `quand`."""
+    """A session as `record` leaves it, dated `quand`."""
     (dossier / f"{nom}.log").write_text(contenu)
     db = SessionDb(dossier / f"{nom}.sqlite", load(REELLES), iface="can0", mode="poll", raw_file=None, tool_version="t")
     if finie:
@@ -62,7 +62,7 @@ def session(dossier, nom=A, *, finie=True, quand=ANCIEN, contenu="brut\n"):
 
 
 def noms(dossier):
-    """Fichiers de session seulement : lire une base en WAL crée ses -wal/-shm à côté."""
+    """Session files only: reading a WAL database creates its -wal/-shm next to it."""
     return sorted(p.name for p in dossier.iterdir() if tripstore.SESSION_FILE.fullmatch(p.name))
 
 
@@ -88,7 +88,7 @@ def test_un_trajet_du_laptop_arrive_intact_sur_le_nas(nas, laptop):
     for nom in noms(store.sessions):
         assert (store.sessions / nom).read_bytes() == (laptop / nom).read_bytes()
         assert (store.sessions / nom).stat().st_mtime_ns == (laptop / nom).stat().st_mtime_ns
-    assert not list(store.sessions.glob(".*"))  # aucun fichier temporaire ne traîne
+    assert not list(store.sessions.glob(".*"))  # no temporary file left behind
 
 
 def test_rien_a_refaire_au_second_passage(nas, laptop):
@@ -139,7 +139,7 @@ def test_un_seul_sens(nas, laptop):
 def test_session_en_cours_ni_envoyee_ni_ecrasee(nas, laptop):
     store, config, _ = nas
     session(laptop, finie=False, quand=NOW - 5)
-    (store.sessions / f"{A}.log").write_text("autre chose")  # un homonyme ne doit pas écraser ce qui s'écrit
+    (store.sessions / f"{A}.log").write_text("autre chose")  # a same-name file must not overwrite what is being written
     rapport = run_sync(config, laptop, now=NOW)
     assert rapport.pushed == 0 and rapport.pulled == 0 and rapport.busy == 2
     assert (laptop / f"{A}.log").read_text() == "brut\n"
@@ -149,7 +149,7 @@ def test_session_en_cours_ni_envoyee_ni_ecrasee(nas, laptop):
 def test_session_coupee_net_envoyee_une_fois_inactive_journal_vide(nas, laptop):
     store, config, _ = nas
     session(laptop, finie=False)
-    ecrivain = sqlite3.connect(laptop / f"{A}.sqlite")  # base restée ouverte : le journal contient la fin du trajet
+    ecrivain = sqlite3.connect(laptop / f"{A}.sqlite")  # database left open: the journal contains the end of the trip
     ecrivain.execute("INSERT INTO sample VALUES (1.0, 'rpm', 900.0)")
     ecrivain.commit()
     wal = laptop / f"{A}.sqlite-wal"
@@ -269,7 +269,7 @@ def test_verrou_deux_synchros_ne_se_croisent_pas(nas, laptop):
         run_sync(config, laptop, now=NOW)
 
 
-# ------------------------------------------------------------- pannes ----
+# ------------------------------------------------------------- failures ----
 
 
 def test_nas_injoignable(laptop):
@@ -351,11 +351,11 @@ def test_telechargement_refuse(nas, laptop):
     assert noms(laptop) == []
 
 
-# ------------------------------------------------ trajet complété par le NAS ----
+# ------------------------------------------------ trip completed by the NAS ----
 
 
 def trajet_tire(nas, laptop):
-    """Un trajet de la carte publié par le NAS, déjà tiré par le laptop."""
+    """A board trip published by the NAS, already pulled by the laptop."""
     store, config, _ = nas
     session_id = store.store(trip_bytes(TRAJET), 7, 61000, now=NOW).session_id
     assert run_sync(config, laptop, now=NOW).pulled == 3
@@ -363,7 +363,7 @@ def trajet_tire(nas, laptop):
 
 
 def complete_sur_le_nas(store, session_id, reecrits=()):
-    """Le NAS republie le trajet plus long : `.bin` et `.log` prolongés (début changé pour `reecrits`), base refaite."""
+    """The NAS republishes the longer trip: `.bin`, `.log` extended (start changed for `reecrits`), database rebuilt."""
     for kind in ("bin", "log"):
         fichier = store.sessions / f"{session_id}.{kind}"
         contenu = fichier.read_bytes()
@@ -448,14 +448,14 @@ def tailles(**fichiers):
     ("ici", "la_bas", "occupe", "complete"),
     [
         (tailles(bin=10, log=5, sqlite=3), tailles(bin=20, log=8, sqlite=4), set(), True),
-        (tailles(bin=10, log=5, sqlite=3), tailles(bin=10, log=8, sqlite=4), set(), True),  # .bin déjà repris
-        (tailles(bin=10, sqlite=3), tailles(bin=20, sqlite=3), set(), True),  # base de même taille : reprise aussi
-        (tailles(bin=20, log=5), tailles(bin=10, log=8), set(), False),  # plus long ici
+        (tailles(bin=10, log=5, sqlite=3), tailles(bin=10, log=8, sqlite=4), set(), True),  # .bin already taken back
+        (tailles(bin=10, sqlite=3), tailles(bin=20, sqlite=3), set(), True),  # same-size database: taken back too
+        (tailles(bin=20, log=5), tailles(bin=10, log=8), set(), False),  # longer here
         (tailles(bin=10, log=8), tailles(bin=20, log=5), set(), False),
-        (tailles(bin=10, log=5, sqlite=3), tailles(bin=10, log=5, sqlite=4), set(), False),  # base seule
-        (tailles(log=5, sqlite=3), tailles(log=8, sqlite=4), set(), False),  # session du laptop, sans .bin
+        (tailles(bin=10, log=5, sqlite=3), tailles(bin=10, log=5, sqlite=4), set(), False),  # database only
+        (tailles(log=5, sqlite=3), tailles(log=8, sqlite=4), set(), False),  # laptop session, without .bin
         (tailles(bin=10, dids_json=1), tailles(bin=20, dids_json=2), set(), False),
-        (tailles(bin=10, log=5), tailles(bin=20, log=8, sqlite=4), {f"{A}.sqlite"}, False),  # en cours ici
+        (tailles(bin=10, log=5), tailles(bin=20, log=8, sqlite=4), {f"{A}.sqlite"}, False),  # in progress here
     ],
 )
 def test_plan_trajet_complete_par_le_nas(ici, la_bas, occupe, complete):
@@ -485,7 +485,7 @@ def test_prolongement_verifie_par_le_nas(nas):
         assert appel(server, "HEAD", f"/api/session-file/{A}.log?{requete}")[0] == 400
 
 
-# ---------------------------------------------------------- côté NAS ----
+# ---------------------------------------------------------- NAS side ----
 
 
 def test_envoi_coupe_rien_de_garde(nas, monkeypatch):
@@ -597,7 +597,7 @@ def test_client_parti_pendant_l_envoi(nas, monkeypatch):
     assert appel(server, "GET", "/api/health")[0] == 200
 
 
-# ------------------------------------------------- réglages et commande ----
+# ------------------------------------------------- settings and command ----
 
 
 def env(tmp_path, texte, droits=0o600):

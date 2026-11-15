@@ -1,6 +1,6 @@
-/* Deux thèmes : système par défaut, clair ou sombre au choix (theme.js). La couleur ne sert qu'à une chose : le type de
-   la mesure (--c-<type>, lu aussi par les dessins de plot.js). Le reste de l'interface est en neutres. Une information
-   ne repose jamais sur la couleur seule : chaque mesure porte son icône. */
+/* Two themes: system by default, light or dark by choice (theme.js). Colour serves only one purpose: the type of
+   the measure (--c-<type>, also read by the plot.js drawings). The rest of the interface is in neutrals. A piece of
+   information never relies on colour alone: each measure carries its icon. */
 :root {
   color-scheme: light;
   --bg: #eef1f5; --surface: #ffffff; --surface2: #f4f6f9; --line: #d3dae3; --grid: #e3e8ee;
@@ -33,14 +33,15 @@
   --shadow: none;
 }
 
-/* Barlow, dessinée d'après la signalisation routière ; embarquée (licence OFL : Barlow.LICENSE). */
+/* Barlow, designed after road signage; embedded (OFL licence: Barlow.LICENSE). */
 @font-face { font-family: "Barlow"; font-weight: 400; font-display: swap; src: url("/barlow-400.woff2") format("woff2"); }
 @font-face { font-family: "Barlow"; font-weight: 500; font-display: swap; src: url("/barlow-500.woff2") format("woff2"); }
 @font-face { font-family: "Barlow"; font-weight: 600; font-display: swap; src: url("/barlow-600.woff2") format("woff2"); }
 @font-face { font-family: "Barlow Semi Condensed"; font-weight: 500; font-display: swap; src: url("/barlow-semi-condensed-500.woff2") format("woff2"); }
 @font-face { font-family: "Barlow Semi Condensed"; font-weight: 600; font-display: swap; src: url("/barlow-semi-condensed-600.woff2") format("woff2"); }
 
-/* Toute l'interface suit la fenêtre : 1rem = 16 px en 1920×1080 et 1920×1200, 19 px en 2560×1440, 14 px sur téléphone. */
+/* The whole interface follows the window: 1rem = 16 px at 1920×1080 and 1920×1200, 19 px at 2560×1440,
+   14 px on phones. */
 html { font-size: clamp(13px, min(100vw / 120, 100vh / 67.5), 19px); height: 100%; }
 @media (max-width: 600px) { html { font-size: 14px; } }
 *, *::before, *::after { box-sizing: border-box; }
@@ -68,7 +69,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 [data-g="temperature"] { --c: var(--c-temperature); } [data-g="neutral"] { --c: var(--c-neutral); }
 .mi { color: var(--c); display: inline-flex; }
 
-/* ---------- barre du haut ---------- */
+/* ---------------- top bar ---------- */
 .topbar { display: flex; align-items: center; gap: .9em; padding: .7em 1em; border-bottom: 1px solid var(--line); flex: none; min-width: 0; }
 .brand { font-weight: 600; font-size: 1.2rem; letter-spacing: -.02em; margin-right: .3em; }
 .scope { display: inline-flex; background: var(--surface); border: 1px solid var(--line); border-radius: .7em; padding: .2em; gap: .15em; flex: none; }
@@ -97,7 +98,7 @@ button.chip:hover { background: var(--surface2); }
 .board-dot.never { background: var(--line); }
 @media (prefers-reduced-motion: reduce) { .live i, .recdot.on, .board-dot.uploading, .board-dot.live { animation: none; } }
 
-/* ---------- zone centrale et barre du bas ---------- */
+/* ---------- central area and bottom bar ---------- */
 .main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .main.waiting { opacity: .55; transition: opacity .2s .15s; }
 .foot { display: flex; align-items: center; gap: .8em; padding: .6em 1em; padding-bottom: max(.6em, env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); flex: none; background: var(--bg); }
@@ -111,7 +112,7 @@ button.chip:hover { background: var(--surface2); }
 .fresh.stale::before { content: "⚠ "; }
 #footsp { display: none; }
 
-/* ---------- pistes ---------- */
+/* ---------- tracks ---------- */
 .strip { display: grid; grid-template-columns: 10em 1fr 9.5em; align-items: stretch; min-height: 0; position: relative; }
 .strip .sh { display: flex; flex-direction: column; justify-content: center; padding: .1em .8em .1em .9em; gap: .1em; min-width: 0; }
 .sh .l1 { display: flex; align-items: center; gap: .5em; }
@@ -126,7 +127,7 @@ button.chip:hover { background: var(--surface2); }
 .jump[data-t]:not([data-t=""]) { cursor: pointer; border-radius: .3em; }
 .jump[data-t]:not([data-t=""]):hover b, button.jump:hover { text-decoration: underline dotted; text-underline-offset: .2em; }
 
-/* ---------- tableau de bord : trois rangées se partagent la hauteur ---------- */
+/* ---------- dashboard: three rows share the height ---------- */
 .a-grid { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1.15fr) auto minmax(0, 1fr); gap: .8em; padding: .8em 1em; }
 .a-cluster { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .8em; min-height: 0; }
 .a-cluster > .card { position: relative; display: flex; align-items: center; justify-content: center; min-height: 0; }
@@ -161,7 +162,7 @@ button.chip:hover { background: var(--surface2); }
 .a-strips .strip { flex: 1; border-top: 1px solid var(--line); min-height: 0; }
 .a-strips .strip:first-child { border-top: 0; }
 
-/* ---------- toutes les mesures : 25 cartes, 5 × 5 ---------- */
+/* ------------------ all measures: 25 cards, 5 × 5 ---------- */
 .meas { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: .7em; padding: .8em 1em; }
 .mc { display: flex; flex-direction: column; padding: .45em .7em .3em; min-height: 0; overflow: hidden; }
 .mc .hd { display: flex; align-items: center; gap: .5em; min-width: 0; }
@@ -172,7 +173,7 @@ button.chip:hover { background: var(--surface2); }
 .mc .state { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--ink2); }
 .mc.nodata .hd .big { color: var(--ink3); }
 
-/* ---------- statistiques : un trajet, ou tous ---------- */
+/* ---------- statistics: one trip, or all ---------- */
 .all { flex: 1; min-height: 0; overflow: hidden; padding: .8em 1em 1em; display: grid; gap: .8em; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr); }
 .kpis { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(10em, 1fr)); gap: .8em; }
 .kpi { padding: .7em .9em; display: grid; grid-template-columns: auto 1fr; column-gap: .7em; align-items: center; text-align: left; }
@@ -226,10 +227,10 @@ td.muted { color: var(--ink3); }
 td.wrap { white-space: normal; min-width: 18em; }
 .tag { font-size: .75rem; color: var(--ink3); border: 1px solid var(--line); border-radius: .4em; padding: 0 .35em; margin-left: .4em; }
 
-/* ---------- aide au survol ---------- */
+/* -------------- hover help ---------- */
 .tip { position: fixed; z-index: 60; pointer-events: none; background: var(--ink); color: var(--on-ink); padding: .35em .65em; border-radius: .45em; font-size: .82rem; line-height: 1.35; max-width: 22em; }
 
-/* ---------- boîtes de dialogue : choix du trajet, carte d'enregistrement ---------- */
+/* ---------- dialogs: trip picker, recording board ---------- */
 dialog { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: .9em; padding: 1.2em; width: min(36em, calc(100vw - 2em)); max-height: calc(100dvh - 2em); overflow: auto; }
 dialog::backdrop { background: var(--shade); }
 .drawer { margin: 0 auto 0 0; height: 100dvh; max-height: 100dvh; width: min(44em, 100vw); max-width: 100vw; border: 0; border-right: 1px solid var(--line); border-radius: 0; padding: 0; overflow: hidden; }
@@ -271,7 +272,7 @@ dialog::backdrop { background: var(--shade); }
 .board-actions button { border: 1px solid var(--line); border-radius: .6em; padding: .45em 1em; }
 .muted { color: var(--ink3); }
 
-/* ---------- écrans moyens ---------- */
+/* ---------- medium screens ---------- */
 @media (max-width: 1100px) and (min-width: 601px) {
   .brand { display: none; }
   .a-cluster { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
@@ -288,7 +289,7 @@ dialog::backdrop { background: var(--shade); }
   .days { height: 10em; flex: none; }
 }
 
-/* ---------- téléphone : le tableau de bord tient dans l'écran, les mesures et les statistiques défilent ---------- */
+/* ---------- phone: the dashboard fits the screen, measures and statistics scroll ---------- */
 @media (max-width: 600px) {
   .brand, .wins, #fresh { display: none; }
   .topbar { flex-wrap: wrap; padding: .8em .9em .5em; padding-top: max(.8em, env(safe-area-inset-top, 0px)); gap: .5em; }

@@ -12,7 +12,7 @@ static char s_text[TC_POLL_PLAN_MAX_TEXT];
 static void load_default(tc_poll_plan_t *out)
 {
     static const char DEFAULT_TEXT[] = TC_POLL_PLAN_DEFAULT;
-    /* Contrôlée par les tests hôte (test_generated_tables) : toujours lisible. */
+    /* Checked by the host tests (test_generated_tables): always readable. */
     tc_poll_plan_parse(DEFAULT_TEXT, strlen(DEFAULT_TEXT), out);
 }
 

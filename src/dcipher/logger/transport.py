@@ -1,7 +1,7 @@
-"""Transport ISO-TP par le module noyau `can-isotp`, avec liste blanche.
+"""ISO-TP transport through the `can-isotp` kernel module, with a whitelist.
 
-`IsoTpClient.request` est le **seul** chemin d'émission du logger : chaque
-requête y passe par `check_request` avant d'atteindre la socket.
+`IsoTpClient.request` is the logger's **only** transmission path: every
+request goes through `check_request` there before reaching the socket.
 """
 
 from __future__ import annotations
@@ -20,11 +20,11 @@ from ..core.whitelist import check_request, check_tx_id
 SOL_CAN_ISOTP = 106  # SOL_CAN_BASE (100) + CAN_ISOTP (6)
 CAN_ISOTP_OPTS = 1
 CAN_ISOTP_TX_PADDING = 0x004
-P2_STAR_SECONDS = 5.0  # délai accordé après « réponse en attente » (NRC 0x78)
+P2_STAR_SECONDS = 5.0  # delay granted after "response pending" (NRC 0x78)
 MAX_ISOTP_PAYLOAD = 4095
-# Échange ISO-TP raté, signalé par le noyau sur la socket (suite de réponse jamais
-# reçue, contrôle de flux absent, séquence fausse) : une réponse perdue, pas une
-# panne du logger. La socket reste utilisable pour la requête suivante.
+# Failed ISO-TP exchange, reported by the kernel on the socket (rest of the answer never
+# received, missing flow control, wrong sequence): a lost answer, not a
+# logger failure. The socket stays usable for the next request.
 ISOTP_EXCHANGE_ERRORS = frozenset({errno.ETIMEDOUT, errno.ECOMM, errno.EILSEQ, errno.EBADMSG})
 
 
@@ -45,7 +45,7 @@ def open_isotp_socket(iface: str, tx_id: int, rx_id: int, padding: int | None) -
 
 
 def iface_kind(iface: str) -> str:
-    """Type de lien d'après `ip -d -j link` : « vcan », « slcan »… ou « inconnu »."""
+    """Link type according to `ip -d -j link`: "vcan", "slcan"… or "inconnu"."""
     try:
         out = subprocess.run(
             ["ip", "-details", "-json", "link", "show", "dev", iface],
@@ -60,7 +60,7 @@ def iface_kind(iface: str) -> str:
     kind = info.get("linkinfo", {}).get("info_kind")
     if kind:
         return str(kind)
-    # slcan (discipline de ligne) n'expose pas de info_kind
+    # slcan (line discipline) does not expose info_kind
     return "can" if info.get("link_type") == "can" else "unknown"
 
 
@@ -84,16 +84,16 @@ class IsoTpClient:
         return bool(readable)
 
     def _drain(self) -> None:
-        """Jette les réponses tardives d'une requête précédente."""
+        """Discards late answers to a previous request."""
         while self._wait_readable(0):
             try:
                 self._sock.recv(MAX_ISOTP_PAYLOAD)
-            except OSError as exc:  # erreur d'un échange précédent : déjà compté comme manqué
+            except OSError as exc:  # error from a previous exchange: already counted as missed
                 if exc.errno not in ISOTP_EXCHANGE_ERRORS:
                     raise
 
     def request(self, payload: bytes, timeout: float) -> bytes | None:
-        check_request(payload)  # lève ForbiddenRequest : rien n'est émis
+        check_request(payload)  # raises ForbiddenRequest: nothing is transmitted
         self._drain()
         try:
             return self._exchange(payload, timeout)

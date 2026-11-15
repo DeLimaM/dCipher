@@ -1,4 +1,4 @@
-"""banc/sonde_emission.py, contre un pont simulé : aucun matériel, aucun bus."""
+"""banc/sonde_emission.py, against a simulated bridge: no hardware, no bus."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ spec.loader.exec_module(sonde)
 
 
 class PontSimule:
-    """Répond aux commandes slcan selon le scénario donné."""
+    """Answers slcan commands according to the given scenario."""
 
     def __init__(self, *, flags=0, reponses=None, refuse_ouverture=False, refuse_emission=False, muet_f=False):
         self.flags = flags

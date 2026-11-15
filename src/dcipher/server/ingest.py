@@ -1,12 +1,12 @@
-"""Réception des trajets : ceux de la carte (`/api/trip`) et les fichiers de session du laptop (`/api/session-file`).
+"""Trip reception: the board's (`/api/trip`) and the laptop's session files (`/api/session-file`).
 
-L'archive du bus entier (microSD du WiCAN) arrive à part, par morceaux de secteurs bruts (`/api/archive`,
-`core/archive.py`). Les trajets se tirent soit d'elle, soit des captures filtrées (`TripStore.trips_from`).
-La carte vient chercher ici la liste de ses requêtes de lecture (`/api/poll`, `core/pollplan.py`).
+The whole-bus archive (WiCAN microSD) arrives separately, in chunks of raw sectors (`/api/archive`,
+`core/archive.py`). Trips are drawn either from it or from the filtered captures (`TripStore.trips_from`).
+The board comes here to fetch its list of read requests (`/api/poll`, `core/pollplan.py`).
 
-Pour la carte : garde le fichier reçu, puis produit `.log` et `.sqlite`. Pour le laptop (`sync.py`) : copie telle
-quelle, écrite au fil de l'eau sur le disque. Derrière un jeton. Seul ce service écrit dans le dossier des trajets ;
-le tableau de bord n'y a qu'un accès en lecture. Aucun chemin vers le bus : personne ne lui commande rien.
+For the board: keeps the received file, then produces `.log` and `.sqlite`. For the laptop (`sync.py`): copied as is,
+written to disk as it arrives. Behind a token. Only this service writes to the trips folder; the dashboard only has
+read access to it. No path to the bus: nobody gives it any command.
 """
 
 from __future__ import annotations
@@ -36,19 +36,19 @@ from ..core.tripstore import (
     TripStore,
 )
 
-MAX_TRIP_BYTES = 32 * 1024 * 1024  # plus que le journal de la carte : au-delà, ce n'est pas un trajet
+MAX_TRIP_BYTES = 32 * 1024 * 1024  # more than the board's log: beyond that, it is not a trip
 
 
 MAX_STATUS_BYTES = 8192
 
 
-MAX_ARCHIVE_BYTES = 256 * SECTOR_SIZE  # 1 Mo : la carte envoie 64 secteurs à la fois
+MAX_ARCHIVE_BYTES = 256 * SECTOR_SIZE  # 1 MB: the board sends 64 sectors at a time
 
 
-MAX_LIVE_CHUNK_BYTES = 64 * 1024  # bien plus qu'un rattrapage d'un coup : la carte envoie par blocs de quelques Ko
+MAX_LIVE_CHUNK_BYTES = 64 * 1024  # much more than a catch-up in one go: the board sends in blocks of a few KB
 
 
-MAX_SESSION_FILE_BYTES = 8 * 1024**3  # bus entier : ~205 Mo/h, soit bien plus qu'une journée de conduite
+MAX_SESSION_FILE_BYTES = 8 * 1024**3  # whole bus: ~205 MB/h, far more than a day of driving
 
 
 SETTLE_TICK_SECONDS = 15.0
@@ -86,7 +86,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
             self.wfile.write(body)
 
         def _refuse(self, status: HTTPStatus, error: str) -> None:
-            self.close_connection = True  # le corps éventuel n'est pas lu : la connexion n'est pas réutilisable
+            self.close_connection = True  # any body is not read: the connection cannot be reused
             self._json({"error": error}, status)
 
         def _authorized(self) -> bool:
@@ -136,11 +136,11 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 try:
                     shutil.copyfileobj(fh, self.wfile, READ_CHUNK)
                 except (BrokenPipeError, ConnectionResetError):
-                    self.close_connection = True  # le laptop a coupé : il recommencera
+                    self.close_connection = True  # the laptop disconnected: it will try again
 
         def do_HEAD(self) -> None:
-            # Le laptop demande si un fichier de session prolonge sa copie (trajet complété après qu'il l'a tiré) :
-            # 200 si les `prefix_size` premiers octets ont l'empreinte `prefix_sha256`, 409 sinon. Jamais de corps.
+            # The laptop asks whether a session file extends its copy (trip completed after it pulled it):
+            # 200 if the first `prefix_size` bytes have the hash `prefix_sha256`, 409 otherwise. Never a body.
             url = urlsplit(self.path)
             file_match = SESSION_FILE_PATH.fullmatch(url.path)
             if file_match is None:
@@ -174,7 +174,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
         def do_GET(self) -> None:
             path = urlsplit(self.path).path
             if path == "/api/health":
-                # L'horloge de la carte vient d'ici ; le laptop y reprend le calage du compteur du véhicule.
+                # The board's clock comes from here; the laptop takes the vehicle counter calibration from it.
                 self._json({"ok": True, "now_ms": int(time.time() * 1000), "clock_offset_s": store.clock_offset()})
                 return
             file_match = SESSION_FILE_PATH.fullmatch(path)
@@ -192,7 +192,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 self._json({"files": store.list_files()})
 
         def _send_poll_plan(self, fmt: str) -> None:
-            # `format=text` : la forme lue par la carte (tripcore.h), même contenu et même ETag que le JSON.
+            # `format=text`: the form read by the board (tripcore.h), same content and same ETag as the JSON.
             if fmt not in ("json", "text"):
                 self._refuse(HTTPStatus.BAD_REQUEST, "format : json ou text")
             elif plan is None:
@@ -217,7 +217,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
             if not SHA256_HEX.match(sha):
                 self._refuse(HTTPStatus.BAD_REQUEST, "sha256 requis")
             else:
-                # Un fichier illisible mis de côté n'est pas un trajet détenu : la carte doit le garder.
+                # An unreadable file set aside is not a trip held: the board must keep it.
                 session = store.known_trip(sha)
                 known = session is not None and not session.startswith("rejected-")
                 self._json({"known": known, "session": session if known else None})
@@ -238,7 +238,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
             outcome = store.receive_file(name, self.rfile, length, sha, mtime_ns)
             print(f"ingest: {name} {length} octets : {outcome}", flush=True)
             if outcome == CUT:
-                self.close_connection = True  # coupure pendant l'envoi : rien de gardé, le laptop recommencera
+                self.close_connection = True  # cut during the upload: nothing kept, the laptop will try again
             elif outcome == BAD_HASH:
                 self._json({"error": "empreinte fausse"}, HTTPStatus.UNPROCESSABLE_ENTITY)
             elif outcome == CONFLICT:
@@ -250,7 +250,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
             card, sha = query.get("card", [""])[0], query.get("sha256", [""])[0]
             try:
                 first, count = int(query.get("first", [""])[0]), int(query.get("count", [""])[0])
-                # Facultatifs : l'heure de la carte, pour dater une capture qui n'a pas encore de repère.
+                # Optional: the board's time, to date a capture that has no anchor yet.
                 boot, uptime_ms = int(query.get("boot", ["0"])[0]), int(query.get("uptime_ms", ["0"])[0])
             except ValueError:
                 self._refuse(HTTPStatus.BAD_REQUEST, "first et count requis")
@@ -267,7 +267,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 return
             body = self._body(length)
             if body is None:
-                return  # coupure pendant l'envoi : rien de gardé, la carte recommencera
+                return  # cut during the upload: nothing kept, the board will try again
             if hashlib.sha256(body).hexdigest() != sha:
                 self._json({"error": "empreinte fausse"}, HTTPStatus.UNPROCESSABLE_ENTITY)
                 return
@@ -277,7 +277,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 self._json({"error": str(exc)}, HTTPStatus.UNPROCESSABLE_ENTITY)
                 return
             print(f"ingest: archive {card} {first}+{count} gardés={result.stored} trous={result.gaps}", flush=True)
-            # La carte ne marque ses secteurs envoyés qu'à la vue de cette empreinte et de `next`.
+            # The board only marks its sectors as sent when it sees this hash and `next`.
             self._json(
                 {
                     "sha256": sha,
@@ -289,8 +289,8 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
             )
 
         def do_PUT(self) -> None:
-            # La carte donne son uptime_ms au début de la requête : l'heure de réception se prend aussi avant le corps,
-            # dont l'envoi par le partage de connexion dure plusieurs secondes.
+            # The board gives its uptime_ms at the start of the request: the reception time is taken before the body,
+            # whose upload over the phone hotspot takes several seconds.
             started = time.time()
             url = urlsplit(self.path)
             file_match = SESSION_FILE_PATH.fullmatch(url.path)
@@ -322,13 +322,13 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 return
             body = self._body(length)
             if body is None:
-                return  # coupure pendant l'envoi : rien de gardé, la carte recommencera
+                return  # cut during the upload: nothing kept, the board will try again
             if hashlib.sha256(body).hexdigest() != sha:
                 self._json({"error": "empreinte fausse"}, HTTPStatus.UNPROCESSABLE_ENTITY)
                 return
             stored = store.store(body, boot_id, uptime_ms, started, settle=False)
             print(f"ingest: {stored.session_id} {length} octets décodé={stored.decoded}", flush=True)
-            # La carte n'efface son exemplaire qu'à la vue de cette empreinte.
+            # The board only deletes its copy when it sees this hash.
             self._json(
                 {
                     "sha256": sha,
@@ -353,20 +353,20 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 return
             body = self._body(length)
             if body is None:
-                return  # coupure pendant l'envoi : rien de gardé, la carte reprend au dernier offset confirmé
+                return  # cut during the upload: nothing kept, the board resumes at the last confirmed offset
             try:
                 result = store.captures.append(boot, session, offset, body, uptime_ms, started)
             except TripFormatError as exc:
                 self._json({"error": str(exc)}, HTTPStatus.UNPROCESSABLE_ENTITY)
                 return
-            # 409 : la carte et le NAS ne sont pas au même endroit, la réponse dit où reprendre.
+            # 409: the board and the NAS are not at the same place, the answer says where to resume.
             self._json(
                 {"offset": result.offset, "session": result.session_id},
                 HTTPStatus.OK if result.accepted else HTTPStatus.CONFLICT,
             )
 
         def do_POST(self) -> None:
-            started = time.time()  # comme do_PUT
+            started = time.time()  # like do_PUT
             url = urlsplit(self.path)
             if url.path not in ("/api/device", "/api/trip/live"):
                 self._refuse(HTTPStatus.NOT_FOUND, "introuvable")
@@ -397,7 +397,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
 
 
 class IngestServer(ThreadingHTTPServer):
-    """Referme les trajets dont plus rien n'arrive : la carte peut avoir perdu le courant sans prévenir."""
+    """Closes the trips that no longer receive anything: the board may have lost power without warning."""
 
     daemon_threads = True
 

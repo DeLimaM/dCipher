@@ -1,7 +1,7 @@
-"""Format binaire d'un trajet enregistré par la carte seule (écrit par `firmware/components/tripcore`).
+"""Binary format of a trip recorded by the standalone board (written by `firmware/components/tripcore`).
 
-En-tête de 40 octets, puis des enregistrements. Une trame : délai en ms depuis la précédente (varint), mot de 16 bits
-`dlc << 11 | id`, données. Bit 15 du mot à 1 : événement du firmware, `type = mot & 0x7FFF`, puis longueur et contenu.
+40-byte header, then records. A frame: delay in ms since the previous one (varint), 16-bit word `dlc << 11 | id`,
+data. Bit 15 of the word set: firmware event, `type = word & 0x7FFF`, then length and content.
 """
 
 from __future__ import annotations
@@ -25,16 +25,16 @@ EVENT_NAMES = {
     3: "signal_dropped",
     4: "ring_overwrite",
     5: TIME_ANCHOR,
-    6: "archive_gap",  # archive du bus entier : enregistrements perdus avant ce morceau (core/archive.py)
+    6: "archive_gap",  # whole-bus archive: records lost before this chunk (core/archive.py)
 }
-MIN_ANCHOR_MS = 1_577_836_800_000  # 2020 : en dessous, la carte n'avait pas encore d'heure valable
+MIN_ANCHOR_MS = 1_577_836_800_000  # 2020: below that, the board did not have a valid time yet
 ANCHOR_BYTES = 8
-READ_BLOCK = 1 << 20  # lecture d'un fichier par blocs : la mémoire ne dépend pas de la taille d'une capture
-CLOCK_CAN_ID = 0x350  # octets 1-3 : minutes, le compteur tourne contact coupé
+READ_BLOCK = 1 << 20  # reading a file in blocks: memory use does not depend on the size of a capture
+CLOCK_CAN_ID = 0x350  # bytes 1-3: minutes, the counter runs with the ignition off
 CLOCK_MIN_BYTES = 4
 
 
-# D'où vient l'heure de début d'une capture, de la plus sûre à la moins sûre (tripstore.trip_start, CaptureStore).
+# Where the start time of a capture comes from, most reliable first (tripstore.trip_start, CaptureStore).
 ANCHOR, SAME_BOOT, CHAINED, VEHICLE_CLOCK, RECEPTION = "anchor", "same_boot", "chained", "vehicle_clock", "reception"
 
 
@@ -45,7 +45,7 @@ class TripTime(NamedTuple):
 
 
 class TripFormatError(ValueError):
-    """Le fichier n'est pas un trajet lisible."""
+    """The file is not a readable trip."""
 
 
 @dataclass(frozen=True)
@@ -79,7 +79,7 @@ class Trip:
 
     @property
     def clock_reading(self) -> tuple[int, int] | None:
-        """Premier relevé du compteur de minutes du véhicule : (ms depuis le début du trajet, minutes)."""
+        """First reading of the vehicle minute counter: (ms since the start of the trip, minutes)."""
         for frame in self.frames:
             if frame.can_id == CLOCK_CAN_ID and len(frame.data) >= CLOCK_MIN_BYTES:
                 return frame.ms, int.from_bytes(frame.data[1:4], "big")
@@ -87,12 +87,12 @@ class Trip:
 
     @property
     def anchored_start(self) -> float | None:
-        """Heure réelle du début (s), d'après le premier repère valable écrit par la carte."""
+        """Real start time (s), from the first valid anchor written by the board."""
         return next((start for event in self.events if (start := anchor_start(event)) is not None), None)
 
 
 def anchor_start(record: TripFrame | TripEvent) -> float | None:
-    """Heure réelle (s) du début de la capture, si `record` est un repère d'heure valable."""
+    """Real start time (s) of the capture, if `record` is a valid time anchor."""
     if not isinstance(record, TripEvent) or record.kind != TIME_ANCHOR:
         return None
     payload = bytes.fromhex(record.detail)
@@ -104,7 +104,7 @@ def anchor_start(record: TripFrame | TripEvent) -> float | None:
 def _varint(body: bytes, pos: int) -> tuple[int, int]:
     value = shift = 0
     while True:
-        byte = body[pos]  # IndexError : fin de fichier au milieu d'un enregistrement
+        byte = body[pos]  # IndexError: end of file in the middle of a record
         pos += 1
         value |= (byte & 0x7F) << shift
         if not byte & 0x80:
@@ -115,7 +115,7 @@ def _varint(body: bytes, pos: int) -> tuple[int, int]:
 
 
 def parse_header(body: bytes | bytearray) -> Trip:
-    """L'en-tête seul : un trajet sans ses enregistrements."""
+    """The header only: a trip without its records."""
     if len(body) < HEADER.size:
         raise TripFormatError("fichier plus court que l'en-tête")
     magic, version, mode, _, boot_id, session, start_uptime_ms, firmware = HEADER.unpack_from(body)
@@ -133,7 +133,7 @@ def parse_header(body: bytes | bytearray) -> Trip:
 
 
 def _record(body: bytes, pos: int, ms: int) -> tuple[int, int, TripFrame | TripEvent]:
-    """Un enregistrement à partir de `pos` : (position suivante, temps, contenu). IndexError s'il est incomplet."""
+    """One record from `pos`: (next position, time, content). IndexError if it is incomplete."""
     delay, pos = _varint(body, pos)
     if pos + 2 > len(body):
         raise IndexError
@@ -156,7 +156,7 @@ def _record(body: bytes, pos: int, ms: int) -> tuple[int, int, TripFrame | TripE
 
 
 def parse_trip(body: bytes) -> Trip:
-    """Une coupure d'alimentation peut couper le dernier enregistrement : on garde ce qui précède."""
+    """A power cut can truncate the last record: what precedes it is kept."""
     trip = parse_header(body)
     pos, ms = HEADER.size, 0
     try:
@@ -186,9 +186,9 @@ def _event_code(kind: str) -> int:
 
 
 class TripWriter:
-    """Le format de la carte écrit au fil de l'eau, pour un trajet recomposé par le NAS sans le garder en mémoire.
+    """The board format written as data comes in, for a trip recomposed by the NAS without keeping it in memory.
 
-    Les enregistrements arrivent dans l'ordre du temps ; un temps qui recule est ramené au précédent (délai nul).
+    Records arrive in time order; a time going backwards is brought back to the previous one (zero delay).
     """
 
     def __init__(self, out: BinaryIO, header: Trip) -> None:
@@ -213,7 +213,7 @@ class TripWriter:
 
 
 def encode_trip(trip: Trip) -> bytes:
-    """Le format de la carte, pour un trajet tenu en mémoire."""
+    """The board format, for a trip held in memory."""
     out = io.BytesIO()
     writer = TripWriter(out, trip)
     for record in sorted([*trip.frames, *trip.events], key=lambda r: r.ms):
@@ -222,7 +222,7 @@ def encode_trip(trip: Trip) -> bytes:
 
 
 class TripStream:
-    """Le même format reçu par morceaux : un enregistrement à cheval sur deux morceaux attend le suivant."""
+    """The same format received in chunks: a record straddling two chunks waits for the next one."""
 
     def __init__(self) -> None:
         self.trip: Trip | None = None
@@ -242,20 +242,20 @@ class TripStream:
                 pos, self._ms, record = _record(body, pos, self._ms)
                 records.append(record)
         except IndexError:
-            pass  # la suite arrive avec le morceau suivant
+            pass  # the rest arrives with the next chunk
         del self._pending[:pos]
         return records
 
     @property
     def pending(self) -> int:
-        """Octets d'un enregistrement commencé mais pas encore entier."""
+        """Bytes of a record started but not complete yet."""
         return len(self._pending)
 
 
 class TripReader:
-    """Un fichier au format de la carte, lu par blocs. `limit` : seulement ses premiers octets.
+    """A file in the board format, read in blocks. `limit`: only its first bytes.
 
-    `truncated` vaut, une fois la lecture finie, ce que donnerait `parse_trip` sur le même contenu.
+    `truncated` is, once reading is finished, what `parse_trip` would give on the same content.
     """
 
     def __init__(self, path: Path, limit: int | None = None) -> None:

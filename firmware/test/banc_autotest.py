@@ -1,14 +1,14 @@
-"""Validation du pont slcan sur la vraie carte, SANS voiture branchée.
+"""Validation of the slcan bridge on the real board, WITHOUT a car connected.
 
-Parle slcan directement au port série (pas de slcand) et vérifie :
-version, refus des vitesses ≠ 500 kbit/s, écoute seule qui refuse d'émettre,
-auto-test TWAI (émission sans ACK + réception de ses propres trames, ce qui
-valide GPIO15/16 et le transceiver), garde lecture seule, horodatage, rafale.
+Talks slcan directly to the serial port (no slcand) and checks:
+version, refusal of speeds ≠ 500 kbit/s, listen-only mode refusing to transmit,
+TWAI self-test (transmit without ACK + receive its own frames, which
+validates GPIO15/16 and the transceiver), read-only guard, timestamps, burst.
 
-Condition : sans bus, il faut 120 Ω entre H et L, donc le cavalier 120R FERMÉ pendant
-ce test (firmware/README.md). À ROUVRIR avant la voiture.
+Condition: without a bus, 120 Ω are needed between H and L, so the 120R jumper must be CLOSED during
+this test (firmware/README.md). REOPEN it before the car.
 
-Usage (venv du logger, pyserial) :
+Usage (logger venv, pyserial):
     .venv/bin/python firmware/test/banc_autotest.py --sans-voiture /dev/ttyACM0
 """
 
@@ -22,13 +22,13 @@ import serial
 
 OK, BELL = b"\r", b"\a"
 FLAG_BUS_ERROR = 0x80
-REQ_OK = "t7DF80201000000000000"  # 01 00 : PIDs supportés (autorisé)
-REQ_FORBIDDEN = "t7DF80104000000000000"  # mode 04 : effacement des défauts (interdit)
+REQ_OK = "t7DF80201000000000000"  # 01 00: supported PIDs (allowed)
+REQ_FORBIDDEN = "t7DF80104000000000000"  # mode 04: clear trouble codes (forbidden)
 
 
 class Bridge:
     def __init__(self, port: str) -> None:
-        self.ser = serial.Serial(port, 115200, timeout=0.05)  # débit ignoré par l'USB natif
+        self.ser = serial.Serial(port, 115200, timeout=0.05)  # baud rate ignored by the native USB
 
     def cmd(self, text: str, wait: float = 0.15) -> bytes:
         self.ser.reset_input_buffer()
@@ -46,7 +46,7 @@ class Bridge:
 
 
 def tokens(raw: bytes) -> list[bytes]:
-    """Découpe en réponses : chaque ligne terminée par CR, ou un BELL isolé."""
+    """Splits into answers: each line terminated by CR, or a lone BELL."""
     out, cur = [], b""
     for b in raw:
         c = bytes([b])
@@ -61,14 +61,14 @@ def tokens(raw: bytes) -> list[bytes]:
 
 
 def etat_f(reponse: bytes) -> int:
-    """Indicateurs d'une réponse « Fxx\\r » ; -1 (tous les bits) si illisible."""
+    """Flags of an "Fxx\\r" answer; -1 (all bits) if unreadable."""
     try:
         return int(reponse[1:3], 16) if reponse.startswith(b"F") else -1
     except ValueError:
         return -1
 
 
-def main() -> int:  # noqa: PLR0915 — scénario de test linéaire
+def main() -> int:  # noqa: PLR0915 - linear test scenario
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("port")
     p.add_argument("--sans-voiture", action="store_true", required=True, help="confirme qu'aucun bus n'est branché")
@@ -99,7 +99,7 @@ def main() -> int:  # noqa: PLR0915 — scénario de test linéaire
         r = b.cmd("C")
         check("fermeture", r == OK, r)
 
-        # Sans bus, personne n'acquitte : le firmware doit réessayer puis renoncer.
+        # Without a bus, nobody acknowledges: the firmware must retry then give up.
         r = b.cmd("O")
         check("ouverture normale", r == OK, r)
         r = tokens(b.cmd(REQ_OK, wait=0.5))

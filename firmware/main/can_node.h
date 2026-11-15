@@ -1,5 +1,5 @@
-/* Accès au contrôleur CAN partagé par le pont slcan (main.c) et l'enregistreur autonome (auto_mode.c).
- * Un seul des deux s'en sert, choisi au démarrage : jamais les deux à la fois. */
+/* Access to the CAN controller shared by the slcan bridge (main.c) and the standalone recorder (auto_mode.c).
+ * Only one of them uses it, chosen at boot: never both at once. */
 #pragma once
 
 #include <stdbool.h>
@@ -16,7 +16,7 @@ typedef struct {
 
 bool can_open(slcan_mode_t mode);
 void can_close(void);
-/* Toute émission repasse par slcan_tx_allowed (lecture seule), quel que soit l'appelant. */
+/* Every transmission goes through slcan_tx_allowed (read-only), whoever the caller is. */
 bool can_transmit(const slcan_frame_t *f);
 void can_retry_pending(void);
 QueueHandle_t can_rx_queue(void);

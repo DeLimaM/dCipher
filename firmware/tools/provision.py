@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""Réglages de la carte (Wi-Fi, adresse du NAS, jeton, mode) écrits dans sa partition NVS.
+"""Board settings (Wi-Fi, NAS address, token, mode) written to its NVS partition.
 
-Les secrets restent hors de Nextcloud : ~/.config/voiture-ecu/board.env (droits 600), par exemple
+Secrets stay outside Nextcloud: ~/.config/voiture-ecu/board.env (mode 600), for example
     WIFI_SSID=...
     WIFI_PASS=...
-    WIFI_SSID_1=...             (réseaux supplémentaires, facultatifs : _1 à _3, avec leur WIFI_PASS_n)
+    WIFI_SSID_1=...             (extra networks, optional: _1 to _3, with their WIFI_PASS_n)
     WIFI_PASS_1=...
     INGEST_URL=http://192.168.1.161:30131
-    INGEST_TOKEN=...            (le même que /mnt/apps/dCipher/config/ingest-token)
-    HOTSPOT_SSID=...            (partage de connexion pour le direct, facultatif : les trois réglages vont ensemble)
+    INGEST_TOKEN=...            (the same as /mnt/apps/dCipher/config/ingest-token)
+    HOTSPOT_SSID=...            (phone hotspot for live view, optional: the three settings go together)
     HOTSPOT_PASS=...
     TS_AUTHKEY=tskey-auth-...
-    TS_URL=http://100.99.89.56:30131   (le NAS sur le tailnet)
-    POLL=0                      (0 : écoute seule ; 1 : interroge le calculateur moteur tournant)
-    BENCH=0                     (1 : trajet simulé sur la table, CAN jamais ouvert)
+    TS_URL=http://100.99.89.56:30131   (the NAS on the tailnet)
+    POLL=0                      (0: listen-only; 1: polls the ECU with the engine running)
+    BENCH=0                     (1: simulated trip on the bench, CAN never opened)
 
-Sans --flash : fabrique l'image et affiche la commande. Avec --flash : l'écrit (carte en USB, SANS bus CAN).
+Without --flash: builds the image and prints the command. With --flash: writes it (board on USB, WITHOUT a CAN bus).
 """
 
 from __future__ import annotations

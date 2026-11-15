@@ -1,11 +1,11 @@
-"""État de la carte pour le tableau de bord : résumé calculé ici, l'interface ne fait que l'afficher.
+"""Board status for the dashboard: summary computed here, the interface only displays it.
 
-Source : `device.json`, écrit par `ingest` à chaque `POST /api/device`. La carte n'envoie que le bus entier, gardé dans
-son archive (microSD, ou mémoire interne sans carte) : l'état de l'archive est dans `archive`, `unsent` en secteurs.
-Pendant un envoi, elle ajoute `state` à "uploading" (archive en retard), `upload_done` et `upload_total` en secteurs ;
-pendant une capture suivie au fil de l'eau, `state` à "live". `plan` dit d'où vient la liste d'interrogation.
-`reset` dit pourquoi le démarrage en cours a eu lieu, `crash` la cause et la pile d'appels du plantage qui l'a causé.
-Le contenu vient du réseau : tout champ peut manquer ou être faux.
+Source: `device.json`, written by `ingest` on each `POST /api/device`. The board only sends the whole bus, kept in its
+archive (microSD, or internal memory without a card): the archive status is in `archive`, `unsent` in sectors.
+During an upload, it adds `state` set to "uploading" (archive behind), `upload_done` and `upload_total` in sectors;
+during a capture followed live, `state` set to "live". `plan` says where the poll list comes from.
+`reset` says why the current boot happened, `crash` the cause and call stack of the crash that caused it.
+The content comes from the network: any field can be missing or wrong.
 """
 
 from __future__ import annotations
@@ -15,12 +15,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-UPLOAD_STALE_SECONDS = 120.0  # coupure pendant un envoi : la carte n'a pas pu dire qu'il était fini
+UPLOAD_STALE_SECONDS = 120.0  # cut during an upload: the board could not say it was finished
 MINUTE, HOUR, DAY = 60, 3600, 86400
-SECTOR_KIB = 4  # secteur de l'archive (tcarchive.h, core/archive.py)
+SECTOR_KIB = 4  # archive sector (tcarchive.h, core/archive.py)
 NEVER, UPLOADING, LIVE, ALERT, WAITING, OK = "never", "uploading", "live", "alert", "waiting", "ok"
 STORES = {"sd": "SD card", "flash": "internal flash", "none": "none"}
-# Par gravité : la première présente donne son nom à l'alerte. (bloc, champ) : bloc None pour la racine.
+# By severity: the first one present gives the alert its name. (block, field): block None for the root.
 ALERTS = (
     (("archive", "write_errors"), "archive write errors", "Archive write errors"),
     (("archive", "overwritten"), "unsent data overwritten", "Sectors overwritten unsent"),
@@ -29,7 +29,7 @@ ALERTS = (
     ((None, "rx_dropped"), "frames dropped", "Dropped frames"),
 )
 
-# Raison du démarrage en cours (`reset` : nom d'esp_reset_reason, "sleep" au réveil de veille) : libellé, panne ou non.
+# Reason for the current boot (`reset`: esp_reset_reason name, "sleep" on wake-up): label, fault or not.
 RESETS = {
     "sleep": ("woke from sleep", False),
     "poweron": ("power on", False),
@@ -88,7 +88,7 @@ def age_text(seconds: float | None) -> str:
 
 
 def _archive_failed(archive: dict[str, Any]) -> bool:
-    """Rien n'est gardé : ni microSD ni mémoire interne utilisable."""
+    """Nothing is kept: neither microSD nor usable internal memory."""
     return archive.get("state") == "failed"
 
 
@@ -118,7 +118,7 @@ def _store_fact(archive: dict[str, Any]) -> dict[str, Any]:
     if store == "sd" and size:
         value += f", {size / 1024:.1f} GB"
     sd = archive.get("sd")
-    if store != "sd" and sd not in (None, "none"):  # repli sur la mémoire interne : dire pourquoi
+    if store != "sd" and sd not in (None, "none"):  # fallback to internal memory: say why
         value += f" (SD card {sd})"
     if archive.get("state") not in (None, "ready"):
         value += f", {archive['state']}"

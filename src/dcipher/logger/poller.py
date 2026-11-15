@@ -1,8 +1,8 @@
-"""Interrogation périodique du calculateur.
+"""Periodic polling of the ECU.
 
-Le poller ne décode rien : les réponses sont décodées par l'enregistreur, qui
-écoute le bus. Il compte les réponses manquées par signal (règle : monter la
-fréquence par paliers en surveillant ces manques).
+The poller decodes nothing: answers are decoded by the recorder, which
+listens to the bus. It counts missed answers per signal (rule: raise the
+frequency in steps while watching these misses).
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from ..core.identification import UDS_ID_RANGE, Identification, render
 NRC_SERVICE_NOT_SUPPORTED = 0x11
 UDS_MAX_SILENT = 3
 NRC_REQUEST_OUT_OF_RANGE = 0x31
-MAX_OUT_OF_RANGE = 3  # identifiant inconnu de ce calculateur : inutile d'insister
+MAX_OUT_OF_RANGE = 3  # identifier unknown to this ECU: no point insisting
 
 
 class Requester(Protocol):  # pragma: no cover - interface
@@ -45,7 +45,7 @@ class PollStats:
     ended: float = 0.0
 
     def rate(self, name: str) -> float:
-        """Réponses par seconde obtenues pour un signal."""
+        """Answers per second obtained for a signal."""
         duration = self.ended - self.started
         s = self.per_signal.get(name)
         return s.answers / duration if s and duration > 0 else 0.0
@@ -77,7 +77,7 @@ class Poller:
         self.on_event(Event(self.wall(), kind, detail))
 
     def _paced(self, payload: bytes) -> bytes | None:
-        """Requête d'identification, espacée d'au moins `min_interval`."""
+        """Identification request, spaced by at least `min_interval`."""
         wait = self._last_request + self.defs.min_interval - self.clock()
         if wait > 0:
             self.sleep(wait)
@@ -92,7 +92,7 @@ class Poller:
         return render(resp[3:])
 
     def _supported_pids(self) -> set[int] | None:
-        """Masques 0x00, 0x20, … tant qu'ils sont chaînés."""
+        """Masks 0x00, 0x20, … as long as they are chained."""
         supported: set[int] = set()
         base = 0x00
         while base <= 0xE0:
@@ -110,7 +110,7 @@ class Poller:
         return supported
 
     def _uds_scan(self, ident: Identification) -> None:
-        """Lecture des identifiants ISO 14229 F180–F19F (service 0x22 seul)."""
+        """Reading of ISO 14229 identifiers F180–F19F (service 0x22 only)."""
         silent_in_a_row = 0
         for did in UDS_ID_RANGE:
             resp = self._paced(bytes([UDS_READ_DID, did >> 8, did & 0xFF]))
@@ -131,7 +131,7 @@ class Poller:
                 ident.uds[did] = render(resp[3:])
 
     def identify(self, *, uds: bool = True) -> Identification:
-        """VIN, calibration, nom du calculateur, PIDs supportés, identifiants UDS."""
+        """VIN, calibration, ECU name, supported PIDs, UDS identifiers."""
         ident = Identification()
         ident.vin = self._mode09(0x02)
         ident.calid = self._mode09(0x04)
@@ -159,7 +159,7 @@ class Poller:
         for s in signals:
             self.stats.per_signal[s.name] = SignalStats()
         due = {s.name: start for s in signals}
-        # l'intervalle minimal vaut aussi entre l'identification et la boucle
+        # the minimum interval also applies between identification and the loop
         last_request = max(self._last_request, start - self.defs.min_interval)
         while signals and not stop.is_set():
             now = self.clock()
@@ -186,7 +186,7 @@ class Poller:
                     continue
             else:
                 stats.answers += 1
-            # pas de rattrapage en rafale après un retard
+            # no burst to catch up after a delay
             due[signal.name] = max(due[signal.name] + signal.period, self.clock())
         self.stats.ended = self.clock()
         return self.stats

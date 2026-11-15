@@ -1,4 +1,4 @@
-"""Le découpage en trajets : seule règle, appliquée sur le NAS."""
+"""Trip cutting: the only rule, applied on the NAS."""
 
 from dcipher.core.tripcut import CUT_AFTER_S, Cut, TripCutter
 

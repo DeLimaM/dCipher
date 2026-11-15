@@ -1,4 +1,4 @@
-/* Commandes de service USB en mode pont (« X… », canal CAN fermé) : état de la carte, de la veille, de l'archive. */
+/* USB service commands in bridge mode ("X…", CAN channel closed): board, sleep and archive status. */
 #pragma once
 
 #include <stddef.h>

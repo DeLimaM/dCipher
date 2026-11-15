@@ -1,5 +1,5 @@
-# Tests hôte du cœur slcan (gcc + gcov), sans ESP-IDF.
-# Les objets vont hors de Nextcloud.
+# Host tests of the slcan core (gcc + gcov), without ESP-IDF.
+# Objects go outside Nextcloud.
 BUILD ?= $(HOME)/.cache/voiture-ecu/firmware-host-tests
 SRC := ../../components/slcan/slcan.c
 TRIP := ../../components/tripcore/tripcore.c

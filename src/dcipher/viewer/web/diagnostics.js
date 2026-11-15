@@ -1,4 +1,4 @@
-/* Diagnostics (icône du lien) : la liaison avec la voiture, et tous les signaux bruts avec leurs unités d'origine. */
+/* Diagnostics (link icon): the link with the car, and all raw signals with their original units. */
 "use strict";
 
 function statusTag(name) {

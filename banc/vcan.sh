@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Crée vcan0 (bus virtuel du banc) et charge can-isotp. À lancer avec sudo.
-# Non persistant : à relancer après un redémarrage.
+# Creates vcan0 (the bench's virtual bus) and loads can-isotp. Run with sudo.
+# Not persistent: run again after a reboot.
 set -euo pipefail
 modprobe vcan
 modprobe can-isotp

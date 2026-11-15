@@ -1,14 +1,14 @@
-"""Liste blanche des requêtes de diagnostic : lecture seule, imposée par le code.
+"""Whitelist of diagnostic requests: read-only, enforced by the code.
 
-Toute requête émise par le logger passe par `check_request`. Ce qui n'est pas
-explicitement autorisé ici est refusé. Le firmware du pont applique la même
-règle (slcan_tx_allowed) en défense en profondeur.
+Every request sent by the logger goes through `check_request`. Whatever is not
+explicitly allowed here is refused. The bridge firmware applies the same
+rule (slcan_tx_allowed) as defence in depth.
 """
 
 from __future__ import annotations
 
-# Identifiants CAN autorisés en émission : requêtes OBD fonctionnelles et
-# physiques (ISO 15765-4). Les réponses (0x7E8–0x7EF) ne sont jamais émises.
+# CAN identifiers allowed for transmission: functional and physical OBD
+# requests (ISO 15765-4). Answers (0x7E8–0x7EF) are never transmitted.
 FUNCTIONAL_REQUEST_ID = 0x7DF
 PHYSICAL_REQUEST_IDS = range(0x7E0, 0x7E8)
 
@@ -20,8 +20,8 @@ ALLOWED_SERVICES: dict[int, str] = {
     0x22: "UDS ReadDataByIdentifier",
 }
 
-# Pour un message d'erreur explicite ; tout service absent d'ALLOWED_SERVICES
-# est refusé, qu'il figure ici ou non.
+# For an explicit error message; any service missing from ALLOWED_SERVICES
+# is refused, whether it is listed here or not.
 KNOWN_FORBIDDEN: dict[int, str] = {
     0x04: "OBD mode 04 — clear DTCs",
     0x10: "UDS DiagnosticSessionControl",
@@ -35,12 +35,12 @@ KNOWN_FORBIDDEN: dict[int, str] = {
     0x3E: "UDS TesterPresent",
 }
 
-# Une requête tient dans une trame unique ISO-TP (7 octets utiles).
+# A request fits in a single ISO-TP frame (7 payload bytes).
 MAX_REQUEST_LEN = 7
 
 
 class ForbiddenRequest(Exception):
-    """Requête refusée par la liste blanche."""
+    """Request refused by the whitelist."""
 
 
 def check_tx_id(can_id: int) -> None:
@@ -49,7 +49,7 @@ def check_tx_id(can_id: int) -> None:
 
 
 def check_request(payload: bytes) -> None:
-    """Lève ForbiddenRequest si la requête n'est pas une lecture autorisée."""
+    """Raises ForbiddenRequest if the request is not an allowed read."""
     if not payload:
         raise ForbiddenRequest("empty request")
     if len(payload) > MAX_REQUEST_LEN:

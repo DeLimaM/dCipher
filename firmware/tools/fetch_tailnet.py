@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Télécharge les composants Tailscale du firmware (versions figées, empreintes vérifiées), hors de Nextcloud.
+"""Downloads the firmware's Tailscale components (pinned versions, verified hashes), outside Nextcloud.
 
-idf.sh désactive le gestionnaire de composants (pas de managed_components/ synchronisé) : ces composants sont posés
-dans ~/.cache/voiture-ecu/third_party/, où firmware/CMakeLists.txt les trouve. Sans eux, le firmware se construit
-sans le direct par le partage de connexion.
+idf.sh disables the component manager (no synchronised managed_components/): these components are placed in
+~/.cache/voiture-ecu/third_party/, where firmware/CMakeLists.txt finds them. Without them, the firmware builds
+without live view over the phone hotspot.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from pathlib import Path
 
 TARGET = Path.home() / ".cache" / "voiture-ecu" / "third_party"
 BASE = "https://components-file.espressif.com/components"
-# (dossier attendu par les REQUIRES de MicroLink, URL, SHA-256)
+# (folder expected by MicroLink's REQUIRES, URL, SHA-256)
 COMPONENTS = (
     (
         "microlink",
@@ -39,21 +39,21 @@ COMPONENTS = (
 )
 
 
-# MicroLink n'ouvre qu'un relais DERP et y envoie tout, y compris vers un pair rattaché à un autre : le sien doit être
-# celui du NAS. Région codée en dur dans le composant (9, Dallas), 18 = Paris, celle du NAS.
+# MicroLink opens only one DERP relay and sends everything there, including to a peer attached to another one: its
+# relay must be the NAS one. Region hard-coded in the component (9, Dallas), 18 = Paris, the NAS one.
 #
-# wireguard_lwip met netif->state à NULL le temps de signaler le lien levé ou tombé, et le fait à chaque paquet de
-# données reçu. Par le relais DERP, la tâche de MicroLink traite ces paquets pendant que le fil tcpip envoie (lwIP sans
-# verrou du cœur) : l'envoi lit alors un état NULL et la carte plante (LoadProhibited dans
-# peer_lookup_by_allowed_ip). Correctifs : le lien n'est signalé qu'à un vrai changement, et les deux fonctions
-# d'envoi lisent l'état une seule fois et refusent le paquet s'il est NULL (TCP le réémet).
+# wireguard_lwip sets netif->state to NULL while it reports the link up or down, and does so on every data packet
+# received. Through the DERP relay, the MicroLink task handles these packets while the tcpip thread sends (lwIP
+# without core locking): the send then reads a NULL state and the board crashes (LoadProhibited in
+# peer_lookup_by_allowed_ip). Fixes: the link is reported only on a real change, and both send functions read the
+# state only once and refuse the packet if it is NULL (TCP retransmits it).
 _LINK = r"device->netif->state = NULL; netif_set_link_{0}\(device->netif\); device->netif->state = device;"
 _STATE = r"\tstruct wireguard_device \*device = \(struct wireguard_device \*\)netif->state;\n"
 _STATE_READ = (
     "\tstruct wireguard_device *device = (struct wireguard_device *)*(void *volatile *)&netif->state;\n"
     "\tif (device == NULL) {\n\t\treturn ERR_IF;\n\t}\n"
 )
-# (fichier, motif, remplacement, nombre d'occurrences attendu)
+# (file, pattern, replacement, expected number of occurrences)
 PATCHES = {
     "microlink": (("include/microlink_internal.h", r"^(#define ML_DERP_REGION\s+)9\b", r"\g<1>18", 1),),
     "wireguard_lwip": (

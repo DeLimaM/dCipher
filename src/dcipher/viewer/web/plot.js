@@ -1,6 +1,6 @@
-/* Dessin sur canvas : pistes, mini-courbes, cadrans, cercle des g, vue d'ensemble, carte moteur.
-   Une piste garde son fond (grille, courbes) dans un canvas hors écran, refait seulement quand la vue bouge d'un pixel,
-   que les données ou la taille changent : à chaque image, on ne redessine que le curseur et la sélection par-dessus. */
+/* Canvas drawing: tracks, sparklines, gauges, g circle, overview, engine map.
+   A track keeps its background (grid, curves) in an off-screen canvas, redrawn only when the view moves by a pixel,
+   or the data or size change: on each frame, only the cursor and the selection are redrawn on top. */
 "use strict";
 
 const TYPES = ["speed", "rpm", "power", "pedal", "pressure", "fuel", "temperature", "neutral"];
@@ -20,7 +20,7 @@ function colorOf(id) { return typeColor(typeOf(id)); }
 const font = (px, weight = 500) => `${weight} ${px}px "Barlow Semi Condensed", Barlow, system-ui, sans-serif`;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
-/* Taille d'affichage des canvas, suivie par un observateur : la lire à chaque image forcerait la mise en page. */
+/* Display size of the canvases, followed by an observer: reading it on each frame would force a layout. */
 const sizes = new WeakMap();
 const sizeWatch = new ResizeObserver((entries) => {
   for (const entry of entries) {
@@ -42,7 +42,7 @@ function prep(canvas, target = canvas) {
   return { ctx, w: size.w, h: size.h, bw, bh };
 }
 
-/* La portion montrée : en direct, la fenêtre qui finit à l'instant suivi ; sinon tout le trajet ou le zoom. */
+/* The span shown: live, the window ending at the followed instant; otherwise the whole trip or the zoom. */
 function currentView() {
   if (S.scope === "live") {
     const end = S.follow ? S.duration : S.t;
@@ -54,11 +54,11 @@ function cursorT() { return S.hoverT !== null ? S.hoverT : S.t; }
 function statsRange() {
   const [v0, v1] = currentView();
   if (S.sel) return S.sel;
-  // En direct, les bornes avancent à chaque image : arrondies à la demi-seconde, les statistiques restent en cache.
+  // Live, the bounds move on each frame: rounded to half a second, the statistics stay cached.
   return S.scope === "live" ? [Math.floor(v0 * 2) / 2, Math.floor(v1 * 2) / 2] : [v0, v1];
 }
 
-/* ---------- pistes ---------- */
+/* ---------- tracks ---------- */
 const LAYOUT = { strip: { labels: true }, card: { labels: false }, spark: { labels: false, bare: true } };
 function stripScale(ids) {
   const scales = ids.map(scaleOf);
@@ -72,7 +72,7 @@ function geometry(canvas, w, h) {
   if (kind.bare) return { padL: 0, padR: 0, padT: 3, padB: 1 };
   return { padL: kind.labels ? 2.5 * REM : 0.25 * REM, padR: kind.labels ? 0.5 * REM : 0.25 * REM, padT: 0.55 * REM, padB: axis ? 1.2 * REM : 0.3 * REM };
 }
-/* Points d'une courbe, réduits à la colonne de pixels : premier, min, max, dernier. Les extrêmes restent visibles. */
+/* Points of a curve, reduced to the pixel column: first, min, max, last. Extremes stay visible. */
 function tracePoints(line, v0, v1, X, Y) {
   const { t, v } = S.data[line.s];
   const step = isOnChange(line.s);
@@ -97,7 +97,7 @@ function tracePoints(line, v0, v1, X, Y) {
       const held = ly;
       const had = !Number.isNaN(col);
       flush();
-      if (step && had) seg.push(x, held); // trame à changement : la valeur tient jusqu'à la suivante
+      if (step && had) seg.push(x, held); // on-change frame: the value holds until the next one
       col = x; fy = lo = hi = ly = y;
     } else {
       if (y < lo) lo = y;
@@ -247,7 +247,7 @@ function drawStrip(canvas) {
     ctx.stroke();
   }
 }
-/* Instant sous le pointeur, d'après la géométrie du dernier dessin. */
+/* Instant under the pointer, from the geometry of the last drawing. */
 function timeAtPointer(canvas, event) {
   const geo = canvas._geo;
   const box = canvas.getBoundingClientRect();
@@ -256,8 +256,8 @@ function timeAtPointer(canvas, event) {
   return geo.v0 + f * (geo.v1 - geo.v0);
 }
 
-/* ---------- cadrans ---------- */
-// Fin d'échelle et graduations des cadrans du tableau de bord.
+/* ----------- gauges ---------- */
+// Full scale and ticks of the dashboard gauges.
 const DIALS = {
   speed: { max: 140, ticks: [0, 40, 80, 120] },
   rpm: { max: 5000, ticks: [0, 1000, 2000, 3000, 4000] },
@@ -310,7 +310,7 @@ function drawDial(canvas) {
     ctx.fillText(String(tick), cx + Math.cos(m) * rr, cy + Math.sin(m) * rr);
   }
 }
-/* Cercle des g : le point courant et sa traînée des 8 dernières secondes. */
+/* g circle: the current point and its trail over the last 8 seconds. */
 const G_RANGE = 0.6;
 function drawG(canvas) {
   const t = cursorT();
@@ -347,7 +347,7 @@ function drawG(canvas) {
   ctx.globalAlpha = 1;
 }
 
-/* ---------- vue d'ensemble du trajet (barre du bas) ---------- */
+/* ---------- trip overview (bottom bar) ---------- */
 function drawOverviewBase(canvas) {
   if (!canvas._base) canvas._base = document.createElement("canvas");
   const box = prep(canvas, canvas._base);
@@ -392,7 +392,7 @@ function drawOverview(canvas) {
   canvas._geo = { padL: 0, padR: 0, w, v0: 0, v1: Math.max(S.duration, 1) };
   const X = (t) => (t / Math.max(S.duration, 1)) * w;
   ctx.fillStyle = C.ink;
-  const zoom = drag.zoom || S.zoom; // pendant le glisser, le zoom à venir
+  const zoom = drag.zoom || S.zoom; // while dragging, the upcoming zoom
   if (zoom) {
     const a = X(zoom[0]), b = X(zoom[1]);
     ctx.globalAlpha = 0.12;
@@ -416,7 +416,7 @@ function drawOverview(canvas) {
   ctx.stroke();
 }
 
-/* ---------- carte moteur : temps passé par case régime × couple (ou charge, ou suralimentation) ---------- */
+/* ---------- engine map: time spent per engine speed × torque cell (or load, or boost) ---------- */
 function drawHeat(canvas) {
   const heat = canvas._heat;
   const size = sizes.get(canvas);

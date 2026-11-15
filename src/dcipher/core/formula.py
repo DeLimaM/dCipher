@@ -1,7 +1,7 @@
-"""Évaluation sûre des formules du fichier de définitions (pas d'eval).
+"""Safe evaluation of the formulas in the definitions file (no eval).
 
-Grammaire acceptée : nombres, variables (A, B, … ou noms de signaux),
-+ - * / // % **, &, |, ^, <<, >>, parenthèses, moins unaire, min(), max(), abs().
+Accepted grammar: numbers, variables (A, B, … or signal names),
++ - * / // % **, &, |, ^, <<, >>, parentheses, unary minus, min(), max(), abs().
 """
 
 from __future__ import annotations
@@ -29,11 +29,11 @@ _FUNCS: dict[str, Callable[..., float]] = {"min": min, "max": max, "abs": abs}
 
 
 class FormulaError(ValueError):
-    """Formule invalide ou variable inconnue."""
+    """Invalid formula or unknown variable."""
 
 
 class Formula:
-    """Formule compilée une fois, évaluée à chaque réponse."""
+    """Formula compiled once, evaluated on each answer."""
 
     def __init__(self, text: str) -> None:
         self.text = text
@@ -89,5 +89,5 @@ class Formula:
 
 
 def byte_variables(data: bytes) -> dict[str, float]:
-    """Octets de données → variables A, B, C… (convention SAE J1979)."""
+    """Data bytes → variables A, B, C… (SAE J1979 convention)."""
     return {chr(ord("A") + i): b for i, b in enumerate(data[:26])}

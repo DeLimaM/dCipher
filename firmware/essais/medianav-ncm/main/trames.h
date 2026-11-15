@@ -1,4 +1,4 @@
-/* Journal d'une session de la sonde NCM et analyse des trames reçues de l'hôte. C pur, compilé aussi sur le PC. */
+/* Log of an NCM probe session and parsing of frames received from the host. Plain C, also built on the PC. */
 #pragma once
 
 #include <stdint.h>
@@ -10,8 +10,8 @@
 
 enum { PORT_UNTRIED = 0, PORT_OPEN, PORT_REFUSED, PORT_SILENT };
 
-/* Une mise sous tension. Instants en ms depuis le démarrage, 0 = jamais ; adresses IP dans l'ordre du réseau.
- * Gardée telle quelle en NVS : changer la structure impose d'incrémenter TRAMES_RECORD_VERSION. */
+/* One power-up. Times in ms since boot, 0 = never; IP addresses in network order.
+ * Kept as is in NVS: changing the structure requires incrementing TRAMES_RECORD_VERSION. */
 typedef struct {
     uint32_t version;
     uint32_t boot;
@@ -35,11 +35,11 @@ typedef struct {
     uint8_t port_state[TRAMES_N_PROBE];
 } session_t;
 
-/* Compte une trame Ethernet venue de l'hôte ; `now_ms` (non nul) date les premières occurrences. */
+/* Counts an Ethernet frame from the host; `now_ms` (non-zero) timestamps the first occurrences. */
 void trames_note(session_t *s, const uint8_t *frame, uint16_t len, uint32_t now_ms);
 
-/* Copie un texte reçu en ne gardant que l'ASCII imprimable, tronqué à `cap - 1` caractères. */
+/* Copies a received text keeping only printable ASCII, truncated to `cap - 1` characters. */
 void trames_copy_text(char *dst, uint32_t cap, const uint8_t *src, uint32_t len);
 
-/* Ce que la session établit, en une phrase (anglais : texte affiché). */
+/* What the session establishes, in one sentence (English: displayed text). */
 const char *trames_verdict(const session_t *s);

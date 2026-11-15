@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-# Composants Tailscale, hors de Nextcloud (tools/fetch_tailnet.py). Sans eux, le firmware se construit sans le direct.
+# Tailscale components, outside Nextcloud (tools/fetch_tailnet.py). Without them, the firmware builds without live view.
 set(tailnet_dir "$ENV{HOME}/.cache/voiture-ecu/third_party")
 if(EXISTS "${tailnet_dir}/microlink/CMakeLists.txt")
     set(EXTRA_COMPONENT_DIRS "${tailnet_dir}")

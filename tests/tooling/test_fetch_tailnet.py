@@ -1,4 +1,4 @@
-"""firmware/tools/fetch_tailnet.py : rien n'est posé sans la bonne empreinte."""
+"""firmware/tools/fetch_tailnet.py: nothing is installed without the right hash."""
 
 import hashlib
 import importlib.util

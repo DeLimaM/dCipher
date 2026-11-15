@@ -1,4 +1,4 @@
-"""banc/enregistrer.sh : ordre des étapes et fermeture, avec des bouchons, sans carte ni bus."""
+"""banc/enregistrer.sh: order of the steps and shutdown, with stubs, without board or bus."""
 
 import os
 import shutil
@@ -48,7 +48,7 @@ def banc(tmp_path):
         "ENREG_TTY_SYS": str(tty_sys),
         "ENREG_ESSAIS": "2",
         "ENREG_ATTENTE": "0",
-        "ENREG_PORT": "1",  # port fermé : le tableau de bord est lancé
+        "ENREG_PORT": "1",  # port closed: the dashboard is started
     }
 
     def lancer(entree="\n\n"):
@@ -142,7 +142,7 @@ def test_ctrl_c_arrete_l_enregistrement_et_ferme_le_pont(banc, tmp_path):
     while not (tmp_path / "en_cours").exists() and time.monotonic() < fin:
         time.sleep(0.05)
     assert (tmp_path / "en_cours").exists()
-    os.killpg(processus.pid, signal.SIGINT)  # comme Ctrl-C : tout le groupe de processus le reçoit
+    os.killpg(processus.pid, signal.SIGINT)  # like Ctrl-C: the whole process group receives it
     sortie, _ = processus.communicate("\n", timeout=15)
     assert "Done" in sortie
     pont = [ligne for ligne in journal_chemin.read_text().splitlines() if ligne.startswith("pont ")]

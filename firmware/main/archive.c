@@ -21,15 +21,15 @@
 #include "sdmmc_cmd.h"
 #endif
 
-/* 1 Mo en PSRAM, ~80 s de bus entier : de quoi attendre un stockage lent, ou le montage au démarrage. */
+/* 1 MB in PSRAM, ~80 s of whole bus: enough to wait for slow storage, or for the mount at boot. */
 #define POOL_SECTORS 256u
-#define WRITER_PRIORITY 7 /* sous l'enregistreur (8), qui ne l'attend jamais */
+#define WRITER_PRIORITY 7 /* below the recorder (8), which never waits for it */
 #define MAX_WRITE_FAILS 3u
-#define MAX_SKIPS 16u /* secteurs illisibles sautés d'un coup, pour ne pas tenir le verrou */
+#define MAX_SKIPS 16u /* unreadable sectors skipped in one go, so as not to hold the lock */
 #define FLASH_SUBTYPE 0x40
 
 typedef enum { ST_IDLE, ST_STARTING, ST_READY, ST_FAILED } state_t;
-/* microSD : pas encore essayée, montée, aucune carte ne répond, archive illisible ou carte en panne, pas de lecteur */
+/* microSD: not tried yet, mounted, no card answers, unreadable archive or failed card, no reader */
 typedef enum { SD_IDLE, SD_READY, SD_ABSENT, SD_FAILED, SD_NONE } sd_state_t;
 typedef enum { STORE_NONE, STORE_SD, STORE_FLASH } store_t;
 
@@ -45,10 +45,10 @@ typedef struct {
 } item_t;
 
 static ta_t s_ta;
-/* Tout passe par ce tampon interne : le DMA du lecteur n'atteint pas la PSRAM. */
+/* Everything goes through this internal buffer: the reader's DMA cannot reach PSRAM. */
 DMA_ATTR static uint8_t s_io[TA_SECTOR_SIZE];
-static SemaphoreHandle_t s_lock; /* s_ta et le stockage monté */
-static SemaphoreHandle_t s_open; /* montages, un à la fois */
+static SemaphoreHandle_t s_lock; /* s_ta and the mounted storage */
+static SemaphoreHandle_t s_open; /* mounts, one at a time */
 static QueueHandle_t s_free, s_write;
 static atomic_int s_state = ST_IDLE;
 static atomic_int s_sd = BOARD_HAS_SD ? SD_IDLE : SD_NONE;
@@ -77,7 +77,7 @@ static bool mount_on(const ta_dev_t *dev, store_t store)
     return ok;
 }
 
-/* ------------------------------------------------------------------------------------------ flash interne ---- */
+/* ------------------------------------------------------------------------------------------ internal flash ---- */
 
 static bool part_read(void *ctx, uint32_t off, void *buf, size_t len)
 {
@@ -130,7 +130,7 @@ static bool dev_write(void *ctx, uint32_t lba, const void *buf, uint32_t count)
     return sdmmc_write_sectors(ctx, buf, lba, count) == ESP_OK;
 }
 
-/* Comme wican-fw : 4 bits, 40 MHz, sans tirage interne (la carte a les siens). */
+/* As in wican-fw: 4 bits, 40 MHz, no internal pull-up (the board has its own). */
 static bool card_init(void)
 {
     gpio_reset_pin(BOARD_SD_DETECT);
@@ -147,7 +147,7 @@ static bool card_init(void)
     slot.d1 = BOARD_SD_D1;
     slot.d2 = BOARD_SD_D2;
     slot.d3 = BOARD_SD_D3;
-    slot.d4 = slot.d5 = slot.d6 = slot.d7 = GPIO_NUM_NC; /* les valeurs par défaut du S3 sont des broches de la PSRAM */
+    slot.d4 = slot.d5 = slot.d6 = slot.d7 = GPIO_NUM_NC; /* the S3 default values are PSRAM pins */
     if (sdmmc_host_init() != ESP_OK) {
         return false;
     }
@@ -169,7 +169,7 @@ static uint32_t card_mb(void)
     return (uint32_t)(s_card_blocks * TA_BLOCK / (1024u * 1024u));
 }
 
-/* Carte essayée une fois par démarrage. Appelé sous s_open. */
+/* Card tried once per boot. Called under s_open. */
 static bool sd_open(void)
 {
     if (atomic_load(&s_sd) == SD_IDLE) {
@@ -199,7 +199,7 @@ static bool sd_open(void)
 
 #endif
 
-/* La microSD de préférence, la flash interne à défaut. Une fois par démarrage. */
+/* The microSD preferably, the internal flash otherwise. Once per boot. */
 static bool archive_open(void)
 {
     locks_init();
@@ -213,7 +213,7 @@ static bool archive_open(void)
     return atomic_load(&s_state) == ST_READY;
 }
 
-/* La microSD lâche en route : la flash interne prend la suite. Elle-même en panne : plus rien ne s'enregistre. */
+/* The microSD fails on the way: the internal flash takes over. That one failing too: nothing is recorded any more. */
 static void switch_store(void)
 {
     bool ok = false;
@@ -225,7 +225,7 @@ static void switch_store(void)
     atomic_store(&s_state, ok ? ST_READY : ST_FAILED);
 }
 
-/* ------------------------------------------------------------------------------------------- écriture ---- */
+/* ------------------------------------------------------------------------------------------- writing ---- */
 
 static void writer_task(void *arg)
 {
@@ -291,7 +291,7 @@ void archive_park(uint32_t timeout_ms)
     }
 }
 
-/* --------------------------------------------------------------------------------- côté enregistreur ---- */
+/* --------------------------------------------------------------------------------- recorder side ---- */
 
 static uint8_t *pool_take(void *ctx)
 {
@@ -308,7 +308,7 @@ static void pool_submit(void *ctx, uint8_t *buf, uint32_t len, uint32_t session,
 {
     (void)ctx;
     item_t it = {.buf = buf, .len = len, .session = session, .flags = flags};
-    xQueueSend(s_write, &it, 0); /* file aussi longue que le réservoir : jamais pleine */
+    xQueueSend(s_write, &it, 0); /* queue as long as the pool: never full */
 }
 
 static void pool_release(void *ctx, uint8_t *buf)
@@ -339,7 +339,7 @@ uint32_t archive_epoch(void)
     return atomic_load(&s_epoch);
 }
 
-/* ---------------------------------------------------------------------------------------- côté réseau ---- */
+/* ---------------------------------------------------------------------------------------- network side ---- */
 
 uint32_t archive_unsent(void)
 {
@@ -363,9 +363,9 @@ uint32_t archive_read_chunk(uint8_t *out, uint32_t max, uint32_t *card_id, uint3
     *first = s_ta.sent_seq;
     xSemaphoreGive(s_lock);
     while (n < max) {
-        xSemaphoreTake(s_lock, portMAX_DELAY); /* un secteur à la fois : l'écriture passe entre deux */
+        xSemaphoreTake(s_lock, portMAX_DELAY); /* one sector at a time: writing gets in between */
         uint32_t seq = *first + n;
-        bool same = s_ta.card_id == *card_id; /* stockage changé en cours de lecture : on s'arrête là */
+        bool same = s_ta.card_id == *card_id; /* storage changed while reading: stop here */
         bool more = same && seq < s_ta.next_seq;
         bool ok = more && ta_read(&s_ta, seq);
         if (ok) {
@@ -423,7 +423,7 @@ size_t archive_status_json(char *out, size_t size)
     return clip(n, size);
 }
 
-/* ------------------------------------------------------------------------------------------ service USB ---- */
+/* ------------------------------------------------------------------------------------------ USB service ---- */
 
 size_t archive_info(char *out, size_t size, const char *firmware, const char *plan_version)
 {
@@ -468,7 +468,7 @@ size_t archive_probe(char *out, size_t size)
 {
     locks_init();
     xSemaphoreTake(s_open, portMAX_DELAY);
-    sd_open(); /* une archive illisible (failed) se contrôle aussi : la carte, elle, répond */
+    sd_open(); /* an unreadable archive (failed) can be checked too: the card itself answers */
     int sd = atomic_load(&s_sd);
     if (sd != SD_READY && sd != SD_FAILED) {
         xSemaphoreGive(s_open);
@@ -479,9 +479,9 @@ size_t archive_probe(char *out, size_t size)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     int32_t bad = ta_probe(&dev, s_io, esp_random(), &positions);
     xSemaphoreGive(s_lock);
-    bool ok = mount_on(&dev, STORE_SD); /* points de reprise effacés : archive neuve */
+    bool ok = mount_on(&dev, STORE_SD); /* checkpoints erased: new archive */
     atomic_store(&s_sd, ok ? SD_READY : SD_FAILED);
-    atomic_store(&s_state, ok ? ST_READY : ST_IDLE); /* sinon la flash interne sera montée à la demande suivante */
+    atomic_store(&s_state, ok ? ST_READY : ST_IDLE); /* otherwise the internal flash is mounted on the next request */
     xSemaphoreGive(s_open);
     return clip(snprintf(out, size, "XT %s %" PRIu32 " %" PRId32 " %" PRIu32 "\r", bad == 0 ? "ok" : "bad", positions,
                          bad, card_mb()),

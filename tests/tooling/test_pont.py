@@ -1,6 +1,6 @@
-"""banc/pont.sh : écoute seule par défaut, mode WiCAN, sans toucher au système.
+"""banc/pont.sh: listen-only by default, WiCAN mode, without touching the system.
 
-Les commandes système sont remplacées par des bouchons qui notent leurs arguments.
+System commands are replaced by stubs that record their arguments.
 """
 
 import os

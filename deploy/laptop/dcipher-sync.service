@@ -4,6 +4,6 @@ Description=dCipher: sync trips between this laptop and the NAS
 [Service]
 Type=oneshot
 ExecStart=%h/Nextcloud/cld/voiture-ecu/dcipher/.venv/bin/dcipher sync
-# 3 : NAS injoignable, normal hors réseau ; le prochain passage du timer réessaie.
+# 3: NAS unreachable, normal away from the network; the next timer run retries.
 SuccessExitStatus=3
 Nice=10

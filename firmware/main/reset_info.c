@@ -1,10 +1,11 @@
 /*
- * Raison du démarrage en cours (esp_reset_reason), et cause du plantage qui l'a provoqué.
+ * Reason for the current boot (esp_reset_reason), and cause of the crash that triggered it.
  *
- * ESP-IDF n'écrit la cause d'une panique que sur la console, perdue en voiture. Le gestionnaire de panique est donc
- * enveloppé (option de l'éditeur de liens `--wrap=esp_panic_handler`, CMakeLists.txt) : la cause et les adresses de
- * la pile d'appels vont en mémoire RTC, qui survit au redémarrage logiciel, puis le gestionnaire d'origine continue.
- * Adresses à traduire avec l'ELF du même build : `xtensa-esp32s3-elf-addr2line -pfiaC -e slcan_bridge.elf <pc>…` (dossier de build d'idf.sh).
+ * ESP-IDF writes the cause of a panic only to the console, lost in the car. The panic handler is therefore wrapped
+ * (linker option `--wrap=esp_panic_handler`, CMakeLists.txt): the cause and the call stack addresses go to RTC
+ * memory, which survives a software restart, then the original handler carries on.
+ * Addresses to decode with the ELF of the same build (idf.sh build folder):
+ * `xtensa-esp32s3-elf-addr2line -pfiaC -e slcan_bridge.elf <pc>…`
  */
 #include "reset_info.h"
 
@@ -23,7 +24,7 @@
 #include "xtensa_context.h"
 #endif
 
-#define CRASH_MAGIC 0x43525348u /* « CRSH » ; contenu quelconque au démarrage à froid */
+#define CRASH_MAGIC 0x43525348u /* "CRSH"; arbitrary content on a cold boot */
 
 _Static_assert(ESP_RST_SW == 3 && ESP_RST_PANIC == 4 && ESP_RST_BROWNOUT == 9 && ESP_RST_CPU_LOCKUP == 15,
                "tn_reset_name suit l'ordre de esp_reset_reason_t");
@@ -40,8 +41,8 @@ static const char *s_reset = "unknown";
 
 void __real_esp_panic_handler(panic_info_t *info);
 
-/* Toute panique passe ici avant le redémarrage : exception, abort, assert, pile débordée, chiens de garde. Copie à la
- * main : en panique, ni bibliothèque ni verrou. */
+/* Every panic goes through here before the restart: exception, abort, assert, stack overflow, watchdogs. Copy by
+ * hand: in a panic, no library and no lock. */
 void IRAM_ATTR __wrap_esp_panic_handler(panic_info_t *info)
 {
     crash_record_t *r = &s_record;

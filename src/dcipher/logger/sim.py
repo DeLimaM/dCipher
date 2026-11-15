@@ -1,7 +1,7 @@
-"""Calculateur moteur simulé, pour le banc sans voiture (vcan uniquement).
+"""Simulated engine ECU, for the bench without a car (vcan only).
 
-Répond en ISO-TP sur 0x7E8 aux requêtes physiques (0x7E0) et fonctionnelles
-(0x7DF). Les valeurs varient avec le temps pour imiter un trajet.
+Answers over ISO-TP on 0x7E8 to physical (0x7E0) and functional (0x7DF)
+requests. Values change over time to imitate a trip.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from collections.abc import Callable
 from .dids import MASK_SET
 from .transport import IsoTpSocket, iface_kind, open_isotp_socket
 
-SIM_VIN = "SIMULATEUR0000001"  # 17 caractères, manifestement factice
+SIM_VIN = "SIMULATEUR0000001"  # 17 characters, obviously fake
 SIM_ECU_NAME = "ECM-SIMULATEUR"
 SIM_CALID = "SIMCAL0001"
 
@@ -29,13 +29,13 @@ def _u8(value: float) -> list[int]:
 
 
 class SimulatedEcu:
-    """Logique pure : requête → réponse, sans socket (testable directement)."""
+    """Pure logic: request → answer, without a socket (directly testable)."""
 
     def __init__(self) -> None:
         self.pids: dict[int, Callable[[float], list[int]]] = {
             0x04: lambda t: _u8((30 + 25 * math.sin(t / 3)) * 255 / 100),
             0x05: lambda t: _u8(min(90.0, 20 + t) + 40),
-            0x0B: lambda t: _u8((101 + 60 * max(0.0, math.sin(t / 3))) / 10),  # pas de 10 kPa, comme la voiture
+            0x0B: lambda t: _u8((101 + 60 * max(0.0, math.sin(t / 3))) / 10),  # 10 kPa steps, like the car
             0x0C: lambda t: _u16((1800 + 1000 * math.sin(t / 3)) * 4),
             0x0D: lambda t: _u8(70 + 30 * math.sin(t / 7)),
             0x0F: lambda t: _u8(25 + 40),
@@ -47,18 +47,18 @@ class SimulatedEcu:
             0x46: lambda t: _u8(12 + 40),
             0x5C: lambda t: _u8(85 + 40),
             0x49: lambda t: _u8((20 + 20 * math.sin(t / 3)) * 255 / 100),
-            0x4F: lambda t: [0, 0, 0, 255],  # octet D : maximum 2550 kPa, comme la voiture
+            0x4F: lambda t: [0, 0, 0, 255],  # byte D: maximum 2550 kPa, like the car
             0x5E: lambda t: _u16(max(0.0, 3 + 2.5 * math.sin(t / 3)) * 20),
         }
         self.dids: dict[int, Callable[[float], list[int]]] = {
             0xF190: lambda t: list(SIM_VIN.encode()),
-            0xF186: lambda t: [0x01],  # session par défaut
+            0xF186: lambda t: [0x01],  # default session
             0xF187: lambda t: list(b"SIM-0000000000"),
             0xF188: lambda t: list(b"SIMSW-00001"),
             0xF18C: lambda t: list(b"SN0000000001".ljust(16, b"\x00")),
             0xF197: lambda t: list(b"K9K SIMULE"),
-            0x2001: lambda t: _u16(max(0.0, 12 + 8 * math.sin(t / 3)) * 100),  # exemple « constructeur »
-            # Pour tester `dcipher dids` : inventaire et identité du calculateur
+            0x2001: lambda t: _u16(max(0.0, 12 + 8 * math.sin(t / 3)) * 100),  # "manufacturer" example
+            # To test `dcipher dids`: ECU inventory and identity
             0xF1A0: lambda t: [65],
             0xF18A: lambda t: list(b"SIMBOSCH".ljust(12, b"\x00")),
             0xF194: lambda t: list(b"170B"),
@@ -79,7 +79,7 @@ class SimulatedEcu:
         bits = 0
         for i in range(32):
             pid = base + i + 1
-            # le dernier bit annonce le masque suivant s'il reste des PIDs au-delà
+            # the last bit announces the next mask if there are PIDs beyond
             chained = pid % 0x20 == 0 and any(p > pid for p in self.pids)
             if pid in self.pids or chained:
                 bits |= 1 << (31 - i)
@@ -125,7 +125,7 @@ def serve(
     stop: threading.Event,
     clock: Callable[[], float],
 ) -> int:
-    """Boucle de service ; renvoie le nombre de requêtes traitées."""
+    """Service loop; returns the number of requests handled."""
     start = clock()
     handled = 0
     while not stop.is_set():
@@ -135,14 +135,14 @@ def serve(
             resp = ecu.respond(req, clock() - start)
             handled += 1
             if resp is not None:
-                # toujours par la socket physique : le contrôle de flux d'une
-                # réponse longue revient sur 0x7E0
+                # always through the physical socket: the flow control of a
+                # long answer comes back on 0x7E0
                 physical.send(resp)
     return handled
 
 
 class SimulatorRefused(OSError):
-    """Le simulateur émet des réponses : jamais ailleurs que sur vcan."""
+    """The simulator transmits answers: never anywhere but on vcan."""
 
 
 def open_sim_sockets(iface: str, kind: Callable[[str], str] = iface_kind) -> tuple[IsoTpSocket, IsoTpSocket]:

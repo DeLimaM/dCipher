@@ -1,4 +1,4 @@
-"""La liste d'interrogation de secours du firmware suit definitions.yaml (seule source de l'interprétation)."""
+"""The firmware fallback poll list follows definitions.yaml (the only source of interpretation)."""
 
 import importlib.util
 from pathlib import Path

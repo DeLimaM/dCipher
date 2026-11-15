@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Reprendre la main sur un WiCAN Pro dont le firmware rend l'USB injoignable, sans ouvrir le boîtier.
+"""Regain control of a WiCAN Pro whose firmware makes USB unreachable, without opening the case.
 
-À la mise sous tension, l'USB-C va au CH342F tant que le firmware ne l'a pas basculé vers l'USB natif. Ce script attend
-le port Serial-A du CH342F, l'ouvre avant ModemManager (TIOCEXCL), tient l'ESP32 en reset par RTS (EN bas), le relâche
-avec GPIO0 bas (mode téléchargement), puis flashe le build WiCAN dans le même processus. Sans fenêtre de secours dans le
-firmware (USB_RESCUE_WINDOW_MS, main/board.c), c'est une course contre son démarrage : recommencer la mise sous
-tension si elle est perdue.
+At power-up, USB-C goes to the CH342F until the firmware switches it to the native USB. This script waits for the
+CH342F's Serial-A port, opens it before ModemManager (TIOCEXCL), holds the ESP32 in reset through RTS (EN low),
+releases it with GPIO0 low (download mode), then flashes the WiCAN build in the same process. Without a rescue window
+in the firmware (USB_RESCUE_WINDOW_MS, main/board.c), it is a race against its boot: power it up again if the race is
+lost.
 
-Usage, WiCAN débranché de la prise OBD, USB-C branché au laptop :
+Usage, WiCAN unplugged from the OBD port, USB-C plugged into the laptop:
     ~/.espressif/python_env/idf6.0_py3.12_env/bin/python tools/wican_secours.py
-puis brancher le WiCAN sur la prise OBD. --sans-flash s'arrête en mode téléchargement (port laissé au CH342F).
+then plug the WiCAN into the OBD port. --sans-flash stops in download mode (port left to the CH342F).
 """
 
 import argparse
@@ -31,7 +31,7 @@ BUILD = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "voitur
 
 
 def serial_a() -> str | None:
-    """Port Serial-A (interface 0) du CH342F, ou None."""
+    """Serial-A port (interface 0) of the CH342F, or None."""
     for tty in glob.glob("/sys/class/tty/ttyACM*"):
         try:
             interface = Path(os.path.realpath(tty + "/device"))
@@ -43,7 +43,7 @@ def serial_a() -> str | None:
 
 
 def grab(deadline: float) -> serial.Serial | None:
-    """Ouvre Serial-A dès son apparition, ESP32 tenu en reset. None à l'échéance."""
+    """Opens Serial-A as soon as it appears, ESP32 held in reset. None on timeout."""
     while time.monotonic() < deadline:
         path = serial_a()
         if path is None:
@@ -52,29 +52,29 @@ def grab(deadline: float) -> serial.Serial | None:
         port = serial.Serial()
         port.port = path
         port.baudrate = 115200
-        port.dtr = False  # GPIO0 libre
-        port.rts = True  # EN bas dès l'ouverture : l'ESP32 reste en reset
+        port.dtr = False  # GPIO0 released
+        port.rts = True  # EN low from the open: the ESP32 stays in reset
         try:
             port.open()
-            fcntl.ioctl(port.fileno(), termios.TIOCEXCL)  # ModemManager ne l'ouvrira plus
+            fcntl.ioctl(port.fileno(), termios.TIOCEXCL)  # ModemManager will not open it any more
         except (serial.SerialException, OSError):
-            time.sleep(0.002)  # nœud pas encore accessible (udev) ou déjà pris
+            time.sleep(0.002)  # node not accessible yet (udev) or already taken
             continue
         return port
     return None
 
 
 def download_mode(port: serial.Serial) -> None:
-    """Séquence « classic reset » d'esptool, à partir d'EN déjà bas."""
+    """esptool "classic reset" sequence, starting from EN already low."""
     time.sleep(0.1)
-    port.dtr = True  # GPIO0 bas…
-    port.rts = False  # …EN relâché (RC de 10 ms) : la ROM lit GPIO0 bas
+    port.dtr = True  # GPIO0 low…
+    port.rts = False  # …EN released (10 ms RC): the ROM reads GPIO0 low
     time.sleep(0.05)
     port.dtr = False
 
 
 def flash_args(build: Path) -> list[str]:
-    """flash_args d'ESP-IDF, chemins rendus absolus."""
+    """ESP-IDF flash_args, paths made absolute."""
     out, after_address = [], False
     for token in (build / "flash_args").read_text().split():
         out.append(str(build / token) if after_address else token)
@@ -103,7 +103,7 @@ def main() -> int:
         try:
             download_mode(port)
             esp = detect_chip(port, connect_mode="no-reset")
-        except Exception as e:  # port perdu : le firmware a basculé l'USB avant nous
+        except Exception as e:  # port lost: the firmware switched USB before us
             print(f"Tentative {attempt} perdue ({type(e).__name__}) : débrancher le WiCAN, rebrancher.", flush=True)
             with contextlib.suppress(Exception):
                 port.close()

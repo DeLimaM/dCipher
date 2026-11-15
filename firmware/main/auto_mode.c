@@ -1,17 +1,17 @@
 /*
- * Enregistreur autonome : la carte, seule sur la prise OBD, n'est qu'un tampon vers le NAS. Tout le bus, sans filtre,
- * va dans l'archive (archive.h : la microSD, ou la flash interne à défaut), puis part au NAS, du plus ancien secteur au
- * plus récent, dès qu'un lien existe : un réseau connu de préférence, le partage de connexion à défaut. Le courant peut
- * être coupé à tout moment. Trajets, signaux et direct sont l'affaire du NAS, jamais de la carte : changer cette
- * logique ne demande pas de flasher.
+ * Standalone recorder: the board, alone on the OBD port, is only a buffer towards the NAS. The whole bus, unfiltered,
+ * goes into the archive (archive.h: the microSD, or the internal flash as a fallback), then to the NAS, from the oldest
+ * sector to the newest, as soon as a link exists: a known network preferably, the phone hotspot otherwise. Power can
+ * be cut at any time. Trips, signals and live view belong to the NAS, never to the board: changing that logic does not
+ * require flashing.
  *
- * Sécurité, en plus de la garde du pont (slcan_tx_allowed, appliquée à chaque trame par can_transmit) :
- * - par défaut, écoute seule : le TWAI est ouvert sans broche TX ; interroger demande poll=1 en NVS ;
- * - on n'interroge que moteur tournant (condition fournie avec la liste), contrôleur en erreur active ;
- * - une requête à la fois, 50 ms au moins entre deux, d'après la liste du NAS que tc_poll_plan_parse borne à la
- *   lecture seule (OBD 01, UDS 22) ;
- * - un refus du service (NRC 0x11, renvoyé à la coupure du contact) arrête tout jusqu'au prochain démarrage du moteur ;
- * - le Wi-Fi ne touche jamais au CAN : il lit seulement l'archive, sous verrou, secteur par secteur.
+ * Safety, on top of the bridge guard (slcan_tx_allowed, applied to each frame by can_transmit):
+ * - listen-only by default: the TWAI is opened without a TX pin; polling requires poll=1 in NVS;
+ * - polling only with the engine running (condition supplied with the list), controller in error-active state;
+ * - one request at a time, at least 50 ms apart, from the NAS list that tc_poll_plan_parse restricts to read-only
+ *   services (OBD 01, UDS 22);
+ * - a service refusal (NRC 0x11, sent when the ignition is turned off) stops everything until the next engine start;
+ * - Wi-Fi never touches the CAN: it only reads the archive, under lock, sector by sector.
  */
 #include "auto_mode.h"
 
@@ -50,57 +50,58 @@
 #define NET_TICK_MS 1000u
 #define SCAN_MAX_AP 32
 #define BENCH_TRIP_MS 90000u
-/* Au-dessus de toutes les tâches de MicroLink (7 au plus), dont deux tournent sur le même cœur : leur cryptographie
- * figerait l'enregistreur. */
+/* Above all MicroLink tasks (7 at most), two of which run on the same core: their cryptography would freeze the
+ * recorder. */
 #define LOGGER_PRIORITY 8
 #define TAILNET_TIMEOUT_MS 45000u
-#define STATUS_PERIOD_MS 30000u  /* état au NAS pendant une connexion qui dure */
+#define STATUS_PERIOD_MS 30000u  /* status to the NAS during a long connection */
 #define LINK_MAX_FAILS 5u
-#define HOTSPOT_RETRY_MS 120000u /* partage vu mais inutilisable : ne pas bloquer l'envoi par les réseaux connus */
-#define PARK_NET_TIMEOUT_MS 60000u /* veille : un envoi en cours a jusqu'à 60 s pour finir */
+#define HOTSPOT_RETRY_MS 120000u /* hotspot seen but unusable: do not block uploads over known networks */
+#define PARK_NET_TIMEOUT_MS 60000u /* sleep: an upload in progress has up to 60 s to finish */
 #define PARK_ARCHIVE_TIMEOUT_MS 5000u
 #define ARCHIVE_HTTP_TIMEOUT_MS 20000
-#define ARCHIVE_RETRY_MS 600000u /* archive refusée par le NAS : pas de connexion pour elle seule avant ce délai */
+#define ARCHIVE_RETRY_MS 600000u /* archive refused by the NAS: no connection for it alone before this delay */
 #define ARCHIVE_WRITE_SLICE 4096u
-/* Par le partage : 64 Ko par envoi, qu'un lien mobile lent (3,2 Ko/s au moins) tienne dans ARCHIVE_HTTP_TIMEOUT_MS. */
+/* Over the hotspot: 64 KB per upload, so that a slow mobile link (3.2 KB/s at least) fits in
+ * ARCHIVE_HTTP_TIMEOUT_MS. */
 #define ARCHIVE_CHUNK_TAILNET 16u
 
 static auto_config_t s_cfg;
 static bool s_watch_host;
 static bool s_host_armed;
-/* Redémarrage pour un ordinateur : la mémoire RTC survit au reset logiciel, pas à une coupure de courant (contenu
- * quelconque au démarrage à froid, d'où la valeur magique). */
-#define HOST_RESTART_MAGIC 0x484F5354u /* « HOST » */
+/* Restart for a computer: RTC memory survives a software reset, not a power cut (arbitrary content on a cold boot,
+ * hence the magic value). */
+#define HOST_RESTART_MAGIC 0x484F5354u /* "HOST" */
 static RTC_NOINIT_ATTR uint32_t s_host_restart;
-/* Veille (auto_mode_park) : chaque tâche s'arrête d'elle-même à un point sûr, hors verrou de l'archive. */
+/* Sleep (auto_mode_park): each task stops by itself at a safe point, outside the archive lock. */
 static atomic_bool s_park, s_logger_parked, s_net_parked;
 static uint32_t s_boot_id;
 static volatile bool s_capturing;
 static atomic_bool s_capture_closed;
 static atomic_bool s_time_known;
-static uint64_t s_time_offset_ms; /* écrit une seule fois, avant s_time_known */
+static uint64_t s_time_offset_ms; /* written only once, before s_time_known */
 static atomic_uint s_capture_started_ms;
-static const char *s_base_url; /* NAS : adresse locale, ou sur le tailnet pendant le partage de connexion */
+static const char *s_base_url; /* NAS: local address, or on the tailnet while on the hotspot */
 static EventGroupHandle_t s_wifi_events;
 #define WIFI_GOT_IP BIT0
 #define WIFI_FAILED BIT1
 
-/* Compteurs envoyés au NAS avec l'état de la carte (aucune console sur ce montage). */
+/* Counters sent to the NAS with the board status (no console on this setup). */
 static struct {
     uint32_t frames, captures, rx_dropped, bus_off;
-    uint32_t archive_lost, archive_ok, archive_fail; /* enregistrements perdus faute de tampon, envois de l'archive */
+    uint32_t archive_lost, archive_ok, archive_fail; /* records lost for lack of a buffer, archive uploads */
     char last_error[64];
 } s_stats;
 
-/* Liste d'interrogation : celle du démarrage (NVS ou compilée), puis celles que le NAS envoie. La tâche réseau en
- * dépose une dans s_plan_next et lève s_plan_new ; l'enregistreur la prend entre deux requêtes et baisse le drapeau.
- * s_plan_etag et s_plan_version ne servent qu'à la tâche réseau, après le démarrage. */
-static tc_poll_t s_poll; /* enregistreur seulement */
+/* Poll list: the boot one (NVS or compiled in), then those sent by the NAS. The network task drops one into
+ * s_plan_next and raises s_plan_new; the recorder takes it between two requests and clears the flag.
+ * s_plan_etag and s_plan_version are only used by the network task, after boot. */
+static tc_poll_t s_poll; /* recorder only */
 static tc_poll_plan_t s_plan_next;
 static atomic_bool s_plan_new;
 static char s_plan_etag[TC_POLL_ETAG_SIZE];
 static char s_plan_version[TC_POLL_VERSION_SIZE];
-static bool s_plan_from_nas; /* liste reçue du NAS ou confirmée par lui (304) : tâche réseau, et le démarrage */
+static bool s_plan_from_nas; /* list received from the NAS or confirmed by it (304): network task, and boot */
 
 static uint64_t now_ms(void)
 {
@@ -112,7 +113,7 @@ static void note_error(const char *msg)
     snprintf(s_stats.last_error, sizeof(s_stats.last_error), "%s", msg);
 }
 
-/* ------------------------------------------------------------ réglages ---- */
+/* ------------------------------------------------------------ settings ---- */
 
 static void read_str(nvs_handle_t h, const char *key, char *out, size_t size)
 {
@@ -132,10 +133,10 @@ void auto_config_load(auto_config_t *cfg)
     }
     nvs_handle_t h;
     if (nvs_open("voiture", NVS_READONLY, &h) != ESP_OK) {
-        return; /* pas encore réglée : enregistre, n'envoie pas, n'émet pas */
+        return; /* not set yet: records, does not upload, does not transmit */
     }
     for (size_t i = 0; i < TN_MAX_NETWORKS; i++) {
-        char ssid_key[8] = "ssid", pass_key[8] = "pass"; /* le premier réseau garde les clés d'origine */
+        char ssid_key[8] = "ssid", pass_key[8] = "pass"; /* the first network keeps the original keys */
         if (i > 0) {
             snprintf(ssid_key, sizeof(ssid_key), "ssid%u", (unsigned)i);
             snprintf(pass_key, sizeof(pass_key), "pass%u", (unsigned)i);
@@ -161,16 +162,16 @@ void auto_config_load(auto_config_t *cfg)
 }
 
 
-/* ------------------------------------------------------- enregistrement ---- */
+/* ------------------------------------------------------------ recording ---- */
 
 typedef struct {
     tc_capture_t capture;
     ta_stream_t arc;
     bool arc_on;
-    uint32_t sessions; /* captures ouvertes depuis le démarrage : la suivante prend le numéro d'après */
-    uint32_t session;  /* 0 : pas de capture ouverte */
-    uint32_t epoch;    /* archive_epoch() au début du morceau en cours */
-    uint64_t last_ms;  /* délais : comptés entre deux enregistrements du même morceau */
+    uint32_t sessions; /* captures opened since boot: the next one takes the following number */
+    uint32_t session;  /* 0: no open capture */
+    uint32_t epoch;    /* archive_epoch() at the start of the current chunk */
+    uint64_t last_ms;  /* delays: counted between two records of the same chunk */
     bool anchor_written;
     uint32_t dropped_seen;
     bool bus_off_noted;
@@ -188,9 +189,8 @@ static uint32_t delay_since(logger_t *l, uint64_t t)
     return d > UINT32_MAX ? UINT32_MAX : (uint32_t)d;
 }
 
-/* Début de la capture dans l'archive, ou d'un morceau neuf après une perte ou un changement de stockage : en-tête, puis
- * le nombre d'enregistrements perdus. Sans tampon libre, le flux reste cassé et l'on réessaiera au prochain
- * enregistrement. */
+/* Start of the capture in the archive, or of a new chunk after a loss or a storage change: header, then the number
+ * of lost records. Without a free buffer, the stream stays broken and the next record will try again. */
 static void segment(logger_t *l, uint64_t t, uint32_t lost)
 {
     uint8_t header[TC_HEADER_SIZE], rec[TC_RECORD_MAX];
@@ -207,7 +207,7 @@ static void segment(logger_t *l, uint64_t t, uint32_t lost)
         }
     }
     if (!ok) {
-        l->arc.dropped = lost; /* l'essai raté ne compte pas comme une perte de trame */
+        l->arc.dropped = lost; /* the failed attempt does not count as a lost frame */
     }
 }
 
@@ -217,7 +217,7 @@ static bool ready(logger_t *l, uint64_t t)
         return false;
     }
     if (l->epoch != archive_epoch()) {
-        segment(l, t, l->arc.broken ? l->arc.dropped : 0); /* le nouveau stockage n'a pas le début du morceau */
+        segment(l, t, l->arc.broken ? l->arc.dropped : 0); /* the new storage does not have the start of the chunk */
     } else if (l->arc.broken) {
         segment(l, t, l->arc.dropped);
     }
@@ -265,7 +265,7 @@ static void capture_begin(logger_t *l, uint64_t t)
 static void capture_end(logger_t *l)
 {
     if (l->arc_on) {
-        ta_stream_end(&l->arc); /* dernier secteur rendu à la tâche d'écriture */
+        ta_stream_end(&l->arc); /* last sector handed to the writer task */
     }
     l->session = 0;
     s_capturing = false;
@@ -273,8 +273,8 @@ static void capture_end(logger_t *l)
     atomic_store(&s_capture_closed, true);
 }
 
-/* Ordinateur branché : le dernier secteur part dans l'archive, le bus est relâché, puis la carte redémarre. app_main
- * voit alors l'ordinateur et choisit le pont ; s'il ne le voit pas, la marque interdit une seconde tentative. */
+/* Computer plugged in: the last sector goes into the archive, the bus is released, then the board restarts. app_main
+ * then sees the computer and picks the bridge; if it does not see it, the mark forbids a second attempt. */
 static void restart_for_host(logger_t *l)
 {
     if (s_capturing) {
@@ -293,7 +293,7 @@ bool auto_host_restart_marked(void)
     return marked;
 }
 
-/* Liste neuve déposée par la tâche réseau : prise entre deux requêtes, jamais avec une réponse en attente. */
+/* New list dropped by the network task: taken between two requests, never with a response pending. */
 static void take_new_plan(logger_t *l, uint64_t t)
 {
     if (!atomic_load(&s_plan_new) || s_poll.outstanding >= 0) {
@@ -334,12 +334,12 @@ static void poll_step(logger_t *l, uint64_t t)
         if (!l->bus_off_noted) {
             l->bus_off_noted = true;
             s_stats.bus_off++;
-            record_event(l, t, TC_EV_BUS_OFF, NULL, 0); /* plus aucune émission jusqu'au redémarrage */
+            record_event(l, t, TC_EV_BUS_OFF, NULL, 0); /* no transmission at all until restart */
         }
         return;
     }
     if (!can_error_active()) {
-        return; /* erreurs sur le bus : on se tait, on écoute toujours */
+        return; /* errors on the bus: stay silent, keep listening */
     }
     tc_frame_t req;
     int dropped;
@@ -356,7 +356,7 @@ static void poll_step(logger_t *l, uint64_t t)
     can_retry_pending();
 }
 
-/* La carte n'a pas d'horloge : dès que le NAS a donné l'heure, chaque morceau de capture en garde la trace. */
+/* The board has no clock: once the NAS has given the time, each capture chunk keeps track of it. */
 static void write_time_anchor(logger_t *l, uint64_t t)
 {
     uint8_t rec[TC_RECORD_MAX];
@@ -383,7 +383,7 @@ static void housekeeping(logger_t *l, uint64_t t)
     }
 }
 
-/* Banc : 90 s de bus fabriquées ici, sans jamais ouvrir le CAN. */
+/* Bench: 90 s of bus made up here, without ever opening the CAN. */
 static bool bench_frame(uint64_t start, uint64_t t, tc_frame_t *f)
 {
     static uint64_t next;
@@ -401,9 +401,9 @@ static bool bench_frame(uint64_t start, uint64_t t, tc_frame_t *f)
         *f = (tc_frame_t){.id = 0x354, .dlc = 2, .data = {(uint8_t)(kmh >> 8), (uint8_t)kmh}};
     } else if (phase == 2) {
         *f = (tc_frame_t){.id = 0x66A, .dlc = 8, .data = {5, 0xFE, 0, (uint8_t)((t - start) / 200)}};
-    } else if (phase == 3) { /* compteur de minutes du véhicule : valeur fixe, connue de l'essai */
+    } else if (phase == 3) { /* vehicle minute counter: fixed value, known to the test */
         *f = (tc_frame_t){.id = 0x350, .dlc = 8, .data = {0xC7, 0x53, 0xAF, (uint8_t)((t - start) / 60000)}};
-    } else { /* totalisateur : 122 173,20 km */
+    } else { /* odometer: 122,173.20 km */
         *f = (tc_frame_t){.id = 0x5D7, .dlc = 8, .data = {0, 0, 0x0B, 0xA6, 0xBE, 0x80}};
     }
     return true;
@@ -421,7 +421,7 @@ static void logger_task(void *arg)
     if (!l.arc_on) {
         note_error("archive indisponible");
     }
-    uint64_t bench_start = now_ms() + 1000; /* avant le Wi-Fi, comme un moteur déjà tournant */
+    uint64_t bench_start = now_ms() + 1000; /* before Wi-Fi, like an engine already running */
     if (!s_cfg.bench && !can_open(s_cfg.poll ? SLCAN_MODE_NORMAL : SLCAN_MODE_LISTEN_ONLY)) {
         note_error("ouverture du CAN impossible");
     }
@@ -451,7 +451,7 @@ static void logger_task(void *arg)
         }
         if (atomic_load(&s_park)) {
             if (s_capturing) {
-                capture_end(&l); /* dernier secteur rendu : rien de perdu */
+                capture_end(&l); /* last sector handed back: nothing lost */
             }
             if (!s_cfg.bench) {
                 can_close();
@@ -493,9 +493,9 @@ static void wifi_init(void)
 static const char *s_known[TN_MAX_NETWORKS];
 static bool s_hotspot_ready;
 static uint64_t s_hotspot_retry_at;
-static int s_switch_to_known = -1; /* vu pendant une connexion au partage : à rejoindre sans attendre */
+static int s_switch_to_known = -1; /* seen while connected to the hotspot: join without waiting */
 
-/* Indice du réseau connu le plus fort, -1 si aucun n'est visible. Dit aussi si le partage de connexion est là. */
+/* Index of the strongest known network, -1 if none is visible. Also tells whether the hotspot is there. */
 static int scan_best(const char *const *known, bool *hotspot)
 {
     static wifi_ap_record_t records[SCAN_MAX_AP];
@@ -514,7 +514,7 @@ static int scan_best(const char *const *known, bool *hotspot)
     *hotspot = tn_ap_visible(s_cfg.hotspot.ssid, aps, count);
     int best = tn_pick_network(known, s_cfg.net_count, aps, count);
     if (!*hotspot && s_cfg.hotspot.ssid[0] != '\0' && s_capturing) {
-        /* Un iPhone peut ne répondre qu'à une demande qui le nomme. */
+        /* An iPhone may only answer a probe request that names it. */
         wifi_scan_config_t directed = {.ssid = (uint8_t *)s_cfg.hotspot.ssid};
         uint16_t found = 0;
         if (esp_wifi_scan_start(&directed, true) == ESP_OK && esp_wifi_scan_get_ap_num(&found) == ESP_OK) {
@@ -528,7 +528,7 @@ static int scan_best(const char *const *known, bool *hotspot)
 static bool wifi_connect(const auto_network_t *net)
 {
     wifi_config_t wc = {0};
-    /* Champs Wi-Fi sans zéro final obligatoire : copie bornée, pas de snprintf. */
+    /* Wi-Fi fields without a mandatory terminating zero: bounded copy, no snprintf. */
     memcpy(wc.sta.ssid, net->ssid, strnlen(net->ssid, sizeof(wc.sta.ssid)));
     memcpy(wc.sta.password, net->pass, strnlen(net->pass, sizeof(wc.sta.password)));
     xEventGroupClearBits(s_wifi_events, WIFI_GOT_IP | WIFI_FAILED);
@@ -558,7 +558,7 @@ static esp_http_client_handle_t client_for(const char *path, esp_http_client_met
     return c;
 }
 
-/* Vérifie que le NAS répond, et lui prend l'heure une fois par démarrage. */
+/* Checks that the NAS answers, and takes the time from it once per boot. */
 static bool sync_time(void)
 {
     char reply[160] = {0};
@@ -580,21 +580,21 @@ static bool sync_time(void)
 }
 
 
-/* ------------------------------------------------------------------------------------ envoi de l'archive ---- */
+/* ---------------------------------------------------------------------------------------- archive upload ---- */
 
-static uint8_t *s_arc_chunk; /* ARCHIVE_CHUNK_SECTORS secteurs en PSRAM, tâche réseau seulement */
+static uint8_t *s_arc_chunk; /* ARCHIVE_CHUNK_SECTORS sectors in PSRAM, network task only */
 static uint64_t s_arc_retry_at;
 
-/* Secteurs à envoyer maintenant : 0 si l'archive a été refusée il y a peu. */
+/* Sectors to send now: 0 if the archive was refused recently. */
 static uint32_t archive_waiting(uint64_t t)
 {
     return s_arc_chunk != NULL && t >= s_arc_retry_at ? archive_unsent() : 0;
 }
 
 /*
- * Un morceau de l'archive : les secteurs bruts, dans l'ordre, que le NAS contrôle un à un. Il renvoie l'empreinte de
- * ce qu'il a reçu et le numéro du prochain secteur attendu : la carte ne marque envoyé qu'après les avoir vus.
- * TN_ACK_REFUSED : le NAS a répondu sans accepter, le lien n'y est pour rien. *sent : secteurs confirmés.
+ * One chunk of the archive: the raw sectors, in order, which the NAS checks one by one. It returns the hash of what
+ * it received and the number of the next expected sector: the board marks them sent only after seeing them.
+ * TN_ACK_REFUSED: the NAS answered without accepting, the link is not at fault. *sent: confirmed sectors.
  */
 static tn_ack_t archive_step(uint32_t max_sectors, uint32_t *sent)
 {
@@ -646,14 +646,14 @@ static tn_ack_t archive_step(uint32_t max_sectors, uint32_t *sent)
         return TN_ACK_REFUSED;
     }
     if (!archive_mark_sent(card, first + n)) {
-        note_error("archive : envoi non noté"); /* renvoyé plus tard, le NAS reconnaîtra ce qu'il a déjà */
+        note_error("archive : envoi non noté"); /* sent again later, the NAS will recognise what it already has */
     }
     s_stats.archive_ok++;
     *sent = n;
     return TN_ACK_OK;
 }
 
-/* Vrai si le lien a tenu. Un refus du NAS repousse l'archive sans compter comme une panne du lien. */
+/* True if the link held. A refusal from the NAS postpones the archive without counting as a link failure. */
 static bool archive_send(bool via_tailnet, uint32_t *sent)
 {
     tn_ack_t ack = archive_step(via_tailnet ? ARCHIVE_CHUNK_TAILNET : ARCHIVE_CHUNK_SECTORS, sent);
@@ -663,16 +663,16 @@ static bool archive_send(bool via_tailnet, uint32_t *sent)
     return ack != TN_ACK_ERROR;
 }
 
-/* ------------------------------------------------------------------------------- liste d'interrogation ---- */
+/* ------------------------------------------------------------------------------------------- poll list ---- */
 
-static char s_plan_text[TC_POLL_PLAN_MAX_TEXT + 1]; /* tâche réseau seulement */
+static char s_plan_text[TC_POLL_PLAN_MAX_TEXT + 1]; /* network task only */
 
-/* Liste du NAS, si elle a changé : gardée en NVS, puis remise à l'enregistreur. Un NAS qui n'en sert pas (ancien, ou
- * liste refusée) laisse la carte sur la sienne. */
+/* NAS list, if it changed: kept in NVS, then handed to the recorder. A NAS that does not serve one (old, or list
+ * refused) leaves the board on its own. */
 static void fetch_plan(void)
 {
     if (atomic_load(&s_plan_new)) {
-        return; /* la précédente n'est pas encore prise : on reviendra à la connexion suivante */
+        return; /* the previous one has not been taken yet: try again on the next connection */
     }
     esp_http_client_handle_t c = client_for("/api/poll?format=text", HTTP_METHOD_GET);
     if (c == NULL) {
@@ -700,7 +700,7 @@ static void fetch_plan(void)
         return;
     }
     if (status == 304) {
-        s_plan_from_nas = true; /* la liste en service est celle du NAS, même compilée dans le firmware */
+        s_plan_from_nas = true; /* the list in use is the NAS one, even if compiled into the firmware */
         return;
     }
     tc_poll_plan_t plan;
@@ -713,7 +713,7 @@ static void fetch_plan(void)
         return;
     }
     if (!poll_plan_save(s_plan_text, (size_t)len)) {
-        note_error("liste d'interrogation non gardée"); /* servie quand même jusqu'au prochain démarrage */
+        note_error("liste d'interrogation non gardée"); /* served anyway until the next boot */
     }
     snprintf(s_plan_etag, sizeof(s_plan_etag), "%s", plan.etag);
     snprintf(s_plan_version, sizeof(s_plan_version), "%s", plan.version);
@@ -722,9 +722,9 @@ static void fetch_plan(void)
     atomic_store(&s_plan_new, true);
 }
 
-/* --------------------------------------------------------------------------------------------- état ---- */
+/* --------------------------------------------------------------------------------------------- status ---- */
 
-/* `progress` : champs JSON de l'envoi en cours (voir boardstatus.py), vide sinon. Tâche réseau seulement. */
+/* `progress`: JSON fields of the upload in progress (see boardstatus.py), empty otherwise. Network task only. */
 static void post_status(const char *progress)
 {
     static char body[2048], archive[640], reset[256];
@@ -757,10 +757,10 @@ static void post_status(const char *progress)
     esp_http_client_cleanup(c);
 }
 
-/* ------------------------------------------------------------------------------------------- connexion ---- */
+/* ------------------------------------------------------------------------------------------- connection ---- */
 
-/* Tant que le lien tient : l'archive, du plus ancien secteur au plus récent, puis au fil de la capture en cours.
- * Vrai si le lien n'a pas failli. */
+/* While the link holds: the archive, from the oldest sector to the newest, then following the current capture.
+ * True if the link did not fail. */
 static bool drain(bool via_tailnet)
 {
     uint32_t fails = 0, done = 0, total = 0;
@@ -771,7 +771,7 @@ static bool drain(bool via_tailnet)
             bool hotspot;
             int best = scan_best(s_known, &hotspot);
             known_checked_at = now_ms();
-            if (best >= 0) { /* un réseau connu passe toujours avant : on le rejoint tout de suite */
+            if (best >= 0) { /* a known network always comes first: join it right away */
                 s_switch_to_known = best;
                 return true;
             }
@@ -780,7 +780,7 @@ static bool drain(bool via_tailnet)
         bool ok = true;
         if (waiting > 0) {
             total = done + waiting > total ? done + waiting : total;
-            /* Rien en retard pendant une capture : le direct, pas un rattrapage. */
+            /* Nothing behind during a capture: live, not catching up. */
             bool behind = !s_capturing || waiting > ARCHIVE_CHUNK_SECTORS;
             status_led_net(behind ? TN_LED_SENDING : TN_LED_SYNCED);
             if (t - status_at >= STATUS_PERIOD_MS) {
@@ -800,26 +800,27 @@ static bool drain(bool via_tailnet)
                 post_status(",\"state\":\"live\"");
             }
         } else {
-            status_led_net(TN_LED_SYNCED); /* sans attendre la fin de la connexion */
+            status_led_net(TN_LED_SYNCED); /* without waiting for the end of the connection */
             post_status("");
             return true;
         }
         fails = ok ? 0 : fails + 1;
         if (!ok && via_tailnet) {
-            tailnet_wake(s_cfg.ts_url); /* tunnel retombé : un simple connect() rendrait EHOSTUNREACH */
+            tailnet_wake(s_cfg.ts_url); /* tunnel dropped: a plain connect() would return EHOSTUNREACH */
         }
         if (sent == 0 || archive_waiting(now_ms()) < ARCHIVE_CHUNK_TAILNET) {
-            vTaskDelay(pdMS_TO_TICKS(TN_LIVE_PERIOD_MS)); /* à jour : on laisse les secteurs s'accumuler un peu */
+            vTaskDelay(pdMS_TO_TICKS(TN_LIVE_PERIOD_MS)); /* up to date: let sectors pile up a little */
         }
     }
     if (fails >= LINK_MAX_FAILS) {
         note_error("envoi interrompu");
         return false;
     }
-    return true; /* lien perdu : normal en s'éloignant, l'archive attend le suivant */
+    return true; /* link lost: normal when driving away, the archive waits for the next one */
 }
 
-/* Une connexion, au Wi-Fi connu ou au partage (alors par Tailscale). Faux si le réseau ou le NAS a manqué. */
+/* One connection, to the known Wi-Fi or to the hotspot (then through Tailscale). False if the network or the NAS
+ * failed. */
 static bool link_session(const auto_network_t *net, bool via_tailnet)
 {
     bool ok = wifi_connect(net);
@@ -858,7 +859,7 @@ static void net_task(void *arg)
     }
     tn_t net;
     tn_init(&net);
-    bool status_due = true; /* un état après chaque démarrage, même sans capture */
+    bool status_due = true; /* one status after each boot, even without a capture */
     bool configured = s_cfg.net_count > 0 && s_cfg.url[0] != '\0';
     s_hotspot_ready = configured && tailnet_available() && s_cfg.hotspot.ssid[0] != '\0' && s_cfg.ts_key[0] != '\0' &&
                       s_cfg.ts_url[0] != '\0';
@@ -923,10 +924,10 @@ void auto_mode_park(void)
 {
     atomic_store(&s_park, true);
     wait_parked(&s_logger_parked, 2000);
-    archive_park(PARK_ARCHIVE_TIMEOUT_MS); /* derniers secteurs de la capture sur la carte */
+    archive_park(PARK_ARCHIVE_TIMEOUT_MS); /* last sectors of the capture on the board */
     status_led_park();
     wait_parked(&s_net_parked, PARK_NET_TIMEOUT_MS);
-    esp_wifi_stop(); /* même si l'envoi n'a pas fini : il reprendra au prochain réveil */
+    esp_wifi_stop(); /* even if the upload did not finish: it resumes on the next wake-up */
 }
 
 void auto_mode_start(const auto_config_t *cfg, bool watch_host, bool host_armed)

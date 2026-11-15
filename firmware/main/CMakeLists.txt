@@ -1,6 +1,6 @@
-# Tailscale (envoi par le partage de connexion) : présent seulement si tools/fetch_tailnet.py a été lancé.
-# Test du fichier, pas d'une variable du projet : ESP-IDF lit ce fichier une première fois dans un `cmake -P` à part
-# pour connaître les REQUIRES, sans le cache ni les variables du CMakeLists principal.
+# Tailscale (uploads over the phone hotspot): present only if tools/fetch_tailnet.py has been run.
+# Tests the file, not a project variable: ESP-IDF reads this file once in a separate `cmake -P` to learn the
+# REQUIRES, without the cache or the variables of the main CMakeLists.
 set(tailnet_requires "")
 set(tailnet_present FALSE)
 if(EXISTS "$ENV{HOME}/.cache/voiture-ecu/third_party/microlink/CMakeLists.txt")
@@ -13,5 +13,5 @@ idf_component_register(SRCS "main.c" "board.c" "auto_mode.c" "archive.c" "poll_p
 if(tailnet_present)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE DCIPHER_TAILNET=1)
 endif()
-# Cause d'une panique gardée à travers le redémarrage (reset_info.c).
+# Cause of a panic kept across the restart (reset_info.c).
 target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")

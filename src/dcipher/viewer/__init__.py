@@ -1,1 +1,1 @@
-"""Tableau de bord : API et interface web, identiques sur le laptop et sur le NAS. Lecture seule."""
+"""Dashboard: API and web interface, identical on the laptop and on the NAS. Read-only."""

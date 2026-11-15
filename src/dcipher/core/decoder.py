@@ -1,8 +1,8 @@
-"""Décodage des réponses de diagnostic en échantillons et événements.
+"""Decoding of diagnostic answers into samples and events.
 
-Les réponses OBD/UDS se décrivent elles-mêmes (service + PID/identifiant) :
-pas besoin d'apparier requête et réponse. Le même décodeur sert en direct et
-pour redécoder une capture brute.
+OBD/UDS answers describe themselves (service + PID/identifier):
+no need to pair request and answer. The same decoder is used live and
+to redecode a raw capture.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ class Event:
 
 
 def supported_pids(base: int, mask: bytes) -> list[int]:
-    """Masque de 4 octets de la réponse au PID `base` → PIDs supportés."""
+    """4-byte mask from the answer to PID `base` → supported PIDs."""
     bits = int.from_bytes(mask[:4], "big")
     return [base + i + 1 for i in range(32) if bits & (1 << (31 - i))]
 
@@ -50,12 +50,12 @@ class Decoder:
         self._broadcast_at: dict[str, float] = {}
 
     def decode_broadcast(self, ts: float, can_id: int, data: bytes) -> tuple[list[Sample], list[Event]]:
-        """Trame diffusée → échantillon à chaque changement de valeur seulement."""
+        """Broadcast frame → sample on each value change only."""
         samples: list[Sample] = []
         events: list[Event] = []
         for b in self.defs.broadcast_for(can_id):
             if len(data) < b.nbytes:
-                if b.name not in self._broadcast_seen:  # une fois : ces trames arrivent en continu
+                if b.name not in self._broadcast_seen:  # once: these frames arrive continuously
                     self._broadcast_seen.add(b.name)
                     events.append(Event(ts, "truncated", f"{b.name}: {data.hex()}"))
                 continue
@@ -98,7 +98,7 @@ class Decoder:
     def _apply(
         self, ts: float, service: int, ident: int, data: bytes, *, samples: list[Sample], events: list[Event]
     ) -> int | None:
-        """Décode un signal ; renvoie le nombre d'octets consommés, None si inconnu."""
+        """Decodes a signal; returns the number of bytes consumed, None if unknown."""
         signal = self.defs.signal_for(service, ident)
         if signal is None:
             return None
@@ -142,7 +142,7 @@ class Decoder:
             used = self._apply(ts, UDS_READ_DID, did, data, samples=samples, events=events)
             if used is None:
                 if self.defs.signal_for(UDS_READ_DID, did) is None:
-                    if did in UDS_ID_RANGE:  # identification : un seul identifiant par réponse
+                    if did in UDS_ID_RANGE:  # identification: a single identifier per answer
                         events.append(Event(ts, "uds_id", f"{did:04X}={render(data)}"))
                     else:
                         events.append(Event(ts, "unknown_did", f"{did:04X}: {data.hex()}"))

@@ -1,1 +1,1 @@
-"""Côté laptop : synchro des trajets avec le NAS, lecture de la carte par USB."""
+"""Laptop side: trip sync with the NAS, reading the board over USB."""

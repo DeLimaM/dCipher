@@ -8,8 +8,8 @@
 static void output(gpio_num_t pin, gpio_mode_t mode, int level)
 {
     gpio_reset_pin(pin);
-    /* Niveau posé avant d'activer la sortie : dans l'autre ordre, une impulsion dominante serait possible sur TX
-     * entre les deux. */
+    /* Level set before enabling the output: in the other order, a dominant pulse on TX would be possible
+     * in between. */
     gpio_set_level(pin, level);
     gpio_set_direction(pin, mode);
 }
@@ -34,35 +34,35 @@ void board_can_tx_recessive(void)
 #include "hal/usb_serial_jtag_ll.h"
 #include "tripsleep.h"
 
-/* TJA1044 : 1 = veille (tirage R66 de 51 kΩ au 3V3, donc veille dès la mise sous tension), 0 = actif. */
+/* TJA1044: 1 = standby (51 kΩ pull-up R66 to 3V3, so standby from power-up), 0 = active. */
 #define CAN_STB_GPIO GPIO_NUM_38
-/* Reset de la puce OBD (OBD_NRST au schéma), actif bas, en drain ouvert comme wican-fw. La puce partage CAN-H/CAN-L
- * avec le TWAI ; son transceiver est sur les pages 1-2 du schéma, non publiées. État choisi par Kconfig
- * (DCIPHER_WICAN_OBD_CHIP, défaut : reset, elle ne peut alors rien acquitter ; la réception n'en dépend pas). */
+/* OBD chip reset (OBD_NRST in the schematic), active low, open drain as in wican-fw. The chip shares CAN-H/CAN-L with
+ * the TWAI; its transceiver is on pages 1-2 of the schematic, not published. State chosen by Kconfig
+ * (DCIPHER_WICAN_OBD_CHIP, default: reset, it then cannot acknowledge anything; reception does not depend on it). */
 #define OBD_NRST_GPIO GPIO_NUM_41
-/* « POWER DOWN » au schéma, OBD_SLEEP_PIN dans wican-fw : 1 en marche, 0 avant sa veille. Rôle exact inconnu :
- * gardé à l'état de marche de wican-fw, et mis à 0 en veille comme lui (board_obd_chip_sleep). */
+/* "POWER DOWN" in the schematic, OBD_SLEEP_PIN in wican-fw: 1 when running, 0 before its sleep. Exact role unknown:
+ * kept at wican-fw's running level, and set to 0 on sleep like it does (board_obd_chip_sleep). */
 #define OBD_SLEEP_GPIO GPIO_NUM_9
-/* État de la puce OBD (OBD_READY_PIN de wican-fw) : **0 = en marche, 1 = endormie**. Le commentaire de son hw_config.h
- * dit l'inverse (« High = Active »), son code non : elm327.h pose ELM327_READY = 0 et ELM327_SLEEP = 1, et sa veille
- * rendort la puce quand elle lit 0 (sleep.md). Endormie, la puce ne répond plus (UART_WAKE est coupé) et n'émet
- * rien. À 0 aussi tant que NRST la tient. */
+/* OBD chip state (OBD_READY_PIN in wican-fw): **0 = running, 1 = asleep**. The comment in its hw_config.h says the
+ * opposite ("High = Active"), its code does not: elm327.h sets ELM327_READY = 0 and ELM327_SLEEP = 1, and its sleep
+ * puts the chip back to sleep when it reads 0 (sleep.md). Asleep, the chip no longer answers (UART_WAKE is disabled)
+ * and transmits nothing. Also 0 while NRST holds it. */
 #define OBD_READY_GPIO GPIO_NUM_7
-#define OBD_READY_TIMEOUT_MS 2000  /* elm327_init : dix lectures à 200 ms avant de renoncer */
-#define OBD_ASLEEP_TIMEOUT_MS 3000 /* au-delà des durées d'endormissement de la puce (sleep.md) */
-/* UART1 vers la puce OBD (elm327.c de wican-fw) : TX = GPIO16, RX = GPIO15, 8N1. 2 Mbit/s, inscrits dans la puce par
- * wican-fw (STSBR puis STWBR) ; 115 200 d'origine, essayés ensuite comme lui. */
+#define OBD_READY_TIMEOUT_MS 2000  /* elm327_init: ten reads 200 ms apart before giving up */
+#define OBD_ASLEEP_TIMEOUT_MS 3000 /* beyond the chip's time to fall asleep (sleep.md) */
+/* UART1 to the OBD chip (wican-fw elm327.c): TX = GPIO16, RX = GPIO15, 8N1. 2 Mbit/s, stored in the chip by wican-fw
+ * (STSBR then STWBR); factory 115200, tried next as it does. */
 #define OBD_UART UART_NUM_1
 #define OBD_UART_TX GPIO_NUM_16
 #define OBD_UART_RX GPIO_NUM_15
 #define OBD_BAUD 2000000
 #define OBD_BAUD_DEFAULT 115200
-#define OBD_UART_TIMEOUT_MS 1500 /* UART_TIMEOUT_MS + 300 de wican-fw */
-/* Tension batterie (sleep_mode.c de wican-fw) : GPIO4 = ADC1 canal 3, atténuation 6 dB, 8 lectures calibrées. */
+#define OBD_UART_TIMEOUT_MS 1500 /* wican-fw UART_TIMEOUT_MS + 300 */
+/* Battery voltage (wican-fw sleep_mode.c): GPIO4 = ADC1 channel 3, 6 dB attenuation, 8 calibrated reads. */
 #define BATTERY_ADC_CHANNEL ADC_CHANNEL_3
 #define BATTERY_ADC_ATTEN ADC_ATTEN_DB_6
 #define BATTERY_SAMPLES 8
-#define OBD_LED_EN_GPIO GPIO_NUM_42 /* 0, comme wican-fw */
+#define OBD_LED_EN_GPIO GPIO_NUM_42 /* 0, as in wican-fw */
 #if CONFIG_DCIPHER_WICAN_OBD_CHIP_RESET
 #define OBD_NRST_LEVEL 0
 #else
@@ -73,21 +73,21 @@ void board_can_tx_recessive(void)
 #else
 #define OBD_SLEEP_LEVEL 1
 #endif
-/* SEL du commutateur USB PI3USB102E (tirage R85 de 51 kΩ à la masse) : au reset, l'USB-C va au CH342F (UART0, flash
- * avec reset automatique) ; USB_SEL_ESP le donne à l'USB-Serial-JTAG de l'ESP32, que le pont slcan utilise. */
+/* SEL of the PI3USB102E USB switch (51 kΩ pull-down R85): on reset, USB-C goes to the CH342F (UART0, flashing with
+ * auto-reset); USB_SEL_ESP gives it to the ESP32's USB-Serial-JTAG, which the slcan bridge uses. */
 #define USB_SEL_GPIO GPIO_NUM_11
 #define USB_SEL_ESP 1
-/* D+ et D− tirés à la masse pendant la bascule : sans cela, l'USB natif garde D+ haut, l'hôte ne voit aucune
- * déconnexion et continue de parler au CH342, qui ne répond plus (EPROTO). */
+/* D+ and D− pulled to ground during the switch: otherwise the native USB keeps D+ high, the host sees no
+ * disconnection and keeps talking to the CH342, which no longer answers (EPROTO). */
 #define USB_SWITCH_DISCONNECT_MS 250
-/* Démarrage à froid : l'USB-C reste au CH342F pendant ce délai, pour qu'esptool reprenne toujours la main
- * (tools/wican_secours.py), quoi que fasse la suite du firmware. */
+/* Cold boot: USB-C stays on the CH342F for this delay, so that esptool can always regain control
+ * (tools/wican_secours.py), whatever the rest of the firmware does. */
 #define USB_RESCUE_WINDOW_MS 3000
 #define I2C_SDA_GPIO GPIO_NUM_5
 #define I2C_SCL_GPIO GPIO_NUM_6
 #define I2C_HZ 200000
 #define I2C_TIMEOUT_MS 20
-/* AW2023 (led.c de wican-fw) : PWM0 = rouge, PWM1 = vert, PWM2 = bleu. */
+/* AW2023 (wican-fw led.c): PWM0 = red, PWM1 = green, PWM2 = blue. */
 #define AW2023_ADDR 0x45
 #define AW2023_RSTR 0x00
 #define AW2023_GCR1 0x01
@@ -96,23 +96,23 @@ void board_can_tx_recessive(void)
 #define AW2023_PWM0 0x34
 
 static i2c_master_dev_handle_t s_led;
-static int s_led_level[3] = {-1, -1, -1}; /* dernier niveau écrit, par couleur */
+static int s_led_level[3] = {-1, -1, -1}; /* last level written, per colour */
 
 void board_early_init(void)
 {
     board_can_tx_recessive();
     output(CAN_STB_GPIO, GPIO_MODE_OUTPUT, 1);
     output(OBD_NRST_GPIO, GPIO_MODE_OUTPUT_OD, OBD_NRST_LEVEL);
-    /* Tenues pendant la veille (board_obd_chip_sleep), et gpio_reset_pin ne lève pas un gpio_hold. */
+    /* Held during sleep (board_obd_chip_sleep), and gpio_reset_pin does not release a gpio_hold. */
     gpio_hold_dis(OBD_SLEEP_GPIO);
     gpio_hold_dis(OBD_READY_GPIO);
     output(OBD_SLEEP_GPIO, GPIO_MODE_OUTPUT, OBD_SLEEP_LEVEL);
     gpio_reset_pin(OBD_READY_GPIO);
     gpio_set_direction(OBD_READY_GPIO, GPIO_MODE_INPUT);
-    gpio_pullup_dis(OBD_READY_GPIO); /* gpio_reset_pin l'active : on ne garde que le tirage bas de wican-fw */
+    gpio_pullup_dis(OBD_READY_GPIO); /* gpio_reset_pin enables it: only wican-fw's pull-down is kept */
     gpio_pulldown_en(OBD_READY_GPIO);
     output(OBD_LED_EN_GPIO, GPIO_MODE_OUTPUT, 0);
-    /* Après un reset logiciel ou par l'USB-Serial-JTAG, gpio_hold garde l'USB-C sur l'ESP32 : pas de fenêtre. */
+    /* After a software reset or a reset through USB-Serial-JTAG, gpio_hold keeps USB-C on the ESP32: no window. */
     esp_reset_reason_t why = esp_reset_reason();
     if (why == ESP_RST_POWERON || why == ESP_RST_EXT || why == ESP_RST_BROWNOUT || why == ESP_RST_UNKNOWN) {
         vTaskDelay(pdMS_TO_TICKS(USB_RESCUE_WINDOW_MS));
@@ -120,13 +120,12 @@ void board_early_init(void)
     usb_serial_jtag_pull_override_vals_t detached = {.dp_pd = true, .dm_pd = true};
     usb_serial_jtag_ll_phy_enable_pull_override(&detached);
     output(USB_SEL_GPIO, GPIO_MODE_OUTPUT, USB_SEL_ESP);
-    /* Maintenu à travers les resets logiciels et celui que déclenche esptool par l'USB-Serial-JTAG : le mode
-     * téléchargement reste sur le même port, comme sur la Waveshare. Une coupure d'alimentation (ou EN) rend l'USB-C
-     * au CH342F. */
+    /* Held across software resets and the one esptool triggers through USB-Serial-JTAG: download mode stays on the
+     * same port, as on the Waveshare. A power cut (or EN) gives USB-C back to the CH342F. */
     gpio_hold_en(USB_SEL_GPIO);
     vTaskDelay(pdMS_TO_TICKS(USB_SWITCH_DISCONNECT_MS));
-    /* D+ tiré au 3V3 et forçage laissé actif : l'hôte voit un nouveau périphérique. Lever seulement le forçage
-     * laisserait D+ sans tirage : l'USB natif n'apparaîtrait pas. */
+    /* D+ pulled up to 3V3 and forcing left active: the host sees a new device. Releasing only the forcing would leave
+     * D+ without a pull-up: the native USB would not appear. */
     usb_serial_jtag_pull_override_vals_t attached = {.dp_pu = true};
     usb_serial_jtag_ll_phy_enable_pull_override(&attached);
 }
@@ -159,15 +158,15 @@ void board_led_init(void)
     };
     if (i2c_new_master_bus(&bus_cfg, &bus) != ESP_OK || i2c_master_bus_add_device(bus, &dev_cfg, &s_led) != ESP_OK) {
         s_led = NULL;
-        return; /* LED absente : le firmware tourne sans */
+        return; /* LED missing: the firmware runs without it */
     }
-    bool ok = led_write(AW2023_RSTR, 0x55); /* reset logiciel */
+    bool ok = led_write(AW2023_RSTR, 0x55); /* software reset */
     vTaskDelay(pdMS_TO_TICKS(2));
-    ok = ok && led_write(AW2023_GCR1, 0x01); /* puce activée */
+    ok = ok && led_write(AW2023_GCR1, 0x01); /* chip enabled */
     vTaskDelay(pdMS_TO_TICKS(2));
-    ok = ok && led_write(AW2023_LCTR, 0x07); /* trois LED actives, en PWM manuel */
+    ok = ok && led_write(AW2023_LCTR, 0x07); /* three LEDs enabled, manual PWM */
     for (uint8_t i = 0; ok && i < 3; i++) {
-        ok = led_write(AW2023_LCFG0 + i, 0x03) && led_write(AW2023_PWM0 + i, 0); /* courant de wican-fw, éteinte */
+        ok = led_write(AW2023_LCFG0 + i, 0x03) && led_write(AW2023_PWM0 + i, 0); /* wican-fw current, off */
     }
     if (!ok) {
         s_led = NULL;
@@ -176,7 +175,7 @@ void board_led_init(void)
 
 void board_led_rgb(uint8_t r, uint8_t g, uint8_t b)
 {
-    /* Appelée toutes les 25 ms : on n'écrit sur l'I2C qu'aux changements. */
+    /* Called every 25 ms: I2C is only written on changes. */
     const uint8_t level[3] = {r, g, b};
     for (uint8_t i = 0; i < 3; i++) {
         if (s_led_level[i] != level[i] && led_write(AW2023_PWM0 + i, level[i])) {
@@ -185,13 +184,13 @@ void board_led_rgb(uint8_t r, uint8_t g, uint8_t b)
     }
 }
 
-/* ----------------------------------------------------------------- veille ---- */
+/* ------------------------------------------------------------------ sleep ---- */
 
 static adc_oneshot_unit_handle_t s_adc;
 static adc_cali_handle_t s_cali;
 static bool s_adc_ready;
 static bool s_uart_ready;
-static char s_obd_rsp[24]; /* dernière réponse à STSLEEP0, lisible */
+static char s_obd_rsp[24]; /* last answer to STSLEEP0, printable */
 
 static bool battery_adc_init(void)
 {
@@ -204,7 +203,7 @@ static bool battery_adc_init(void)
     adc_cali_curve_fitting_config_t cali = {
         .unit_id = ADC_UNIT_1, .chan = BATTERY_ADC_CHANNEL, .atten = BATTERY_ADC_ATTEN, .bitwidth = ADC_BITWIDTH_DEFAULT};
     if (adc_cali_create_scheme_curve_fitting(&cali, &s_cali) != ESP_OK) {
-        s_cali = NULL; /* comme wican-fw : sans calibration, brut × 3300 / 4095 */
+        s_cali = NULL; /* as in wican-fw: without calibration, raw × 3300 / 4095 */
     }
     return true;
 }
@@ -237,7 +236,7 @@ bool board_battery_mv(uint32_t *mv)
     return true;
 }
 
-/* Lit jusqu'au motif ou au délai (uart_read_until_pattern de wican-fw). */
+/* Reads up to the pattern or the timeout (wican-fw uart_read_until_pattern). */
 static bool obd_read_until(char *buf, size_t size, const char *pattern, int timeout_ms)
 {
     size_t len = 0;
@@ -256,7 +255,7 @@ static bool obd_read_until(char *buf, size_t size, const char *pattern, int time
     return false;
 }
 
-/* Réponse brute rendue lisible : \r → |, le reste hors ASCII → . */
+/* Raw answer made printable: \r → |, the rest outside ASCII → . */
 static size_t obd_show(char *out, size_t size, const char *label, const char *rsp)
 {
     size_t n = (size_t)snprintf(out, size, " %s %u '", label, (unsigned)strlen(rsp));
@@ -285,7 +284,7 @@ static bool obd_sleep_command(void)
     return ok;
 }
 
-/* Délai avant que la broche d'état prenne ce niveau (0 en marche, 1 endormie), en ms ; -1 au-delà de timeout_ms. */
+/* Delay before the state pin takes this level (0 running, 1 asleep), in ms; -1 beyond timeout_ms. */
 static int obd_wait_state(int level, int timeout_ms)
 {
     for (int waited = 0; waited <= timeout_ms; waited += 10) {
@@ -315,8 +314,8 @@ static bool obd_uart_init(void)
     return s_uart_ready;
 }
 
-/* Impulsion de reset (elm327_hardreset_chip) : sort la puce du reset où notre firmware la tient, et c'est la seule
- * façon de la réveiller, son réveil par l'UART étant coupé (STSLCS). */
+/* Reset pulse (elm327_hardreset_chip): takes the chip out of the reset our firmware holds it in, and it is the only
+ * way to wake it, its UART wake-up being disabled (STSLCS). */
 static void obd_restart(void)
 {
     uart_flush_input(OBD_UART);
@@ -325,7 +324,7 @@ static void obd_restart(void)
     gpio_set_level(OBD_NRST_GPIO, 1);
 }
 
-/* elm327_sleep : POWER DOWN à 0 et broche d'état tirée bas, tenues pendant la veille. */
+/* elm327_sleep: POWER DOWN at 0 and state pin pulled low, held during sleep. */
 static void obd_sleep_pins(void)
 {
     gpio_sleep_set_pull_mode(OBD_SLEEP_GPIO, GPIO_PULLDOWN_ONLY);
@@ -349,7 +348,7 @@ int board_obd_chip_sleep(void)
         obd_read_until(banner, sizeof(banner), "\r>", OBD_UART_TIMEOUT_MS);
         obd_wait_state(0, OBD_READY_TIMEOUT_MS);
         ok = obd_sleep_command();
-        if (!ok) { /* elm327_set_baudrate : vitesse d'origine si la puce ne répond pas à 2 Mbit/s */
+        if (!ok) { /* elm327_set_baudrate: factory speed if the chip does not answer at 2 Mbit/s */
             uart_set_baudrate(OBD_UART, OBD_BAUD_DEFAULT);
             ok = obd_sleep_command();
             uart_set_baudrate(OBD_UART, OBD_BAUD);
@@ -358,7 +357,7 @@ int board_obd_chip_sleep(void)
     obd_sleep_pins();
     int asleep_ms = ok ? obd_wait_state(1, OBD_ASLEEP_TIMEOUT_MS) : -1;
     if (asleep_ms < 0) {
-        gpio_set_level(OBD_NRST_GPIO, 0); /* pas endormie : de nouveau en reset, l'état connu */
+        gpio_set_level(OBD_NRST_GPIO, 0); /* not asleep: back in reset, the known state */
     }
     return asleep_ms;
 }
@@ -385,7 +384,7 @@ size_t board_obd_chip_probe(char *out, size_t size)
     if (!obd_uart_init()) {
         return (size_t)snprintf(out, size, "XO no-uart\r");
     }
-    /* Broche d'état suivie 1,5 s après la sortie du reset, sans rien envoyer : « instant:niveau » à chaque front. */
+    /* State pin watched for 1.5 s after leaving reset, without sending anything: "time:level" on each edge. */
     size_t n = (size_t)snprintf(out, size, "XO state-before %d boot", before);
     obd_restart();
     int64_t t0 = esp_timer_get_time();
@@ -405,10 +404,10 @@ size_t board_obd_chip_probe(char *out, size_t size)
     obd_command("VTVERS\r", rsp, sizeof(rsp));
     n += obd_show(out + n, size - n, "vtvers", rsp);
     char cfg[400];
-    obd_command("STSLCS\r", cfg, sizeof(cfg)); /* état de la veille de la puce, lecture seule */
+    obd_command("STSLCS\r", cfg, sizeof(cfg)); /* chip sleep state, read-only */
     n += obd_show(out + n, size - n, "stslcs", cfg);
-    /* La séquence de la veille, carte éveillée : endormissement, état 5 s plus tard, ATI (sans réponse si elle dort),
-     * puis un second endormissement, POWER DOWN déjà tenu à 0 comme lors d'un nouvel essai. */
+    /* The sleep sequence, board awake: falling asleep, state 5 s later, ATI (no answer if it sleeps), then a second
+     * sleep request, POWER DOWN already held at 0 as on a retry. */
     int asleep_ms = board_obd_chip_sleep();
     vTaskDelay(pdMS_TO_TICKS(5000));
     int held = gpio_get_level(OBD_READY_GPIO);
@@ -417,7 +416,7 @@ size_t board_obd_chip_probe(char *out, size_t size)
     n += obd_show(out + n, size - n, "ati-asleep", rsp);
     n += (size_t)snprintf(out + n, size - n, " state-after-ati %d", gpio_get_level(OBD_READY_GPIO));
     n += (size_t)snprintf(out + n, size - n, " resleep-ms %d", board_obd_chip_sleep());
-    /* Retour à l'état de marche normal : broches libérées, POWER DOWN à son niveau de marche, puce en reset. */
+    /* Back to the normal running state: pins released, POWER DOWN at its running level, chip in reset. */
     gpio_hold_dis(OBD_SLEEP_GPIO);
     gpio_hold_dis(OBD_READY_GPIO);
     gpio_set_level(OBD_SLEEP_GPIO, OBD_SLEEP_LEVEL);
@@ -431,8 +430,8 @@ size_t board_obd_chip_probe(char *out, size_t size)
 
 #else /* Waveshare ESP32-S3-RS485-CAN */
 
-/* LED verte « RS485 » : anode au 3V3, cathode sur TXD1 (schéma). 0 l'allume. Le port RS485 ne sert pas :
- * RS485_EN reste à 0, le transceiver n'émet jamais. */
+/* Green "RS485" LED: anode to 3V3, cathode on TXD1 (schematic). 0 turns it on. The RS485 port is not used:
+ * RS485_EN stays at 0, the transceiver never transmits. */
 #define LED_GPIO GPIO_NUM_17
 #define RS485_EN_GPIO GPIO_NUM_21
 
@@ -443,7 +442,7 @@ void board_early_init(void)
 
 void board_transceiver(bool active)
 {
-    (void)active; /* TJA1051T/3 sans broche de veille câblée */
+    (void)active; /* TJA1051T/3 without a wired standby pin */
 }
 
 void board_led_init(void)
@@ -460,7 +459,7 @@ void board_led_rgb(uint8_t r, uint8_t g, uint8_t b)
 bool board_battery_mv(uint32_t *mv)
 {
     (void)mv;
-    return false; /* pas de mesure de tension : pas de veille (BOARD_HAS_SLEEP) */
+    return false; /* no voltage measurement: no sleep (BOARD_HAS_SLEEP) */
 }
 
 int board_obd_chip_sleep(void)

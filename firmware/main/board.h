@@ -1,11 +1,11 @@
-/* Ce qui change d'une carte à l'autre, choisi à la compilation (Kconfig DCIPHER_BOARD, `BOARD=wican ./idf.sh`).
+/* What changes from one board to the other, chosen at build time (Kconfig DCIPHER_BOARD, `BOARD=wican ./idf.sh`).
  *
- * - Waveshare ESP32-S3-RS485-CAN : TWAI TX/RX = GPIO15/16, transceiver TJA1051 toujours actif, LED verte sur GPIO17.
- * - MeatPi WiCAN Pro (schéma v1.51, page 3/3, et hw_config.h de wican-fw v4.52p) :
- *   TWAI TX/RX = GPIO2/1, transceiver TJA1044 dont STB (GPIO38) le met en veille, puce OBD sur le même bus
- *   tenue en reset (GPIO41), USB-C aiguillé par un PI3USB102E (GPIO11), LED RGB derrière un AW2023 en I2C.
+ * - Waveshare ESP32-S3-RS485-CAN: TWAI TX/RX = GPIO15/16, TJA1051 transceiver always active, green LED on GPIO17.
+ * - MeatPi WiCAN Pro (schematic v1.51, page 3/3, and wican-fw v4.52p hw_config.h):
+ *   TWAI TX/RX = GPIO2/1, TJA1044 transceiver put in standby by STB (GPIO38), OBD chip on the same bus
+ *   held in reset (GPIO41), USB-C routed by a PI3USB102E (GPIO11), RGB LED behind an AW2023 on I2C.
  *
- * Le reste du firmware ne connaît que ces fonctions.
+ * The rest of the firmware only knows these functions.
  */
 #pragma once
 
@@ -17,13 +17,13 @@
 #include "sdkconfig.h"
 
 #if CONFIG_DCIPHER_BOARD_WICAN_PRO
-#define BOARD_HAS_SLEEP 1 /* mesure de la batterie et veille (sleep_mode.c) */
-#define BOARD_LED_RGB true /* LED RGB : couleurs de tn_led_rgb */
+#define BOARD_HAS_SLEEP 1 /* battery measurement and sleep (sleep_mode.c) */
+#define BOARD_LED_RGB true /* RGB LED: tn_led_rgb colours */
 #define BOARD_NAME "wican-pro"
 #define BOARD_FW_SUFFIX "-wican"
 #define BOARD_CAN_TX GPIO_NUM_2
 #define BOARD_CAN_RX GPIO_NUM_1
-/* Lecteur microSD en SDMMC 4 bits (hw_config.h de wican-fw v4.52p) : archive du bus entier (archive.c). */
+/* 4-bit SDMMC microSD reader (wican-fw v4.52p hw_config.h): whole-bus archive (archive.c). */
 #define BOARD_HAS_SD 1
 #define BOARD_SD_CLK GPIO_NUM_21
 #define BOARD_SD_CMD GPIO_NUM_47
@@ -33,8 +33,8 @@
 #define BOARD_SD_D3 GPIO_NUM_48
 #define BOARD_SD_DETECT GPIO_NUM_40
 #else
-#define BOARD_HAS_SLEEP 0 /* ni mesure de tension, ni moyen de couper son alimentation (standalone.md) */
-#define BOARD_LED_RGB false /* une LED verte : motifs réseau seulement */
+#define BOARD_HAS_SLEEP 0 /* neither voltage measurement nor a way to cut its power (standalone.md) */
+#define BOARD_LED_RGB false /* one green LED: network patterns only */
 #define BOARD_NAME "waveshare"
 #define BOARD_FW_SUFFIX ""
 #define BOARD_CAN_TX GPIO_NUM_15
@@ -42,30 +42,30 @@
 #define BOARD_HAS_SD 0
 #endif
 
-/* Tout premier appel d'app_main : TX au récessif, transceiver en veille, puce OBD en reset, USB vers l'ESP32. */
+/* Very first call in app_main: TX recessive, transceiver in standby, OBD chip in reset, USB to the ESP32. */
 void board_early_init(void);
-/* GPIO TX du TWAI repris en GPIO simple au niveau haut (récessif) : démarrage, écoute seule, après fermeture. */
+/* TWAI TX GPIO taken back as a plain GPIO driven high (recessive): boot, listen-only, after closing. */
 void board_can_tx_recessive(void);
-/* Transceiver actif (true) ou en veille, sans effet sur la ligne (false). Sans broche de veille : rien à faire. */
+/* Transceiver active (true) or in standby, with no effect on the line (false). Without a standby pin: nothing to do. */
 void board_transceiver(bool active);
 void board_led_init(void);
-/* Niveaux de 0 à 255. LED d'une seule couleur : allumée dès qu'un niveau n'est pas nul. */
+/* Levels from 0 to 255. Single-colour LED: on as soon as one level is not zero. */
 void board_led_rgb(uint8_t r, uint8_t g, uint8_t b);
 
-/* Veille, WiCAN Pro seulement (BOARD_HAS_SLEEP), d'après wican-fw v4.52p. */
-/* Tension batterie arrondie au dixième (ts_battery_mv), false si la mesure échoue. */
+/* Sleep, WiCAN Pro only (BOARD_HAS_SLEEP), after wican-fw v4.52p. */
+/* Battery voltage rounded to a tenth (ts_battery_mv), false if the measurement fails. */
 bool board_battery_mv(uint32_t *mv);
-/* Puce OBD endormie comme wican-fw : impulsion de reset, STSLEEP0 sur l'UART1, POWER DOWN à 0, broches tenues. Rend
- * le délai de son endormissement après STSLEEP0, en ms ; -1 si elle ne s'endort pas (pas de « OK », broche d'état
- * restée à 0) : elle est alors remise en reset. */
+/* OBD chip put to sleep as in wican-fw: reset pulse, STSLEEP0 on UART1, POWER DOWN at 0, pins held. Returns the time
+ * it took to fall asleep after STSLEEP0, in ms; -1 if it does not fall asleep (no "OK", state pin stayed at 0): it is
+ * then put back in reset. */
 int board_obd_chip_sleep(void);
-/* Puce OBD endormie : broche d'état à 1 (0 : en marche, ou tenue en reset). */
+/* OBD chip asleep: state pin at 1 (0: running, or held in reset). */
 bool board_obd_chip_asleep(void);
-/* Réponse à STSLEEP0 du dernier board_obd_chip_sleep, rendue lisible. */
+/* Answer to STSLEEP0 from the last board_obd_chip_sleep, made printable. */
 void board_obd_chip_last(char *rsp, size_t size);
-/* Puce OBD remise en reset (NRST à 0) : repli quand elle ne s'endort pas. */
+/* OBD chip put back in reset (NRST at 0): fallback when it does not fall asleep. */
 void board_obd_chip_reset(void);
-/* XO, diagnostic, rien sur le bus CAN : broche d'état à la sortie du reset, bannière, réponses à ATI, VTVERS et STSLCS
- * (réglages de veille de la puce) à 2 Mbit/s, puis la séquence de veille carte éveillée (endormissement, état 5 s
- * après, ATI sans réponse attendue, second endormissement) et retour en reset. Une dizaine de secondes. */
+/* XO, diagnostics, nothing on the CAN bus: state pin when leaving reset, banner, answers to ATI, VTVERS and STSLCS
+ * (chip sleep settings) at 2 Mbit/s, then the sleep sequence with the board awake (falling asleep, state 5 s later,
+ * ATI with no answer expected, second sleep request) and back to reset. About ten seconds. */
 size_t board_obd_chip_probe(char *out, size_t size);

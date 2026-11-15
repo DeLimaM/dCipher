@@ -1,17 +1,17 @@
 /*
- * Veille du WiCAN Pro. Portage de light_sleep_task (main/sleep_mode.c) et d'elm327_sleep (main/elm327.c) de wican-fw
- * v4.52p, © 2022 Meatpi Electronics (Ali Slim), GNU GPL v3 ou ultérieure. La règle est dans tripsleep.c.
+ * WiCAN Pro sleep. Port of light_sleep_task (main/sleep_mode.c) and elm327_sleep (main/elm327.c) from wican-fw
+ * v4.52p, © 2022 Meatpi Electronics (Ali Slim), GNU GPL v3 or later. The rule is in tripsleep.c.
  *
- * Éveillé : tension lue toutes les 3 s. Sous 13,1 V pendant 5 min, sans ordinateur sur l'USB : le mode en cours range
- * ses affaires, transceiver en veille, LED éteinte, puce OBD endormie (STSLEEP0), puis light sleep de 2 s en boucle,
- * tension relue à chaque réveil. Au-dessus de 13,2 V pendant 1 s : redémarrage, qui refait tout depuis le début.
+ * Awake: voltage read every 3 s. Below 13.1 V for 5 min, with no computer on USB: the current mode tidies up,
+ * transceiver in standby, LED off, OBD chip asleep (STSLEEP0), then 2 s light sleeps in a loop, voltage read again on
+ * each wake-up. Above 13.2 V for 1 s: restart, which redoes everything from the start.
  *
- * Puce OBD : sa broche d'état vaut 1 quand elle dort (board.c). Relue à chaque réveil d'un light sleep, comme wican-fw :
- * trouvée éveillée (son VCHG WAKE est actif : une variation de tension peut la réveiller), elle est rendormie, six
- * fois de suite au plus.
+ * OBD chip: its state pin is 1 when it sleeps (board.c). Read again on each light sleep wake-up, as in wican-fw:
+ * found awake (its VCHG WAKE is active: a voltage change can wake it), it is put back to sleep, six times in a row at
+ * most.
  *
- * Écart à wican-fw : après ces six essais, la puce est mise en reset et la carte continue de dormir, au lieu d'un
- * redémarrage (et de 5 min éveillé). Ici, c'est la tension qui réveille la carte, pas la puce.
+ * Difference from wican-fw: after those six attempts, the chip is put in reset and the board keeps sleeping, instead
+ * of restarting (and staying awake 5 min). Here, the voltage wakes the board, not the chip.
  */
 #include "sleep_mode.h"
 
@@ -29,24 +29,24 @@
 #include "freertos/task.h"
 #include "tripsleep.h"
 
-#define REPORT_MAGIC 0x534C5032u /* « SLP2 » */
+#define REPORT_MAGIC 0x534C5032u /* "SLP2" */
 #define REASON_NONE 0u
-#define REASON_VOLTAGE 1u /* tension remontée */
+#define REASON_VOLTAGE 1u /* voltage back up */
 
-/* Bilan de la dernière veille, relu par XV après le redémarrage : la mémoire RTC survit au reset logiciel, pas à une
- * coupure (contenu quelconque au démarrage à froid, d'où la valeur magique). */
+/* Report of the last sleep, read by XV after the restart: RTC memory survives a software reset, not a power cut
+ * (arbitrary content on a cold boot, hence the magic value). */
 typedef struct {
     uint32_t magic;
     uint32_t enter_mv;
     uint32_t wake_mv;
     uint32_t naps;
-    uint8_t obd; /* au dernier contrôle. 1 : endormie ; 0 : éveillée ou sans « OK » ; 2 : abandon, tenue en reset */
+    uint8_t obd; /* at the last check. 1: asleep; 0: awake or no "OK"; 2: given up, held in reset */
     uint8_t forced;
     uint8_t reason;
-    int16_t asleep_ms; /* premier endormissement : délai après STSLEEP0, ms ; -1 : pas endormie */
-    uint32_t resleeps; /* endormissements refaits pendant la veille */
-    uint32_t woke_nap; /* première sieste où elle a été trouvée éveillée (0 : jamais) */
-    char rsp[20];      /* réponse au premier STSLEEP0 */
+    int16_t asleep_ms; /* first sleep: delay after STSLEEP0, ms; -1: not asleep */
+    uint32_t resleeps; /* sleep requests repeated during sleep */
+    uint32_t woke_nap; /* first nap in which it was found awake (0: never) */
+    char rsp[20];      /* answer to the first STSLEEP0 */
 } sleep_report_t;
 
 static RTC_NOINIT_ATTR sleep_report_t s_report;
@@ -99,7 +99,7 @@ static void sleep_task(void *arg)
     if (s_prepare != NULL) {
         s_prepare();
     }
-    board_transceiver(false); /* STB à 1 */
+    board_transceiver(false); /* STB at 1 */
     board_led_rgb(0, 0, 0);
     ts_chip_t chip = {0};
     s_report.asleep_ms = (int16_t)board_obd_chip_sleep();
@@ -118,7 +118,7 @@ static void sleep_task(void *arg)
             atomic_store(&s_state, (unsigned)ts.state);
         }
         if (ts.state != TS_SLEEPING) {
-            continue; /* tension remontée : le redémarrage suit, la puce attend */
+            continue; /* voltage back up: the restart follows, the chip waits */
         }
         switch (ts_chip_step(&chip, board_obd_chip_asleep())) {
         case TS_CHIP_RETRY:
@@ -156,7 +156,7 @@ void sleep_mode_start(sleep_prepare_t prepare)
 
 bool sleep_mode_woke(void)
 {
-    /* Avant sleep_mode_start, le bilan est encore dans s_report ; après, dans s_previous (s_report remis à zéro). */
+    /* Before sleep_mode_start, the report is still in s_report; after, in s_previous (s_report reset). */
     const sleep_report_t *r = s_previous.magic == REPORT_MAGIC ? &s_previous : &s_report;
     return r->magic == REPORT_MAGIC && r->reason == REASON_VOLTAGE;
 }

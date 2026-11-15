@@ -17,7 +17,7 @@ static microlink_t *s_ml;
 static const char *s_error = "Tailscale : pas démarré";
 static char s_detail[64];
 
-/* http://100.99.89.56:30131 → adresse et port, en ordre hôte. */
+/* http://100.99.89.56:30131 → address and port, in host order. */
 static bool parse_url(const char *url, uint32_t *ip, uint16_t *port)
 {
     char host[16];
@@ -35,7 +35,7 @@ bool tailnet_available(void)
     return true;
 }
 
-/* Le NAS tel que MicroLink le connaît : faux s'il n'a pas (encore) reçu ce pair du serveur Tailscale. */
+/* The NAS as MicroLink knows it: false if it has not (yet) received this peer from the Tailscale server. */
 static bool find_nas(uint32_t ip, microlink_peer_info_t *info)
 {
     int count = microlink_get_peer_count(s_ml);
@@ -106,7 +106,7 @@ bool tailnet_start(const char *auth_key, const char *url, uint32_t timeout_ms)
     }
     microlink_peer_info_t info;
     while (!find_nas(ip, &info) && esp_timer_get_time() < deadline) {
-        vTaskDelay(pdMS_TO_TICKS(POLL_MS)); /* la liste des pairs arrive après l'inscription */
+        vTaskDelay(pdMS_TO_TICKS(POLL_MS)); /* the peer list arrives after registration */
     }
     if (!tailnet_wake(url)) {
         describe_failure(ip);
@@ -124,7 +124,7 @@ void tailnet_stop(void)
 {
     if (s_ml != NULL) {
         microlink_stop(s_ml);
-        microlink_destroy(s_ml); /* NULL ou tâche encore vivante : gérés par MicroLink */
+        microlink_destroy(s_ml); /* NULL or task still alive: handled by MicroLink */
         s_ml = NULL;
     }
 }

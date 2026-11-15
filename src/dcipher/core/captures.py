@@ -1,13 +1,13 @@
-"""Captures reçues de la carte, et trajets qu'on en tire.
+"""Captures received from the board, and the trips drawn from them.
 
-Une capture est ce que la carte a enregistré sans interruption ; elle arrive par morceaux (`append`) ou entière, ou
-les deux (`finish` n'ajoute que ce qui manque). Le fichier reçu est la seule référence : sa taille est l'offset
-confirmé à la carte, et il n'est jamais effacé. `TripCutter` décide des trajets au fil de l'eau. Un trajet ouvert se
-remplit en direct ; à sa fin, il est reconstruit depuis les captures, sans les minutes passées moteur coupé.
+A capture is what the board recorded without interruption; it arrives in chunks (`append`) or whole, or both
+(`finish` only adds what is missing). The received file is the only reference: its size is the offset confirmed to the
+board, and it is never deleted. `TripCutter` decides trips as data comes in. An open trip fills up live; at its end,
+it is rebuilt from the captures, without the minutes spent with the engine off.
 
-L'archive du bus entier (`archive.py`) écrit elle-même ses captures : `received` ne fait que les découper et les
-décoder, à partir de `data_dir`. Les captures se lisent par blocs : la mémoire ne dépend pas de leur taille.
-Aucun chemin vers le bus.
+The whole-bus archive (`archive.py`) writes its captures itself: `received` only cuts and decodes them, from
+`data_dir`. Captures are read in blocks: memory use does not depend on their size.
+No path to the bus.
 """
 
 from __future__ import annotations
@@ -51,25 +51,25 @@ from .tripfile import (
 IFACE = "esp32"
 
 
-MAX_CAPTURE_BYTES = 32 * 1024 * 1024  # plus que le journal de la carte
+MAX_CAPTURE_BYTES = 32 * 1024 * 1024  # more than the board's log
 
 
-SETTLE_SECONDS = 150.0  # plus rien reçu depuis ce délai : le moteur est coupé depuis plus de 2 min, trajet fini
+SETTLE_SECONDS = 150.0  # nothing received for this long: the engine has been off for more than 2 min, trip finished
 
 
-# Carte redémarrée moteur tournant : sa capture suivante commence ~4 s après le dernier enregistrement de la précédente
-# (démarrage, puis bus rouvert).
+# Board restarted with the engine running: its next capture starts ~4 s after the last record of the previous one
+# (boot, then bus reopened).
 CHAIN_GAP_S = 4.0
 
 
-# Écart admis entre l'heure enchaînée et le compteur de minutes du véhicule : résolution d'une minute, plus la dérive
-# du calage. Au-delà, la carte est restée éteinte plus longtemps qu'un redémarrage : pas d'enchaînement.
+# Allowed gap between the chained time and the vehicle minute counter: one-minute resolution, plus calibration drift.
+# Beyond that, the board stayed off longer than a restart: no chaining.
 CHAIN_TOLERANCE_S = 90.0
 
 
-# Une capture est datée sur son premier morceau reçu, où son repère d'heure manque souvent (écrit quand la carte reçoit
-# l'heure, plus loin). Le trajet publié la redate sur ce repère, s'il n'est pas plus loin que ceci de l'heure qui a
-# servi au découpage.
+# A capture is dated on its first chunk received, where its time anchor is often missing (written when the board
+# receives the time, further on). The published trip re-dates it on that anchor, if it is no further than this from
+# the time used for cutting.
 REDATE_MAX_S = 90.0
 
 
@@ -81,7 +81,7 @@ class LiveResult(NamedTuple):
 
 Date = Callable[[Trip, int, int, float], TripTime]
 Allocate = Callable[[float], str]
-# Trajet reconstruit dans un fichier temporaire de `sessions` : identifiant, fichier, dernière capture coupée, heure.
+# Trip rebuilt in a temporary file of `sessions`: identifier, file, last capture cut, time.
 Publish = Callable[[str, Path, bool, TripTime], bool]
 
 
@@ -92,7 +92,7 @@ class _OpenTrip:
     source: str
     approximate: bool
     captures: list[str] = field(default_factory=list)
-    done: bool = False  # déjà publié : rejoué après un redémarrage, rien à refaire
+    done: bool = False  # already published: replayed after a restart, nothing to redo
     recorder: FrameRecorder | None = None
     raw: RawLog | None = None
     db: SessionDb | None = None
@@ -100,7 +100,7 @@ class _OpenTrip:
 
 @dataclass
 class _Settled:
-    """Trajet fermé faute de réception : si la même capture reprend avant la fin du moteur, il continue."""
+    """Trip closed for lack of data: if the same capture resumes before the engine end, it continues."""
 
     trip: _OpenTrip
     stem: str
@@ -121,7 +121,7 @@ class CaptureStore:
         data_dir: Path | None = None,
         cut: bool = True,
     ):
-        """`data_dir` : où sont les captures, si un autre les écrit. `cut` faux : captures gardées, aucun trajet."""
+        """`data_dir`: where the captures are, if someone else writes them. `cut` false: captures kept, no trip."""
         self.folder = folder
         self.data_dir = data_dir or folder
         self.cut = cut
@@ -148,7 +148,7 @@ class CaptureStore:
         self._last_received = time.time()
         self.trips.mkdir(parents=True, exist_ok=True)
 
-    # ------------------------------------------------------------------ fichiers ----
+    # --------------------------------------------------------------------- files ----
 
     def _data(self, stem: str) -> Path:
         return self.data_dir / f"{stem}.bin"
@@ -157,7 +157,7 @@ class CaptureStore:
         return self.folder / f"{stem}.json"
 
     def _manifest(self, stem: str, t0: float) -> Path:
-        """Par capture de départ et heure : le même trajet rejoué retombe dessus, deux trajets distincts jamais."""
+        """By starting capture and time: the same trip replayed lands on it, two distinct trips never do."""
         return self.trips / f"{stem}-{round(t0 * 1000)}.json"
 
     def _meta(self, stem: str) -> dict[str, Any] | None:
@@ -185,11 +185,11 @@ class CaptureStore:
         )
         self._mode, self._firmware = str(meta["mode"]), str(meta["firmware"])
 
-    # ------------------------------------------------------------------ trajets ----
+    # -------------------------------------------------------------------- trips ----
 
     def _new_writer(self, trip: _OpenTrip) -> None:
         base = self.sessions / trip.session_id
-        # Reprise : la session se refait depuis les captures, une base à moitié écrite ne se continue pas.
+        # Recovery: the session is rebuilt from the captures, a half-written database is not continued.
         for leftover in (base.with_suffix(".sqlite"), base.with_name(f"{trip.session_id}.sqlite-journal")):
             leftover.unlink(missing_ok=True)
         trip.db = SessionDb(
@@ -217,7 +217,7 @@ class CaptureStore:
     def _start_trip(self, t0: float) -> None:
         assert self._stem is not None
         path = self._manifest(self._stem, t0)
-        if path.exists():  # rejeu après un redémarrage : même identifiant, et rien à refaire s'il est publié
+        if path.exists():  # replay after a restart: same identifier, and nothing to redo if it is published
             manifest = json.loads(path.read_text(encoding="utf-8"))
             session_id, done = str(manifest["session"]), bool(manifest["done"])
         else:
@@ -232,10 +232,10 @@ class CaptureStore:
         return next((s for record in TripReader(self._data(stem)) if (s := anchor_start(record)) is not None), None)
 
     def _redated(self, trip: _OpenTrip) -> dict[str, tuple[float, str]]:
-        """Début de chaque capture du trajet pour le fichier publié, et sa source.
+        """Start of each capture of the trip for the published file, and its source.
 
-        Le repère d'heure de la capture s'il est arrivé après sa datation ; une capture enchaînée suit le décalage de
-        la précédente. Les métadonnées gardent l'heure du découpage : un trajet rejoué retombe sur ses manifestes.
+        The capture's time anchor if it arrived after the capture was dated; a chained capture follows the offset of
+        the previous one. The metadata keep the cutting time: a replayed trip lands on its manifests.
         """
         starts: dict[str, tuple[float, str]] = {}
         shift = 0.0
@@ -255,11 +255,11 @@ class CaptureStore:
         return starts
 
     def _write_trip(self, trip: _OpenTrip, last_engine: float, out: BinaryIO) -> tuple[bool, TripTime]:
-        """Le trajet retrouvé dans ses captures, du premier régime au dernier plus un rien.
+        """The trip found in its captures, from the first engine speed to the last plus a little.
 
-        Les bornes se lisent à l'heure du découpage, les enregistrements s'écrivent à l'heure redatée (`_redated`) ;
-        une capture qui chevaucherait la précédente est repoussée à sa suite. Rend la fin coupée ou non, et l'heure du
-        trajet publié.
+        Bounds are read at the cutting time, records are written at the re-dated time (`_redated`); a capture that
+        would overlap the previous one is pushed after it. Returns whether the end was cut, and the time of the
+        published trip.
         """
         end = last_engine + TAIL_S
         starts = self._redated(trip)
@@ -298,7 +298,7 @@ class CaptureStore:
                 else:
                     writer.add(TripEvent(ms, record.kind, record.detail))
             ends_inside = last_frame is not None and last_frame > end
-            truncated = reader.truncated and not ends_inside  # coupée après la fin du trajet : sans effet sur lui
+            truncated = reader.truncated and not ends_inside  # cut after the end of the trip: no effect on it
         source = first_source if first_source == ANCHOR else trip.source
         return truncated, TripTime(t0, approximate, source)
 
@@ -342,7 +342,7 @@ class CaptureStore:
 
     def _begin(self, stem: str, header: Trip, when: TripTime) -> None:
         self._settled = None
-        if when.approximate:  # date incertaine : impossible de savoir si elle prolonge le trajet ouvert
+        if when.approximate:  # uncertain date: impossible to know whether it extends the open trip
             self._stop_open_trip()
         trip = self._open
         prior = None
@@ -374,11 +374,11 @@ class CaptureStore:
             trip.approximate = trip.approximate or when.approximate
 
     def _chained(self, header: Trip, when: TripTime) -> TripTime:
-        """Capture d'un autre démarrage de la carte, datée par le seul compteur de minutes : plutôt à la suite de la
-        capture précédente de l'archive, si le compteur le confirme.
+        """Capture from another board boot, dated only by the minute counter: rather right after the previous capture
+        in the archive, if the counter confirms it.
 
-        La carte qui redémarre en route envoie souvent sa capture après un autre redémarrage, donc sans heure exacte ;
-        à la minute près, elle chevaucherait ou laisserait un trou avec ses voisines, et le trajet serait coupé.
+        A board that restarts on the road often sends its capture after another restart, hence without an exact
+        time; to the nearest minute, it would overlap or leave a gap with its neighbours, and the trip would be cut.
         """
         if when.source != VEHICLE_CLOCK or self._stem is None or not self._cutter.last_ts:
             return when
@@ -391,7 +391,7 @@ class CaptureStore:
         return TripTime(start, False, CHAINED)
 
     def resume(self) -> None:
-        """Après un redémarrage du service : l'état se recalcule depuis la dernière capture."""
+        """After a service restart: the state is recomputed from the last capture."""
         with self._lock:
             try:
                 stem = (self.folder / "latest").read_text(encoding="ascii").strip()
@@ -421,7 +421,7 @@ class CaptureStore:
                 trip.captures.append(stem)
             self._ingest_file(stem)
             if self._open is not None and self._open.done and not meta.get("complete"):
-                # Publié par settle() avant le redémarrage, capture pas finie : la suite doit pouvoir le recoller.
+                # Published by settle() before the restart, capture not finished: the rest must be able to attach to it.
                 trip, cutter = self._open, self._cutter
                 self._stop_open_trip()
                 self._settled = _Settled(trip, stem, cutter.last_engine, cutter.last_ts)
@@ -434,7 +434,7 @@ class CaptureStore:
                 self._ingest(block)
 
     def _replay(self, stem: str, trip: _OpenTrip, limit: int | None = None) -> None:
-        """Les enregistrements d'une capture (ses `limit` premiers octets) réécrits dans le trajet ouvert."""
+        """The records of a capture (its first `limit` bytes) rewritten into the open trip."""
         meta = self._meta(stem)
         assert meta is not None
         start = float(meta["start"])
@@ -444,7 +444,7 @@ class CaptureStore:
                 self._write(record, ts)
 
     def session_ids(self) -> set[str]:
-        """Le trajet en cours de réception, à tenir à l'écart de la synchro : il changera encore."""
+        """The trip being received, to keep away from sync: it will still change."""
         trip = self._open
         return {trip.session_id} if trip is not None and not trip.done else set()
 
@@ -454,7 +454,7 @@ class CaptureStore:
     def append(
         self, boot: int, session: int, offset: int, chunk: bytes, uptime_ms: int, now: float | None = None
     ) -> LiveResult:
-        """Ajoute un morceau. Refusé si la carte n'est pas à l'offset du NAS : la réponse lui dit où reprendre."""
+        """Adds a chunk. Refused if the board is not at the NAS offset: the answer tells it where to resume."""
         now = time.time() if now is None else now
         stem = f"{boot}-{session}"
         with self._lock:
@@ -470,7 +470,7 @@ class CaptureStore:
                 if header.boot_id != boot or header.session != session:
                     raise TripFormatError("en-tête d'une autre capture")
                 self._begin(stem, header, self.date(header, boot, uptime_ms, now))
-            # D'abord sur le disque : un trajet qui finit dans ce morceau se reconstruit depuis la capture.
+            # On disk first: a trip that ends in this chunk is rebuilt from the capture.
             with self._data(stem).open("ab") as fh:
                 fh.write(chunk)
             if stem == self._stem:
@@ -478,7 +478,7 @@ class CaptureStore:
                     self._continue_settled(chunk, current)
                     self._ingest(chunk)
                 except TripFormatError:
-                    os.truncate(self._data(stem), current)  # la capture ne contient que du valide : la reprise le relit
+                    os.truncate(self._data(stem), current)  # the capture only contains valid data: recovery rereads it
                     self._broken.add(stem)
                     raise
             self._last_received = now
@@ -487,9 +487,9 @@ class CaptureStore:
     def received(
         self, stem: str, offset: int, chunk: bytes, boot: int, uptime_ms: int, now: float | None = None
     ) -> None:
-        """Morceau d'une capture déjà écrit dans `data_dir` par l'archive, à partir de `offset` : découpé et décodé.
+        """Chunk of a capture already written to `data_dir` by the archive, from `offset`: cut and decoded.
 
-        L'archive a déjà accusé réception : une capture illisible est seulement écartée du découpage.
+        The archive has already acknowledged it: an unreadable capture is only left out of the cutting.
         """
         now = time.time() if now is None else now
         with self._lock:
@@ -499,7 +499,7 @@ class CaptureStore:
                 if self._meta(stem) is None:
                     if offset:
                         raise TripFormatError("capture sans son début")
-                    first = parse_trip(chunk)  # tout le morceau : un repère d'heure y est peut-être déjà
+                    first = parse_trip(chunk)  # the whole chunk: a time anchor may already be in it
                     self._begin(stem, first, self._chained(first, self.date(first, boot, uptime_ms, now)))
                 if stem == self._stem:
                     self._continue_settled(chunk, offset)
@@ -510,7 +510,7 @@ class CaptureStore:
             self._last_received = now
 
     def finish(self, trip: Trip, body: bytes, when: TripTime, now: float) -> tuple[list[str], bool]:
-        """La capture entière, empreinte vérifiée : n'ajoute que la fin qui n'était pas arrivée en direct."""
+        """The whole capture, hash checked: only adds the end that did not arrive live."""
         stem = f"{trip.boot_id}-{trip.session}"
         with self._lock:
             self._touched = [self._open.session_id] if self._open is not None and not self._open.done else []
@@ -534,7 +534,7 @@ class CaptureStore:
             return list(dict.fromkeys(self._touched)), self._decoded
 
     def settle(self, now: float | None = None) -> None:
-        """À appeler régulièrement : la carte peut avoir perdu le courant sans rien dire."""
+        """To call regularly: the board may have lost power without saying anything."""
         now = time.time() if now is None else now
         with self._lock:
             if self._open is not None and now - self._last_received >= SETTLE_SECONDS:
@@ -544,18 +544,18 @@ class CaptureStore:
                 self._settled = _Settled(trip, stem, cutter.last_engine, cutter.last_ts)
 
     def _continue_settled(self, chunk: bytes, known: int) -> None:
-        """Le direct a seulement pris du retard : la suite de la capture prolonge le trajet fermé par settle().
+        """Live data was only delayed: the rest of the capture extends the trip closed by settle().
 
-        Décidé sur l'heure des données, comme le découpage : si le premier enregistrement du morceau tombe moins de
-        CUT_AFTER_S après le dernier régime, le trajet est rouvert sous le même identifiant et réécrit depuis ses
-        captures, jusqu'au morceau qui arrive (`known` octets de la capture en cours).
+        Decided on the data time, like the cutting: if the chunk's first record falls less than CUT_AFTER_S after
+        the last engine speed, the trip is reopened under the same identifier and rewritten from its captures, up to
+        the incoming chunk (`known` bytes of the current capture).
         """
         settled = self._settled
         if settled is None or settled.stem != self._stem:
             return
         frames = [r for r in copy.deepcopy(self._stream).feed(chunk) if isinstance(r, TripFrame)]
         if not frames:
-            return  # rien d'entier dans ce morceau : la décision attend le suivant
+            return  # nothing complete in this chunk: the decision waits for the next one
         self._settled = None
         if self._start + frames[0].ms / 1000 - settled.last_engine >= CUT_AFTER_S:
             return
@@ -574,7 +574,7 @@ class CaptureStore:
         self._touched.append(trip.session_id)
 
     def flush(self) -> tuple[list[str], bool]:
-        """Rien d'autre n'arrivera : le trajet ouvert se termine tout de suite."""
+        """Nothing else will arrive: the open trip ends right away."""
         with self._lock:
             self._settled = None
             self._stop_open_trip()

@@ -1,6 +1,6 @@
-"""Intégration réelle : noyau (vcan + can-isotp), simulateur et logger.
+"""Real integration: kernel (vcan + can-isotp), simulator and logger.
 
-Sauté si vcan0 n'existe pas (création : voir firmware/../logger/README).
+Skipped if vcan0 does not exist (creation: see firmware/../logger/README).
 """
 
 import socket
@@ -49,7 +49,7 @@ def test_sim_and_record_on_vcan(tmp_path):
     assert con.execute("SELECT vin FROM session").fetchone() == ("SIMULATEUR0000001",)
     assert con.execute("SELECT COUNT(*) FROM sample WHERE signal='boost_kpa'").fetchone()[0] > 0
     raw = next(tmp_path.glob("*.log"))
-    # la capture brute redonne la même couche décodée
+    # the raw capture gives back the same decoded layer
     subprocess.run([exe, "redecode", raw], check=True, capture_output=True)
     con2 = sqlite3.connect(raw.with_suffix(".redecode.sqlite"))
     q = "SELECT signal, COUNT(*) FROM sample GROUP BY signal ORDER BY signal"

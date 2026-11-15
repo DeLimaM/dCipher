@@ -1,6 +1,6 @@
-"""Les trajets enregistrés : liste, lecture en lecture seule (SQLite), résumés, mesures en mémoire.
+"""Recorded trips: list, read-only reading (SQLite), summaries, measures in memory.
 
-Lecture seule : ce module n'ouvre jamais le bus et n'écrit jamais dans les sessions.
+Read-only: this module never opens the bus and never writes to the sessions.
 """
 
 from __future__ import annotations
@@ -40,20 +40,20 @@ from .measures import (
     RATE_SIGNAL,
 )
 
-LIVE_STALE_SECONDS = 20.0  # sans écriture depuis ce délai : session interrompue, pas en direct
+LIVE_STALE_SECONDS = 20.0  # not written for this long: interrupted session, not live
 
 
 MAX_POINTS_PER_SIGNAL = 20000
 
 
-MAX_CACHED_SERIES = 4  # trajets gardés en mémoire pour les statistiques d'une portion
+MAX_CACHED_SERIES = 4  # trips kept in memory for the statistics of a span
 
 
-TRIP_MIN_KM = 0.2  # en dessous : essai à l'arrêt ou manœuvre, pas un trajet
+TRIP_MIN_KM = 0.2  # below that: stationary test or manoeuvre, not a trip
 
 
 def _uses_wal(path: Path) -> bool:
-    """Octet 18 de l'en-tête SQLite : 2 pour le WAL, 1 pour le journal classique."""
+    """Byte 18 of the SQLite header: 2 for WAL, 1 for the classic journal."""
     try:
         with path.open("rb") as fh:
             fh.seek(18)
@@ -63,8 +63,8 @@ def _uses_wal(path: Path) -> bool:
 
 
 def open_readonly(path: Path) -> sqlite3.Connection:
-    # Montage en lecture seule (NAS) : SQLite n'y peut pas créer le -shm d'une base en WAL, qui est donc figée.
-    # Une base en journal classique (direct reçu par le NAS) se lit normalement : les verrous y fonctionnent.
+    # Read-only mount (NAS): SQLite cannot create the -shm of a WAL database there, which is therefore frozen.
+    # A database with a classic journal (live data received by the NAS) reads normally: locks work there.
     frozen = not os.access(path.parent, os.W_OK) and _uses_wal(path)
     immutable = "&immutable=1" if frozen else ""
     return sqlite3.connect(
@@ -77,7 +77,7 @@ def parse_iso(text: str | None) -> float | None:
 
 
 def _integral(db: sqlite3.Connection, signal: str) -> tuple[float | None, float | None]:
-    """Intégrale sur le temps (valeur × heures, chaque valeur tenue 30 s au plus) et maximum d'un signal."""
+    """Time integral (value × hours, each value held 30 s at most) and maximum of a signal."""
     return db.execute(
         "SELECT SUM(v * dt) / 3600, MAX(v) FROM (SELECT value AS v, "
         "MIN(LEAD(ts) OVER (ORDER BY ts) - ts, ?) AS dt FROM sample WHERE signal = ?)",
@@ -86,7 +86,7 @@ def _integral(db: sqlite3.Connection, signal: str) -> tuple[float | None, float 
 
 
 def _trip_summary(db: sqlite3.Connection) -> dict[str, Any]:
-    """Ce qu'il faut pour reconnaître un trajet dans une longue liste, sans charger ses mesures."""
+    """What is needed to recognise a trip in a long list, without loading its measures."""
     distance, top_speed = _integral(db, "speed")
     if distance is None:
         distance, top_speed = _integral(db, "speed_can")
@@ -114,7 +114,7 @@ class SessionStore:
         default_factory=OrderedDict
     )
     _series_lock: threading.Lock = field(default_factory=threading.Lock)
-    # Résumé de chaque trajet terminé (onglet All trips) : quelques Ko, gardés tant que cette version existe.
+    # Summary of each finished trip (All trips tab): a few KB, kept as long as this version exists.
     _totals: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
     _totals_lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -126,7 +126,7 @@ class SessionStore:
         key = (
             stat.st_mtime,
             stat.st_size + (wal_stat.st_size if wal_stat else 0),
-        )  # lire une base touche la date du WAL
+        )  # reading a database touches the WAL's date
         cached = self._cache.get(path)
         if cached is not None and cached[0] == key and not cached[1]["live"]:
             return cached[1]
@@ -146,7 +146,7 @@ class SessionStore:
         info = {
             "id": path.name.split(".", 1)[0],
             "file": path.name,
-            "stamp": f"{key[0]}-{key[1]}",  # change si le fichier change : identifie cette version du trajet
+            "stamp": f"{key[0]}-{key[1]}",  # changes if the file changes: identifies this version of the trip
             "redecoded": ".redecode." in path.name,
             "started": row[0],
             "ended": ended,
@@ -192,7 +192,7 @@ class SessionStore:
         return self.root / info["file"]
 
     def signal_catalog(self, db: sqlite3.Connection) -> dict[str, dict[str, Any]]:
-        # Libellé et unité des définitions actuelles : les anciennes sessions gardent ceux de leur enregistrement.
+        # Label and unit from the current definitions: old sessions keep those from their recording.
         known = {x.name: x for x in (*self.defs.signals, *self.defs.derived, *self.defs.broadcast)} if self.defs else {}
         catalog = {
             name: {
@@ -210,7 +210,7 @@ class SessionStore:
         return catalog
 
     def load_series(self, info: dict[str, Any]) -> dict[str, tuple[list[float], list[float]]]:
-        """Les mesures d'un trajet. Partagées entre requêtes une fois le trajet terminé : à ne pas modifier."""
+        """The measures of a trip. Shared between requests once the trip is finished: do not modify."""
         if info["live"]:
             return self._read_series(info)
         key = (info["file"], info["stamp"])
@@ -279,7 +279,7 @@ class SessionStore:
             heat = heatmap(columns["rpm"], measure_column(series, heat_y, start, n, changes), heat_label(heat_y))
         t0 = info["t0"] or 0.0
         table = measure_rows(series, catalog, changes, start, end)
-        for row in table:  # instants des extrêmes, comme ceux de session_data : la page y saute
+        for row in table:  # times of the extremes, like those of session_data: the page jumps to them
             row["min_t"] = round(row.pop("min_ts") - t0, 3)
             row["max_t"] = round(row.pop("max_ts") - t0, 3)
         return {
@@ -292,7 +292,7 @@ class SessionStore:
         }
 
     def session_counts(self, info: dict[str, Any]) -> dict[str, int]:
-        """Compteurs d'événements seuls (manques, refus, trames d'erreur) : assez légers pour suivre le direct."""
+        """Event counters only (misses, refusals, error frames): light enough to follow live."""
         original = self.root / f"{info['id']}.sqlite"
         source = original if info["redecoded"] and original.exists() else self.path_of(info)
         with open_readonly(source) as db:
@@ -300,7 +300,7 @@ class SessionStore:
 
     def session_events(self, info: dict[str, Any]) -> dict[str, Any]:
         t0 = info["t0"] or 0.0
-        # Manques et refus viennent du poller : ils ne sont que dans la session d'origine, pas dans un recalcul.
+        # Misses and refusals come from the poller: they are only in the original session, not in a recomputation.
         original = self.root / f"{info['id']}.sqlite"
         source = original if info["redecoded"] and original.exists() else self.path_of(info)
         with open_readonly(source) as db:
@@ -328,20 +328,20 @@ class SessionStore:
         }
 
     def finished_trips(self) -> tuple[dict[str, Any], ...]:
-        """Ce que cumule l'onglet All trips : les trajets (pas les essais à l'arrêt), sauf celui en direct."""
+        """What the All trips tab adds up: the trips (not stationary tests), except the live one."""
         return tuple(s for s in self.list_sessions() if s["kind"] == "trip" and not s["live"])
 
     def trip_totals(self, info: dict[str, Any]) -> dict[str, Any]:
-        """Le résumé cumulable d'un trajet terminé, calculé une fois par version du fichier."""
+        """The additive summary of a finished trip, computed once per file version."""
         key = (info["file"], info["stamp"])
         with self._totals_lock:
             found = self._totals.get(key)
         if found is not None:
             return found
         with self._series_lock:
-            series = self._series.get(key)  # déjà en mémoire si le trajet vient d'être ouvert
+            series = self._series.get(key)  # already in memory if the trip was just opened
         if series is None:
-            series = self._read_series(info)  # pas load_series : parcourir les trajets évincerait ceux qu'on regarde
+            series = self._read_series(info)  # not load_series: scanning the trips would evict the ones being viewed
         with open_readonly(self.path_of(info)) as db:
             changes = on_change_names(self.signal_catalog(db))
         found = trip_totals(series, changes, info["t0"] or 0.0, info["t1"] or 0.0)
@@ -355,7 +355,7 @@ class SessionStore:
         )
         wanted = {(info["file"], info["stamp"]) for info in infos}
         with self._totals_lock:
-            for key in [k for k in self._totals if k not in wanted]:  # trajet recalculé ou supprimé
+            for key in [k for k in self._totals if k not in wanted]:  # trip recomputed or deleted
                 del self._totals[key]
         return merged
 

@@ -1,4 +1,4 @@
-"""firmware/tools/provision.py : validation des réglages et contenu de la partition NVS."""
+"""firmware/tools/provision.py: settings validation and NVS partition content."""
 
 import importlib.util
 from pathlib import Path

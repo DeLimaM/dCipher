@@ -1,5 +1,5 @@
-/* Statistiques : celles du trajet ouvert (portées Live et Trip, ou de la sélection) et celles de tous les trajets
-   (All trips), même mise en page : indicateurs, temps par bande, étendue de chaque mesure, carte moteur. */
+/* Statistics: those of the open trip (Live and Trip scopes, or the selection) and those of all trips
+   (All trips), same layout: indicators, time per band, range of each measure, engine map. */
 "use strict";
 
 const BAND_KEYS = ["speed", "rpm", "pedal", "boost"];
@@ -19,7 +19,7 @@ function bandsCard(key, histogram) {
   const card = el("div", { class: "card panel", "data-g": typeOf(key) }, el("h4", {}, el("span", { class: "mi" }, icon(MEASURE_ICON[key])), el("span", { class: "u", text: histogram.unit })));
   const used = histogram.bands.map((b, i) => (b.seconds ? i : -1)).filter((i) => i >= 0);
   if (!used.length) { card.append(el("div", { class: "empty", text: "–" })); return card; }
-  // Bandes vides ou presque en queue : masquées, la place va aux autres.
+  // Empty or nearly empty bands at the tail: hidden, the room goes to the others.
   let last = used[used.length - 1];
   while (last > used[0] + 2 && histogram.bands[last].share < 0.005) last -= 1;
   const bands = histogram.bands.slice(used[0], last + 1);
@@ -47,7 +47,7 @@ function rangeBar(row, id) {
   if (row.median !== null && row.median !== undefined) bar.append(el("i", { class: "med", style: `left:calc(${X(row.median)}% - 1.5px)` }));
   return bar;
 }
-/* Un clic sur un min ou un max : l'instant dans le trajet ouvert, ou le trajet où il a eu lieu. */
+/* A click on a min or a max: the instant in the open trip, or the trip where it happened. */
 function extremeCell(row, kind, overall) {
   const digits = row.digits;
   const tripId = overall ? row[`${kind}_trip`] : S.info && S.info.id;
@@ -126,7 +126,7 @@ function statsLayout(kpis, histograms, table, heat, side, overall, total) {
     side);
 }
 
-/* ---------- le trajet ouvert ---------- */
+/* ---------- the open trip ---------- */
 async function renderTripStats(view) {
   const id = S.info.id;
   const scope = S.sel ? `?from=${S.sel[0]}&to=${S.sel[1]}` : "";
@@ -151,8 +151,8 @@ async function renderTripStats(view) {
   afterRender();
 }
 
-/* ---------- tous les trajets ---------- */
-/* Ce que le cumul laisse de côté, pour l'infobulle de l'indicateur des trajets. */
+/* ---------- all trips ---------- */
+/* What the total leaves aside, for the tooltip of the trips indicator. */
 function leftOut() {
   const live = S.sessions.some((s) => s.live);
   const stationary = S.sessions.filter((s) => !s.live && s.kind !== "trip").length;

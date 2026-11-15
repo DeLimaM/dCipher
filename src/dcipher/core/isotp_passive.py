@@ -1,8 +1,8 @@
-"""Réassemblage ISO-TP passif à partir de trames CAN brutes.
+"""Passive ISO-TP reassembly from raw CAN frames.
 
-Sert à décoder ce qui passe sur le bus (en direct ou depuis une capture
-`candump`), indépendamment de qui a émis la requête. N'émet jamais rien :
-le contrôle de flux est envoyé par la socket ISO-TP du noyau côté poller.
+Used to decode what goes over the bus (live or from a `candump`
+capture), regardless of who sent the request. Never transmits anything:
+flow control is sent by the kernel ISO-TP socket on the poller side.
 """
 
 from __future__ import annotations
@@ -25,17 +25,17 @@ class PassiveIsoTp:
         self.errors = 0
 
     def feed(self, can_id: int, data: bytes) -> bytes | None:
-        """Renvoie le message complet quand la dernière trame arrive."""
+        """Returns the complete message when the last frame arrives."""
         if can_id not in self.can_ids or not data:
             return None
         pci = data[0] >> 4
-        if pci == 0x0:  # trame unique
+        if pci == 0x0:  # single frame
             length = data[0] & 0x0F
             if length == 0 or length > len(data) - 1:
                 self.errors += 1
                 return None
             return bytes(data[1 : 1 + length])
-        if pci == 0x1:  # première trame
+        if pci == 0x1:  # first frame
             if len(data) < 8:
                 self.errors += 1
                 return None
@@ -45,7 +45,7 @@ class PassiveIsoTp:
                 return None
             self._pending[can_id] = _Pending(total=total, next_sn=1, buf=bytearray(data[2:]))
             return None
-        if pci == 0x2:  # trame consécutive
+        if pci == 0x2:  # consecutive frame
             pending = self._pending.get(can_id)
             if pending is None:
                 return None
@@ -59,4 +59,4 @@ class PassiveIsoTp:
                 del self._pending[can_id]
                 return bytes(pending.buf[: pending.total])
             return None
-        return None  # contrôle de flux (0x3) ou type inconnu
+        return None  # flow control (0x3) or unknown type

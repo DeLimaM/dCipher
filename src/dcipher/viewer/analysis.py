@@ -1,7 +1,7 @@
-"""Les calculs sur un trajet : statistiques pondérées, histogrammes, carte moteur, indicateurs, réduction des points.
+"""Computations on a trip: weighted statistics, histograms, engine map, indicators, point reduction.
 
-Et leur cumul sur tous les trajets : chaque trajet est résumé une fois (`trip_totals`), les résumés s'additionnent
-(`merge_totals`) sans relire les mesures.
+And their total over all trips: each trip is summarised once (`trip_totals`), the summaries add up
+(`merge_totals`) without rereading the measures.
 """
 
 from __future__ import annotations
@@ -20,13 +20,13 @@ from .measures import (
     source_of,
 )
 
-HOLD_CAP_SECONDS = 30.0  # une valeur n'est pas prolongée au-delà : au-delà, on ne sait pas
+HOLD_CAP_SECONDS = 30.0  # a value is not extended beyond this: beyond it, nothing is known
 
 
 COUNTER_MODULO = 256
 
 
-COUNTER_MAX_STEP = 64  # saut plus grand : compteur remis à zéro, pas du carburant
+COUNTER_MAX_STEP = 64  # larger jump: counter reset, not fuel
 
 
 ENGINE_RUNNING_RPM = 300.0
@@ -35,7 +35,7 @@ ENGINE_RUNNING_RPM = 300.0
 MOVING_KMH = 1.0
 
 
-CUT_MIN_RPM = 900.0  # coupure d'injection : moteur entraîné au-dessus du ralenti
+CUT_MIN_RPM = 900.0  # fuel cut-off: engine driven above idle
 
 
 RPM_EDGES = (0, 800, 1200, 1600, 2000, 2500, 3000, 4000, 7000)
@@ -47,7 +47,7 @@ SPEED_EDGES = (0, 1, 10, 30, 50, 70, 90, 110, 130, 250)
 PEDAL_EDGES = (0, 1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 101)
 
 
-BOOST_BAR_EDGES = (-0.5, 0.05, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.5, 3)  # jusqu'à 0,05 : pas de suralimentation
+BOOST_BAR_EDGES = (-0.5, 0.05, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.5, 3)  # up to 0.05: no boost
 
 
 HEAT_RPM_STEP = 250
@@ -59,8 +59,8 @@ HEAT_RPM_MAX = 5000
 HEAT_Y_BINS = 16
 
 
-# Tous trajets confondus, l'échelle verticale de la carte n'est connue qu'à la fin : chaque trajet compte son temps
-# dans des cases fines, regroupées ensuite par paquets entiers. Une case fine ne tombe jamais à cheval sur deux cases.
+# Over all trips, the engine map's vertical scale is only known at the end: each trip counts its time in fine
+# cells, grouped afterwards into whole packs. A fine cell never straddles two cells.
 HEAT_MEASURES = ("torque", "load", "boost")
 
 
@@ -75,8 +75,8 @@ HISTOGRAMS = {
 }
 
 
-# Tous trajets confondus, les centiles se lisent sur un histogramme additionnable : chaque trajet compte son temps
-# par case de cette largeur (unité de la mesure), le cumul additionne les cases. Précision : une demi-case.
+# Over all trips, percentiles are read from an additive histogram: each trip counts its time per cell of this
+# width (unit of the measure), the total adds the cells. Precision: half a cell.
 PERCENTILE_STEP = {
     "speed": 1.0,
     "rpm": 25.0,
@@ -114,7 +114,7 @@ def measure_rows(
     start: float,
     end: float,
 ) -> list[dict[str, Any]]:
-    """Statistiques d'une portion, une ligne par mesure, dans l'unité de la mesure."""
+    """Statistics of a span, one row per measure, in the measure's unit."""
     rows = []
     for measure in MEASURES:
         source = source_of(measure, series)
@@ -143,7 +143,7 @@ def measure_rows(
 
 
 def on_change_names(catalog: dict[str, dict[str, Any]]) -> frozenset[str]:
-    """Trames diffusées : enregistrées à chaque changement, leur valeur reste valable jusqu'au suivant."""
+    """Broadcast frames: recorded on each change, their value stays valid until the next one."""
     return frozenset(n for n, entry in catalog.items() if str(entry.get("source", "")).startswith("can:"))
 
 
@@ -152,11 +152,11 @@ def cap_for(name: str, on_change: frozenset[str]) -> float:
 
 
 class CounterRate:
-    """Convertit le compteur de carburant (modulo 256, vu aux changements) en comptes/s lissés."""
+    """Converts the fuel counter (modulo 256, seen on changes) into smoothed counts/s."""
 
     WINDOW = 5.0
     EMIT_EVERY = 1.0
-    GAP = 2.0  # sans changement depuis ce délai : injection coupée, débit nul
+    GAP = 2.0  # no change for this long: fuel cut off, zero flow
 
     def __init__(self) -> None:
         self._previous: tuple[float, float] | None = None
@@ -191,10 +191,10 @@ def counter_total(values: list[float]) -> float:
 def weighted_pairs(
     ts: list[float], vs: list[float], start: float, end: float, cap: float = HOLD_CAP_SECONDS
 ) -> tuple[list[tuple[float, float]], list[int]]:
-    """Chaque valeur et sa durée de validité dans [start, end], et les indices des mesures vues."""
+    """Each value and how long it is valid within [start, end], and the indices of the measures seen."""
     first = max(bisect_right(ts, start) - 1, 0)
     pairs: list[tuple[float, float]] = []
-    seen: list[int] = []  # min et max couvrent toutes les mesures, même sans poids dans la moyenne
+    seen: list[int] = []  # min and max cover all measures, even those without weight in the average
     for i in range(first, len(ts)):
         if ts[i] > end:
             break
@@ -209,7 +209,7 @@ def weighted_pairs(
 def weighted_stats(
     ts: list[float], vs: list[float], start: float, end: float, cap: float = HOLD_CAP_SECONDS
 ) -> dict[str, Any] | None:
-    """Statistiques pondérées par le temps : une valeur compte tant qu'elle reste la dernière connue."""
+    """Time-weighted statistics: a value counts as long as it stays the last known one."""
     if not ts or end <= start:
         return None
     pairs, seen = weighted_pairs(ts, vs, start, end, cap)
@@ -247,7 +247,7 @@ def weighted_stats(
 
 
 def value_bins(pairs: list[tuple[float, float]], step: float) -> dict[int, float]:
-    """Temps passé par case de largeur `step` : l'histogramme additionnable d'une mesure."""
+    """Time spent per cell of width `step`: the additive histogram of a measure."""
     bins: dict[int, float] = {}
     for value, duration in pairs:
         key = math.floor(value / step + 1e-9)
@@ -256,7 +256,7 @@ def value_bins(pairs: list[tuple[float, float]], step: float) -> dict[int, float
 
 
 def bins_quantile(bins: dict[int, float], step: float, q: float, low: float, high: float) -> float | None:
-    """Centile approché par le cumul des cases : le milieu de la case atteinte, borné par le min et le max vrais."""
+    """Percentile approximated from the cell totals: the middle of the cell reached, bounded by the true min and max."""
     total = sum(bins.values())
     if total <= 0:
         return None
@@ -271,7 +271,7 @@ def bins_quantile(bins: dict[int, float], step: float, q: float, low: float, hig
 def hold_column(
     ts: list[float], vs: list[float], start: float, n: int, *, step: float = 1.0, cap: float = HOLD_CAP_SECONDS
 ) -> list[float | None]:
-    """Rééchantillonne en gardant la dernière valeur, sans la prolonger au-delà du plafond."""
+    """Resamples keeping the last value, without extending it beyond the ceiling."""
     out: list[float | None] = []
     i = 0
     for k in range(n):
@@ -313,7 +313,7 @@ def band_list(counts: list[int], edges: tuple[float, ...]) -> list[dict[str, Any
 
 
 def histogram(measure_id: str, counts: list[int]) -> dict[str, Any]:
-    """Temps passé par bande d'une mesure, avec ce qu'il faut pour l'afficher."""
+    """Time spent per band of a measure, with what is needed to display it."""
     title, edges = HISTOGRAMS[measure_id]
     measure = MEASURE_BY_ID[measure_id]
     return {"title": title, "unit": measure["unit"], "type": measure["type"], "bands": band_list(counts, edges)}
@@ -326,7 +326,7 @@ def measure_column(
     n: int,
     on_change: frozenset[str],
 ) -> list[float | None]:
-    """Une mesure à 1 Hz, dans son unité, depuis la première source présente."""
+    """A measure at 1 Hz, in its unit, from the first source present."""
     source = source_of(MEASURE_BY_ID[measure_id], series)
     if source is None:
         return [None] * n
@@ -336,7 +336,7 @@ def measure_column(
 
 
 def heat_measure(series: dict[str, tuple[list[float], list[float]]]) -> str | None:
-    """L'axe vertical de la carte moteur : couple, sinon charge, sinon suralimentation."""
+    """The engine map's vertical axis: torque, otherwise load, otherwise boost."""
     return next((k for k in HEAT_MEASURES if source_of(MEASURE_BY_ID[k], series)), None)
 
 
@@ -371,7 +371,7 @@ def heatmap(x: list[float | None], y: list[float | None], y_label: str) -> dict[
 
 
 def heat_cells(x: list[float | None], y: list[float | None], fine_step: float) -> dict[tuple[int, int], int]:
-    """Secondes par case fine (colonne de régime, rang de `fine_step`), moteur tournant."""
+    """Seconds per fine cell (engine speed column, `fine_step` row), engine running."""
     columns = HEAT_RPM_MAX // HEAT_RPM_STEP
     cells: dict[tuple[int, int], int] = {}
     for a, b in zip(x, y, strict=False):
@@ -382,7 +382,7 @@ def heat_cells(x: list[float | None], y: list[float | None], fine_step: float) -
 
 
 def heat_from_cells(cells: dict[tuple[int, int], int], fine_step: float, y_label: str) -> dict[str, Any] | None:
-    """La carte de `heatmap`, à partir des cases fines de plusieurs trajets."""
+    """The `heatmap` map, from the fine cells of several trips."""
     if not cells:
         return None
     low = min(row for _, row in cells)
@@ -403,7 +403,7 @@ def heat_from_cells(cells: dict[tuple[int, int], int], fine_step: float, y_label
 
 
 def _first_present(series: dict[str, tuple[list[float], list[float]]], *names: str) -> str:
-    """Une session en écoute seule n'a pas les PIDs : leur équivalent diffusé prend le relais."""
+    """A listen-only session has no PIDs: their broadcast equivalent takes over."""
     return next((name for name in names if name in series), names[0])
 
 
@@ -418,7 +418,7 @@ def compute_kpis(
     end: float,
     on_change: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
-    """Résumé d'une portion, à partir d'une grille à 1 Hz."""
+    """Summary of a span, from a 1 Hz grid."""
     n = max(int(end - start), 0)
 
     def col(name: str) -> list[float | None]:
@@ -450,7 +450,7 @@ def compute_kpis(
     eco_known = [v for v in eco if v is not None]
     counter_ts, counter_vs = series.get("fuel_counter", ([], []))
     counts = counter_total([v for t, v in zip(counter_ts, counter_vs, strict=False) if start <= t <= end])
-    # Une seule valeur de carburant : quantité injectée si lue, sinon compteur 66A (sessions sans lectures DDT).
+    # A single fuel value: injected quantity if read, otherwise counter 66A (sessions without DDT reads).
     fuel_source = "injection" if fuel_calc is not None else None
     if fuel_calc is None and counts:
         fuel_calc = counts * COUNTER_ML_PER_COUNT / 1000
@@ -483,7 +483,7 @@ def trip_totals(
     start: float,
     end: float,
 ) -> dict[str, Any]:
-    """Ce qui, d'un trajet entier, s'additionne à ceux des autres : indicateurs, temps par bande, carte, moments."""
+    """What, from a whole trip, adds up with the others: indicators, time per band, map, moments."""
     n = max(int(end - start), 0)
     columns = {key: measure_column(series, key, start, n, on_change) for key in HISTOGRAMS}
     heat_y = heat_measure(series)
@@ -492,7 +492,7 @@ def trip_totals(
         y = columns[heat_y] if heat_y in columns else measure_column(series, heat_y, start, n, on_change)
         cells = heat_cells(columns["rpm"], y, HEAT_FINE_STEP[heat_y])
     moments = {}
-    for row in measure_rows(series, {}, on_change, start, end):  # trajet entier : min et max couvrent toute la série
+    for row in measure_rows(series, {}, on_change, start, end):  # whole trip: min and max cover the whole series
         ts, vs = series[row["name"]]
         low = min(range(len(vs)), key=vs.__getitem__)
         high = max(range(len(vs)), key=vs.__getitem__)
@@ -533,7 +533,7 @@ def _merge_moments(table: dict[str, dict[str, Any]], trip_id: str, t0: float, mo
         acc["squares"] += m["covered_s"] * (m["stddev"] ** 2 + m["mean"] ** 2)
         if m["source"] not in acc["sources"]:
             acc["sources"].append(m["source"])
-        # Arrondis comme les instants de session_data : la page retrouve exactement l'échantillon de l'extrême.
+        # Rounded like the session_data times: the page finds exactly the sample of the extreme.
         if "min" not in acc or m["min"] < acc["min"]:
             acc.update(min=m["min"], min_trip=trip_id, min_t=round(m["min_ts"] - t0, 3))
         if "max" not in acc or m["max"] > acc["max"]:
@@ -541,9 +541,9 @@ def _merge_moments(table: dict[str, dict[str, Any]], trip_id: str, t0: float, mo
 
 
 def merge_totals(trips: list[tuple[dict[str, Any], dict[str, Any]]], statuses: dict[str, str]) -> dict[str, Any]:
-    """Tous trajets confondus : sommes, moyennes pondérées par le temps, extrêmes et le trajet où ils ont eu lieu.
+    """Over all trips: sums, time-weighted averages, extremes and the trip where they happened.
 
-    La consommation moyenne ne vaut que pour les trajets dont le carburant est connu : litres et kilomètres de ceux-là.
+    Average consumption only covers trips whose fuel is known: litres and kilometres of those.
     """
     sums = dict.fromkeys(SUMMED_KPIS, 0.0)
     fuel_l = fuel_km = eco_s = eco_on = 0.0
@@ -583,7 +583,7 @@ def merge_totals(trips: list[tuple[dict[str, Any], dict[str, Any]]], statuses: d
                 "top_speed": trip["measures"].get("speed", {}).get("max"),
             }
         )
-    # Une seule grandeur sur l'axe vertical : celle du plus grand nombre de trajets, couple d'abord à égalité.
+    # A single quantity on the vertical axis: the one with the most trips, torque first on a tie.
     heat_y = max(HEAT_MEASURES, key=lambda m: (heat_votes.get(m, 0), -HEAT_MEASURES.index(m)))
     cells: dict[tuple[int, int], int] = {}
     for _, trip in trips:
@@ -641,7 +641,7 @@ def merge_totals(trips: list[tuple[dict[str, Any], dict[str, Any]]], statuses: d
 
 
 def downsample(ts: list[float], vs: list[float], limit: int) -> tuple[list[float], list[float]]:
-    """Garde le minimum et le maximum de chaque intervalle : les extrêmes restent visibles."""
+    """Keeps the minimum and maximum of each interval: extremes stay visible."""
     if len(ts) <= limit:
         return ts, vs
     size = max(len(ts) * 2 // limit, 2)

@@ -1,4 +1,4 @@
-"""État de la carte sur le tableau de bord, et heure absolue d'un trajet."""
+"""Board status on the dashboard, and absolute time of a trip."""
 
 import http.client
 import json
@@ -41,7 +41,7 @@ def repere(delai, unix_ms):
     return event(delai, 5, unix_ms.to_bytes(8, "little"))
 
 
-# ------------------------------------------------------- résumé d'état ----
+# ------------------------------------------------------- status summary ----
 
 
 def test_jamais_de_contact():
@@ -119,7 +119,7 @@ def test_alertes(champs, texte, libelle):
 
 
 def test_ancienne_erreur_sans_consequence_n_alerte_pas():
-    """La carte garde sa dernière erreur (« Wi-Fi injoignable ») même une fois l'envoi réussi."""
+    """The board keeps its last error ("Wi-Fi unreachable") even once the upload succeeds."""
     resume = summarize(etat(last_error="Wi-Fi injoignable"), NOW)
     assert resume["state"] == "ok"
     assert faits(resume)["Last error"]["value"] == "Wi-Fi injoignable"
@@ -204,7 +204,7 @@ def test_fichier_absent(tmp_path):
     assert read_status(tmp_path / "absent") is None
 
 
-# ------------------------------------------------- tableau de bord ----
+# ------------------------------------------------------- dashboard ----
 
 
 def demande(server, chemin):
@@ -247,7 +247,7 @@ def test_interface_chargee(lancer):
     assert '<script src="/board.js"></script>' in demande(server, "/")[1].decode()
     statut, corps = demande(server, "/board.js")
     assert statut == 200 and corps == (STATIC_DIR / "board.js").read_bytes()
-    assert b"innerHTML" not in corps  # le contenu vient du réseau
+    assert b"innerHTML" not in corps  # the content comes from the network
 
 
 def test_option_de_la_commande(monkeypatch, tmp_path):
@@ -271,7 +271,7 @@ def test_option_de_la_commande(monkeypatch, tmp_path):
     assert vu["board_status"] == tmp_path / "d.json"
 
 
-# --------------------------------------------------- heure absolue ----
+# --------------------------------------------------- absolute time ----
 
 
 def test_repere_donne_l_heure_du_debut():
@@ -331,9 +331,9 @@ def test_module_documente_les_champs_de_l_envoi():
     assert "upload_total" in boardstatus.__doc__ and "unsent" in boardstatus.__doc__
 
 
-# ------------------------------------------- compteur de minutes du véhicule ----
+# ------------------------------------------- vehicle minute counter ----
 
-COMPTEUR = 5_484_112  # valeur d'une vraie trame 350 : C753AE5014989485
+COMPTEUR = 5_484_112  # value from a real 350 frame: C753AE5014989485
 OFFSET = 1_465_097_376.7
 QUAND = OFFSET + COMPTEUR * 60
 
@@ -345,7 +345,7 @@ def trame_350(delai=0, minutes=COMPTEUR):
 def test_releve_du_compteur_sur_une_vraie_trame():
     trip = parse_trip(trip_bytes(frame(0, 0x354, b"\x01\x02") + frame(5000, 0x350, bytes.fromhex("C753AE5014989485"))))
     assert trip.clock_reading == (5000, COMPTEUR)
-    assert parse_trip(trip_bytes(frame(0, 0x350, b"\x01\x02"))).clock_reading is None  # trame trop courte
+    assert parse_trip(trip_bytes(frame(0, 0x350, b"\x01\x02"))).clock_reading is None  # frame too short
     assert parse_trip(trip_bytes(TRAJET)).clock_reading is None
 
 
@@ -366,7 +366,7 @@ def test_ordre_des_sources():
 
 @pytest.mark.parametrize("ecart", [3 * 365 * 86_400.0, -86_400.0])
 def test_compteur_invraisemblable_ignore(ecart):
-    """Compteur remis à zéro, ou calage périmé : mieux vaut « heure approchée » qu'une fausse date."""
+    """Counter reset, or stale calibration: "approximate time" is better than a wrong date."""
     trip = parse_trip(trip_bytes(trame_350() + TRAJET, boot=1))
     assert trip_start(trip, 99, 1, QUAND + ecart, OFFSET)[1:] == (True, "reception")
 
@@ -394,7 +394,7 @@ def test_deux_trajets_hors_wifi_gardent_leur_ordre(magasin):
 
 
 def test_calage_par_un_trajet_bien_date(magasin):
-    assert magasin.clock_offset() == pytest.approx(OFFSET)  # valeur de départ, tirée des captures
+    assert magasin.clock_offset() == pytest.approx(OFFSET)  # starting value, drawn from the captures
     heure = int((QUAND + 17) * 1000)
     magasin.store(trip_bytes(repere(0, heure) + trame_350(0) + TRAJET, boot=1), 99, 1, now=QUAND + 3600)
     assert magasin.clock_offset() == pytest.approx(OFFSET + 17)

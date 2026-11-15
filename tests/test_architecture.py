@@ -1,4 +1,4 @@
-"""Les frontières entre modules : un import interdit fait échouer les tests, même s'il fonctionnerait."""
+"""Boundaries between modules: a forbidden import fails the tests, even if it would work."""
 
 import ast
 import sys
@@ -16,7 +16,7 @@ ALLOWED = {
     "server": {"core", "viewer", "server"},
     "sync": {"core", "sync"},
 }
-# Bibliothèques réservées à un module : c'est ici que la règle « seul logger atteint le bus » devient vérifiable.
+# Libraries reserved for one module: this is where the rule "only logger reaches the bus" becomes checkable.
 RESERVED = {"can": {"logger"}, "serial": {"sync"}}
 
 
@@ -25,7 +25,7 @@ def modules_of(package):
 
 
 def imports_of(path, package):
-    """Chaque import du fichier : (module absolu, ligne)."""
+    """Each import of the file: (absolute module, line)."""
     depth = len(path.relative_to(SRC).parts)
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
         if isinstance(node, ast.Import):
@@ -84,7 +84,7 @@ def test_aucune_socket_can_hors_du_logger(package):
 
 
 def test_la_regle_detecte_un_import_relatif_interdit(tmp_path, monkeypatch):
-    """Le contrôle lui-même : un test d'architecture qui ne voit rien ne protège de rien."""
+    """The check itself: an architecture test that sees nothing protects against nothing."""
     faux = tmp_path / "dcipher"
     (faux / "core").mkdir(parents=True)
     fichier = faux / "core" / "fautif.py"
@@ -106,7 +106,7 @@ def sans_module(monkeypatch, absent, *a_recharger):
 
 
 def test_sans_python_can_les_commandes_du_bus_sont_absentes(monkeypatch):
-    """L'image du NAS n'a pas besoin de python-can : tableau de bord et réception doivent démarrer sans lui."""
+    """The NAS image does not need python-can: dashboard and reception must start without it."""
     sans_module(monkeypatch, "can", "dcipher.logger.commands", "dcipher.logger.recorder")
     choix = cli.build_parser()._subparsers._group_actions[0].choices
     assert {"dash", "ingest", "sync", "board", "redecode"} <= set(choix)

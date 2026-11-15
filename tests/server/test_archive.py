@@ -1,4 +1,4 @@
-"""Archive du bus entier reçue de la microSD : secteurs contrôlés, captures recomposées, renvois et trous."""
+"""Whole-bus archive received from the microSD: sectors checked, captures recomposed, resends and gaps."""
 
 import hashlib
 import http.client
@@ -32,7 +32,7 @@ CARD_ID = 0x0A0B0C0D
 
 
 def frame(delay, can_id, data):
-    assert delay < 0x80  # délai sur un octet de varint : assez pour ces essais
+    assert delay < 0x80  # delay on one varint byte: enough for these tests
     return bytes([delay]) + (len(data) << 11 | can_id).to_bytes(2, "little") + data
 
 
@@ -48,16 +48,16 @@ def capture(records, session=1, boot=7):
 
 
 def chunks_of(body, first, session=1):
-    """Une capture découpée en secteurs, le premier marqué : comme le flux de l'enregistreur."""
+    """A capture split into sectors, the first one flagged: like the recorder stream."""
     parts = [body[i : i + PAYLOAD_MAX] for i in range(0, len(body), PAYLOAD_MAX)]
     return b"".join(sector(first + k, p, session, FLAG_FIRST if k == 0 else 0) for k, p in enumerate(parts))
 
 
-BUS = b"".join(frame(1, 0x100 + (i % 40), bytes([i % 256] * 8)) for i in range(900))  # ~11 Ko, trois secteurs
+BUS = b"".join(frame(1, 0x100 + (i % 40), bytes([i % 256] * 8)) for i in range(900))  # ~11 KB, three sectors
 
 
 def test_meme_format_que_le_firmware():
-    """Octets écrits par test_tcarchive.c (test_reference_sector) : signature, carte, numéro, capture, CRC."""
+    """Bytes written by test_tcarchive.c (test_reference_sector): signature, card, number, capture, CRC."""
     raw = bytes.fromhex("44434152040302010500000009000000070001004b476d56") + b"\xff" * 8 + b"dCipher"
     s = parse_sector(raw + bytes(SECTOR_SIZE - len(raw)), 0x01020304)
     assert (s.seq, s.session, s.flags, s.payload) == (5, 9, FLAG_FIRST, b"dCipher")
@@ -98,7 +98,7 @@ def test_renvoi_apres_accuse_perdu(tmp_path):
     store.receive(CARD, 1, secteurs[: 2 * SECTOR_SIZE])
     again = store.receive(CARD, 1, secteurs[: 2 * SECTOR_SIZE])
     assert (again.next_seq, again.stored, again.duplicate) == (3, 0, 2)
-    chevauche = store.receive(CARD, 2, secteurs[SECTOR_SIZE:])  # un déjà reçu, un neuf
+    chevauche = store.receive(CARD, 2, secteurs[SECTOR_SIZE:])  # one already received, one new
     assert (chevauche.stored, chevauche.duplicate, chevauche.next_seq) == (1, 1, 4)
     assert (tmp_path / CARD / "0000000001.bin").read_bytes() == capture(BUS)
 
@@ -108,14 +108,14 @@ def test_trou_ferme_la_capture_et_la_suite_orpheline_est_ecartee(tmp_path):
     a = chunks_of(capture(BUS, session=1), 1, session=1)
     b = chunks_of(capture(BUS[:500], session=2), 10, session=2)
     store.receive(CARD, 1, a[:SECTOR_SIZE])
-    r = store.receive(CARD, 3, a[2 * SECTOR_SIZE :])  # le n° 2 manque (illisible sur la carte)
+    r = store.receive(CARD, 3, a[2 * SECTOR_SIZE :])  # no. 2 is missing (unreadable on the card)
     assert (r.gaps, r.stored, r.next_seq) == (1, 0, 4)
-    r = store.receive(CARD, 10, b)  # trou encore, puis une capture neuve
+    r = store.receive(CARD, 10, b)  # another gap, then a new capture
     assert (r.gaps, r.stored) == (1, 1)
     state = json.loads((tmp_path / CARD / STATE).read_text())
     assert (state["gaps"], state["orphans"], state["open"]) == (2, 1, "0000000010.bin")
     premiere = parse_trip((tmp_path / CARD / "0000000001.bin").read_bytes())
-    assert premiere.truncated and 0 < len(premiere.frames) < 900  # coupée au milieu d'un enregistrement
+    assert premiere.truncated and 0 < len(premiere.frames) < 900  # cut in the middle of a record
     assert parse_trip((tmp_path / CARD / "0000000010.bin").read_bytes()).session == 2
 
 
@@ -132,7 +132,7 @@ def test_coupure_entre_donnees_et_etat_reparee(tmp_path):
     store.receive(CARD, 1, secteurs[:SECTOR_SIZE])
     fichier = tmp_path / CARD / "0000000001.bin"
     with fichier.open("ab") as fh:
-        fh.write(b"reste d'un envoi coupe")  # données écrites, état pas encore : la carte renverra
+        fh.write(b"reste d'un envoi coupe")  # data written, state not yet: the board will resend
     store.receive(CARD, 2, secteurs[SECTOR_SIZE:])
     assert fichier.read_bytes() == capture(BUS)
 
@@ -208,7 +208,7 @@ def test_http_refus(serveur):
     server, store = serveur
     secteurs = chunks_of(capture(BUS), 1)
     assert put(server, requete(secteurs), secteurs, token="faux")[0] == 401
-    assert put(server, f"card={CARD}&first=1&count=3&sha256={'0' * 64}", secteurs)[0] == 422  # empreinte fausse
+    assert put(server, f"card={CARD}&first=1&count=3&sha256={'0' * 64}", secteurs)[0] == 422  # wrong hash
     assert put(server, requete(secteurs, count=2), secteurs)[0] == 400
     assert put(server, requete(secteurs, card="0A0B0C0D"), secteurs)[0] == 400
     assert put(server, requete(secteurs, first=0), secteurs)[0] == 400
@@ -234,6 +234,6 @@ def test_http_longueur_absente_et_envoi_coupe(serveur):
     conn.putheader("Content-Length", str(len(secteurs)))
     conn.endheaders()
     conn.send(secteurs[:5000])
-    conn.close()  # Wi-Fi perdu en plein envoi : rien de gardé, la carte renverra le morceau entier
+    conn.close()  # Wi-Fi lost in the middle of an upload: nothing kept, the board will resend the whole chunk
     statut, reponse = put(server, requete(secteurs), secteurs)
     assert statut == 200 and reponse["stored"] == 3 and reponse["duplicate"] == 0

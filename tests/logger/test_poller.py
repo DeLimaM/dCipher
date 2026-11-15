@@ -25,7 +25,7 @@ class FakeClock:
 
 
 class FakeStop(threading.Event):
-    """stop.wait(x) fait avancer l'horloge simulée au lieu de dormir."""
+    """stop.wait(x) advances the simulated clock instead of sleeping."""
 
     def __init__(self, clock):
         super().__init__()
@@ -79,16 +79,16 @@ def test_identify_and_schedule():
     assert ident.uds_silent == [] and ident.uds_stopped is None
     assert poller.identity is ident
     assert [e.kind for e in events] == ["uds_scan"]
-    # identification cadencée : au moins min_interval entre deux requêtes
+    # paced identification: at least min_interval between two requests
     gaps = [b - a for a, b in zip(client.times, client.times[1:], strict=False)]
     assert min(gaps) >= 0.1 - 1e-9
     first_poll = len(client.times)
     stats = poller.run(FakeStop(clock), duration=10.0)
-    assert client.times[first_poll] - client.times[first_poll - 1] >= 0.1 - 1e-9  # jonction cadencée
+    assert client.times[first_poll] - client.times[first_poll - 1] >= 0.1 - 1e-9  # paced transition
     assert [e.detail for e in events if e.kind == "unsupported_signal"] == ["absent (PID 0A)"]
     rpm, coolant, inj = (stats.per_signal[n] for n in ("rpm", "coolant", "inj"))
     assert "absent" not in stats.per_signal
-    # 10 s : 5 + 1 + 1 = 7 req/s demandées, sous le plafond de 10 req/s (0,1 s mini)
+    # 10 s: 5 + 1 + 1 = 7 req/s requested, below the ceiling of 10 req/s (0.1 s min)
     assert 48 <= rpm.requests <= 51 and 9 <= coolant.requests <= 11 and 9 <= inj.requests <= 11
     assert rpm.misses == 0
     assert 4.5 < stats.rate("rpm") <= 5.1
@@ -145,7 +145,7 @@ signals:
     clock = FakeClock()
     stats = Poller(fast, SimClient(clock), clock=clock, wall=clock).run(FakeStop(clock), duration=10.0)
     total = sum(s.requests for s in stats.per_signal.values())
-    assert 90 <= total <= 101  # plafonné à 10 req/s malgré 40 req/s demandées
+    assert 90 <= total <= 101  # capped at 10 req/s despite 40 req/s requested
     assert abs(stats.per_signal["a"].requests - stats.per_signal["b"].requests) <= 1
 
 
@@ -173,7 +173,7 @@ def test_uds_silence_resets_and_foreign_reply_ignored():
             if payload == b"\x22\xf1\x80":
                 return None
             if payload == b"\x22\xf1\x81":
-                return b"\x62\xf1\x99\x00"  # identifiant inattendu : ignoré
+                return b"\x62\xf1\x99\x00"  # unexpected identifier: ignored
             return super().request(payload, timeout)
 
     ident = make(Flaky(clock), clock).identify()
@@ -190,7 +190,7 @@ def test_identify_without_uds():
 
 
 class ClientScripte:
-    """Répond selon le service demandé ; compte les requêtes par charge utile."""
+    """Answers according to the requested service; counts requests per payload."""
 
     def __init__(self, clock, reponses):
         self.clock = clock

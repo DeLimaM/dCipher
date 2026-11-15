@@ -1,5 +1,5 @@
-# Custom App TrueNAS « dcipher » (app.create, custom_compose_config). Données : dataset apps/dCipher.
-# Réseau hôte, comme radarr/sonarr : chaque service n'écoute que sur une adresse, sans redirection de port.
+# TrueNAS Custom App "dcipher" (app.create, custom_compose_config). Data: dataset apps/dCipher.
+# Host network, like radarr/sonarr: each service listens on one address only, without port forwarding.
 services:
   dash:
     image: dcipher:2026-11-08.1
@@ -13,9 +13,9 @@ services:
     environment:
       HOME: /tmp
       XDG_CACHE_HOME: /tmp
-      PYTHONPATH: /src/src  # le code vient du dataset, l'image n'apporte que Python
-    # Joignable par l'IP Tailscale et l'IP locale du NAS. Écoute sur toutes les interfaces, pas sur chaque adresse :
-    # le démarrage ne dépend pas de Tailscale. Le filtre --allowed-host refuse tout autre nom ou adresse.
+      PYTHONPATH: /src/src  # the code comes from the dataset, the image only brings Python
+    # Reachable through the NAS Tailscale IP and local IP. Listens on all interfaces, not on each address:
+    # startup does not depend on Tailscale. The --allowed-host filter refuses any other name or address.
     command: ["python", "-m", "dcipher.cli", "dash", "--defs", "/src/definitions.yaml", "--out", "/data/sessions",
               "--host", "0.0.0.0", "--port", "30130",
               "--allowed-host", "100.99.89.56", "--allowed-host", "192.168.1.161",
@@ -34,8 +34,8 @@ services:
     read_only: true
     environment:
       PYTHONPATH: /src/src
-    # Toutes les interfaces, comme dash : LAN pour la carte, Tailscale pour la synchro du laptop. Jeton obligatoire.
-    # Trajets tirés de l'archive du bus entier ; les captures filtrées sont gardées sans donner de trajet.
+    # All interfaces, like dash: LAN for the board, Tailscale for the laptop sync. Token required.
+    # Trips drawn from the whole-bus archive; filtered captures are kept without producing trips.
     command: ["python", "-m", "dcipher.cli", "ingest", "--defs", "/src/definitions.yaml", "--root", "/data",
               "--token-file", "/run/secrets/ingest-token", "--host", "0.0.0.0", "--port", "30131",
               "--trips-from", "archive"]

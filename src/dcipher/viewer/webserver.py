@@ -1,6 +1,6 @@
-"""Le serveur HTTP du tableau de bord : fichiers de l'interface, API JSON, direct (SSE), cache des réponses.
+"""The dashboard HTTP server: interface files, JSON API, live view (SSE), response cache.
 
-Le direct suit la base SQLite qu'écrit `dcipher record` (WAL, validée chaque seconde).
+The live view follows the SQLite database written by `dcipher record` (WAL, committed every second).
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from .sessions import (
 STATIC_DIR = Path(__file__).resolve().parent / "web"
 
 
-# Polices embarquées (Barlow, licence OFL : Barlow.LICENSE) : dans la voiture, pas de réseau.
+# Embedded fonts (Barlow, OFL licence: Barlow.LICENSE): no network in the car.
 FONTS = ("barlow-400", "barlow-500", "barlow-600", "barlow-semi-condensed-500", "barlow-semi-condensed-600")
 SCRIPTS = ("theme", "base", "plot", "dash", "stats", "diagnostics", "trips", "view", "app", "board")
 STATIC_FILES = {
@@ -56,10 +56,10 @@ MAX_CACHED_RESPONSE_BYTES = 128_000_000
 GZIP_MIN_BYTES = 1024
 
 
-GZIP_LEVEL_STORED = 6  # compressé une seule fois, puis resservi
+GZIP_LEVEL_STORED = 6  # compressed only once, then served again
 
 
-GZIP_LEVEL_ON_THE_FLY = 1  # recalculé à chaque requête
+GZIP_LEVEL_ON_THE_FLY = 1  # recomputed on each request
 
 
 JSON_TYPE = "application/json; charset=utf-8"
@@ -67,7 +67,7 @@ JSON_TYPE = "application/json; charset=utf-8"
 
 @dataclass(frozen=True)
 class Payload:
-    """Une réponse prête à envoyer : le corps, sa version compressée s'il en vaut la peine, son empreinte."""
+    """A response ready to send: the body, its compressed version if worthwhile, its hash."""
 
     body: bytes
     gz: bytes | None
@@ -84,10 +84,10 @@ def make_payload(body: bytes, level: int | None) -> Payload:
 
 
 class ResponseCache:
-    """Réponses déjà calculées, les moins récemment servies retirées d'abord.
+    """Responses already computed, the least recently served removed first.
 
-    Un trajet terminé ne change plus : le recalculer à chaque ouverture coûtait 300 ms sur le NAS. Les clés contiennent
-    la version du fichier, un trajet recalculé (`redecode --overwrite`) n'y retrouve donc jamais son ancienne réponse.
+    A finished trip no longer changes: recomputing it on each opening cost 300 ms on the NAS. Keys contain the file
+    version, so a recomputed trip (`redecode --overwrite`) never finds its old response there.
     """
 
     def __init__(self, max_bytes: int = MAX_CACHED_RESPONSE_BYTES) -> None:
@@ -102,7 +102,7 @@ class ResponseCache:
             if found is not None:
                 self._entries.move_to_end(key)
                 return found
-        payload = make_payload(compute(), GZIP_LEVEL_STORED)  # hors du verrou : les autres requêtes ne l'attendent pas
+        payload = make_payload(compute(), GZIP_LEVEL_STORED)  # outside the lock: other requests do not wait for it
         with self._lock:
             previous = self._entries.pop(key, None)
             self.size -= previous.size if previous else 0
@@ -133,7 +133,7 @@ def make_handler(
             return "gzip" in self.headers.get("Accept-Encoding", "")
 
         def _deliver(self, status: HTTPStatus, payload: Payload, content_type: str) -> None:
-            """Envoie la réponse, ou 304 si le navigateur a déjà cette version (toujours revérifiée)."""
+            """Sends the response, or 304 if the browser already has this version (always revalidated)."""
             compressed = payload.gz is not None and self._accepts_gzip()
             etag = f'"{payload.etag}-gz"' if compressed else f'"{payload.etag}"'
             unchanged = status == HTTPStatus.OK and etag in self.headers.get("If-None-Match", "")
@@ -159,7 +159,7 @@ def make_handler(
         def _session_json(
             self, infos: tuple[dict[str, Any], ...], key: tuple[Any, ...], compute: Callable[[], Any]
         ) -> None:
-            """Calcule une réponse sur des trajets ; une seule fois si aucun n'est encore en cours d'enregistrement."""
+            """Computes a response over trips; only once if none of them is still being recorded."""
             if any(info["live"] for info in infos):
                 self._json(compute())
                 return
@@ -203,7 +203,7 @@ def make_handler(
                 self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
 
         def do_POST(self) -> None:
-            self.close_connection = True  # le corps éventuel n'a pas été lu
+            self.close_connection = True  # any body has not been read
             self._json({"error": "read-only"}, HTTPStatus.METHOD_NOT_ALLOWED)
 
         do_DELETE = do_POST
@@ -225,7 +225,7 @@ def make_handler(
                 self._stream(info, int(query_number(query, "after", 0)))
 
         def _stream(self, info: dict[str, Any], after: int) -> None:
-            """Direct (Server-Sent Events) : les nouvelles lignes, jusqu'à la fin de la session."""
+            """Live view (Server-Sent Events): the new rows, until the end of the session."""
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -271,7 +271,7 @@ def make_server(
     extra_hosts: tuple[str, ...] = (),
     board_status: Path | None = None,
 ) -> ThreadingHTTPServer:
-    # Sur une autre adresse, le filtre ne s'applique que si des noms sont donnés (`--allowed-host`).
+    # On another address, the filter only applies if names are given (`--allowed-host`).
     allowed = set(LOCAL_HOSTS) if host in LOCAL_HOSTS else set()
     if extra_hosts:
         allowed |= {host, *extra_hosts}

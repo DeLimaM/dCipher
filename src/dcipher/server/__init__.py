@@ -1,1 +1,1 @@
-"""Services du NAS seulement : réception des trajets."""
+"""NAS-only services: trip reception."""

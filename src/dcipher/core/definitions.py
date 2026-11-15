@@ -1,4 +1,4 @@
-"""Chargement et validation du fichier de définitions (definitions.yaml)."""
+"""Loading and validation of the definitions file (definitions.yaml)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ RESPONSE_IDS = range(0x7E8, 0x7F0)
 
 
 class DefinitionError(ValueError):
-    """Fichier de définitions invalide."""
+    """Invalid definitions file."""
 
 
 @dataclass(frozen=True)
@@ -26,12 +26,12 @@ class Signal:
     name: str
     label: str
     unit: str
-    service: int  # 0x01 (PID OBD) ou 0x22 (identifiant UDS)
+    service: int  # 0x01 (OBD PID) or 0x22 (UDS identifier)
     ident: int
     nbytes: int
     formula: Formula
     period: float
-    status: str = ""  # unverified, refuted… ; vide : comparé à une référence
+    status: str = ""  # unverified, refuted…; empty: checked against a reference
 
     @property
     def request(self) -> bytes:
@@ -51,8 +51,8 @@ class Derived:
 
 @dataclass(frozen=True)
 class EngineGate:
-    """Moteur tournant d'après une trame diffusée : entier gros-boutiste de `nbytes` octets à partir de `first_byte`,
-    au moins `min_raw`. La carte n'interroge le calculateur que moteur tournant."""
+    """Engine running according to a broadcast frame: big-endian integer of `nbytes` bytes from `first_byte`,
+    at least `min_raw`. The board only polls the ECU with the engine running."""
 
     can_id: int
     first_byte: int
@@ -62,7 +62,7 @@ class EngineGate:
 
 @dataclass(frozen=True)
 class Broadcast:
-    """Valeur lue dans une trame diffusée sur le bus, sans requête."""
+    """Value read from a frame broadcast on the bus, without a request."""
 
     name: str
     label: str
@@ -71,7 +71,7 @@ class Broadcast:
     nbytes: int
     formula: Formula
     status: str = ""
-    min_period: float = 0.0  # secondes entre deux échantillons : ces trames peuvent arriver à 100 Hz
+    min_period: float = 0.0  # seconds between two samples: these frames can arrive at 100 Hz
 
 
 @dataclass(frozen=True)
@@ -122,7 +122,7 @@ def _engine_gate(poll: dict[str, Any]) -> EngineGate | None:
         raise DefinitionError("poll.engine : must be a mapping")
     where = "poll.engine"
     first_byte = _int(entry, "first_byte", 0, 7, where)
-    nbytes = _int(entry, "bytes", 1, min(4, 8 - first_byte), where)  # la carte lit au plus 32 bits
+    nbytes = _int(entry, "bytes", 1, min(4, 8 - first_byte), where)  # the board reads 32 bits at most
     can_id = _int(entry, "can_id", 0, 0x7FF, where)
     return EngineGate(can_id, first_byte, nbytes, _int(entry, "min_raw", 0, (1 << 8 * nbytes) - 1, where))
 
@@ -168,7 +168,7 @@ def _signal(entry: dict[str, Any], index: int) -> Signal:
     )
     try:
         check_request(signal.request)
-    except ForbiddenRequest as exc:  # pragma: no cover - services fixés ci-dessus
+    except ForbiddenRequest as exc:  # pragma: no cover - services fixed above
         raise DefinitionError(f"{where} : {exc}") from exc
     return signal
 
@@ -236,7 +236,7 @@ def parse(text: str) -> Definitions:
             raise DefinitionError(f"signal {s.name} : source already used by {by_key[(s.service, s.ident)].name}")
         by_key[(s.service, s.ident)] = s
 
-    # Avant les dérivés : un dérivé peut lire une trame diffusée.
+    # Before derived signals: a derived signal can read a broadcast frame.
     broadcast = tuple(_broadcast(e, i) for i, e in enumerate(doc.get("broadcast") or []))
     names.extend(b.name for b in broadcast)
 

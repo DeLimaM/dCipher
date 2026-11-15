@@ -1,4 +1,4 @@
-"""Commande de réception des trajets (NAS)."""
+"""Trip reception command (NAS)."""
 
 from __future__ import annotations
 

@@ -1,10 +1,10 @@
-/* Le sélecteur de trajets, leur chargement et leur préchargement. */
+/* The trip picker, loading and preloading trips. */
 "use strict";
 
-/* ---------- trajets ---------- */
+/* ------------ trips ---------- */
 function isTrip(info) { return info.kind === "trip" || info.live; }
 function plain(text) { return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase(); }
-const searchTexts = new Map(); // calculé une fois par trajet : la recherche suit la frappe, même avec des milliers de trajets
+const searchTexts = new Map(); // computed once per trip: search follows typing, even with thousands of trips
 function searchText(info) {
   const key = `${info.id}:${info.samples}:${info.live}`;
   let text = searchTexts.get(key);
@@ -34,7 +34,7 @@ function dayHead(day, trips) {
   const facts = moved ? `${moved} trip${moved > 1 ? "s" : ""} · ${num(distance, 1)} km · ${duration(seconds)}` : `${trips.length} stationary session${trips.length > 1 ? "s" : ""}`;
   return el("div", { class: "day" }, el("b", { text: day }), el("span", { text: facts }));
 }
-/* Tient avec des milliers de trajets : groupés par jour, cherchables, et affichés par pages. */
+/* Holds up with thousands of trips: grouped by day, searchable, and shown in pages. */
 function openTripPicker({ title = "Trips", exclude = null, selected = S.info && S.info.id, onPick = openSession } = {}) {
   const dialog = $("tripdialog");
   const all = S.sessions.filter((s) => s.id !== exclude);
@@ -90,7 +90,7 @@ function openTripPicker({ title = "Trips", exclude = null, selected = S.info && 
     else if (at <= 0) search.focus();
     else rows[at - 1].focus();
   };
-  dialog.onclick = (event) => { if (event.target === dialog) dialog.close(); }; // clic hors du panneau
+  dialog.onclick = (event) => { if (event.target === dialog) dialog.close(); }; // click outside the panel
   $("tripbody").replaceChildren(
     el("div", { class: "drawer-head" }, el("div", { class: "drawer-title" }, el("h2", { text: title }), close), search, el("div", {}, kinds)),
     list,
@@ -124,24 +124,24 @@ async function refreshSessions() {
   S.meta = meta;
   S.measures = Object.fromEntries([...meta.measures, CLUTCH].map((m) => [m.id, m]));
   S.sessions = meta.sessions;
-  // Un trajet en direct change sans arrêt : sa version n'entre pas dans la clé, sinon le cache serait vidé toutes les 3 s.
+  // A live trip changes constantly: its version is not part of the key, otherwise the cache would be emptied every 3 s.
   const key = S.sessions.map((s) => `${s.id}:${s.live ? "live" : s.stamp}`).join();
   if (key !== S.sessionsKey) {
     const known = !!S.sessionsKey;
     S.sessionsKey = key;
-    S.cache.clear(); // un trajet a pu être recalculé
+    S.cache.clear(); // a trip may have been recomputed
     paintTrip();
-    if (known && S.scope === "all") render(); // un trajet de plus ou de moins dans le cumul
+    if (known && S.scope === "all") render(); // one trip more or less in the total
   }
   return S.sessions.find((s) => s.live);
 }
 function remember(id, data) {
   S.cache.delete(id);
-  S.cache.set(id, data); // en dernier : les moins récemment ouverts sortent d'abord
+  S.cache.set(id, data); // last: the least recently opened go first
   if (S.cache.size > 6) S.cache.delete(S.cache.keys().next().value);
 }
 function sessionUrl(id) { return `/api/session/${encodeURIComponent(id)}/data`; }
-/* Le trajet précédent et le suivant sont chargés en tâche de fond : les flèches ‹ › répondent sans attendre. */
+/* The previous and next trips are loaded in the background: the ‹ › arrows respond without waiting. */
 function prefetchNeighbours() {
   const idle = window.requestIdleCallback || ((callback) => setTimeout(callback, 200));
   const { older, newer } = neighbours();
@@ -152,7 +152,7 @@ function prefetchNeighbours() {
 }
 async function loadSession(id) {
   const known = S.sessions.find((s) => s.id === id);
-  const cached = known && !known.live && S.cache.get(id); // déjà chargé et figé : réouverture immédiate
+  const cached = known && !known.live && S.cache.get(id); // already loaded and frozen: immediate reopening
   if (cached) { remember(id, cached); return cached; }
   if (known) { $("pickerlabel").textContent = tripName(known); $("pickerfacts").textContent = tripFacts(known); }
   $("view").classList.add("waiting");
@@ -164,7 +164,7 @@ async function openSession(id, opts = {}) {
   closeStream();
   S.playing = false;
   S.sel = null;
-  const mine = ++S.openCount; // un clic plus récent l'emporte, quel que soit l'ordre d'arrivée des réponses
+  const mine = ++S.openCount; // a more recent click wins, whatever order the answers arrive in
   let data;
   try {
     data = await loadSession(id);

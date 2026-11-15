@@ -1,1 +1,1 @@
-"""Interrogation et enregistrement sur le bus. Le seul module qui peut atteindre le bus."""
+"""Polling and recording on the bus. The only module that can reach the bus."""

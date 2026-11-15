@@ -1,13 +1,13 @@
-/* Tableau de bord de la Sandero : direct, trajet enregistré, tous les trajets. Lecture seule.
-   Une grandeur = une mesure (S.meta.measures) : sa source est résolue selon ce que contient la session. */
+/* Sandero dashboard: live, recorded trip, all trips. Read-only.
+   One quantity = one measure (S.meta.measures): its source is resolved according to what the session contains. */
 "use strict";
 
-/* ---------- thème ---------- */
+/* ---------- theme ---------- */
 function paintThemeButton() {
   const dark = effectiveTheme() === "dark";
   setIcon($("theme"), dark ? "sun" : "moon");
 }
-/* Les couleurs des dessins sont lues dans la feuille de style : on les relit, et on redessine tout. */
+/* Drawing colours are read from the stylesheet: read them again, and redraw everything. */
 function themeChanged() {
   readColors();
   paintThemeButton();
@@ -15,17 +15,17 @@ function themeChanged() {
 }
 function toggleTheme() {
   const next = effectiveTheme() === "dark" ? "light" : "dark";
-  // Revenir au thème du système efface le choix : la page le suit de nouveau.
+  // Going back to the system theme clears the choice: the page follows it again.
   const system = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   try {
     if (next === system) localStorage.removeItem(THEME_KEY);
     else localStorage.setItem(THEME_KEY, next);
-  } catch (error) { /* choix gardé pour cette page seulement */ }
+  } catch (error) { /* choice kept for this page only */ }
   applyTheme(next === system ? null : next);
   themeChanged();
 }
 
-/* ---------- portée et page ---------- */
+/* ---------- scope and page ---------- */
 function goScope(scope) {
   if (scope === "all") {
     if (S.scope === "all") return;
@@ -43,7 +43,7 @@ function goScope(scope) {
     else openSession(live.id).catch(() => {});
     return;
   }
-  // Trajet : celui qui est ouvert s'il est fini, sinon le dernier fini ; un second clic ouvre le sélecteur.
+  // Trip: the open one if it is finished, otherwise the last finished one; a second click opens the picker.
   if (S.scope === "trip") { openTripPicker(); return; }
   S.scope = "trip";
   if (S.info && !S.info.live) { render(); return; }
@@ -58,7 +58,7 @@ function goPage(page) {
   render();
 }
 
-/* ---------- barre du bas ---------- */
+/* ------------ bottom bar ---------- */
 function setupFooter() {
   for (const seconds of WINDOWS) {
     $("windows").append(el("button", { type: "button", class: "chip num", "data-win": seconds, "aria-pressed": "false", text: `${seconds / 60} min`, "data-tip": `Show the last ${seconds / 60} min` }));
@@ -107,7 +107,7 @@ function setupEvents() {
     else if (event.key === "t" || event.key === "T") toggleTheme();
     else if (event.key === "Escape" && S.sel) clearSelection();
   });
-  // La taille du texte suit celle de la fenêtre : les dessins relisent leur unité.
+  // Text size follows the window size: drawings read their unit again.
   let resizeTimer;
   addEventListener("resize", () => {
     clearTimeout(resizeTimer);
@@ -142,14 +142,14 @@ async function start() {
   if (hash.play && S.info && !S.info.live && S.scope === "trip") { S.playing = true; paintTransport(); }
   S.lastFrame = performance.now();
   requestAnimationFrame(tick);
-  const poll = () => { if (!document.hidden) refreshSessions().catch(() => {}); }; // onglet en arrière-plan : rien à tenir à jour
+  const poll = () => { if (!document.hidden) refreshSessions().catch(() => {}); }; // background tab: nothing to update
   setInterval(poll, 3000);
   setInterval(pollCounts, COUNTS_POLL_MS);
   document.addEventListener("visibilitychange", poll);
   document.body.dataset.ready = "1";
 }
 window.addEventListener("error", (event) => {
-  if (String(event.message).startsWith("ResizeObserver loop")) return; // avis du navigateur, pas une erreur du code
+  if (String(event.message).startsWith("ResizeObserver loop")) return; // browser notice, not a code error
   $("view").prepend(el("div", { class: "empty big", id: "fatal", text: `Interface error: ${event.message}` }));
 });
 start().catch((error) => {
