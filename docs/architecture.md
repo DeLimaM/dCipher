@@ -581,18 +581,16 @@ stateDiagram-v2
     Ecrase --> [*]
 ```
 
-Motifs de la LED verte de la Waveshare (GPIO17) en mode autonome ; WiCAN Pro : `firmware/led.md`.
+Couleur de la LED de l'enregistreur (WiCAN Pro) selon où en sont les données ; le rythme suit la carte (fixe =
+capture, éclat toutes les 2 s = éveillée, 5 Hz = envoi). Détail et Waveshare : `firmware/led.md`.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Eteinte
-    Eteinte --> Lente: secteurs en attente, recherche
-    Lente --> Rapide: envoi
-    Rapide --> Fixe5s: fini
-    Rapide --> Impulsions3: échec
-    Fixe5s --> Eteinte: plus rien en attente
-    Fixe5s --> Lente: secteurs encore en attente
-    Impulsions3 --> Lente
+    [*] --> Vert: rien en attente
+    Vert --> Magenta: capture gardée hors réseau
+    Magenta --> Magenta5Hz: connecté, envoi du retard
+    Magenta5Hz --> Vert: tout est sur le NAS
+    Magenta5Hz --> Magenta: lien perdu ou envoi raté
 ```
 
 ### État de la carte sur le tableau de bord

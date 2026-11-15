@@ -82,40 +82,34 @@ typedef enum { TN_ACK_ERROR, TN_ACK_OK, TN_ACK_REFUSED } tn_ack_t;
 /* Accusé d'un morceau d'archive (PUT /api/archive) : statut 200, la même empreinte, et le NAS a tout jusqu'à `upto`. */
 bool tn_parse_archive_ack(int http_status, const char *json, const char *sha256, uint32_t upto);
 
-typedef enum { TN_LED_OFF, TN_LED_SEARCH, TN_LED_UPLOAD, TN_LED_DONE, TN_LED_FAILED, TN_LED_LIVE } tn_led_t;
+/* Où en sont les données de l'enregistreur, vu de la tâche réseau. */
+typedef enum {
+    TN_LED_SYNCED,  /* rien en attente (ou au fil de l'eau pendant une capture) ; aussi sans réglage réseau */
+    TN_LED_WAITING, /* des secteurs attendent le NAS, pas de connexion */
+    TN_LED_SENDING, /* connecté, envoi des secteurs en retard */
+} tn_led_t;
 
-bool tn_led_on(tn_led_t pattern, uint32_t elapsed_ms);
-/* Les motifs de fin (fait, échec) ne s'interrompent pas : false tant qu'ils se jouent. */
-bool tn_led_finished(tn_led_t pattern, uint32_t elapsed_ms);
-
-/* LED d'état : ce que fait la carte, d'un coup d'œil. Sur une LED RGB (WiCAN Pro) :
- *   éteinte                 veille (ou carte non alimentée)
- *   bleu, éclat / 2 s       pont slcan (ordinateur branché), canal fermé
- *   bleu fixe               pont slcan, canal ouvert
- *   vert, éclat / 2 s       enregistreur éveillé, bus muet
- *   vert fixe               capture en cours, gardée dans l'archive
- *   cyan fixe               capture en cours, archive envoyée au fil de l'eau (rien en retard)
- *   jaune, clignote lent    cherche un réseau, des secteurs attendent
- *   jaune, clignote vite    connexion, envoi des secteurs en retard
- *   blanc fixe 5 s          envoi terminé
- *   rouge, 3 impulsions     envoi échoué
- *   rouge, éclat ou fixe    archive indisponible (ni microSD, ni flash interne) : rien ne s'enregistre
- * Éclat = carte éveillée au repos, fixe = au travail. Sur une LED d'une seule couleur (Waveshare, rgb = false) : les
- * motifs réseau seuls (tn_led_on). */
+/* LED d'état, d'un coup d'œil. La couleur dit où en sont les données, le rythme ce que fait la carte.
+ * Couleur (LED RGB, WiCAN Pro) :
+ *   bleu      pont slcan (ordinateur branché), toujours fixe
+ *   vert      tout est sur le NAS
+ *   magenta   des données attendent le NAS
+ *   rouge     archive indisponible (ni microSD, ni flash interne) : rien ne s'enregistre ; toujours fixe
+ * Rythme : fixe = capture en cours ; éclat toutes les 2 s = éveillée sans capture ; clignote vite (5 Hz) = envoi du
+ * retard. Éteinte : veille, ou démarrage. Sur une LED d'une seule couleur (Waveshare, rgb = false) : le rythme seul,
+ * jamais en mode pont. */
 typedef struct {
     uint8_t r, g, b;
 } tn_rgb_t;
 
 typedef struct {
     bool bridge;    /* pont slcan ; sinon enregistreur autonome */
-    bool can_open;  /* pont : canal ouvert */
     bool capturing; /* enregistreur : capture en cours */
     bool fault;     /* enregistreur : archive indisponible */
-    tn_led_t net;   /* enregistreur : motif réseau en cours, et son âge */
-    uint32_t net_elapsed_ms;
+    tn_led_t net;   /* enregistreur : où en sont les données */
 } tn_status_t;
 
-/* Couleur à afficher maintenant ; now_ms cadence l'éclat de repos. */
+/* Couleur à afficher maintenant ; now_ms cadence l'éclat et le clignotement. */
 tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms, bool rgb);
 
 /* Ordinateur branché pendant l'enregistrement autonome (trames SOF de l'USB) : présent sans interruption pendant

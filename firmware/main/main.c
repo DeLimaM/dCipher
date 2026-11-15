@@ -243,14 +243,12 @@ static bool hal_open(void *ctx, slcan_mode_t mode, uint32_t bitrate)
     /* En écoute seule, la broche TX reste le GPIO simple au niveau haut posé au
      * démarrage ou à la dernière fermeture : rien à faire. */
     board_transceiver(true);
-    status_led_can_open(true);
     return true;
 }
 
 static void hal_close(void *ctx)
 {
     (void)ctx;
-    status_led_can_open(false);
     board_transceiver(false); /* bus relâché avant que le TWAI ne lâche sa broche TX */
     if (s_node != NULL) {
         twai_node_disable(s_node);

@@ -98,9 +98,9 @@ partent au NAS par le réseau. Côté laptop : `dcipher board` (`../docs/synchro
 
 ## LED
 
-Waveshare, LED verte « RS485 » (GPIO17, 0 = allumée ; GPIO21 maintenu à 0) : lente = recherche avec secteurs en
-attente, rapide = envoi, éclat par seconde = direct, fixe 5 s = fini, 3 impulsions = échec, éteinte sinon. Enregistreur
-seulement, jamais en mode pont. WiCAN Pro, LED RGB : `led.md`.
+Waveshare, LED verte « RS485 » (GPIO17, 0 = allumée ; GPIO21 maintenu à 0) : fixe = capture (ou archive
+indisponible), éclat toutes les 2 s = éveillée, 5 Hz = envoi du retard. Enregistreur seulement, éteinte en mode pont.
+WiCAN Pro, LED RGB (la couleur dit en plus où en sont les données) : `led.md`.
 
 ## Réglage (`tools/provision.py`)
 

@@ -782,7 +782,7 @@ static bool drain(bool via_tailnet)
             total = done + waiting > total ? done + waiting : total;
             /* Rien en retard pendant une capture : le direct, pas un rattrapage. */
             bool behind = !s_capturing || waiting > ARCHIVE_CHUNK_SECTORS;
-            status_led_net(behind ? TN_LED_UPLOAD : TN_LED_LIVE);
+            status_led_net(behind ? TN_LED_SENDING : TN_LED_SYNCED);
             if (t - status_at >= STATUS_PERIOD_MS) {
                 char progress[96];
                 snprintf(progress, sizeof(progress),
@@ -794,12 +794,13 @@ static bool drain(bool via_tailnet)
             ok = archive_send(via_tailnet, &sent);
             done += sent;
         } else if (s_capturing) {
-            status_led_net(TN_LED_LIVE);
+            status_led_net(TN_LED_SYNCED);
             if (t - status_at >= STATUS_PERIOD_MS) {
                 status_at = t;
                 post_status(",\"state\":\"live\"");
             }
         } else {
+            status_led_net(TN_LED_SYNCED); /* sans attendre la fin de la connexion */
             post_status("");
             return true;
         }
@@ -821,10 +822,6 @@ static bool drain(bool via_tailnet)
 /* Une connexion, au Wi-Fi connu ou au partage (alors par Tailscale). Faux si le réseau ou le NAS a manqué. */
 static bool link_session(const auto_network_t *net, bool via_tailnet)
 {
-    bool visible = via_tailnet || archive_waiting(now_ms()) > 0;
-    if (visible) {
-        status_led_net(TN_LED_UPLOAD);
-    }
     bool ok = wifi_connect(net);
     if (!ok) {
         note_error(via_tailnet ? "partage de connexion injoignable" : "Wi-Fi injoignable");
@@ -849,11 +846,6 @@ static bool link_session(const auto_network_t *net, bool via_tailnet)
         s_base_url = s_cfg.url;
     }
     esp_wifi_disconnect();
-    if (visible) {
-        status_led_net(ok ? TN_LED_DONE : TN_LED_FAILED);
-    } else {
-        status_led_net(TN_LED_OFF);
-    }
     return ok;
 }
 
@@ -896,7 +888,7 @@ static void net_task(void *arg)
             .hotspot_ready = s_hotspot_ready && t >= s_hotspot_retry_at,
             .capture_elapsed_ms = (uint32_t)t - atomic_load(&s_capture_started_ms),
         };
-        status_led_net_idle(configured && in.unsent > 0);
+        status_led_net(configured && in.unsent > 0 ? TN_LED_WAITING : TN_LED_SYNCED);
         bool hotspot = false;
         int best = s_switch_to_known;
         s_switch_to_known = -1;

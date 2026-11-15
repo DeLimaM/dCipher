@@ -364,27 +364,6 @@ static void test_host_switch(void)
     CHECK(tn_host_switch_due(&h, true, 300000 + TN_HOST_CONFIRM_MS));
 }
 
-static void test_led(void)
-{
-    CHECK(tn_led_on(TN_LED_LIVE, 0) && tn_led_on(TN_LED_LIVE, 99) && !tn_led_on(TN_LED_LIVE, 100));
-    CHECK(tn_led_on(TN_LED_LIVE, 1000) && tn_led_finished(TN_LED_LIVE, 0));
-    CHECK(!tn_led_on(TN_LED_OFF, 0) && tn_led_finished(TN_LED_OFF, 0));
-    CHECK(tn_led_on(TN_LED_SEARCH, 0) && !tn_led_on(TN_LED_SEARCH, 500) && tn_led_on(TN_LED_SEARCH, 1000));
-    CHECK(tn_led_on(TN_LED_UPLOAD, 99) && !tn_led_on(TN_LED_UPLOAD, 100) && tn_led_on(TN_LED_UPLOAD, 200));
-    CHECK(tn_led_finished(TN_LED_SEARCH, 0) && tn_led_finished(TN_LED_UPLOAD, 0));
-    CHECK(tn_led_on(TN_LED_DONE, 4999) && !tn_led_on(TN_LED_DONE, 5000));
-    CHECK(!tn_led_finished(TN_LED_DONE, 4999) && tn_led_finished(TN_LED_DONE, 5000));
-    int edges = 0;
-    bool last = false;
-    for (uint32_t ms = 0; ms < 5000; ms += 10) {
-        bool on = tn_led_on(TN_LED_FAILED, ms);
-        edges += on && !last;
-        last = on;
-    }
-    CHECK(edges == 3); /* trois impulsions, puis éteinte */
-    CHECK(!tn_led_finished(TN_LED_FAILED, 1199) && tn_led_finished(TN_LED_FAILED, 1200));
-}
-
 static bool rgb_is(tn_rgb_t c, unsigned r, unsigned g, unsigned b)
 {
     return c.r == r && c.g == g && c.b == b;
@@ -393,57 +372,41 @@ static bool rgb_is(tn_rgb_t c, unsigned r, unsigned g, unsigned b)
 static void test_led_rgb(void)
 {
     const unsigned L = 200;
-    /* Pont : bleu, éclat de 100 ms toutes les 2 s canal fermé, fixe canal ouvert ; le reste ne compte pas. */
-    tn_status_t bridge = {.bridge = true, .capturing = true, .net = TN_LED_UPLOAD};
-    CHECK(rgb_is(tn_led_rgb(&bridge, 0, true), 0, 0, L) && rgb_is(tn_led_rgb(&bridge, 99, true), 0, 0, L));
-    CHECK(rgb_is(tn_led_rgb(&bridge, 100, true), 0, 0, 0) && rgb_is(tn_led_rgb(&bridge, 1999, true), 0, 0, 0));
-    CHECK(rgb_is(tn_led_rgb(&bridge, 2000, true), 0, 0, L));
-    bridge.can_open = true;
-    CHECK(rgb_is(tn_led_rgb(&bridge, 100, true), 0, 0, L) && rgb_is(tn_led_rgb(&bridge, 1999, true), 0, 0, L));
-    CHECK(rgb_is(tn_led_rgb(&bridge, 0, false), 0, 0, 0)); /* LED d'une seule couleur : jamais en mode pont */
+    /* Pont : bleu fixe, quoi que dise le reste ; LED d'une seule couleur : éteinte. */
+    tn_status_t bridge = {.bridge = true, .fault = true, .net = TN_LED_SENDING};
+    CHECK(rgb_is(tn_led_rgb(&bridge, 0, true), 0, 0, L) && rgb_is(tn_led_rgb(&bridge, 150, true), 0, 0, L));
+    CHECK(rgb_is(tn_led_rgb(&bridge, 1000, true), 0, 0, L) && rgb_is(tn_led_rgb(&bridge, 0, false), 0, 0, 0));
 
-    /* Enregistreur : vert, éclat au repos, fixe pendant un trajet ; le canal ouvert ne suffit pas. */
-    tn_status_t logger = {.can_open = true};
-    CHECK(rgb_is(tn_led_rgb(&logger, 50, true), 0, L, 0) && rgb_is(tn_led_rgb(&logger, 500, true), 0, 0, 0));
+    /* Tout est sur le NAS : vert, éclat de 100 ms toutes les 2 s au repos, fixe pendant une capture. */
+    tn_status_t logger = {.net = TN_LED_SYNCED};
+    CHECK(rgb_is(tn_led_rgb(&logger, 0, true), 0, L, 0) && rgb_is(tn_led_rgb(&logger, 99, true), 0, L, 0));
+    CHECK(rgb_is(tn_led_rgb(&logger, 100, true), 0, 0, 0) && rgb_is(tn_led_rgb(&logger, 1999, true), 0, 0, 0));
+    CHECK(rgb_is(tn_led_rgb(&logger, 2050, true), 0, L, 0));
     logger.capturing = true;
-    CHECK(rgb_is(tn_led_rgb(&logger, 500, true), 0, L, 0));
-    CHECK(rgb_is(tn_led_rgb(&logger, 50, false), 0, 0, 0)); /* une seule couleur : rien sans motif réseau */
+    CHECK(rgb_is(tn_led_rgb(&logger, 500, true), 0, L, 0) && rgb_is(tn_led_rgb(&logger, 1999, true), 0, L, 0));
 
-    /* Réseau, par-dessus : jaune qui clignote sur fond noir, cyan en direct, blanc à la fin, rouge à l'échec. */
-    logger.net = TN_LED_SEARCH;
-    CHECK(rgb_is(tn_led_rgb(&logger, 0, true), L, L, 0));
-    logger.net_elapsed_ms = 500;
-    CHECK(rgb_is(tn_led_rgb(&logger, 0, true), 0, 0, 0) && rgb_is(tn_led_rgb(&logger, 0, false), 0, 0, 0));
-    logger.net = TN_LED_UPLOAD;
-    logger.net_elapsed_ms = 0;
-    CHECK(rgb_is(tn_led_rgb(&logger, 700, true), L, L, 0) && rgb_is(tn_led_rgb(&logger, 700, false), L, L, L));
-    logger.net_elapsed_ms = 100;
-    CHECK(rgb_is(tn_led_rgb(&logger, 700, true), 0, 0, 0));
-    logger.net = TN_LED_LIVE;
-    logger.net_elapsed_ms = 500; /* hors de l'éclat de tn_led_on : fixe quand même */
-    CHECK(rgb_is(tn_led_rgb(&logger, 700, true), 0, L, L));
-    logger.capturing = false; /* trajet fini avant que le réseau s'en aperçoive : retour au repos */
-    CHECK(rgb_is(tn_led_rgb(&logger, 50, true), 0, L, 0) && rgb_is(tn_led_rgb(&logger, 700, true), 0, 0, 0));
-    logger.net = TN_LED_DONE;
-    logger.net_elapsed_ms = 4999;
-    CHECK(rgb_is(tn_led_rgb(&logger, 700, true), L, L, L));
-    logger.net_elapsed_ms = 5000; /* fini : l'état de fond revient sans attendre la tâche réseau */
-    CHECK(rgb_is(tn_led_rgb(&logger, 50, true), 0, L, 0) && rgb_is(tn_led_rgb(&logger, 700, true), 0, 0, 0));
-    logger.net = TN_LED_FAILED;
-    logger.net_elapsed_ms = 0;
-    CHECK(rgb_is(tn_led_rgb(&logger, 700, true), L, 0, 0));
-    logger.net_elapsed_ms = 200;
-    CHECK(rgb_is(tn_led_rgb(&logger, 50, true), 0, 0, 0)); /* entre deux impulsions : noir, pas le vert de fond */
-    logger.net_elapsed_ms = 1200;
-    CHECK(rgb_is(tn_led_rgb(&logger, 50, true), 0, L, 0));
-    logger.net = TN_LED_OFF;
-    CHECK(rgb_is(tn_led_rgb(&logger, 50, true), 0, L, 0) && rgb_is(tn_led_rgb(&logger, 50, false), 0, 0, 0));
+    /* Des données attendent : magenta, même rythme. */
+    logger.net = TN_LED_WAITING;
+    CHECK(rgb_is(tn_led_rgb(&logger, 500, true), L, 0, L));
+    logger.capturing = false;
+    CHECK(rgb_is(tn_led_rgb(&logger, 50, true), L, 0, L) && rgb_is(tn_led_rgb(&logger, 500, true), 0, 0, 0));
 
-    /* Archive indisponible : rouge à la place du vert, et le réseau ne le masque pas. */
-    tn_status_t fault = {.fault = true, .net = TN_LED_UPLOAD};
-    CHECK(rgb_is(tn_led_rgb(&fault, 50, true), L, 0, 0) && rgb_is(tn_led_rgb(&fault, 500, true), 0, 0, 0));
-    fault.capturing = true;
-    CHECK(rgb_is(tn_led_rgb(&fault, 500, true), L, 0, 0));
+    /* Envoi du retard : magenta à 5 Hz, capture ou non. */
+    logger.net = TN_LED_SENDING;
+    CHECK(rgb_is(tn_led_rgb(&logger, 0, true), L, 0, L) && rgb_is(tn_led_rgb(&logger, 99, true), L, 0, L));
+    CHECK(rgb_is(tn_led_rgb(&logger, 100, true), 0, 0, 0) && rgb_is(tn_led_rgb(&logger, 200, true), L, 0, L));
+    logger.capturing = true;
+    CHECK(rgb_is(tn_led_rgb(&logger, 100, true), 0, 0, 0));
+
+    /* Une seule couleur : le même rythme, en blanc. */
+    CHECK(rgb_is(tn_led_rgb(&logger, 0, false), L, L, L) && rgb_is(tn_led_rgb(&logger, 100, false), 0, 0, 0));
+    logger.net = TN_LED_SYNCED;
+    CHECK(rgb_is(tn_led_rgb(&logger, 1000, false), L, L, L));
+
+    /* Archive indisponible : rouge fixe, le réseau ne le masque pas. */
+    tn_status_t fault = {.fault = true, .net = TN_LED_SENDING};
+    CHECK(rgb_is(tn_led_rgb(&fault, 100, true), L, 0, 0) && rgb_is(tn_led_rgb(&fault, 1000, true), L, 0, 0));
+    CHECK(rgb_is(tn_led_rgb(&fault, 1000, false), L, L, L));
 }
 
 /* ---- liste d'interrogation au format texte ---- */
@@ -732,7 +695,6 @@ int main(void)
     test_hotspot_decisions();
     test_reset_reason();
     test_archive_ack();
-    test_led();
     test_led_rgb();
     test_host_switch();
     test_sleep_voltage();

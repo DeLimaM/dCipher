@@ -4,13 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define LED_SEARCH_HALF_MS 500u
-#define LED_UPLOAD_HALF_MS 100u
-#define LED_DONE_MS 5000u
-#define LED_FAILED_HALF_MS 200u
-#define LED_FAILED_PULSES 3u
-#define LED_LIVE_PERIOD_MS 1000u
-#define LED_LIVE_ON_MS 100u
+#define LED_SENDING_HALF_MS 100u
 #define LED_IDLE_PERIOD_MS 2000u
 #define LED_IDLE_ON_MS 100u
 #define LED_LEVEL 200u /* sur 255 : niveau de wican-fw */
@@ -187,73 +181,26 @@ bool tn_parse_archive_ack(int http_status, const char *json, const char *sha256,
            parse_number(json, "\"next\":", &next) && next >= upto && next <= UINT32_MAX;
 }
 
-bool tn_led_on(tn_led_t pattern, uint32_t elapsed_ms)
-{
-    switch (pattern) {
-    case TN_LED_SEARCH:
-        return elapsed_ms / LED_SEARCH_HALF_MS % 2u == 0;
-    case TN_LED_UPLOAD:
-        return elapsed_ms / LED_UPLOAD_HALF_MS % 2u == 0;
-    case TN_LED_DONE:
-        return elapsed_ms < LED_DONE_MS;
-    case TN_LED_LIVE:
-        return elapsed_ms % LED_LIVE_PERIOD_MS < LED_LIVE_ON_MS;
-    case TN_LED_FAILED:
-        return elapsed_ms < 2u * LED_FAILED_PULSES * LED_FAILED_HALF_MS && elapsed_ms / LED_FAILED_HALF_MS % 2u == 0;
-    default:
-        return false;
-    }
-}
-
-bool tn_led_finished(tn_led_t pattern, uint32_t elapsed_ms)
-{
-    if (pattern == TN_LED_DONE) {
-        return elapsed_ms >= LED_DONE_MS;
-    }
-    if (pattern == TN_LED_FAILED) {
-        return elapsed_ms >= 2u * LED_FAILED_PULSES * LED_FAILED_HALF_MS;
-    }
-    return true;
-}
-
 tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms, bool rgb)
 {
     static const tn_rgb_t off = {0, 0, 0}, red = {LED_LEVEL, 0, 0}, green = {0, LED_LEVEL, 0}, blue = {0, 0, LED_LEVEL},
-                          cyan = {0, LED_LEVEL, LED_LEVEL}, yellow = {LED_LEVEL, LED_LEVEL, 0},
-                          white = {LED_LEVEL, LED_LEVEL, LED_LEVEL};
-    bool net_on = !s->bridge && tn_led_on(s->net, s->net_elapsed_ms);
-    if (!rgb) {
-        return net_on ? white : off;
+                          magenta = {LED_LEVEL, 0, LED_LEVEL}, white = {LED_LEVEL, LED_LEVEL, LED_LEVEL};
+    if (s->bridge) {
+        return rgb ? blue : off;
     }
-    if (!s->bridge && !s->fault) { /* le réseau passe devant l'état de fond, sauf panne de l'archive */
-        switch (s->net) {
-        case TN_LED_SEARCH:
-        case TN_LED_UPLOAD:
-            return net_on ? yellow : off;
-        case TN_LED_LIVE:
-            if (s->capturing) {
-                return cyan;
-            }
-            break;
-        case TN_LED_DONE:
-            if (net_on) {
-                return white;
-            }
-            break;
-        case TN_LED_FAILED:
-            if (!tn_led_finished(s->net, s->net_elapsed_ms)) {
-                return net_on ? red : off;
-            }
-            break;
-        default:
-            break;
-        }
+    tn_rgb_t color = s->fault ? red : s->net == TN_LED_SYNCED ? green : magenta;
+    bool on;
+    if (s->fault) {
+        on = true;
+    } else if (s->net == TN_LED_SENDING) {
+        on = now_ms / LED_SENDING_HALF_MS % 2u == 0;
+    } else {
+        on = s->capturing || now_ms % LED_IDLE_PERIOD_MS < LED_IDLE_ON_MS;
     }
-    bool working = s->bridge ? s->can_open : s->capturing;
-    if (!working && now_ms % LED_IDLE_PERIOD_MS >= LED_IDLE_ON_MS) {
+    if (!on) {
         return off;
     }
-    return s->fault ? red : s->bridge ? blue : green;
+    return rgb ? color : white;
 }
 
 void tn_host_init(tn_host_t *h, bool enabled, bool armed)
