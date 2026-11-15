@@ -32,7 +32,7 @@ typedef struct {
     bool status_due;
     bool configured;
     bool hotspot_ready;       /* partage de connexion et Tailscale réglés */
-    bool archive_pending;     /* bus entier à envoyer (microSD) : par un réseau connu seulement, jamais le partage */
+    bool archive_pending;     /* bus entier à envoyer (microSD) : réseau connu de préférence, partage à défaut */
     uint32_t capture_elapsed_ms; /* depuis le début de la capture ouverte */
 } tn_inputs_t;
 
@@ -47,8 +47,8 @@ bool tn_wants_connection(const tn_inputs_t *in);
 bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms);
 /* Délai entre deux recherches : court au début d'une capture si le partage de connexion est réglé. */
 uint32_t tn_scan_interval(const tn_inputs_t *in);
-/* Connecté à un réseau connu, capture en cours : est-il temps de revérifier si le partage de connexion est là ? */
-bool tn_hotspot_recheck_due(const tn_inputs_t *in, uint64_t last_scan_ms, uint64_t now_ms);
+/* Connecté au partage de connexion : est-il temps de chercher un réseau connu, qui le remplacerait ? */
+bool tn_known_recheck_due(uint64_t last_scan_ms, uint64_t now_ms);
 void tn_scan_done(tn_t *n, uint64_t now_ms);
 /* Une capture vient de se fermer : on cherche tout de suite, le contact peut être coupé d'un instant à l'autre. */
 void tn_scan_request(tn_t *n);
@@ -56,7 +56,8 @@ void tn_scan_request(tn_t *n);
 bool tn_ap_visible(const char *ssid, const tn_ap_t *aps, size_t ap_count);
 
 typedef enum { TN_LINK_NONE, TN_LINK_KNOWN, TN_LINK_HOTSPOT } tn_link_t;
-/* Le partage de connexion passe avant les réseaux connus, sauf s'il ne reste que l'archive à envoyer. */
+/* Un réseau connu passe toujours avant le partage de connexion. Les deux envoient la même chose : tout ce qui
+ * attend, captures filtrées comme archive du bus entier. */
 tn_link_t tn_choose_link(const tn_inputs_t *in, bool hotspot_seen, int best_known);
 
 bool tn_parse_now_ms(const char *json, uint64_t *out);
@@ -107,14 +108,19 @@ tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms, bool rgb);
  * TN_HOST_CONFIRM_MS, la carte redémarre pour lui laisser le pont slcan. Le WiCAN, alimenté par l'OBD seul, démarre
  * presque toujours avant que l'ordinateur soit branché. Un chargeur USB n'envoie pas de SOF : aucun effet. */
 #define TN_HOST_CONFIRM_MS 1000u
+/* Après un redémarrage pour un ordinateur que le pont n'a pas retrouvé : l'ordinateur doit d'abord être absent aussi
+ * longtemps (débranché) avant qu'un nouveau branchement compte, pour ne jamais redémarrer en boucle. */
+#define TN_HOST_REARM_MS 5000u
 
 typedef struct {
     bool enabled;
+    bool armed;
     bool present;
+    bool absent;
     uint64_t since_ms;
 } tn_host_t;
 
-/* enabled : false en mode banc (il force l'enregistreur même branché) et après un redémarrage pour un ordinateur que
- * le pont n'a pas retrouvé, pour ne jamais redémarrer en boucle. */
-void tn_host_init(tn_host_t *h, bool enabled);
+/* enabled : false en mode banc (il force l'enregistreur même branché). armed : false après un redémarrage pour un
+ * ordinateur que le pont n'a pas retrouvé (TN_HOST_REARM_MS). */
+void tn_host_init(tn_host_t *h, bool enabled, bool armed);
 bool tn_host_switch_due(tn_host_t *h, bool connected, uint64_t now_ms);

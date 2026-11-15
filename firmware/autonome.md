@@ -12,8 +12,10 @@ Au démarrage (`app_main`) : **ordinateur détecté sur l'USB** en 1,5 s (trames
 
 Un ordinateur branché pendant l'enregistrement, présent 1 s sans interruption (`tn_host_switch_due`), ferme la capture
 (secteur en RAM écrit), ferme le CAN et redémarre la carte, qui choisit alors le pont. Pas en `BENCH=1` (ce serait une
-boucle). Marque en mémoire RTC : si le pont ne retrouve pas l'ordinateur après ce redémarrage, la carte reste en
-autonome jusqu'à la prochaine coupure de courant. Un chargeur USB n'envoie pas de SOF : aucun effet.
+boucle). Marque en mémoire RTC : si le pont ne retrouve pas l'ordinateur après ce redémarrage, la carte repart en
+autonome et ne bascule de nouveau qu'après un débranchement d'au moins 5 s (`TN_HOST_REARM_MS`) suivi d'un nouveau
+branchement : jamais de redémarrages en boucle. Un chargeur USB n'envoie pas de SOF : aucun effet. En veille, l'USB
+ne réveille pas la carte (`veille.md`).
 
 Le pont ne repasse pas en enregistreur quand l'ordinateur part : la carte reste en pont jusqu'au prochain démarrage
 (coupure de courant, ou veille puis réveil sur le WiCAN).
@@ -46,15 +48,19 @@ Le pont ne repasse pas en enregistreur quand l'ordinateur part : la carte reste 
 ## Envoi
 
 - Réseaux : un **partage de connexion** (`HOTSPOT_SSID`, joint par Tailscale avec MicroLink, `main/tailnet.c`) et
-  jusqu'à 4 Wi-Fi connus, le plus fort rejoint. Le partage passe avant les réseaux connus, sauf s'il ne reste que
-  l'archive microSD à envoyer.
+  jusqu'à 4 Wi-Fi connus, le plus fort rejoint. **Un réseau connu passe toujours avant le partage**, qui ne sert
+  qu'à défaut. Les deux envoient la même chose : tout ce qui attend, captures filtrées comme archive microSD, quel que
+  soit leur âge.
 - Recherche s'il y a une raison de se connecter (capture en cours ou à envoyer, état à donner, heure à obtenir) :
   toutes les 30 s, et aussitôt à la fermeture d'une capture. Partage réglé et capture en cours : toutes les 5 s pendant
-  les 3 premières minutes de la capture (un partage n'est visible que brièvement), puis toutes les 15 s ; à la même
-  cadence, connectée à un Wi-Fi connu, la carte revérifie le partage et le rejoint dès qu'il apparaît.
+  les 3 premières minutes de la capture (un partage n'est visible que brièvement), puis toutes les 15 s. Connectée au
+  partage, la carte cherche un réseau connu toutes les 30 s et le rejoint dès qu'il apparaît, capture en cours ou non
+  (arrivée à la maison).
 - Les captures fermées partent dans l'ordre (`PUT /api/trip`, empreinte SHA-256 ; effacées seulement si le NAS renvoie
   la même), puis celle en cours, une fois par seconde (`POST /api/trip/live`), sur le partage comme sur le Wi-Fi
-  connu. Format et reprise : `../docs/protocoles.md`.
+  connu. L'archive microSD part entre deux envois du direct, qui garde la priorité. Les captures fermées passent avant
+  le direct parce que le NAS découpe les trajets dans l'ordre d'arrivée (`../docs/synchro.md`). Format et reprise :
+  `../docs/protocoles.md`.
 - `POST /api/device` : état de la carte (`state: uploading`, `upload_done`, `upload_total` pendant un envoi ; `live`
   pendant le direct), toutes les 30 s pendant le direct : seul retour d'état, pas de console.
 - MicroLink : les sockets ordinaires échouent en `EHOSTUNREACH` tant que le tunnel n'est pas monté, d'où `tailnet_wake`.

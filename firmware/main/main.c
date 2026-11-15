@@ -506,8 +506,8 @@ void app_main(void)
     }
     if (!host) {
         /* Ordinateur branché plus tard : bascule en pont par redémarrage, sauf au banc (il force l'enregistreur, ce
-         * serait une boucle) et si ce démarrage-ci vient déjà d'une bascule ratée. */
-        auto_mode_start(&cfg, !cfg.bench && !host_retried);
+         * serait une boucle). Après une bascule ratée, il faut d'abord le débrancher (TN_HOST_REARM_MS). */
+        auto_mode_start(&cfg, !cfg.bench, !host_retried);
         sleep_mode_start(auto_mode_park);
         return;
     }

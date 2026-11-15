@@ -8,7 +8,7 @@
 #include "tripnet.h"
 
 /* Sans espace (ligne XI du service USB). Le suffixe distingue la carte dans les en-têtes de trajet. */
-#define FW_VERSION "auto-18" BOARD_FW_SUFFIX
+#define FW_VERSION "auto-19" BOARD_FW_SUFFIX
 
 typedef struct {
     char ssid[TN_SSID_SIZE];
@@ -30,8 +30,8 @@ typedef struct {
 
 void auto_config_load(auto_config_t *cfg);
 /* watch_host : un ordinateur branché en cours de route (tn_host_switch_due) ferme la capture et redémarre la carte, qui
- * choisit alors le pont slcan. */
-void auto_mode_start(const auto_config_t *cfg, bool watch_host);
+ * choisit alors le pont slcan. host_armed : false si ce démarrage suit déjà une bascule que le pont a ratée. */
+void auto_mode_start(const auto_config_t *cfg, bool watch_host, bool host_armed);
 /* Avant la veille (sleep_mode.c) : capture fermée et écrite, CAN fermé, LED éteinte, Wi-Fi coupé, tâches arrêtées. */
 void auto_mode_park(void);
 /* Une fois au démarrage : vrai si la carte vient de redémarrer pour un ordinateur. La marque est effacée. */

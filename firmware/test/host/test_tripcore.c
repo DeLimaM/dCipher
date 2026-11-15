@@ -521,11 +521,9 @@ static void test_hotspot_decisions(void)
     tn_scan_done(&n, 1000);
     CHECK(!tn_scan_due(&n, &trip, 5999) && tn_scan_due(&n, &trip, 6000));
 
-    /* Déjà sur un réseau connu : le partage reste prioritaire, on revérifie à intervalle régulier. */
-    trip.capture_elapsed_ms = 0;
-    CHECK(!tn_hotspot_recheck_due(&trip, 1000, 5999) && tn_hotspot_recheck_due(&trip, 1000, 6000));
-    CHECK(!tn_hotspot_recheck_due(&no_hotspot, 0, 1000000));
-    CHECK(!tn_hotspot_recheck_due(&parked, 0, 1000000));
+    /* Sur le partage : un réseau connu le remplacerait, on le cherche à intervalle régulier. */
+    CHECK(!tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS - 1));
+    CHECK(tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS));
 
     tn_ap_t aps[] = {{"voisin", -30}, {"iPhone", -50}};
     CHECK(tn_ap_visible("iPhone", aps, 2) && !tn_ap_visible("autre", aps, 2));
@@ -533,17 +531,22 @@ static void test_hotspot_decisions(void)
     tn_ap_t hidden[] = {{"", -20}};
     CHECK(!tn_ap_visible("", hidden, 1));
 
-    /* Capture en cours : le partage d'abord, même avec un réseau connu en vue. */
-    CHECK(tn_choose_link(&trip, true, 0) == TN_LINK_HOTSPOT);
+    /* Capture en cours : un réseau connu d'abord, le partage à défaut. */
+    CHECK(tn_choose_link(&trip, true, 0) == TN_LINK_KNOWN);
     CHECK(tn_choose_link(&trip, true, -1) == TN_LINK_HOTSPOT);
     CHECK(tn_choose_link(&trip, false, 0) == TN_LINK_KNOWN); /* même en roulant : le journal se vide dès que possible */
     CHECK(tn_choose_link(&trip, false, -1) == TN_LINK_NONE);
-    /* Trajet fermé en attente : partage s'il est là, sinon le réseau connu. */
+    /* Trajet fermé en attente : même règle. */
     tn_inputs_t pending = parked;
     pending.pending = 1;
-    CHECK(tn_choose_link(&pending, true, 0) == TN_LINK_HOTSPOT);
+    CHECK(tn_choose_link(&pending, true, 0) == TN_LINK_KNOWN);
+    CHECK(tn_choose_link(&pending, true, -1) == TN_LINK_HOTSPOT);
     CHECK(tn_choose_link(&pending, false, 2) == TN_LINK_KNOWN);
     CHECK(tn_choose_link(&pending, false, -1) == TN_LINK_NONE);
+    tn_inputs_t status = parked; /* état à donner ou heure à obtenir : même règle */
+    status.status_due = true;
+    CHECK(tn_choose_link(&status, true, 1) == TN_LINK_KNOWN);
+    CHECK(tn_choose_link(&status, true, -1) == TN_LINK_HOTSPOT);
     /* À l'arrêt sans rien à envoyer : on ne réveille rien. */
     CHECK(tn_choose_link(&parked, true, 0) == TN_LINK_NONE);
     /* Partage vu, mais Tailscale absent du firmware ou non réglé. */
@@ -551,13 +554,20 @@ static void test_hotspot_decisions(void)
     unready.hotspot_ready = false;
     CHECK(tn_choose_link(&unready, true, 1) == TN_LINK_KNOWN);
     CHECK(tn_choose_link(&unready, true, -1) == TN_LINK_NONE);
-    /* Seule l'archive du bus entier attend : jamais par le partage (données mobiles), un réseau connu seulement. */
+    /* Seule l'archive du bus entier attend : traitée comme le reste. */
     tn_inputs_t archive = parked;
     archive.archive_pending = true;
     CHECK(tn_wants_connection(&archive) && tn_scan_due(&n, &archive, 1000000));
     CHECK(tn_choose_link(&archive, true, 0) == TN_LINK_KNOWN);
-    CHECK(tn_choose_link(&archive, true, -1) == TN_LINK_NONE);
-    archive.pending = 1; /* un trajet filtré aussi : le partage redevient bon à prendre */
+    CHECK(tn_choose_link(&archive, true, -1) == TN_LINK_HOTSPOT);
+    CHECK(tn_choose_link(&archive, false, 1) == TN_LINK_KNOWN);
+    CHECK(tn_choose_link(&archive, false, -1) == TN_LINK_NONE);
+    tn_inputs_t archive_unready = archive; /* partage vu, Tailscale non réglé : rien */
+    archive_unready.hotspot_ready = false;
+    CHECK(tn_choose_link(&archive_unready, true, -1) == TN_LINK_NONE);
+    CHECK(tn_choose_link(&archive_unready, true, 3) == TN_LINK_KNOWN);
+    archive.pending = 1; /* un trajet filtré aussi : rien ne change */
+    CHECK(tn_choose_link(&archive, true, 0) == TN_LINK_KNOWN);
     CHECK(tn_choose_link(&archive, true, -1) == TN_LINK_HOTSPOT);
 }
 
@@ -662,14 +672,14 @@ static void test_sleep_chip(void)
 static void test_host_switch(void)
 {
     tn_host_t h;
-    tn_host_init(&h, true);
+    tn_host_init(&h, true, true);
     CHECK(!tn_host_switch_due(&h, false, 0) && !tn_host_switch_due(&h, false, 5000)); /* chargeur, rien de branché */
     CHECK(!tn_host_switch_due(&h, true, 10000));                                       /* ordinateur qui arrive */
     CHECK(!tn_host_switch_due(&h, true, 10999));
     CHECK(tn_host_switch_due(&h, true, 11000)); /* présent sans interruption pendant TN_HOST_CONFIRM_MS */
     CHECK(tn_host_switch_due(&h, true, 11005));
 
-    tn_host_init(&h, true); /* une absence relance le délai : pas de bascule sur des SOF isolés */
+    tn_host_init(&h, true, true); /* une absence relance le délai : pas de bascule sur des SOF isolés */
     CHECK(!tn_host_switch_due(&h, true, 0));
     CHECK(!tn_host_switch_due(&h, true, 900));
     CHECK(!tn_host_switch_due(&h, false, 905));
@@ -677,9 +687,24 @@ static void test_host_switch(void)
     CHECK(!tn_host_switch_due(&h, true, 1909));
     CHECK(tn_host_switch_due(&h, true, 1910));
 
-    tn_host_init(&h, false); /* banc, ou ordinateur déjà raté après un redémarrage : jamais de bascule */
+    tn_host_init(&h, false, true); /* banc : jamais de bascule */
     CHECK(!tn_host_switch_due(&h, true, 0) && !tn_host_switch_due(&h, true, 60000));
+    CHECK(!tn_host_switch_due(&h, false, 70000) && !tn_host_switch_due(&h, true, 80000));
     CHECK(!h.present);
+
+    /* Bascule ratée au démarrage précédent : l'ordinateur resté branché ne compte pas (pas de boucle de
+     * redémarrages) ; débranché TN_HOST_REARM_MS, un nouveau branchement bascule. */
+    tn_host_init(&h, true, false);
+    CHECK(!tn_host_switch_due(&h, true, 0) && !tn_host_switch_due(&h, true, 60000));
+    CHECK(!tn_host_switch_due(&h, false, 61000));                  /* absence trop courte */
+    CHECK(!tn_host_switch_due(&h, false, 61000 + TN_HOST_REARM_MS - 1));
+    CHECK(!tn_host_switch_due(&h, true, 67000) && !h.armed);       /* délai reparti de zéro */
+    CHECK(!tn_host_switch_due(&h, true, 90000));
+    CHECK(!tn_host_switch_due(&h, false, 100000));
+    CHECK(!tn_host_switch_due(&h, false, 100000 + TN_HOST_REARM_MS) && h.armed);
+    CHECK(!tn_host_switch_due(&h, false, 200000));                 /* déjà réarmé : rien ne change */
+    CHECK(!tn_host_switch_due(&h, true, 300000));
+    CHECK(tn_host_switch_due(&h, true, 300000 + TN_HOST_CONFIRM_MS));
 }
 
 static void test_led(void)

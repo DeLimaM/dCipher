@@ -41,12 +41,6 @@ bool tn_wants_connection(const tn_inputs_t *in)
            (in->capturing || in->pending > 0 || in->status_due || !in->time_known || in->archive_pending);
 }
 
-/* Raisons qui justifient le partage de connexion (données mobiles) : tout sauf l'archive. */
-static bool wants_hotspot(const tn_inputs_t *in)
-{
-    return in->capturing || in->pending > 0 || in->status_due || !in->time_known;
-}
-
 bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms)
 {
     if (!tn_wants_connection(in)) {
@@ -63,9 +57,9 @@ uint32_t tn_scan_interval(const tn_inputs_t *in)
     return TN_SCAN_INTERVAL_MS;
 }
 
-bool tn_hotspot_recheck_due(const tn_inputs_t *in, uint64_t last_scan_ms, uint64_t now_ms)
+bool tn_known_recheck_due(uint64_t last_scan_ms, uint64_t now_ms)
 {
-    return in->hotspot_ready && in->capturing && now_ms - last_scan_ms >= tn_scan_interval(in);
+    return now_ms - last_scan_ms >= TN_SCAN_INTERVAL_MS;
 }
 
 void tn_scan_done(tn_t *n, uint64_t now_ms)
@@ -94,10 +88,10 @@ tn_link_t tn_choose_link(const tn_inputs_t *in, bool hotspot_seen, int best_know
     if (!tn_wants_connection(in)) {
         return TN_LINK_NONE;
     }
-    if (hotspot_seen && in->hotspot_ready && wants_hotspot(in)) {
-        return TN_LINK_HOTSPOT;
+    if (best_known >= 0) {
+        return TN_LINK_KNOWN;
     }
-    return best_known >= 0 ? TN_LINK_KNOWN : TN_LINK_NONE;
+    return hotspot_seen && in->hotspot_ready ? TN_LINK_HOTSPOT : TN_LINK_NONE;
 }
 
 /* Le nombre qui suit "clé": dans une réponse JSON du NAS. */
@@ -226,16 +220,31 @@ tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms, bool rgb)
     return s->fault ? red : s->bridge ? blue : green;
 }
 
-void tn_host_init(tn_host_t *h, bool enabled)
+void tn_host_init(tn_host_t *h, bool enabled, bool armed)
 {
     memset(h, 0, sizeof(*h));
     h->enabled = enabled;
+    h->armed = armed;
 }
 
 bool tn_host_switch_due(tn_host_t *h, bool connected, uint64_t now_ms)
 {
-    if (!h->enabled || !connected) {
+    if (!h->enabled) {
+        return false;
+    }
+    if (!connected) {
         h->present = false; /* une seule absence et le délai repart de zéro */
+        if (!h->armed) {
+            if (!h->absent) {
+                h->absent = true;
+                h->since_ms = now_ms;
+            }
+            h->armed = now_ms - h->since_ms >= TN_HOST_REARM_MS;
+        }
+        return false;
+    }
+    h->absent = false;
+    if (!h->armed) {
         return false;
     }
     if (!h->present) {

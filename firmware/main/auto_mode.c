@@ -2,8 +2,8 @@
  * Enregistreur autonome : la carte, seule sur la prise OBD, n'est qu'un tampon vers le NAS. Tout ce que le bus diffuse
  * (filtré) va dans la flash, puis part au NAS, dans l'ordre, dès qu'un lien existe : le courant peut être coupé à tout
  * moment. Découper ces captures en trajets est l'affaire du NAS (core/tripcut.py), jamais de la carte.
- * Avec une microSD (WiCAN Pro), le bus entier y est archivé en plus, puis envoyé par les réseaux connus seulement
- * (archive_sd.h).
+ * Avec une microSD (WiCAN Pro), le bus entier y est archivé en plus, puis envoyé au NAS par le même lien que le reste :
+ * un réseau connu de préférence, le partage de connexion à défaut (archive_sd.h).
  *
  * Sécurité, en plus de la garde du pont (slcan_tx_allowed, appliquée à chaque trame par can_transmit) :
  * - par défaut, écoute seule : le TWAI est ouvert sans broche TX ; interroger demande poll=1 en NVS ;
@@ -65,6 +65,7 @@
 
 static auto_config_t s_cfg;
 static bool s_watch_host;
+static bool s_host_armed;
 /* Redémarrage pour un ordinateur : la mémoire RTC survit au reset logiciel, pas à une coupure de courant (contenu
  * quelconque au démarrage à froid, d'où la valeur magique). */
 #define HOST_RESTART_MAGIC 0x484F5354u /* « HOST » */
@@ -450,7 +451,7 @@ static void logger_task(void *arg)
     (void)arg;
     static logger_t l;
     static tn_host_t host;
-    tn_host_init(&host, s_watch_host);
+    tn_host_init(&host, s_watch_host, s_host_armed);
     tc_filter_init(&l.filter, TC_KEEP_TABLE, sizeof(TC_KEEP_TABLE) / sizeof(TC_KEEP_TABLE[0]));
     tc_capture_init(&l.capture);
     tc_poll_init(&s_poll, TC_POLL_TABLE, sizeof(TC_POLL_TABLE) / sizeof(TC_POLL_TABLE[0]));
@@ -527,7 +528,7 @@ static void wifi_init(void)
 static const char *s_known[TN_MAX_NETWORKS];
 static bool s_hotspot_ready;
 static uint64_t s_hotspot_retry_at;
-static bool s_switch_to_hotspot; /* vu pendant une connexion à un réseau connu : à rejoindre sans attendre */
+static int s_switch_to_known = -1; /* vu pendant une connexion au partage : à rejoindre sans attendre */
 
 /* Indice du réseau connu le plus fort, -1 si aucun n'est visible. Dit aussi si le partage de connexion est là. */
 static int scan_best(const char *const *known, bool *hotspot)
@@ -664,6 +665,9 @@ static bool upload_one(const tc_pending_t *p)
 
 #define ARCHIVE_RETRY_MS 600000u /* archive refusée par le NAS : pas de connexion pour elle seule avant ce délai */
 #define ARCHIVE_WRITE_SLICE 4096u
+/* Par le partage : 64 Ko par envoi, que le direct n'attende pas un morceau entier et qu'un lien mobile lent (3,2 Ko/s
+ * au moins) tienne dans ARCHIVE_HTTP_TIMEOUT_MS. */
+#define ARCHIVE_CHUNK_TAILNET 16u
 
 static uint8_t *s_arc_chunk; /* ARCHIVE_CHUNK_SECTORS secteurs en PSRAM, tâche réseau seulement */
 static uint64_t s_arc_retry_at;
@@ -678,11 +682,11 @@ static bool archive_due(uint64_t t)
  * ce qu'il a reçu et le numéro du prochain secteur attendu : la carte ne marque envoyé qu'après les avoir vus.
  * TN_ACK_REFUSED : le NAS a répondu sans accepter, le lien n'y est pour rien.
  */
-static tn_ack_t archive_step(bool *more)
+static tn_ack_t archive_step(bool *more, uint32_t max_sectors)
 {
     *more = false;
     uint32_t first = 0;
-    uint32_t n = archive_read_chunk(s_arc_chunk, ARCHIVE_CHUNK_SECTORS, &first);
+    uint32_t n = archive_read_chunk(s_arc_chunk, max_sectors, &first);
     if (n == 0) {
         return TN_ACK_OK;
     }
@@ -735,9 +739,9 @@ static tn_ack_t archive_step(bool *more)
 }
 
 /* Vrai si le lien a tenu. Un refus du NAS repousse l'archive sans compter comme une panne du lien. */
-static bool archive_send(bool *more)
+static bool archive_send(bool *more, bool via_tailnet)
 {
-    tn_ack_t ack = archive_step(more);
+    tn_ack_t ack = archive_step(more, via_tailnet ? ARCHIVE_CHUNK_TAILNET : ARCHIVE_CHUNK_SECTORS);
     if (ack == TN_ACK_REFUSED) {
         s_arc_retry_at = now_ms() + ARCHIVE_RETRY_MS;
     }
@@ -886,25 +890,20 @@ static bool live_step(bool *more)
 static bool drain(uint32_t pending, bool via_tailnet)
 {
     uint32_t done = 0, total = pending, fails = 0;
-    uint64_t status_at = 0, hotspot_checked_at = now_ms();
+    uint64_t status_at = 0, known_checked_at = now_ms();
     while (!(xEventGroupGetBits(s_wifi_events) & WIFI_FAILED) && fails < LIVE_MAX_FAILS && !atomic_load(&s_park)) {
         if (atomic_exchange(&s_capture_closed, false)) {
             pending = pending_count();
             total = done + pending;
         }
         uint64_t t = now_ms();
-        if (!via_tailnet && s_hotspot_ready && t >= s_hotspot_retry_at) {
-            tn_inputs_t in = {.capturing = s_capturing,
-                              .hotspot_ready = true,
-                              .capture_elapsed_ms = (uint32_t)t - atomic_load(&s_capture_started_ms)};
-            if (tn_hotspot_recheck_due(&in, hotspot_checked_at, t)) {
-                bool hotspot;
-                scan_best(s_known, &hotspot);
-                hotspot_checked_at = now_ms();
-                if (hotspot) { /* le partage passe toujours avant : on le rejoint tout de suite */
-                    s_switch_to_hotspot = true;
-                    return true;
-                }
+        if (via_tailnet && tn_known_recheck_due(known_checked_at, t)) {
+            bool hotspot;
+            int best = scan_best(s_known, &hotspot);
+            known_checked_at = now_ms();
+            if (best >= 0) { /* un réseau connu passe toujours avant : on le rejoint tout de suite */
+                s_switch_to_known = best;
+                return true;
             }
         }
         bool more = false, ok = true;
@@ -930,16 +929,16 @@ static bool drain(uint32_t pending, bool via_tailnet)
                 post_status(0, ",\"state\":\"live\"");
             }
             ok = live_step(&more);
-            if (ok && !more && !via_tailnet && archive_due(t)) {
-                ok = archive_send(&more); /* à la maison, contact mis : le direct d'abord, l'archive entre deux */
+            if (ok && !more && archive_due(t)) {
+                ok = archive_send(&more, via_tailnet); /* contact mis : le direct d'abord, l'archive entre deux */
             }
-        } else if (!via_tailnet && archive_due(t)) {
+        } else if (archive_due(t)) {
             status_led_net(TN_LED_UPLOAD);
             if (t - status_at >= STREAM_STATUS_MS) {
                 status_at = t;
                 post_status(0, ",\"state\":\"archive\"");
             }
-            ok = archive_send(&more);
+            ok = archive_send(&more, via_tailnet);
         } else {
             post_status(pending_count(), "");
             return true;
@@ -1044,10 +1043,10 @@ static void net_task(void *arg)
             .capture_elapsed_ms = (uint32_t)t - atomic_load(&s_capture_started_ms),
         };
         status_led_net_idle(configured && pending > 0);
-        bool hotspot = s_switch_to_hotspot;
-        s_switch_to_hotspot = false;
-        int best = -1;
-        if (!hotspot) {
+        bool hotspot = false;
+        int best = s_switch_to_known;
+        s_switch_to_known = -1;
+        if (best < 0) {
             if (!tn_scan_due(&net, &in, t)) {
                 continue;
             }
@@ -1086,10 +1085,11 @@ void auto_mode_park(void)
     esp_wifi_stop(); /* même si l'envoi n'a pas fini : il reprendra au prochain réveil */
 }
 
-void auto_mode_start(const auto_config_t *cfg, bool watch_host)
+void auto_mode_start(const auto_config_t *cfg, bool watch_host, bool host_armed)
 {
     s_cfg = *cfg;
     s_watch_host = watch_host;
+    s_host_armed = host_armed;
     s_boot_id = esp_random();
     s_ring_lock = xSemaphoreCreateMutex();
     psa_crypto_init();
