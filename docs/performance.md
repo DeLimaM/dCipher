@@ -4,18 +4,21 @@ Choix de conception qui gardent la lecture fluide et les réponses du NAS rapide
 
 ## Rendu dans le navigateur
 
-- **`placeOverlays`** : `hidden` n'est écrit que s'il change, position lue une seule fois avant toute écriture. La barre
-  de lecture bouge par `transform` sur sa propre couche, sans mise en page. Elle est dessinée en 2 px sur trois colonnes
-  (`placeHead`) : sa colonne la plus brillante ne varie pas d'un pixel à l'autre, contrairement à un trait de 1 px
-  réparti sur deux colonnes, dont la crête pulse en bougeant sur un écran à haute fréquence.
-- **Tuiles et barre de lecture** : tailles lues avant d'écrire, textes écrits seulement s'ils changent, pied de page
-  suivi par `ResizeObserver`.
-- **Courbes du tableau de bord** : redessinées dès qu'elles ont bougé d'un pixel, pas à intervalle fixe. L'intervalle
-  minimal (33 à 250 ms) vaut 6 fois la durée de l'image qui suit le dessin (`CHART_BUDGET`, `base.js`) : mesurer le seul
-  JavaScript ne suffit pas, la peinture des canvas pèse autant. Compromis : à ×8, les courbes sont dessinées plus souvent,
-  au prix de quelques images sautées sur un processeur lent.
+- **Une boucle d'images** (`tick`, `view.js`) : rien n'est redessiné si rien n'a bougé (`S.dirty`, lecture en cours).
+  La construction de la page (`render`) et le dessin de chaque image (`paintFrame`) sont séparés : une image ne fait
+  qu'écrire des valeurs dans des nœuds relevés une fois (`afterRender`, attributs `data-val`, `data-bar`, `data-st`…),
+  textes écrits seulement s'ils changent (`setText`, `setHidden`).
+- **Pistes en deux couches** (`plot.js`) : le fond (grille, axes, courbes) est dessiné dans un canvas hors écran
+  (`canvas._base`), refait seulement si sa clé change (taille, thème, données, fenêtre au pixel près) ; chaque image ne
+  recopie que ce fond puis trace curseur et sélection. Même principe pour la vue d'ensemble.
+- **Tailles suivies par `ResizeObserver`**, jamais lues à chaque image ; un nouveau signal en direct ne reconstruit la
+  page qu'une fois par seconde au plus (`S.relayout`).
+- **Barre du bas** : repeinte toutes les 200 ms au plus pendant la lecture, chaque seconde sinon (fraîcheur du direct).
+- **Min, médiane, moyenne, max des pistes** (`rangeStats`) : mis en cache par mesure, portion et version des données.
+- **Liaison en direct** : `/api/session/<id>/counts` (une requête `GROUP BY` sur les événements) toutes les 5 s, page
+  visible seulement ; pas `/events`, qui relit tous les échantillons.
 - **Navigation** : trajets voisins préchargés au repos, le dernier clic l'emporte quel que soit l'ordre des réponses,
-  poll suspendu quand l'onglet est caché.
+  poll suspendu quand la page est cachée.
 
 ## Réponses du serveur
 

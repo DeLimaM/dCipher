@@ -1,14 +1,14 @@
 # Déploiement sur le NAS : réception des trajets et tableau de bord
 
 Custom App TrueNAS `dcipher` (`compose.yaml`) : deux conteneurs, `ingest` (réception de la carte et synchro du laptop)
-et `dash` (tableau de bord, export vidéo). Schéma des conteneurs et des montages :
+et `dash` (tableau de bord). Schéma des conteneurs et des montages :
 [`docs/architecture.md`](../../docs/architecture.md#3-déploiement-sur-le-nas).
 
 ## Où sont les données
 
-Dataset **`apps/dCipher`** (SSD, lz4) : petits fichiers SQLite lus souvent. Volume par heure de conduite : carte
-(capture filtrée, ~0,57 Ko/s) ~2 Mo pour le `.bin`, ~20 Mo avec `.log` et base ; bus entier, comme les trajets du
-laptop, ~230 Mo (surtout le `.log`), environ trois fois moins sur disque en lz4. Renommer le dataset exige
+Dataset **`apps/dCipher`** (SSD, lz4) : petits fichiers SQLite lus souvent. Volume par heure de conduite, bus
+entier (trajets du laptop ou tirés de l'archive de la carte) : ~230 à 320 Mo (surtout le `.log`), plus l'archive
+elle-même (~45 Mo), environ trois fois moins sur disque en lz4. Renommer le dataset exige
 `force: true` dans `pool.dataset.rename` : vérifier d'abord partages, tâches et apps.
 
 ```
@@ -16,21 +16,20 @@ laptop, ~230 Mo (surtout le `.log`), environ trois fois moins sur disque en lz4.
 ├── src/               copie du dépôt : le code exécuté (pas de .venv ni de .git)
 ├── config/
 │   └── ingest-token   jeton partagé avec la carte (32 caractères au moins)
-├── cache/video/       vidéos générées : 8 Go et 30 jours au plus, régénérables, hors sauvegarde
 └── data/              seul ce qui est irremplaçable : à sauvegarder
     ├── sessions/      <id>.bin (reçu de la carte), <id>.log, <id>.sqlite ; aussi les trajets du laptop
     ├── rejected/      fichiers reçus illisibles, gardés
-    ├── captures/      captures brutes de la carte, jamais effacées, dont on tire les trajets (`docs/synchro.md`)
-    ├── archive/       bus entier de la microSD du WiCAN, créé au premier envoi (`firmware/microsd.md`)
+    ├── captures/      captures filtrées (PUT /api/trip), gardées sans donner de trajet ; la carte n'en envoie pas
+    ├── archive/       bus entier envoyé par la carte, créé au premier envoi (`firmware/microsd.md`)
+    ├── bus/           découpage de l'archive en trajets (`--trips-from archive`, `docs/synchro.md`)
     ├── index/         une empreinte SHA-256 par fichier reçu (renvois sans doublon)
-    └── status/        device.json (dernier état envoyé par la carte), clock.json (calage du compteur de minutes)
+    └── status/        device.json (dernier état envoyé par la carte), boots.jsonl (une ligne par démarrage de la
+                       carte, raison comprise), clock.json (calage du compteur de minutes)
 ```
 
 Droits : propriétaire `apps` (568) 770, entrée ACL nommée `truenas_admin` rwx, héritées. Le tableau de bord monte
-`data/sessions` et `data/status` **en lecture seule** ; seul `ingest` écrit dans `data/`, `dash` n'écrit que dans
-`cache/video`. L'export vidéo n'existe que sur le NAS (`--video-cache`) : le tableau de bord du laptop reste direct et
-rejeu. GPU : `/dev/dri/renderD128`, groupe `render` de l'hôte (gid 107) dans `compose.yaml` : à revérifier si TrueNAS
-change.
+`data/sessions` et `data/status` **en lecture seule** ; seul `ingest` écrit dans `data/`, `dash` n'écrit nulle part
+(système de fichiers en lecture seule, `/tmp` en mémoire).
 
 ## Réseau
 
@@ -76,9 +75,8 @@ l'accès. Derrière nginx, le nom de domaine doit être dans `--allowed-host`, s
    n'est pas sauvegardé : il se régénère, à reporter sur la carte.
 
 **Mise à jour du code, sans sudo** : le code et `definitions.yaml` sont lus dans `/mnt/apps/dCipher/src`, monté en
-lecture seule (`PYTHONPATH=/src/src`) ; les conteneurs lancent `python -m dcipher.cli`, l'image n'apporte que Python,
-ffmpeg et les pilotes. Il suffit du `rsync` de l'étape 3, du `chown` de l'étape 2, puis de `app.redeploy`.
+lecture seule (`PYTHONPATH=/src/src`) ; les conteneurs lancent `python -m dcipher.cli`, l'image n'apporte que Python. Il suffit du `rsync` de l'étape 3, du `chown` de l'étape 2, puis de `app.redeploy`.
 
-**Nouvelle image, sudo** : seulement si le Dockerfile ou les dépendances changent (`pyproject.toml`, ffmpeg, pilotes).
+**Nouvelle image, sudo** : seulement si le Dockerfile ou les dépendances changent (`pyproject.toml`).
 Étape 3, puis changer le tag dans `compose.yaml` et `app.update`. Le tag ne change pas tant que l'image ne change pas,
 même si le code ou les définitions évoluent.

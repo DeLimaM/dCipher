@@ -12,7 +12,7 @@ BOARD=wican ./idf.sh -p /dev/ttyACM0 flash  # WiCAN sur 12 V (prise OBD), USB-C 
 Le WiCAN ne s'alimente **pas** par l'USB-C : 12 V sur la broche 16 obligatoire. `/dev/ttyACM0` est l'USB natif de
 l'ESP32 (`303a:1001`, comme la Waveshare) : `slcand`, `dcipher board` et le reste ne changent pas. Le réglage par
 `tools/provision.py --flash` se fait de même sur la prise OBD, contact coupé ; il n'écrit que la NVS (0x9000, même table
-de partitions) : le journal reste et part à la première connexion.
+de partitions) : l'archive reste et part à la première connexion.
 
 ## Aiguillage USB (`main/board.c`)
 

@@ -4,7 +4,7 @@ Ce qui circule à chaque niveau, de la paire torsadée de la voiture à l'API du
 
 Les octets sont en hexadécimal. Les valeurs des exemples sont illustratives, sauf mention contraire.
 
-**Sommaire** : [1. Empilement](#1-empilement) · [2. CAN](#2-can) · [3. ISO-TP](#3-iso-tp) · [4. OBD-II](#4-obd-ii) · [5. UDS](#5-uds) · [6. Trames diffusées](#6-trames-diffusées) · [7. Écoute passive](#7-écoute-passive) · [8. slcan](#8-slcan) · [9. Format candump](#9-format-candump) · [10. Trajet binaire](#10-format-binaire-dun-trajet) · [11. Journal flash](#11-journal-flash) · [12. Service USB](#12-service-usb) · [13. Réception](#13-réception-http) · [14. Datation](#14-datation-dun-trajet) · [15. Synchro](#15-synchro-laptop--nas) · [16. API](#16-api-du-tableau-de-bord)
+**Sommaire** : [1. Empilement](#1-empilement) · [2. CAN](#2-can) · [3. ISO-TP](#3-iso-tp) · [4. OBD-II](#4-obd-ii) · [5. UDS](#5-uds) · [6. Trames diffusées](#6-trames-diffusées) · [7. Écoute passive](#7-écoute-passive) · [8. slcan](#8-slcan) · [9. Format candump](#9-format-candump) · [10. Trajet binaire](#10-format-binaire-dun-trajet) · [11. Archive](#11-archive-du-bus-entier) · [12. Service USB](#12-service-usb) · [13. Réception](#13-réception-http) · [14. Datation](#14-datation-dun-trajet) · [15. Synchro](#15-synchro-laptop--nas) · [16. API](#16-api-du-tableau-de-bord)
 
 ## 1. Empilement
 
@@ -225,7 +225,8 @@ Sans requête : les calculateurs les émettent en continu, donc elles restent li
 | 5D7 | `odometer` | 28 bits, 0,01 km | changement |
 | 350 | `vehicle_minutes` | `(B<<16)\|(C<<8)\|D` | 30 s sur la carte |
 
-Source de vérité : section `broadcast` de `definitions.yaml`. Sur la carte, seules ces trames et le diagnostic 7E0/7E8 sont gardés (`tc_filter_keep`, tables générées par `firmware/tools/gen_tables.py`).
+Source de vérité : section `broadcast` de `definitions.yaml`. La carte garde tout le bus ; le NAS décode ces trames,
+un échantillon au plus par `min_period`.
 
 ## 7. Écoute passive
 
@@ -323,7 +324,8 @@ Fichier `.log` : une trame par ligne, relu par `canplayer`.
 
 ## 10. Format binaire d'un trajet
 
-Écrit par `firmware/components/tripcore`, lu par `core/tripfile.py`. **Les deux doivent changer ensemble.** Petit-boutiste.
+Format d'une capture de la carte : écrit par `firmware/components/tripcore`, lu par `core/tripfile.py`. **Les deux
+doivent changer ensemble.** Petit-boutiste.
 
 En-tête, 40 octets :
 
@@ -334,9 +336,9 @@ Décalage  Taille  Champ
  5         1      mode : 0 écoute, 1 interrogation
  6         2      réservé
  8         4      boot_id
-12         4      numéro du trajet
+12         4      numéro de la capture depuis le démarrage
 16         8      uptime au début, en ms
-24        16      version du firmware et des définitions, ASCII terminé par 0
+24        16      version du firmware, ASCII complété par des 0
 ```
 
 Puis des enregistrements. Le délai est celui écoulé depuis l'enregistrement précédent :
@@ -353,85 +355,64 @@ Le varint fait 7 bits par octet, bit fort à 1 s'il reste des octets.
 | 1 | `rx_overrun` | trames perdues |
 | 2 | `bus_off` | |
 | 3 | `signal_dropped` | service, identifiant |
-| 4 | `ring_overwrite` | secteurs écrasés |
+| 4 | `ring_overwrite` | secteurs écrasés (lu, plus écrit par la carte) |
 | 5 | `time_anchor` | u64, ms depuis 1970 |
+| 6 | `archive_gap` | u32, enregistrements perdus faute de tampon, en tête d'un morceau de capture |
 
-Une coupure de courant peut couper le dernier enregistrement. Ce qui précède reste lisible et le trajet est marqué tronqué.
+Une coupure de courant peut couper le dernier enregistrement. Ce qui précède reste lisible et la capture est marquée
+tronquée.
 
-## 11. Journal flash
+## 11. Archive du bus entier
 
-Partition `trips` de 14,6 Mo, circulaire, sans système de fichiers. Secteurs de 4 096 octets, dont 32 d'en-tête.
+Code : `firmware/components/tripcore/tcarchive.c` (carte), `core/archive.py` (NAS). Anneau de secteurs de 4 096 octets
+écrits à la suite, sans système de fichiers : microSD du WiCAN à partir du bloc 2048, sinon partition `trips` de la
+mémoire interne (14,6 Mo) à partir de son troisième secteur. Chaque capture y est rangée au format de la section 10,
+coupée en secteurs.
+
+En-tête de secteur, 32 octets :
 
 ```
 Décalage  Taille  Champ
- 0         4      signature 0x50525445 (« ETRP »)
- 4         4      numéro du secteur, croissant pour toujours
- 8         4      numéro du trajet
-12         2      longueur utile
-14         1      drapeaux, bit 0 : premier secteur du trajet
-15         1      0
-16         4      CRC32 des 16 premiers octets puis des données
-20         4      mot « envoyé » : FFFFFFFF, mis à 0 une fois le trajet reçu (hors CRC)
+ 0         4      signature « DCAR »
+ 4         4      identifiant de l'archive, tiré au formatage
+ 8         4      numéro du secteur, croissant pour toujours
+12         4      numéro de la capture
+16         2      longueur utile, 4 064 au plus
+18         1      drapeaux, bit 0 : premier secteur d'une capture ou d'un morceau de capture
+19         1      0
+20         4      CRC32 des 20 premiers octets puis des données
 24         8      FF
-32      4064      données
+32      4064      données, complétées par des 0
 ```
 
-Sur une flash NOR, écrire ne peut que faire passer des bits de 1 à 0 : le mot « envoyé » se pose donc sans effacer le secteur.
+Point de reprise, deux copies alternées (blocs 0 et 1 de la microSD, deux premiers secteurs de la partition interne),
+la plus récente valide l'emporte : signature « DCSB », version 1, identifiant, nombre de secteurs, génération, tête,
+prochain numéro, premier numéro non confirmé par le NAS, secteurs écrasés, CRC32. Au montage, seuls les secteurs écrits
+après le dernier point de reprise sont relus.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Efface: effacement avant écriture
-    Efface --> Ecrit: en-tête et données, CRC calculé
-    Ecrit --> Envoye: mot « envoyé » mis à 0
-    Ecrit --> Efface: journal plein, plus ancien écrasé, compté
-    Envoye --> Efface: tête du journal revenue ici
+    [*] --> Ecrit: secteur plein, ou capture fermée
+    Ecrit --> Envoye: NAS confirme (PUT /api/archive, next au-delà)
+    Ecrit --> Ecrase: anneau plein, plus ancien non envoyé, compté
+    Envoye --> Ecrit: tête revenue ici
+    Ecrase --> Ecrit
 ```
 
 ## 12. Service USB
 
-Mode pont, canal CAN **fermé** : sinon BELL. Ces commandes n'ont aucun chemin vers le bus.
+Mode pont, canal CAN **fermé** : sinon BELL. Ces commandes n'ont aucun chemin vers le bus, et aucune capture ne passe
+par l'USB.
 
 | Commande | Réponse |
 |---|---|
-| `XI` | `XI firmware définitions en_attente secteurs écrasés erreurs` |
-| `XL` | `XL trajet secteurs octets` par trajet, puis `XLE nombre` |
-| `XR trajet k` | `XR k longueur crc32 données_hexa` |
-| `XA trajet sha256` | `XA ok` |
+| `XI` | `XI firmware liste stockage en_attente secteurs écrasés erreurs` ; stockage `sd`, `flash` ou `none` (rien n'est gardé) ; `liste` : version de la liste d'interrogation |
 | `XD` | microSD du WiCAN (`firmware/microsd.md`) : `XD ready détection Mo carte secteurs prochain premier_non_envoyé écrasés relus neuve`, ou `XD absent détection`, `XD failed détection`, `XD none` (pas de lecteur) |
 | `XT erase` | contrôle de capacité de la microSD, **efface l'archive** : `XT ok positions 0 Mo`, `XT bad positions faux Mo` (-1 : écriture refusée) |
-| erreur | `XE raison` |
+| `XV`, `XS`, `XO` | veille du WiCAN (`firmware/veille.md`) |
+| autre | `XE unknown` ; erreur : `XE raison` |
 
-```mermaid
-sequenceDiagram
-    participant D as dcipher board sync
-    participant F as Carte, canal fermé
-    participant N as NAS
-
-    D->>N: GET /api/health (calage de l'horloge)
-    D->>F: XL
-    F-->>D: XL 12 3 9180
-    F-->>D: XLE 1
-    loop Chaque secteur k
-        D->>F: XR 12 k
-        F-->>D: XR k longueur crc32 hexa
-        D->>D: contrôle k, longueur, CRC32
-    end
-    D->>N: GET /api/trip-status?sha256=…
-    alt Déjà sur le NAS, reçu par Wi-Fi
-        N-->>D: known true
-    else Pas encore
-        N-->>D: known false
-        D->>D: décode en local, .bin .log .sqlite
-        D->>N: PUT /api/session-file/… (dcipher push)
-        D->>N: GET /api/trip-status?sha256=…
-        N-->>D: known true
-    end
-    D->>F: XA 12 sha256
-    F->>F: recalcule l'empreinte, marque envoyé si identique
-    F-->>D: XA ok
-```
-
-Si le NAS est injoignable : code 3, rien n'est effacé.
+Côté laptop : `dcipher board status`, `sd`, `sd-check --erase` (`sync/board.py`).
 
 ## 13. Réception HTTP
 
@@ -440,53 +421,92 @@ Service `ingest`, port 30131. HTTP simple, jeton `Authorization: Bearer …`.
 | Méthode, route | Jeton | Corps ou paramètres | Réponse |
 |---|---|---|---|
 | `GET /api/health` | non | | `ok`, `now_ms`, `clock_offset_s` |
-| `PUT /api/trip` | oui | `sha256`, `boot`, `uptime_ms`, trajet binaire, 32 Mio au plus | `sha256`, `session`, `decoded`, `duplicate`, `approximate_time` |
-| `PUT /api/archive` | oui | archive du bus entier : `card`, `first`, `count`, `sha256`, `boot`, `count` secteurs bruts de 4 Kio, 1 Mio au plus | `sha256`, `next` (prochain secteur attendu), `stored`, `duplicate`, `gaps` ; 422 : secteur refusé |
-| `POST /api/trip/live` | oui | capture en cours : `boot`, `session`, `offset`, `uptime_ms`, morceau binaire, 64 Kio au plus | `offset`, `session` (trajet ouvert) ; 409 : `offset` où reprendre ; 422 : capture refusée |
-| `POST /api/device` | oui | état JSON, 8 Kio au plus | `ok` |
+| `PUT /api/trip` | oui | `sha256`, `boot`, `uptime_ms`, capture filtrée, 32 Mio au plus (la carte ne s'en sert pas) | `sha256`, `session`, `decoded`, `duplicate`, `approximate_time` |
+| `PUT /api/archive` | oui | archive du bus entier : `card`, `first`, `count`, `sha256`, `boot` et `uptime_ms` (facultatifs, pour dater), `count` secteurs bruts de 4 Kio, 1 Mio au plus | `sha256`, `next` (prochain secteur attendu), `stored`, `duplicate`, `gaps` ; 422 : secteur refusé |
+| `POST /api/trip/live` | oui | capture filtrée en cours (la carte ne s'en sert pas) : `boot`, `session`, `offset`, `uptime_ms`, morceau binaire, 64 Kio au plus | `offset`, `session` (trajet ouvert) ; 409 : `offset` où reprendre ; 422 : capture refusée |
+| `POST /api/device` | oui | état JSON, 8 Kio au plus (`reset`, `crash` : raison du démarrage, plantage) ; nouveau `boot` : ligne ajoutée à `status/boots.jsonl` | `ok` |
 | `GET /api/sessions` | oui | | `files` : nom, taille, date |
 | `GET /api/trip-status` | oui | `sha256` | `known`, `session` |
+| `GET /api/poll` | oui | `format` : `json` (défaut) ou `text` (lu par la carte) ; `If-None-Match` (facultatif) : `etag` de la liste détenue | liste d'interrogation, en-tête `ETag` ; 304 : inchangée ; 400 : format inconnu ; 503 : liste refusée par le NAS |
 | `PUT /api/session-file/nom` | oui | `sha256`, `mtime_ns`, 8 Gio au plus | `sha256`, `outcome` |
 | `GET /api/session-file/nom` | oui | | fichier, `X-Content-SHA256`, `X-Mtime-Ns` |
+| `HEAD /api/session-file/nom` | oui | `prefix_size`, `prefix_sha256` : début de la copie du laptop | 200 : le fichier commence par ces octets ; 409 : non ; jamais de corps |
 
 Codes d'erreur : 400 paramètre, 401 jeton, 404 inconnu, 409 fichier différent déjà présent, 411 longueur absente, 413 trop gros, 422 empreinte fausse.
 
-Une connexion Wi-Fi de la carte (`net_session`) :
+**Liste d'interrogation** (`GET /api/poll`, `core/pollplan.py`) : les requêtes de lecture de la carte, tirées de
+`definitions.yaml`, pour en changer sans flasher. Chaque requête repasse par la liste blanche ; la carte garde la
+sienne, figée dans le firmware, et contrôle de nouveau chaque ligne reçue. Le NAS refuse de servir (503) une liste que
+la carte ne pourrait pas tenir : plus de 48 requêtes, intervalle sous 50 ms, période au-delà de 65 535 ms, service
+autre que 0x01 ou 0x22, réponses hors 0x7E8-0x7EF, condition moteur absente, version qui n'est pas un mot de 23
+caractères au plus, forme texte au-delà de 4 096 octets.
+
+```json
+{
+  "version": "2026-11-11.1", "defs_sha256": "…", "etag": "d6a0c2ccf70a2934",
+  "ecu": {"tx_id": 2016, "rx_id": 2024, "padding": 85},
+  "min_interval_ms": 50, "timeout_ms": 200,
+  "engine": {"can_id": 390, "first_byte": 0, "bytes": 2, "min_raw": 2400},
+  "requests": [{"name": "rpm", "service": 1, "ident": 12, "period_ms": 500}, …]
+}
+```
+
+`engine` : la carte n'interroge que moteur tournant, soit l'entier gros-boutiste de `bytes` octets lu à partir de
+`first_byte` dans la trame `can_id` au moins égal à `min_raw`. `etag` ne dépend que du contenu servi : un commentaire
+changé dans `definitions.yaml` ne fait pas recharger la carte.
+
+Forme texte (`?format=text`), lue par `tc_poll_plan_parse` (`firmware/components/tripcore/include/tripcore.h`) et
+gardée en NVS par la carte ; identifiants en hexadécimal sans préfixe, durées et seuils en décimal :
+
+```
+dcipher-poll 1
+etag d6a0c2ccf70a2934
+version 2026-11-11.1
+ecu 7E0 7E8 55
+timing 50 200
+engine 186 0 2 2400
+req 01 0C 500
+req 22 2401 1000
+end 2
+```
+
+Une connexion de la carte (`link_session`, `firmware/main/auto_mode.c`), au Wi-Fi connu comme au partage de
+connexion (alors par Tailscale) :
 
 ```mermaid
 sequenceDiagram
     participant C as Carte
     participant N as ingest
 
-    C->>C: Wi-Fi connu le plus fort, jusqu'à 4 réseaux
+    C->>C: réseau connu le plus fort, sinon partage de connexion
     C->>N: GET /api/health
     N-->>C: now_ms
-    C->>C: repère d'heure dans le trajet en cours
-    loop Chaque trajet en attente
-        C->>N: POST /api/device (state uploading, upload_done, upload_total)
-        C->>C: SHA-256 du trajet depuis la flash
-        C->>N: PUT /api/trip?sha256=…&boot=…&uptime_ms=…
-        Note over C,N: envoyé secteur par secteur, le verrou ne couvre qu'un secteur
-        N->>N: vérifie l'empreinte
-        alt Empreinte fausse
+    C->>C: repère d'heure dans la capture en cours
+    C->>N: GET /api/poll?format=text (If-None-Match)
+    alt Liste changée
+        N-->>C: 200, liste texte
+        C->>C: contrôle, garde en NVS, prise entre deux requêtes
+    else Inchangée
+        N-->>C: 304
+    end
+    loop Tant que le lien tient et qu'il reste des secteurs ou une capture en cours
+        C->>N: POST /api/device toutes les 30 s (state uploading ou live, upload_done, upload_total)
+        C->>C: lit jusqu'à 64 secteurs (16 par le partage), du plus ancien non confirmé, SHA-256
+        C->>N: PUT /api/archive?card&first&count&sha256&boot&uptime_ms
+        N->>N: contrôle chaque secteur (CRC, identifiant, numéros consécutifs), puis écrit
+        alt Accepté ou déjà reçu
+            N-->>C: 200, même sha256, next
+            C->>C: marque envoyé jusqu'à first + count
+        else Refusé
             N-->>C: 422
-            Note over C: échec, le trajet reste
-        else Déjà reçue
-            N-->>C: 200, duplicate true
-            C->>C: marque envoyé
-        else Illisible
-            N-->>C: 200, mis dans rejected
-            C->>C: marque envoyé, la flash est libérée
-        else Valide
-            N->>N: garde .bin, produit .log et .sqlite
-            N-->>C: 200, même sha256
-            C->>C: marque envoyé
+            Note over C: rien de marqué, nouvel essai dans 10 min
         end
     end
     C->>N: POST /api/device (état final)
 ```
 
-La carte n'efface que si la réponse contient son empreinte. Un accusé perdu provoque au pire un renvoi, reconnu grâce à `index/<sha256>`.
+La carte ne marque envoyé que si la réponse contient son empreinte et un `next` au moins égal au dernier secteur
+envoyé. Un accusé perdu provoque au pire un renvoi, que le NAS reconnaît (`duplicate`).
 
 ## 14. Datation d'un trajet
 
@@ -499,11 +519,17 @@ flowchart TB
     A -->|non| B{"Même boot_id<br/>que la réception ?"}
     B -->|oui| R2["now - uptime écoulé<br/>source same_boot"]
     B -->|non| C{"Compteur de minutes 350<br/>présent et date plausible :<br/>moins de 2 ans, pas future ?"}
-    C -->|oui| R3["décalage + minutes × 60<br/>source vehicle_clock"]
+    C -->|oui| D{"Capture précédente de l'archive<br/>d'un autre démarrage, compteur<br/>d'accord à 90 s près ?"}
+    D -->|oui| R5["fin de la précédente + 4 s<br/>source chained"]
+    D -->|non| R3["décalage + minutes × 60<br/>source vehicle_clock"]
     C -->|non| R4["réception - durée<br/>source reception, marquée approchée"]
     R1 --> CAL["Recale le décalage du compteur<br/>status/clock.json"]
     R2 --> CAL
 ```
+
+Archive du bus entier : chaque capture est datée sur son premier morceau reçu, avec l'heure du NAS au début de la
+requête. Le trajet publié redate ensuite chaque capture sur son repère `time_anchor` arrivé plus loin (à 90 s au plus),
+et une capture `chained` sans repère suit le décalage de la précédente (`synchro.md`, « Datation »).
 
 ## 15. Synchro laptop ↔ NAS
 
@@ -530,6 +556,12 @@ sequenceDiagram
         N-->>L: fichier, X-Content-SHA256, X-Mtime-Ns
         L->>L: vérifie, garde la date, renomme
     end
+    loop Trajets complétés par le NAS
+        L->>N: HEAD /api/session-file/nom?prefix_size=…&prefix_sha256=… (.bin, .log)
+        N-->>L: 200 prolonge, 409 non
+        L->>N: GET .bin, .log, .sqlite si tout prolonge
+        L->>L: vérifie, renomme les trois ensemble
+    end
 ```
 
 La base est transférée en dernier, parce que c'est elle qui fait apparaître le trajet dans le tableau de bord.
@@ -547,7 +579,11 @@ flowchart TB
     SIZE -->|oui| SAME["Rien à faire"]
     SIZE -->|non| RED{".redecode.sqlite ?"}
     RED -->|oui| NEW["Le plus récent gagne"]
-    RED -->|non| CONF["Conflit signalé, rien n'est touché"]
+    RED -->|non| GROW{"Trajet de la carte (.bin) plus long<br/>sur le NAS, rien de plus long ici ?"}
+    GROW -->|non| CONF["Conflit signalé, rien n'est touché"]
+    GROW -->|oui| PREF{"Le NAS confirme :<br/>.bin et .log prolongent<br/>ceux du laptop ?"}
+    PREF -->|oui| TAKE[".bin, .log, .sqlite du NAS<br/>repris ensemble"]
+    PREF -->|non| CONF
 ```
 
 Aucune suppression n'est propagée. Code de sortie 3 : NAS injoignable, normal hors réseau.
@@ -559,17 +595,15 @@ Service `dash`, port 30130 (NAS) ou 8765 (laptop).
 | Méthode, route | Réponse |
 |---|---|
 | `GET /` et fichiers de l'interface | page, scripts, styles |
-| `GET /api/sessions` | trajets, catalogue des mesures, panneaux |
+| `GET /api/sessions` | trajets, catalogue des signaux et des mesures |
 | `GET /api/session/id/data` | mesures réduites à 20 000 points par signal |
-| `GET /api/session/id/stats?from=&to=` | indicateurs, histogrammes, carte moteur |
+| `GET /api/session/id/stats?from=&to=` | indicateurs, histogrammes, plages des mesures et instants des extrêmes, carte moteur |
 | `GET /api/session/id/events` | événements, cadences obtenues |
+| `GET /api/session/id/counts` | manques, refus, trames d'erreur (liaison en direct) |
 | `GET /api/session/id/live?after=` | flux SSE |
-| `GET /api/compare?a=&b=` | comparaison de deux trajets |
-| `GET /api/overall` | tous les trajets terminés cumulés : totaux, bandes, carte moteur, extrêmes et leur trajet, une ligne par trajet |
+| `GET /api/overall` | tous les trajets terminés cumulés : totaux, bandes, carte moteur, plages et centiles, extrêmes et leur trajet, une ligne par trajet |
 | `GET /api/board` | état de la carte, NAS seulement |
-| `POST /api/video` | demande de vidéo, NAS seulement |
-| `GET`, `DELETE /api/video/clé` | état, annulation |
-| `GET /api/video/clé/file` | MP4, plages `Range`, `?download=1` |
+| `POST`, `DELETE` (toute route) | 405 : serveur en lecture seule |
 
 Revalidation d'un fichier ou d'un trajet terminé :
 

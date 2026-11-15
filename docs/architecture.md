@@ -4,7 +4,7 @@ Comment la stack est assemblée : machines, réseau, modules, processus, stockag
 
 Les schémas sont en Mermaid, affiché directement par GitHub.
 
-**Sommaire** : [1. Machines](#1-machines-et-liaisons) · [2. Chemins des trajets](#2-les-trois-chemins-dun-trajet) · [3. NAS](#3-déploiement-sur-le-nas) · [4. Réseau](#4-réseau-et-accès) · [5. Modules](#5-modules-python) · [6. Commande](#6-la-commande-dcipher) · [7. Enregistrement](#7-enregistrement-sur-le-laptop) · [8. Décodage](#8-du-bus-aux-mesures) · [9. Stockage](#9-stockage) · [10. Serveur du tableau de bord](#10-serveur-du-tableau-de-bord) · [11. Interface](#11-interface-web) · [12. Vidéo](#12-export-vidéo) · [13. Firmware](#13-firmware) · [14. Lecture seule](#14-lecture-seule--les-barrières)
+**Sommaire** : [1. Machines](#1-machines-et-liaisons) · [2. Chemins des trajets](#2-les-trois-chemins-dun-trajet) · [3. NAS](#3-déploiement-sur-le-nas) · [4. Réseau](#4-réseau-et-accès) · [5. Modules](#5-modules-python) · [6. Commande](#6-la-commande-dcipher) · [7. Enregistrement](#7-enregistrement-sur-le-laptop) · [8. Décodage](#8-du-bus-aux-mesures) · [9. Stockage](#9-stockage) · [10. Serveur du tableau de bord](#10-serveur-du-tableau-de-bord) · [11. Interface](#11-interface-web) · [12. Firmware](#12-firmware) · [13. Lecture seule](#13-lecture-seule--les-barrières)
 
 ## 1. Machines et liaisons
 
@@ -19,8 +19,8 @@ flowchart TB
 
     subgraph ADAPTER["Adaptateur"]
         direction LR
-        WS["Waveshare ESP32-S3<br/>pont slcan ou enregistreur autonome<br/>journal flash 14,6 Mo"]
-        WICAN["WiCAN Pro<br/>à venir, remplace la Waveshare"]
+        WICAN["WiCAN Pro, firmware dCipher<br/>pont slcan ou enregistreur autonome<br/>archive du bus entier sur microSD"]
+        WS["Waveshare ESP32-S3<br/>banc et repli<br/>archive en mémoire interne 14,6 Mo"]
     end
 
     subgraph LAPTOP["Laptop t14sg4"]
@@ -32,7 +32,6 @@ flowchart TB
         TIMER["dcipher sync<br/>timer 15 min"]
         CAN0 --> REC --> LOCAL --> DASHL
         LOCAL <--> TIMER
-        USBC --> LOCAL
     end
 
     subgraph NAS["NAS TrueNAS"]
@@ -45,21 +44,22 @@ flowchart TB
     HETZNER[("Hetzner Storage Box<br/>sauvegarde chiffrée")]
     BROWSER["Navigateur"]
 
-    OBD <-->|"câble OBD"| WS
-    OBD -.-> WICAN
-    WS <-->|"USB : slcan"| CAN0
-    WS -->|"USB : commandes X"| USBC
-    WICAN -.->|"TCP : slcan"| CAN0
-    WS -->|"Wi-Fi : HTTP PUT"| INGEST
+    OBD <--> WICAN
+    OBD -.->|"câble OBD"| WS
+    WICAN <-->|"USB : slcan"| CAN0
+    WS -.->|"USB : slcan"| CAN0
+    WICAN -->|"USB : commandes X, état"| USBC
+    WICAN -->|"Wi-Fi ou partage iPhone : PUT /api/archive"| INGEST
     TIMER <-->|"HTTP + jeton"| INGEST
     DATA -->|"chaque nuit"| HETZNER
     DASHN --> BROWSER
     DASHL --> BROWSER
 ```
 
-## 2. Les trois chemins d'un trajet
+## 2. Les deux chemins d'un trajet
 
-Un trajet peut arriver au NAS par trois chemins. Tous passent par le même code de décodage (`core/frames.py`) et produisent les mêmes fichiers.
+Un trajet arrive au NAS par deux chemins. Tous deux passent par le même code de décodage (`core/frames.py`) et
+produisent les mêmes fichiers.
 
 ```mermaid
 flowchart TB
@@ -71,34 +71,26 @@ flowchart TB
         A3 --> A4["dcipher sync<br/>à la fin et toutes les 15 min"]
     end
 
-    subgraph B["B. Carte seule, Wi-Fi"]
-        B1["Enregistreur autonome<br/>trames filtrées"] --> B2["Journal flash"]
-        B2 --> B3["PUT /api/trip<br/>dès qu'un Wi-Fi connu est visible"]
-    end
-
-    subgraph C["C. Carte seule, USB"]
-        C1["Journal flash"] --> C2["dcipher board sync<br/>commandes X"]
-        C2 --> C3["Décodé sur le laptop"]
-        C3 --> C4["dcipher push"]
+    subgraph B["B. Carte seule"]
+        B1["Enregistreur autonome<br/>bus entier, sans filtre"] --> B2["Archive<br/>microSD ou mémoire interne"]
+        B2 --> B3["PUT /api/archive<br/>plus ancien d'abord, Wi-Fi connu ou partage"]
     end
 
     BUS --> A1
     BUS --> B1
-    BUS --> C1
 
     STORE[("NAS : data/sessions<br/>.bin, .log, .sqlite")]
     A4 -->|"PUT /api/session-file"| STORE
-    B3 -->|"décodé par ingest"| STORE
-    C4 -->|"PUT /api/session-file"| STORE
+    B3 -->|"ingest : archive, découpage, décodage"| STORE
     STORE --> VIEW["Tableau de bord"]
 ```
 
-| | A. Laptop | B. Carte, Wi-Fi | C. Carte, USB |
-|---|---|---|---|
-| Trames gardées | toutes (~205 Mo/h) | diagnostic + diffusées filtrées (~2 Mo/h) | comme B |
-| Interroge le calculateur | oui | non par défaut (`POLL=1` pour oui) | comme B |
-| Décodage | en direct, sur le laptop | sur le NAS, à la réception | sur le laptop, à l'import |
-| Effacement de la carte | sans objet | NAS a renvoyé l'empreinte | NAS confirme l'empreinte, la carte la recalcule |
+| | A. Laptop | B. Carte seule |
+|---|---|---|
+| Trames gardées | toutes (~205 Mo/h) | toutes (~45 Mo/h, format binaire) |
+| Interroge le calculateur | oui | non par défaut (`POLL=1` pour oui), liste fournie par le NAS |
+| Découpage, décodage | en direct, sur le laptop | sur le NAS, au fil de la réception |
+| Libération de la carte | sans objet | secteurs marqués envoyés quand le NAS renvoie l'empreinte |
 
 ## 3. Déploiement sur le NAS
 
@@ -107,14 +99,11 @@ Application TrueNAS `dcipher`, deux conteneurs en réseau hôte. Le code est lu 
 ```mermaid
 flowchart TB
     subgraph IMAGE["Image dcipher:2026-11-08.1"]
-        BASE["Python 3.12, ffmpeg, pilotes VAAPI, cairo"]
+        BASE["Python 3.12"]
     end
 
     subgraph DASH["Conteneur dash : utilisateur 568, racine en lecture seule"]
-        D1["python -m dcipher.cli dash<br/>0.0.0.0:30130"]
-        D2["Rendu vidéo<br/>processus à part, nice 10"]
-        D3["ffmpeg h264_vaapi"]
-        D1 --> D2 --> D3
+        D1["python -m dcipher.cli dash<br/>0.0.0.0:30130, lecture seule"]
     end
 
     subgraph INGEST["Conteneur ingest : utilisateur 568, racine en lecture seule"]
@@ -127,10 +116,8 @@ flowchart TB
         STATUS[("data/status/")]
         OTHER[("data/rejected/, data/index/")]
         TOKEN[("config/ingest-token")]
-        CACHE[("cache/video/<br/>8 Go, 30 jours")]
     end
 
-    GPU["/dev/dri/renderD128<br/>iGPU"]
     HETZNER[("Hetzner<br/>tâche cloudsync 3, 00:00<br/>chiffrée, data/ seulement")]
 
     IMAGE -.-> DASH
@@ -139,8 +126,6 @@ flowchart TB
     SRC -->|"lecture seule"| I1
     SESSIONS -->|"lecture seule"| D1
     STATUS -->|"lecture seule"| D1
-    D2 <-->|"lecture, écriture"| CACHE
-    D3 --> GPU
     I1 -->|"écriture"| SESSIONS
     I1 -->|"écriture"| STATUS
     I1 -->|"écriture"| OTHER
@@ -201,9 +186,9 @@ Une flèche signifie « importe ». Toute autre dépendance fait échouer `tests
 flowchart TB
     CLI["cli.py<br/>assemble tout"]
     LOGGER["<b>logger</b> : seul à atteindre le bus<br/>commands, poller, recorder,<br/>transport, dids, sim"]
-    SERVER["<b>server</b> : NAS<br/>commands, ingest,<br/>videojobs, videorender"]
+    SERVER["<b>server</b> : NAS<br/>commands, ingest"]
     SYNC["<b>sync</b> : laptop<br/>commands, sync, board"]
-    VIEWER["<b>viewer</b> : laptop et NAS<br/>webserver, sessions, analysis, measures,<br/>boardstatus, videoapi, web/"]
+    VIEWER["<b>viewer</b> : laptop et NAS<br/>webserver, sessions, analysis, measures,<br/>boardstatus, web/"]
     CORE["<b>core</b> : socle sans bus<br/>whitelist, definitions, formula, decoder, identification,<br/>isotp_passive, frames, storage, tripfile, tripstore, cli_support"]
     DEFS[("definitions.yaml")]
     FW["firmware/<br/>tables générées"]
@@ -418,12 +403,11 @@ Une base par session, écrite en WAL. L'index `sample_signal_ts (signal, ts)` se
 /mnt/apps/dCipher/
 ├── src/                 le code exécuté
 ├── config/ingest-token  partagé avec la carte, 32 caractères au moins
-├── cache/video/         régénérable, hors sauvegarde
 └── data/                seul ce qui est irremplaçable : sauvegardé
     ├── sessions/
     ├── rejected/        fichiers reçus illisibles, gardés
     ├── index/           une empreinte SHA-256 par fichier reçu
-    └── status/          device.json, clock.json
+    └── status/          device.json, boots.jsonl, clock.json
 ```
 
 ## 10. Serveur du tableau de bord
@@ -432,15 +416,16 @@ Parcours d'une requête dans `viewer/webserver.py` :
 
 ```mermaid
 flowchart TB
-    REQ["Requête GET"] --> HOST{"Hôte autorisé ?"}
+    REQ["Requête"] --> METHOD{"POST, DELETE ?"}
+    METHOD -->|oui| F405["405 : lecture seule"]
+    METHOD -->|"non, GET"| HOST{"Hôte autorisé ?"}
     HOST -->|non| F403["403"]
     HOST -->|oui| ROUTE{"Route"}
 
     ROUTE -->|"fichier de l'interface"| STAT["stat du fichier<br/>clé : nom, date, taille"]
     ROUTE -->|"/api/session/id/live"| SSE["Flux SSE<br/>relit la base toutes les 0,5 s"]
-    ROUTE -->|"/api/video/clé/file"| RANGE["Fichier MP4<br/>plages Range"]
     ROUTE -->|"/api/sessions, /api/board"| DYN["JSON recalculé<br/>gzip niveau 1"]
-    ROUTE -->|"data, stats, events, compare, overall"| LIVE{"Trajet<br/>en direct ?"}
+    ROUTE -->|"data, stats, events, counts, overall"| LIVE{"Trajet<br/>en direct ?"}
 
     LIVE -->|oui| DYN
     LIVE -->|non| KEY["Clé : action, fichier, version, portion"]
@@ -464,29 +449,28 @@ Composition des fichiers :
 flowchart LR
     WS["webserver.py"] --> SE["sessions.py<br/>SessionStore"]
     WS --> BS["boardstatus.py"]
-    WS --> VA["videoapi.py<br/>interface VideoBackend"]
     WS --> AN["analysis.py"]
     SE --> AN
     SE --> ME["measures.py"]
     AN --> ME
     SE --> SQ[("SQLite<br/>ouvert en mode=ro")]
-    VJ["server/videojobs.py"] -.->|"implémente"| VA
 ```
 
 ## 11. Interface web
 
-Scripts classiques, sans étape de construction, chargés dans cet ordre et partageant un même état `S` :
+Scripts classiques, sans bibliothèque ni étape de construction, chargés dans cet ordre et partageant un même état `S` :
 
 ```mermaid
 flowchart LR
-    U["uPlot"] --> B["base.js<br/>état, formats, mesures"]
-    B --> C["charts.js, cockpit.js,<br/>stats.js, compare.js,<br/>diagnostics.js"]
-    C --> V["view.js, trips.js<br/>rendu, direct, trajets"]
+    T["theme.js<br/>thème, avant la feuille de style"] --> B["base.js<br/>état, formats, mesures, icônes, infobulles"]
+    B --> P["plot.js<br/>dessin canvas : pistes, cadrans,<br/>vue d'ensemble, carte moteur"]
+    P --> C["dash.js, stats.js,<br/>diagnostics.js<br/>construction des pages"]
+    C --> V["trips.js, view.js<br/>trajets, rendu, direct, pointeur"]
     V --> A["app.js<br/>démarrage"]
-    A --> X["video.js, board.js"]
+    A --> X["board.js"]
 ```
 
-Boucle d'animation, à chaque image de l'écran :
+Une page est construite une fois (`render`), puis chaque image n'écrit que des valeurs :
 
 ```mermaid
 flowchart TB
@@ -497,70 +481,17 @@ flowchart TB
     T1 --> FRAME["paintFrame"]
     T2 --> FRAME
 
-    FRAME --> TILE{"200 ms<br/>écoulées ?"}
-    TILE -->|oui| PT["Tuiles, barre de transport"]
-    TILE -->|non| CH
-    PT --> CH{"Dashboard : courbes<br/>décalées d'un pixel<br/>et intervalle écoulé ?"}
-    CH -->|oui| RC["refreshCharts"]
-    CH -->|non| PO["placeOverlays seul"]
-    RC --> PO
-    PO --> HEAD["Barre de lecture<br/>par transform, sans mise en page"]
-
-    RC -.->|"durée de l'image suivante × 6<br/>entre 33 et 250 ms"| CH
+    FRAME --> NEW{"Nouveau signal<br/>depuis 1 s ?"}
+    NEW -->|oui| RENDER["render : reconstruit la page"]
+    NEW -->|non| NODES["paintNodes : valeurs,<br/>barres, min/max, alertes"]
+    NODES --> DRAW["Chaque canvas : fond hors écran<br/>si sa clé a changé, puis curseur"]
+    DRAW --> BAR{"200 ms<br/>écoulées ?"}
+    BAR -->|oui| PT["Barre du bas, lien partageable"]
 ```
 
-Toutes les 3 s, la liste des trajets est relue si l'onglet est visible. Après l'ouverture d'un trajet terminé, le précédent et le suivant sont préchargés au repos.
+Toutes les 3 s, la liste des trajets est relue si la page est visible. Après l'ouverture d'un trajet terminé, le précédent et le suivant sont préchargés au repos.
 
-## 12. Export vidéo
-
-```mermaid
-sequenceDiagram
-    participant B as Navigateur
-    participant W as webserver
-    participant J as VideoService
-    participant R as videorender
-    participant F as ffmpeg h264_vaapi
-
-    B->>W: POST /api/video
-    W->>J: request : validation
-    J->>J: clé = trajet, définitions, options, RENDER_VERSION
-    alt Déjà dans le cache
-        J-->>B: state ready, cached
-    else À produire
-        J-->>B: state queued, clé
-        J->>R: processus à part, nice 10
-        R->>R: charge le trajet, prépare le plan
-        loop Chaque image
-            R->>R: dessine avec cairo
-            R->>F: image brute BGRX
-            R-->>J: numéro d'image, toutes les 4 images
-            B->>W: GET /api/video/clé, toutes les 0,7 s
-            W-->>B: rendering, progress
-        end
-        F-->>J: .part terminé, renommé .mp4
-        B->>W: GET /api/video/clé
-        W-->>B: ready, taille
-    end
-    B->>W: GET /api/video/clé/file
-    W-->>B: MP4, plages Range
-```
-
-```mermaid
-stateDiagram-v2
-    [*] --> queued: POST valide
-    [*] --> ready: déjà en cache
-    queued --> rendering: processus lancé
-    queued --> cancelled: DELETE
-    queued --> failed: lancement impossible
-    rendering --> ready: code 0 et fichier présent
-    rendering --> failed: ffmpeg ou rendu en erreur
-    rendering --> cancelled: DELETE, groupe de processus tué
-    ready --> [*]: 30 jours ou 8 Go dépassés
-```
-
-Une vidéo rendue à la fois, 8 au plus entre la file et le rendu.
-
-## 13. Firmware
+## 12. Firmware
 
 ### Choix du mode au démarrage
 
@@ -587,77 +518,79 @@ flowchart TB
     GUARD -->|"accepté"| POOL["Pool d'émission<br/>8 trames, 16 essais au plus"]
     GUARD -->|"refusé"| BELL["BELL, rien sur le bus"]
     POOL --> TWAI
-    PARSE -->|"lignes X, canal fermé"| SVC["tripusb : service USB"]
-    SVC --> RING[("Journal flash")]
+    PARSE -->|"lignes X, canal fermé"| SVC["board_service : état, microSD, veille"]
 ```
 
 ### Mode autonome
 
 ```mermaid
 flowchart TB
-    subgraph LOGGER["logger_task : cœur 1, priorité 6"]
-        Q["File TWAI"] --> TRIP["tc_trip_frame<br/>début, fin de trajet"]
-        TRIP --> FILTER["tc_filter_keep<br/>diagnostic, diffusées listées"]
-        FILTER --> ENC["Encodage du trajet"]
-        POLL["tc_poll_next<br/>si POLL=1, 50 ms au moins"]
-        HK["housekeeping<br/>débordements, fin de trajet"]
+    subgraph LOGGER["logger_task : cœur 1, priorité 8"]
+        Q["File TWAI"] --> CAP["tc_capture_frame<br/>début, fin de capture"]
+        CAP --> ENC["Encodage, toutes les trames"]
+        POLL["tc_poll_next<br/>si POLL=1, moteur tournant, 50 ms au moins"]
+        HK["housekeeping<br/>débordements, repère d'heure, fin de capture"]
+    end
+
+    subgraph WRITER["archive : cœur 1, priorité 7"]
+        BUF["Tampons de 4 Ko<br/>réservoir de 256 en PSRAM"] --> STOREC{"microSD ?"}
+        STOREC -->|oui| SD[("microSD<br/>anneau de secteurs")]
+        STOREC -->|"non, ou 3 échecs"| FLASH[("Partition trips<br/>14,6 Mo")]
     end
 
     subgraph NET["net_task : cœur 0, priorité 4"]
-        SCAN["Recherche Wi-Fi<br/>toutes les 30 s"] --> PICK["Réseau connu le plus fort"]
-        PICK --> SESSION["Heure, trajets, état"]
+        SCAN["Recherche<br/>toutes les 30 s, 5 s en début de capture"] --> PICK["Réseau connu le plus fort,<br/>sinon partage par Tailscale"]
+        PICK --> SESSION["Heure, liste d'interrogation,<br/>archive du plus ancien au plus récent, état"]
     end
 
     LED["led_task<br/>priorité 2"]
-    LOCK{{"Verrou du journal<br/>un secteur à la fois"}}
-    RING[("Partition trips<br/>14,6 Mo, secteurs de 4 Ko")]
     NAS["NAS : ingest"]
     TWAIT["TWAI"]
+    NVS[("NVS : liste d'interrogation")]
 
     TWAIT --> Q
     POLL -->|"slcan_tx_allowed"| TWAIT
-    ENC --> LOCK --> RING
-    SESSION --> LOCK
+    ENC --> BUF
+    SD --> SESSION
+    FLASH --> SESSION
     SESSION <-->|"HTTP"| NAS
+    SESSION --> NVS
+    NVS --> POLL
     SESSION --> LED
 ```
 
-### Vie d'un trajet sur la carte
+### Vie d'un secteur de l'archive
+
+Une *capture* va de la première trame jusqu'à 10 s de bus muet ; les trajets sont découpés par le NAS.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Attente
-    Attente --> EnTrajet: régime 186 au moins 300 tr/min
-    EnTrajet --> Fermeture: moteur coupé 2 min
-    EnTrajet --> Fermeture: moteur coupé 5 s, Wi-Fi connu vu sous 45 s
-    EnTrajet --> Fermeture: bus muet 10 s
-    Fermeture --> Attente
-    Fermeture --> EnAttenteEnvoi: secteurs écrits
+    [*] --> EnRAM: trames de la capture
+    EnRAM --> Ecrit: tampon plein, capture fermée, veille
+    EnRAM --> Perdu: plus de tampon libre, compté (archive_lost)
 
-    state EnAttenteEnvoi {
-        [*] --> Journal
-        Journal --> Envoi: Wi-Fi connu visible
-        Envoi --> Journal: échec, nouvel essai
+    state Ecrit {
+        [*] --> EnAttente
+        EnAttente --> Envoi: lien au NAS
+        Envoi --> EnAttente: échec, nouvel essai
     }
 
-    EnAttenteEnvoi --> Envoye: empreinte confirmée
-    EnAttenteEnvoi --> Ecrase: journal plein, plus ancien non envoyé
-    Envoye --> [*]: secteurs réutilisés
-    Ecrase --> [*]: compté dans l'état
+    Ecrit --> Envoye: empreinte confirmée par le NAS
+    Ecrit --> Ecrase: anneau plein, plus ancien non envoyé, compté
+    Envoye --> [*]: secteur réutilisé
+    Ecrase --> [*]
 ```
 
-Motifs de la LED verte (GPIO17) en mode autonome :
+Couleur de la LED de l'enregistreur (WiCAN Pro) selon où en sont les données ; le rythme suit la carte (fixe =
+capture, éclat toutes les 2 s = éveillée, 5 Hz = envoi). Détail et Waveshare : `firmware/led.md`.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Eteinte
-    Eteinte --> Lente: trajets en attente, recherche
-    Lente --> Rapide: envoi
-    Rapide --> Fixe5s: fini
-    Rapide --> Impulsions3: échec
-    Fixe5s --> Eteinte: plus rien en attente
-    Fixe5s --> Lente: trajets encore en attente
-    Impulsions3 --> Lente
+    [*] --> Vert: rien en attente
+    Vert --> Magenta: capture gardée hors réseau
+    Magenta --> Magenta5Hz: connecté, envoi du retard
+    Magenta5Hz --> Vert: tout est sur le NAS
+    Magenta5Hz --> Magenta: lien perdu ou envoi raté
 ```
 
 ### État de la carte sur le tableau de bord
@@ -668,16 +601,16 @@ stateDiagram-v2
 flowchart TB
     S["device.json"] --> NEVER{"Reçu au moins une fois ?"}
     NEVER -->|non| N["never : aucun contact"]
-    NEVER -->|oui| UP{"state uploading<br/>depuis moins de 2 min ?"}
-    UP -->|oui| U["uploading : blanc pulsé"]
-    UP -->|non| AL{"Erreurs flash, trajets écrasés,<br/>bus-off, trames perdues ?"}
-    AL -->|oui| A["alert : ambre"]
-    AL -->|non| PE{"Trajets en attente ?"}
+    NEVER -->|oui| UP{"state uploading ou live<br/>depuis moins de 2 min ?"}
+    UP -->|oui| U["uploading ou live"]
+    UP -->|non| AL{"Archive en panne, erreurs d'écriture,<br/>secteurs écrasés, pertes, bus-off,<br/>trames perdues ?"}
+    AL -->|oui| A["alert"]
+    AL -->|non| PE{"Secteurs en attente ?"}
     PE -->|oui| W["waiting"]
     PE -->|non| O["ok : tout envoyé"]
 ```
 
-## 14. Lecture seule : les barrières
+## 13. Lecture seule : les barrières
 
 La règle du projet est tenue par plusieurs couches indépendantes, de la commande jusqu'au matériel.
 

@@ -1,4 +1,4 @@
-/* Tests hôte de l'archive microSD : anneau de secteurs, points de reprise, coupures, flux de l'enregistreur. */
+/* Tests hôte de l'archive : anneau de secteurs, points de reprise, coupures, flash interne, flux de l'enregistreur. */
 #include "tcarchive.h"
 
 #include <stdio.h>
@@ -495,6 +495,141 @@ static void test_probe(void)
     free(good.mem);
 }
 
+static void test_lazy_sent(void)
+{
+    /* Envoi confirmé : point de reprise tous les TA_CHECKPOINT_EVERY secteurs seulement (usure). Après une coupure, le
+     * NAS reçoit en double les secteurs confirmés depuis le dernier : il les reconnaît. */
+    card_t c = card_new(1000);
+    ta_dev_t d = dev_of(&c);
+    ta_t a;
+    CHECK(ta_mount(&a, &d, io, 3));
+    CHECK(write_n(&a, 600, 1));
+    uint32_t gen = a.generation, saved = a.sent_saved;
+    CHECK(saved == 1 && ta_mark_sent(&a, 100) && a.sent_seq == 100 && a.generation == gen);
+    ta_t b;
+    CHECK(ta_mount(&b, &d, io, 3));
+    CHECK(b.sent_seq == 1 && b.next_seq == 601 && b.overwritten == 0);
+    CHECK(ta_mark_sent(&a, 1 + TA_CHECKPOINT_EVERY - 1) && a.generation == gen);
+    CHECK(ta_mark_sent(&a, 1 + TA_CHECKPOINT_EVERY) && a.generation == gen + 1 && a.sent_saved == a.sent_seq);
+    CHECK(ta_mount(&b, &d, io, 3));
+    CHECK(b.sent_seq == 1 + TA_CHECKPOINT_EVERY);
+    c.fail_write = true; /* point de reprise impossible : l'envoi est confirmé quand même en mémoire, mais signalé */
+    CHECK(!ta_mark_sent(&a, 1 + 2 * TA_CHECKPOINT_EVERY) && a.sent_seq == 1 + 2 * TA_CHECKPOINT_EVERY);
+    free(c.mem);
+
+    /* Petite carte : tout est envoyé mais pas noté ; la carte fait le tour. Le point de reprise est écrit avant
+     * d'écraser un secteur envoyé, le montage ne compte rien de perdu. */
+    card_t e = card_new(10);
+    ta_dev_t de = dev_of(&e);
+    ta_t f;
+    CHECK(ta_mount(&f, &de, io, 9));
+    CHECK(write_n(&f, 10, 1) && ta_mark_sent(&f, 11) && f.sent_saved == 1);
+    gen = f.generation;
+    CHECK(write_n(&f, 1, 2) && f.generation == gen + 1 && f.sent_saved == 11 && f.overwritten == 0);
+    CHECK(write_n(&f, 3, 2));
+    ta_t g;
+    CHECK(ta_mount(&g, &de, io, 9));
+    CHECK(g.overwritten == 0 && g.sent_seq == 11 && g.next_seq == 15 && sector_is(&g, 14, 2));
+    free(e.mem);
+}
+
+/* ---- flash NOR simulée : l'écriture ne fait passer que des 1 à 0, comme la vraie ---- */
+typedef struct {
+    uint8_t *mem;
+    uint32_t size;
+    int erases;
+    bool fail_write;
+    bool fail_erase;
+} nor_t;
+
+static bool nor_read(void *ctx, uint32_t off, void *buf, size_t len)
+{
+    nor_t *n = ctx;
+    if (off + len > n->size) {
+        return false;
+    }
+    memcpy(buf, n->mem + off, len);
+    return true;
+}
+
+static bool nor_write(void *ctx, uint32_t off, const void *buf, size_t len)
+{
+    nor_t *n = ctx;
+    if (n->fail_write || off + len > n->size) {
+        return false;
+    }
+    const uint8_t *p = buf;
+    for (size_t i = 0; i < len; i++) {
+        n->mem[off + i] &= p[i];
+    }
+    return true;
+}
+
+static bool nor_erase(void *ctx, uint32_t off)
+{
+    nor_t *n = ctx;
+    if (n->fail_erase || off % TA_SECTOR_SIZE || off >= n->size) {
+        return false;
+    }
+    n->erases++;
+    memset(n->mem + off, 0xFF, TA_SECTOR_SIZE);
+    return true;
+}
+
+static ta_flash_t nor_new(nor_t *n, uint32_t sectors)
+{
+    memset(n, 0, sizeof(*n));
+    n->size = sectors * TA_SECTOR_SIZE;
+    n->mem = malloc(n->size);
+    memset(n->mem, 0xFF, n->size);
+    return (ta_flash_t){.ctx = n, .size = n->size, .read = nor_read, .write = nor_write, .erase = nor_erase};
+}
+
+static void test_flash(void)
+{
+    nor_t n;
+    ta_flash_t fl = nor_new(&n, 2 + 20);
+    ta_dev_t d;
+    ta_flash_dev(&d, &fl);
+    CHECK(d.blocks == TA_DATA_LBA + 20u * TA_SECTOR_BLOCKS);
+    ta_t a;
+    CHECK(ta_mount(&a, &d, io, 0x5A));
+    CHECK(a.formatted && a.sectors == 20 && n.erases == 2); /* les deux copies du point de reprise */
+    CHECK(n.mem[0] != 0xFF && n.mem[TA_SECTOR_SIZE] != 0xFF && n.mem[2 * TA_SECTOR_SIZE] == 0xFF);
+    /* Plus d'un tour : chaque secteur réécrit est effacé d'abord, sinon la flash NOR mêlerait l'ancien et le neuf. */
+    CHECK(write_n(&a, 45, 4) && a.overwritten == 25 && sector_is(&a, 45, 4) && sector_is(&a, 26, 4));
+    CHECK(n.mem[2 * TA_SECTOR_SIZE] != 0xFF);
+    ta_t b;
+    CHECK(ta_mount(&b, &d, io, 0x77));
+    CHECK(!b.formatted && b.card_id == 0x5A && b.next_seq == 46 && b.sent_seq == 26 && sector_is(&b, 30, 4));
+
+    /* Seules les écritures de l'archive passent : un bloc de point de reprise, ou un secteur entier aligné. */
+    uint8_t buf[TA_SECTOR_SIZE] = {0};
+    CHECK(!d.write(d.ctx, TA_DATA_LBA, buf, 1));
+    CHECK(!d.write(d.ctx, TA_DATA_LBA + 1, buf, TA_SECTOR_BLOCKS));
+    CHECK(!d.write(d.ctx, 0, buf, 2));
+    CHECK(!d.write(d.ctx, 5, buf, 1)); /* entre les points de reprise et les données : rien */
+    CHECK(!d.read(d.ctx, 5, buf, 1));
+    CHECK(!d.read(d.ctx, TA_DATA_LBA + 20u * TA_SECTOR_BLOCKS - 1, buf, 2)); /* au-delà de la partition */
+    CHECK(d.read(d.ctx, TA_DATA_LBA + 20u * TA_SECTOR_BLOCKS - 1, buf, 1));
+    n.fail_erase = true;
+    CHECK(!write_n(&b, 1, 5) && b.write_errors == 1);
+    n.fail_erase = false;
+    n.fail_write = true;
+    CHECK(!write_n(&b, 1, 5) && b.write_errors == 2);
+    free(n.mem);
+
+    /* Partition trop petite pour deux secteurs de données : refusée. */
+    ta_flash_t tiny = nor_new(&n, 3);
+    ta_flash_dev(&d, &tiny);
+    CHECK(!ta_mount(&a, &d, io, 1));
+    free(n.mem);
+    tiny = nor_new(&n, 2);
+    ta_flash_dev(&d, &tiny);
+    CHECK(d.blocks == 0 && !ta_mount(&a, &d, io, 1));
+    free(n.mem);
+}
+
 int main(void)
 {
     test_probe();
@@ -506,6 +641,8 @@ int main(void)
     test_torn_checkpoint();
     test_wrap_and_overwrite();
     test_sent_and_skip();
+    test_lazy_sent();
+    test_flash();
     test_stale_and_geometry();
     test_write_failure();
     test_stream();

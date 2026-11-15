@@ -33,7 +33,6 @@ from .analysis import (
     measure_rows,
     merge_totals,
     on_change_names,
-    pedal_curves,
     trip_totals,
 )
 from .measures import (
@@ -278,14 +277,26 @@ class SessionStore:
         heat = None
         if heat_y:
             heat = heatmap(columns["rpm"], measure_column(series, heat_y, start, n, changes), heat_label(heat_y))
+        t0 = info["t0"] or 0.0
+        table = measure_rows(series, catalog, changes, start, end)
+        for row in table:  # instants des extrêmes, comme ceux de session_data : la page y saute
+            row["min_t"] = round(row.pop("min_ts") - t0, 3)
+            row["max_t"] = round(row.pop("max_ts") - t0, 3)
         return {
             "kpis": compute_kpis(series, start, end, changes),
-            "table": measure_rows(series, catalog, changes, start, end),
+            "table": table,
             "histograms": histograms,
             "heatmap": heat,
             "from": start - (info["t0"] or 0.0),
             "to": end - (info["t0"] or 0.0),
         }
+
+    def session_counts(self, info: dict[str, Any]) -> dict[str, int]:
+        """Compteurs d'événements seuls (manques, refus, trames d'erreur) : assez légers pour suivre le direct."""
+        original = self.root / f"{info['id']}.sqlite"
+        source = original if info["redecoded"] and original.exists() else self.path_of(info)
+        with open_readonly(source) as db:
+            return dict(db.execute("SELECT kind, COUNT(*) FROM event GROUP BY kind").fetchall())
 
     def session_events(self, info: dict[str, Any]) -> dict[str, Any]:
         t0 = info["t0"] or 0.0
@@ -315,23 +326,6 @@ class SessionStore:
             "signals": signals,
             "events": [{"t": round(ts - t0, 1), "kind": kind, "detail": detail} for ts, kind, detail in rows],
         }
-
-    def compare(self, a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
-        def side(info: dict[str, Any]) -> dict[str, Any]:
-            series = self.load_series(info)
-            start, end = info["t0"] or 0.0, info["t1"] or 0.0
-            with open_readonly(self.path_of(info)) as db:
-                catalog = self.signal_catalog(db)
-            changes = on_change_names(catalog)
-            return {
-                "session": info,
-                "kpis": compute_kpis(series, start, end, changes),
-                "stats": {row["id"]: row for row in measure_rows(series, catalog, changes, start, end)},
-                "curves": pedal_curves(series, start, end, changes),
-                "catalog": catalog,
-            }
-
-        return {"a": side(a), "b": side(b)}
 
     def finished_trips(self) -> tuple[dict[str, Any], ...]:
         """Ce que cumule l'onglet All trips : les trajets (pas les essais à l'arrêt), sauf celui en direct."""

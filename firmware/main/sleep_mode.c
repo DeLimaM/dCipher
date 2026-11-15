@@ -154,6 +154,13 @@ void sleep_mode_start(sleep_prepare_t prepare)
 #endif
 }
 
+bool sleep_mode_woke(void)
+{
+    /* Avant sleep_mode_start, le bilan est encore dans s_report ; après, dans s_previous (s_report remis à zéro). */
+    const sleep_report_t *r = s_previous.magic == REPORT_MAGIC ? &s_previous : &s_report;
+    return r->magic == REPORT_MAGIC && r->reason == REASON_VOLTAGE;
+}
+
 void sleep_mode_force(void)
 {
     atomic_store(&s_force, true);

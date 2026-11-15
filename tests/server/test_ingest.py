@@ -1,5 +1,6 @@
 """Réception des trajets de la carte : format, intégrité, reprise après coupure."""
 
+import dataclasses
 import hashlib
 import http.client
 import json
@@ -257,6 +258,26 @@ def test_etat_de_la_carte_enregistre(serveur, tmp_path):
     assert json.loads((tmp_path / "status" / "device.json").read_text())["fw"] == "t1"
     assert appel(serveur, "POST", "/api/device", b"[1]")[0] == 400
     assert appel(serveur, "POST", "/api/device", b"pas du json")[0] == 400
+
+
+def test_chaque_demarrage_de_la_carte_garde_dans_l_historique(serveur, tmp_path):
+    """Une ligne par démarrage : la raison d'un redémarrage en route survit aux états suivants."""
+    plante = {"boot": 1, "uptime_ms": 31000, "reset": "panic", "crash": {"reason": "LoadProhibited"}, "rssi": -40}
+    for etat in (plante, {**plante, "uptime_ms": 61000}, {"boot": 2, "reset": "sleep"}, {"fw": "sans boot"}):
+        assert appel(serveur, "POST", "/api/device", json.dumps(etat).encode())[0] == 200
+    lignes = [json.loads(x) for x in (tmp_path / "status" / "boots.jsonl").read_text().splitlines()]
+    assert [(x["boot"], x["reset"]) for x in lignes] == [(1, "panic"), (2, "sleep")]
+    assert lignes[0]["crash"] == {"reason": "LoadProhibited"} and lignes[0]["uptime_ms"] == 31000
+    assert "rssi" not in lignes[0] and lignes[0]["received"]
+    assert appel(serveur, "POST", "/api/device", json.dumps({"boot": 2}).encode())[0] == 200  # après un état sans boot
+    assert len((tmp_path / "status" / "boots.jsonl").read_text().splitlines()) == 3
+
+
+def test_historique_des_demarrages_malgre_un_etat_illisible(serveur, tmp_path):
+    (tmp_path / "status").mkdir(exist_ok=True)
+    (tmp_path / "status" / "device.json").write_text("{abîmé")
+    assert appel(serveur, "POST", "/api/device", json.dumps({"boot": 5}).encode())[0] == 200
+    assert json.loads((tmp_path / "status" / "boots.jsonl").read_text())["boot"] == 5
 
 
 def test_chemins_inconnus_et_sante(serveur):
@@ -738,12 +759,61 @@ def test_serveur_referme_les_trajets_et_survit_a_une_erreur(tmp_path, monkeypatc
     store = trip_store(tmp_path)
     server = make_ingest_server(store, TOKEN, "127.0.0.1", 0)
     appels = []
-    monkeypatch.setattr(store.captures, "settle", lambda: appels.append(1))
+    monkeypatch.setattr(store, "settle", lambda: appels.append(1))
     server.service_actions()
     server.service_actions()  # trop tôt : une fois suffit
     assert appels == [1]
     server._settled_at = -1e9
-    monkeypatch.setattr(store.captures, "settle", lambda: (_ for _ in ()).throw(ValueError("x")))
+    monkeypatch.setattr(store, "settle", lambda: (_ for _ in ()).throw(ValueError("x")))
     server.service_actions()
     assert "fin de trajet impossible" in capsys.readouterr().out
     server.server_close()
+
+
+def lire_liste(server, etag=None, token=TOKEN, fmt=None):
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+    headers = {"Authorization": f"Bearer {token}"}
+    if etag is not None:
+        headers["If-None-Match"] = etag
+    conn.request("GET", "/api/poll" + (f"?format={fmt}" if fmt else ""), headers=headers)
+    reponse = conn.getresponse()
+    corps = reponse.read()
+    conn.close()
+    if fmt == "text" and reponse.status == 200:
+        return reponse.status, reponse.getheader("ETag"), corps.decode()
+    return reponse.status, reponse.getheader("ETag"), json.loads(corps) if corps else None
+
+
+def test_liste_d_interrogation_servie_a_la_carte(serveur):
+    code, etag, liste = lire_liste(serveur)
+    assert code == 200 and etag == f'"{liste["etag"]}"'
+    assert liste["requests"][0] == {"name": "rpm", "service": 1, "ident": 0x0C, "period_ms": 500}
+    assert lire_liste(serveur, etag) == (304, etag, None)
+    assert lire_liste(serveur, liste["etag"])[0] == 304
+    assert lire_liste(serveur, '"autre"')[0] == 200
+    assert lire_liste(serveur, token="x" * 40)[0] == 401
+
+
+def test_liste_d_interrogation_au_format_de_la_carte(serveur):
+    _, etag_json, liste = lire_liste(serveur)
+    code, etag, texte = lire_liste(serveur, fmt="text")
+    assert code == 200 and etag == etag_json  # même contenu, même empreinte
+    assert texte.startswith("dcipher-poll 1\n") and f"etag {liste['etag']}\n" in texte
+    assert "\nreq 01 0C 500\n" in texte and texte.endswith(f"end {len(liste['requests'])}\n")
+    assert lire_liste(serveur, etag, fmt="text") == (304, etag, None)
+    code, _, reponse = lire_liste(serveur, fmt="xml")
+    assert code == 400 and "format" in reponse["error"]
+
+
+def test_liste_d_interrogation_invalide_non_servie(magasin, capsys):
+    magasin.defs = dataclasses.replace(magasin.defs, min_interval=0.01)
+    server = make_ingest_server(magasin, TOKEN, "127.0.0.1", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        code, _, reponse = lire_liste(server)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert code == 503 and "min_interval" in reponse["error"]
+    assert "la carte garde la sienne" in capsys.readouterr().out

@@ -27,7 +27,7 @@ extern "C" {
 /* "T" + 8 id + 1 dlc + 16 données + 4 horodatage = 30, + marge */
 #define SLCAN_MAX_LINE 32
 #define SLCAN_FRAME_MAX_TEXT (SLCAN_MAX_LINE + 1)
-/* Commandes de service « X » (tripusb.h) : seules à dépasser SLCAN_MAX_LINE. */
+/* Commandes de service « X » (main/board_service.c) : seules à dépasser SLCAN_MAX_LINE. */
 #define SLCAN_SERVICE_MAX_LINE 96
 
 #define SLCAN_VERSION_REPLY "V0100\r"

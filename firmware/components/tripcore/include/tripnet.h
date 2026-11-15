@@ -26,13 +26,12 @@ typedef struct {
 int tn_pick_network(const char *const *known, size_t known_count, const tn_ap_t *aps, size_t ap_count);
 
 typedef struct {
-    uint32_t pending;
+    uint32_t unsent; /* secteurs de l'archive pas encore confirmés par le NAS (0 aussi s'il les a refusés il y a peu) */
     bool capturing;
     bool time_known;
     bool status_due;
     bool configured;
-    bool hotspot_ready;       /* partage de connexion et Tailscale réglés */
-    bool archive_pending;     /* bus entier à envoyer (microSD) : par un réseau connu seulement, jamais le partage */
+    bool hotspot_ready;          /* partage de connexion et Tailscale réglés */
     uint32_t capture_elapsed_ms; /* depuis le début de la capture ouverte */
 } tn_inputs_t;
 
@@ -42,13 +41,13 @@ typedef struct {
 } tn_t;
 
 void tn_init(tn_t *n);
-/* Y a-t-il une raison de se connecter : capture en cours ou à envoyer, état à donner, heure à obtenir ? */
+/* Y a-t-il une raison de se connecter : capture en cours, secteurs à envoyer, état à donner, heure à obtenir ? */
 bool tn_wants_connection(const tn_inputs_t *in);
 bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms);
 /* Délai entre deux recherches : court au début d'une capture si le partage de connexion est réglé. */
 uint32_t tn_scan_interval(const tn_inputs_t *in);
-/* Connecté à un réseau connu, capture en cours : est-il temps de revérifier si le partage de connexion est là ? */
-bool tn_hotspot_recheck_due(const tn_inputs_t *in, uint64_t last_scan_ms, uint64_t now_ms);
+/* Connecté au partage de connexion : est-il temps de chercher un réseau connu, qui le remplacerait ? */
+bool tn_known_recheck_due(uint64_t last_scan_ms, uint64_t now_ms);
 void tn_scan_done(tn_t *n, uint64_t now_ms);
 /* Une capture vient de se fermer : on cherche tout de suite, le contact peut être coupé d'un instant à l'autre. */
 void tn_scan_request(tn_t *n);
@@ -56,65 +55,80 @@ void tn_scan_request(tn_t *n);
 bool tn_ap_visible(const char *ssid, const tn_ap_t *aps, size_t ap_count);
 
 typedef enum { TN_LINK_NONE, TN_LINK_KNOWN, TN_LINK_HOTSPOT } tn_link_t;
-/* Le partage de connexion passe avant les réseaux connus, sauf s'il ne reste que l'archive à envoyer. */
+/* Un réseau connu passe toujours avant le partage de connexion. Les deux envoient la même chose : l'archive du bus
+ * entier, du plus ancien secteur au plus récent. */
 tn_link_t tn_choose_link(const tn_inputs_t *in, bool hotspot_seen, int best_known);
 
 bool tn_parse_now_ms(const char *json, uint64_t *out);
 
+#define TN_CRASH_REASON_SIZE 96u
+#define TN_CRASH_DEPTH 8u
+/* Plantage gardé à travers le redémarrage (reset_info.c) : cause donnée par ESP-IDF, adresses de la pile d'appels. */
+typedef struct {
+    char reason[TN_CRASH_REASON_SIZE];
+    uint32_t pcs[TN_CRASH_DEPTH];
+    uint8_t depth;
+} tn_crash_t;
+
+/* Nom court d'une raison d'esp_reset_reason() (rang dans esp_reset_reason_t) ; « sleep » pour le réveil de veille,
+ * qui passe par esp_restart(). */
+const char *tn_reset_name(int reason, bool woke_from_sleep);
+/* Champs JSON de l'état sur le démarrage en cours : « ,"reset":"<nom>" », puis « ,"crash":{…} » si un plantage l'a
+ * causé (`crash` non nul). Les guillemets et les caractères de contrôle de la cause sont remplacés. 0 si `size` ne
+ * suffit pas. */
+size_t tn_reset_json(char *out, size_t size, const char *reset, const tn_crash_t *crash);
+
 typedef enum { TN_ACK_ERROR, TN_ACK_OK, TN_ACK_REFUSED } tn_ack_t;
-/* Réponse du NAS à un morceau du direct. OK (200 ou 409) : *offset est l'endroit d'où reprendre. REFUSED : inutile d'insister sur cette capture. */
-tn_ack_t tn_parse_live_ack(int http_status, const char *json, uint32_t *offset);
 /* Accusé d'un morceau d'archive (PUT /api/archive) : statut 200, la même empreinte, et le NAS a tout jusqu'à `upto`. */
 bool tn_parse_archive_ack(int http_status, const char *json, const char *sha256, uint32_t upto);
 
-typedef enum { TN_LED_OFF, TN_LED_SEARCH, TN_LED_UPLOAD, TN_LED_DONE, TN_LED_FAILED, TN_LED_LIVE } tn_led_t;
+/* Où en sont les données de l'enregistreur, vu de la tâche réseau. */
+typedef enum {
+    TN_LED_SYNCED,  /* rien en attente (ou au fil de l'eau pendant une capture) ; aussi sans réglage réseau */
+    TN_LED_WAITING, /* des secteurs attendent le NAS, pas de connexion */
+    TN_LED_SENDING, /* connecté, envoi des secteurs en retard */
+} tn_led_t;
 
-bool tn_led_on(tn_led_t pattern, uint32_t elapsed_ms);
-/* Les motifs de fin (fait, échec) ne s'interrompent pas : false tant qu'ils se jouent. */
-bool tn_led_finished(tn_led_t pattern, uint32_t elapsed_ms);
-
-/* LED d'état : ce que fait la carte, d'un coup d'œil. Sur une LED RGB (WiCAN Pro) :
- *   éteinte                 veille (ou carte non alimentée)
- *   bleu, éclat / 2 s       pont slcan (ordinateur branché), canal fermé
- *   bleu fixe               pont slcan, canal ouvert
- *   vert, éclat / 2 s       enregistreur éveillé, pas de trajet en cours
- *   vert fixe               trajet en cours, gardé dans le journal
- *   cyan fixe               trajet en cours, envoyé en direct
- *   jaune, clignote lent    cherche un réseau, des trajets attendent
- *   jaune, clignote vite    connexion, envoi des trajets en attente
- *   blanc fixe 5 s          envoi terminé
- *   rouge, 3 impulsions     envoi échoué
- *   rouge, éclat ou fixe    journal indisponible : rien ne s'enregistre
- * Éclat = carte éveillée au repos, fixe = au travail. Sur une LED d'une seule couleur (Waveshare, rgb = false) : les
- * motifs réseau seuls (tn_led_on). */
+/* LED d'état, d'un coup d'œil. La couleur dit où en sont les données, le rythme ce que fait la carte.
+ * Couleur (LED RGB, WiCAN Pro) :
+ *   bleu      pont slcan (ordinateur branché), toujours fixe
+ *   vert      tout est sur le NAS
+ *   magenta   des données attendent le NAS
+ *   rouge     archive indisponible (ni microSD, ni flash interne) : rien ne s'enregistre ; toujours fixe
+ * Rythme : fixe = capture en cours ; éclat toutes les 2 s = éveillée sans capture ; clignote vite (5 Hz) = envoi du
+ * retard. Éteinte : veille, ou démarrage. Sur une LED d'une seule couleur (Waveshare, rgb = false) : le rythme seul,
+ * jamais en mode pont. */
 typedef struct {
     uint8_t r, g, b;
 } tn_rgb_t;
 
 typedef struct {
     bool bridge;    /* pont slcan ; sinon enregistreur autonome */
-    bool can_open;  /* pont : canal ouvert */
-    bool capturing; /* enregistreur : trajet en cours */
-    bool fault;     /* enregistreur : journal indisponible */
-    tn_led_t net;   /* enregistreur : motif réseau en cours, et son âge */
-    uint32_t net_elapsed_ms;
+    bool capturing; /* enregistreur : capture en cours */
+    bool fault;     /* enregistreur : archive indisponible */
+    tn_led_t net;   /* enregistreur : où en sont les données */
 } tn_status_t;
 
-/* Couleur à afficher maintenant ; now_ms cadence l'éclat de repos. */
+/* Couleur à afficher maintenant ; now_ms cadence l'éclat et le clignotement. */
 tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms, bool rgb);
 
 /* Ordinateur branché pendant l'enregistrement autonome (trames SOF de l'USB) : présent sans interruption pendant
  * TN_HOST_CONFIRM_MS, la carte redémarre pour lui laisser le pont slcan. Le WiCAN, alimenté par l'OBD seul, démarre
  * presque toujours avant que l'ordinateur soit branché. Un chargeur USB n'envoie pas de SOF : aucun effet. */
 #define TN_HOST_CONFIRM_MS 1000u
+/* Après un redémarrage pour un ordinateur que le pont n'a pas retrouvé : l'ordinateur doit d'abord être absent aussi
+ * longtemps (débranché) avant qu'un nouveau branchement compte, pour ne jamais redémarrer en boucle. */
+#define TN_HOST_REARM_MS 5000u
 
 typedef struct {
     bool enabled;
+    bool armed;
     bool present;
+    bool absent;
     uint64_t since_ms;
 } tn_host_t;
 
-/* enabled : false en mode banc (il force l'enregistreur même branché) et après un redémarrage pour un ordinateur que
- * le pont n'a pas retrouvé, pour ne jamais redémarrer en boucle. */
-void tn_host_init(tn_host_t *h, bool enabled);
+/* enabled : false en mode banc (il force l'enregistreur même branché). armed : false après un redémarrage pour un
+ * ordinateur que le pont n'a pas retrouvé (TN_HOST_REARM_MS). */
+void tn_host_init(tn_host_t *h, bool enabled, bool armed);
 bool tn_host_switch_due(tn_host_t *h, bool connected, uint64_t now_ms);

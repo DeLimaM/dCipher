@@ -6,9 +6,12 @@ En-tête de 40 octets, puis des enregistrements. Une trame : délai en ms depuis
 
 from __future__ import annotations
 
+import io
 import struct
+from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import NamedTuple
+from pathlib import Path
+from typing import BinaryIO, NamedTuple
 
 MAGIC = b"ETRP"
 VERSION = 1
@@ -26,8 +29,13 @@ EVENT_NAMES = {
 }
 MIN_ANCHOR_MS = 1_577_836_800_000  # 2020 : en dessous, la carte n'avait pas encore d'heure valable
 ANCHOR_BYTES = 8
+READ_BLOCK = 1 << 20  # lecture d'un fichier par blocs : la mémoire ne dépend pas de la taille d'une capture
 CLOCK_CAN_ID = 0x350  # octets 1-3 : minutes, le compteur tourne contact coupé
 CLOCK_MIN_BYTES = 4
+
+
+# D'où vient l'heure de début d'une capture, de la plus sûre à la moins sûre (tripstore.trip_start, CaptureStore).
+ANCHOR, SAME_BOOT, CHAINED, VEHICLE_CLOCK, RECEPTION = "anchor", "same_boot", "chained", "vehicle_clock", "reception"
 
 
 class TripTime(NamedTuple):
@@ -80,11 +88,17 @@ class Trip:
     @property
     def anchored_start(self) -> float | None:
         """Heure réelle du début (s), d'après le premier repère valable écrit par la carte."""
-        for event in self.events:
-            payload = bytes.fromhex(event.detail) if event.kind == TIME_ANCHOR else b""
-            if len(payload) == ANCHOR_BYTES and (unix_ms := int.from_bytes(payload, "little")) >= MIN_ANCHOR_MS:
-                return (unix_ms - event.ms) / 1000
+        return next((start for event in self.events if (start := anchor_start(event)) is not None), None)
+
+
+def anchor_start(record: TripFrame | TripEvent) -> float | None:
+    """Heure réelle (s) du début de la capture, si `record` est un repère d'heure valable."""
+    if not isinstance(record, TripEvent) or record.kind != TIME_ANCHOR:
         return None
+    payload = bytes.fromhex(record.detail)
+    if len(payload) != ANCHOR_BYTES or (unix_ms := int.from_bytes(payload, "little")) < MIN_ANCHOR_MS:
+        return None
+    return (unix_ms - record.ms) / 1000
 
 
 def _varint(body: bytes, pos: int) -> tuple[int, int]:
@@ -171,21 +185,40 @@ def _event_code(kind: str) -> int:
     return int(kind.removeprefix("event_"))
 
 
-def encode_trip(trip: Trip) -> bytes:
-    """Le format de la carte, pour un trajet recomposé par le NAS."""
-    mode = next((code for code, name in MODES.items() if name == trip.mode), 0)
-    firmware = trip.firmware.encode("ascii", "replace")
-    out = bytearray(HEADER.pack(MAGIC, VERSION, mode, 0, trip.boot_id, trip.session, trip.start_uptime_ms, firmware))
-    last = 0
-    for record in sorted([*trip.frames, *trip.events], key=lambda r: r.ms):
-        out += _encode_varint(record.ms - last)
-        last = record.ms
+class TripWriter:
+    """Le format de la carte écrit au fil de l'eau, pour un trajet recomposé par le NAS sans le garder en mémoire.
+
+    Les enregistrements arrivent dans l'ordre du temps ; un temps qui recule est ramené au précédent (délai nul).
+    """
+
+    def __init__(self, out: BinaryIO, header: Trip) -> None:
+        mode = next((code for code, name in MODES.items() if name == header.mode), 0)
+        firmware = header.firmware.encode("ascii", "replace")
+        self._out = out
+        self._last = 0
+        out.write(
+            HEADER.pack(MAGIC, VERSION, mode, 0, header.boot_id, header.session, header.start_uptime_ms, firmware)
+        )
+
+    def add(self, record: TripFrame | TripEvent) -> None:
+        ms = max(record.ms, self._last)
+        out = bytearray(_encode_varint(ms - self._last))
+        self._last = ms
         if isinstance(record, TripFrame):
             out += (len(record.data) << 11 | record.can_id).to_bytes(2, "little") + record.data
         else:
             payload = bytes.fromhex(record.detail)
             out += (EVENT_FLAG | _event_code(record.kind)).to_bytes(2, "little") + bytes([len(payload)]) + payload
-    return bytes(out)
+        self._out.write(out)
+
+
+def encode_trip(trip: Trip) -> bytes:
+    """Le format de la carte, pour un trajet tenu en mémoire."""
+    out = io.BytesIO()
+    writer = TripWriter(out, trip)
+    for record in sorted([*trip.frames, *trip.events], key=lambda r: r.ms):
+        writer.add(record)
+    return out.getvalue()
 
 
 class TripStream:
@@ -212,3 +245,35 @@ class TripStream:
             pass  # la suite arrive avec le morceau suivant
         del self._pending[:pos]
         return records
+
+    @property
+    def pending(self) -> int:
+        """Octets d'un enregistrement commencé mais pas encore entier."""
+        return len(self._pending)
+
+
+class TripReader:
+    """Un fichier au format de la carte, lu par blocs. `limit` : seulement ses premiers octets.
+
+    `truncated` vaut, une fois la lecture finie, ce que donnerait `parse_trip` sur le même contenu.
+    """
+
+    def __init__(self, path: Path, limit: int | None = None) -> None:
+        self.path = path
+        self.limit = limit
+        with path.open("rb") as fh:
+            self.header = parse_header(fh.read(HEADER.size))
+        self.truncated = False
+
+    def __iter__(self) -> Iterator[TripFrame | TripEvent]:
+        stream = TripStream()
+        left = self.limit
+        with self.path.open("rb") as fh:
+            while left is None or left > 0:
+                block = fh.read(READ_BLOCK if left is None else min(READ_BLOCK, left))
+                if not block:
+                    break
+                if left is not None:
+                    left -= len(block)
+                yield from stream.feed(block)
+        self.truncated = stream.pending > 0

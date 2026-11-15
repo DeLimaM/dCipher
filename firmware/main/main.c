@@ -29,6 +29,7 @@
 #include "auto_mode.h"
 #include "board.h"
 #include "board_service.h"
+#include "reset_info.h"
 #include "sleep_mode.h"
 #include "status_led.h"
 #include "can_node.h"
@@ -242,14 +243,12 @@ static bool hal_open(void *ctx, slcan_mode_t mode, uint32_t bitrate)
     /* En écoute seule, la broche TX reste le GPIO simple au niveau haut posé au
      * démarrage ou à la dernière fermeture : rien à faire. */
     board_transceiver(true);
-    status_led_can_open(true);
     return true;
 }
 
 static void hal_close(void *ctx)
 {
     (void)ctx;
-    status_led_can_open(false);
     board_transceiver(false); /* bus relâché avant que le TWAI ne lâche sa broche TX */
     if (s_node != NULL) {
         twai_node_disable(s_node);
@@ -479,6 +478,7 @@ static void bus_task(void *arg)
 
 void app_main(void)
 {
+    reset_info_start();
     board_early_init();
 
     s_rx_queue = xQueueCreate(RX_QUEUE_LEN, sizeof(rx_item_t));
@@ -506,8 +506,8 @@ void app_main(void)
     }
     if (!host) {
         /* Ordinateur branché plus tard : bascule en pont par redémarrage, sauf au banc (il force l'enregistreur, ce
-         * serait une boucle) et si ce démarrage-ci vient déjà d'une bascule ratée. */
-        auto_mode_start(&cfg, !cfg.bench && !host_retried);
+         * serait une boucle). Après une bascule ratée, il faut d'abord le débrancher (TN_HOST_REARM_MS). */
+        auto_mode_start(&cfg, !cfg.bench, !host_retried);
         sleep_mode_start(auto_mode_park);
         return;
     }

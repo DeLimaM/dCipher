@@ -1,109 +1,182 @@
-/* L'onglet Stats. */
+/* Statistiques : celles du trajet ouvert (portées Live et Trip, ou de la sélection) et celles de tous les trajets
+   (All trips), même mise en page : indicateurs, temps par bande, étendue de chaque mesure, carte moteur. */
 "use strict";
 
-/* ---------- statistiques ---------- */
-function kpi(label, value, sub) {
-  const box = el("div", { class: "kpi" }, el("div", { class: "label", text: label }), el("div", { class: "value", text: value }));
-  if (sub) box.append(el("div", { class: "sub", text: sub }));
-  return box;
+const BAND_KEYS = ["speed", "rpm", "pedal", "boost"];
+const RANGE_ROWS = ["speed", "rpm", "power", "torque", "pedal", "load", "brake", "boost", "rail", "fuel_lh", "fuel_l100", "coolant", "intake", "battery", "lat_g", "long_g"];
+const DAYS_SHOWN = 10;
+
+function kpi(name, text, unitText, tip) {
+  return el("div", { class: "card kpi", "data-tip": tip }, icon(name), el("span", { class: "num big", text }), el("span", { class: "u", text: unitText }));
 }
-function kpiRow(k) {
-  const row = el("div", { class: "kpis" });
-  row.append(kpi("Duration", duration(k.duration_s), `engine running ${duration(k.running_s)}`));
-  row.append(kpi("Distance", `${num(k.distance_km, 2)} km`, k.trip_km_delta !== null ? `trip computer ${num(k.trip_km_delta, 1)} km` : "from speed"));
-  row.append(kpi("Average speed", `${num(k.avg_speed_moving, 1)} km/h`, "while moving"));
-  row.append(kpi("Idling", duration(k.idle_s), k.duration_s ? `${num((100 * k.idle_s) / k.duration_s, 0)}% of the time` : ""));
-  row.append(kpi("Fuel cut", duration(k.cut_s), "foot off, engine braking"));
-  if (k.fuel_calc_l !== null) {
-    const source = k.fuel_source === "counter" ? "66A counter" : k.trip_fuel_delta !== null ? `trip computer ${num(k.trip_fuel_delta, 1)} L` : "";
-    row.append(kpi("Consumption", k.l100_calc !== null ? `${num(k.l100_calc, 1)} L/100` : "–", `${num(k.fuel_calc_l, 2)} L${source ? ` · ${source}` : ""}`));
-  }
-  if (k.eco_share !== null) row.append(kpi("Eco mode", `${num(100 * k.eco_share, 0)}%`, "of the time"));
-  return row;
+function hoursMinutes(seconds) {
+  const s = Math.max(0, Math.round(seconds || 0));
+  return `${Math.floor(s / 3600)} h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}`;
 }
-function barsCard(h) {
-  const card = el("section", { class: "card" }, el("div", { class: "panel-head" }, typeDot(h.type), el("h3", { text: h.title }), el("span", { class: "unit", text: h.unit }),
-    h.note ? el("span", { class: "unit", text: `· ${h.note}` }) : null));
-  const max = Math.max(...h.bands.map((b) => b.seconds), 1);
-  if (!h.bands.some((b) => b.seconds)) { card.append(el("p", { class: "muted", text: h.note ? "No data." : "No data in this section." })); return card; }
-  const bars = el("div", { class: "bars" });
-  const used = h.bands.map((b, i) => (b.seconds ? i : -1)).filter((i) => i >= 0);
-  for (const band of h.bands.slice(used[0], used[used.length - 1] + 1)) {
-    bars.append(el("div", { class: "barrow" }, el("span", { class: "lab", text: band.label }),
-      el("div", { class: "bartrack" }, band.seconds ? el("div", { class: "bar", style: `width:${(100 * band.seconds) / max}%;--c:${typeColor(h.type)}` }) : null),
-      el("span", { text: `${duration(band.seconds)} · ${num(100 * band.share, 0)}%` })));
+function share(part, total) { return total ? `${Math.round((100 * part) / total)}%` : "–"; }
+
+function bandsCard(key, histogram) {
+  const card = el("div", { class: "card panel", "data-g": typeOf(key) }, el("h4", {}, el("span", { class: "mi" }, icon(MEASURE_ICON[key])), el("span", { class: "u", text: histogram.unit })));
+  const used = histogram.bands.map((b, i) => (b.seconds ? i : -1)).filter((i) => i >= 0);
+  if (!used.length) { card.append(el("div", { class: "empty", text: "–" })); return card; }
+  // Bandes vides ou presque en queue : masquées, la place va aux autres.
+  let last = used[used.length - 1];
+  while (last > used[0] + 2 && histogram.bands[last].share < 0.005) last -= 1;
+  const bands = histogram.bands.slice(used[0], last + 1);
+  const top = Math.max(...bands.map((b) => b.share), 1e-9);
+  for (const band of bands) {
+    card.append(el("div", { class: "hb", "data-tip": `${duration(band.seconds)} in this band` },
+      el("span", { text: band.label }),
+      el("span", { class: "tr" }, el("i", { class: "fl", style: `width:${((100 * band.share) / top).toFixed(1)}%` })),
+      el("b", { text: `${Math.round(100 * band.share)}%` })));
   }
-  card.append(bars);
+  return card;
+}
+function rangeBar(row, id) {
+  const measure = S.measures[id] || {};
+  let [low, high] = measure.range || [row.min, row.max];
+  low = Math.min(low, row.min);
+  high = Math.max(high, row.max);
+  if (!(high > low)) high = low + 1;
+  const X = (v) => (((v - low) / (high - low)) * 100).toFixed(2);
+  const bar = el("span", { class: "rbar" }, el("i", { class: "rail" }));
+  bar.append(el("i", { class: "span", style: `left:${X(row.min)}%;width:${(X(row.max) - X(row.min)).toFixed(2)}%` }));
+  if (row.p05 !== null && row.p05 !== undefined && row.p95 !== null && row.p95 !== undefined) {
+    bar.append(el("i", { class: "box", style: `left:${X(row.p05)}%;width:${(X(row.p95) - X(row.p05)).toFixed(2)}%` }));
+  }
+  if (row.median !== null && row.median !== undefined) bar.append(el("i", { class: "med", style: `left:calc(${X(row.median)}% - 1.5px)` }));
+  return bar;
+}
+/* Un clic sur un min ou un max : l'instant dans le trajet ouvert, ou le trajet où il a eu lieu. */
+function extremeCell(row, kind, overall) {
+  const digits = row.digits;
+  const tripId = overall ? row[`${kind}_trip`] : S.info && S.info.id;
+  const t = row[`${kind}_t`];
+  const trip = overall ? S.sessions.find((s) => s.id === tripId) : S.info;
+  const label = kind === "min" ? "Minimum" : "Maximum";
+  if (!trip || t === undefined || t === null) return el("span", { class: "n", text: num(row[kind], digits), "data-tip": label });
+  const where = overall ? `opens ${tripName(trip)} at ${elapsed(t)}` : `go to ${elapsed(t)}`;
+  return el("button", { class: "n jump", type: "button", text: num(row[kind], digits), "data-tip": `${label} · click: ${where}`, onclick: () => openMoment(tripId, t) });
+}
+function rangesCard(table, overall, total) {
+  const rows = new Map(table.map((r) => [r.id, r]));
+  const card = el("div", { class: "card panel ranges" },
+    el("h4", {}, icon("all"), el("span", { class: "u", text: "range · " }), el("i", { class: "boxkey" }), el("span", { class: "u", text: " 5–95 % · | median" })),
+    el("div", { class: "rg hd" }, el("span"), el("span"), el("span"), el("span", { class: "n", text: "↓" }), el("span", { class: "n", text: "~" }), el("span", { class: "n avg", text: "⌀" }), el("span", { class: "n", text: "↑" })));
+  for (const id of RANGE_ROWS) {
+    const row = rows.get(id);
+    if (!row) continue;
+    const partial = overall && row.trips < total ? ` · ${row.trips} of ${total} trips` : "";
+    card.append(el("div", { class: "rg", "data-g": typeOf(id) },
+      el("span", { class: "mi", "data-tip": `${titleOf(id).replace(" · no signal", "")}${partial}` }, icon(MEASURE_ICON[id])),
+      el("span", { class: "u", text: row.unit }),
+      rangeBar(row, id),
+      extremeCell(row, "min", overall),
+      el("span", { class: "n m", text: num(row.median, row.digits), "data-tip": overall ? "Median (approximate)" : "Median" }),
+      el("span", { class: "n avg", text: num(row.mean, row.digits), "data-tip": "Mean, time-weighted" }),
+      extremeCell(row, "max", overall)));
+  }
   return card;
 }
 function heatCard(heat) {
-  const card = el("section", { class: "card" }, el("h2", { text: "Engine operating map" }),
-    el("p", { class: "muted", text: `Time spent: ${heat.x_label} × ${heat.y_label}.${heat.note ? ` ${heat.note}` : ""}` }));
-  const columns = heat.cells[0].length;
-  const grid = el("div", { class: "heat", style: `grid-template-columns:56px repeat(${columns},1fr)` });
-  const tip = $("tip");
-  for (let row = heat.cells.length - 1; row >= 0; row--) {
-    const low = heat.y_min + row * heat.y_step;
-    grid.append(el("span", { class: "axislab", text: row % 3 === 0 ? auto(low) : "" }));
-    for (let col = 0; col < columns; col++) {
-      const seconds = heat.cells[row][col];
-      const level = seconds ? Math.min(7, 1 + Math.floor((Math.sqrt(seconds / heat.max)) * 6.999)) : 0;
-      const cell = el("div", { class: "cell", style: `background:var(--h${level})` });
-      if (seconds) {
-        cell.addEventListener("pointermove", (event) => {
-          tip.replaceChildren(el("div", { class: "row" }, el("b", { text: duration(seconds) })),
-            el("div", { class: "when", text: `${col * heat.x_step}–${(col + 1) * heat.x_step} rpm · ${auto(low)}–${auto(low + heat.y_step)}` }));
-          tip.hidden = false;
-          tip.style.left = `${Math.min(event.clientX + 12, innerWidth - 220)}px`;
-          tip.style.top = `${event.clientY + 12}px`;
-        });
-        cell.addEventListener("pointerleave", () => { tip.hidden = true; });
-      }
-      grid.append(cell);
-    }
-  }
-  grid.append(el("span"));
-  for (let col = 0; col < columns; col++) grid.append(el("span", { class: "axislab", text: col % 4 === 0 ? String(col * heat.x_step) : "" }));
-  const scale = el("div", { class: "scale" }, el("span", { text: "less time" }));
-  for (let level = 1; level <= 7; level++) scale.append(el("i", { style: `background:var(--h${level})` }));
-  scale.append(el("span", { text: `more time (max ${duration(heat.max)})` }));
-  card.append(el("div", { class: "heatwrap" }, grid), scale);
+  const yName = heat ? heat.y_label.replace(/ \(.*/, "") : "";
+  const yIcon = { Torque: "torque", Load: "load", "Boost pressure": "boost" }[yName] || "torque";
+  const card = el("div", { class: "card panel heatp", "data-g": "rpm" },
+    el("h4", { "data-tip": "Time spent in each cell: the darker, the longer" }, el("span", { class: "mi" }, icon("rpm")), el("span", { class: "u", text: "rpm" }), icon(yIcon),
+      el("span", { class: "u", text: heat ? `${heat.y_label.replace(/.*\((.*)\)/, "$1")} · time spent` : "" })));
+  if (!heat) { card.append(el("div", { class: "empty", text: "–" })); return card; }
+  const canvas = el("canvas", { "data-k": "heat" });
+  canvas._heat = heat;
+  card.append(canvas);
   return card;
 }
-function statsTable(rows) {
-  const columns = [["label", "Measure"], ["unit", "Unit"], ["min", "Min"], ["p05", "P5"], ["mean", "Mean"], ["median", "Median"], ["p95", "P95"], ["max", "Max"], ["stddev", "Std dev"]];
-  const card = el("section", { class: "card" }, el("h2", { text: "Min, max, mean" }),
-    el("p", { class: "muted", text: "Time-weighted. Click a heading to sort." }));
-  const body = el("tbody");
-  const indexed = rows.map((r, index) => ({ ...r, index }));
-  const draw = () => {
-    const sorted = [...indexed].sort((a, b) => {
-      const x = a[S.sort], y = b[S.sort];
-      return (typeof x === "string" ? x.localeCompare(y, "en") : x - y) * S.sortDir;
-    });
-    body.replaceChildren(...sorted.map((r) => el("tr", {}, el("td", {}, typeDot(r.type), r.label, " ", statusTag(r.name)), el("td", { class: "left muted", text: r.unit }),
-      ...["min", "p05", "mean", "median", "p95", "max"].map((k) => el("td", { text: num(r[k], r.digits) })),
-      el("td", { class: "muted", text: num(r.stddev, Math.max(r.digits, 1)) }))));
-  };
-  const head = el("tr");
-  for (const [key, label] of columns) {
-    head.append(el("th", {
-      class: `sort ${key === "unit" ? "left" : ""}`, text: label, scope: "col",
-      onclick: () => { S.sortDir = S.sort === key ? -S.sortDir : 1; S.sort = key; draw(); },
-    }));
-  }
-  draw();
-  card.append(el("div", { class: "tablewrap" }, el("table", {}, el("thead", {}, head), body)));
-  return card;
+function splitCard(k) {
+  const total = k.duration_s || 1;
+  const row = (name, seconds, type, tip) => el("div", { class: "hb split", "data-tip": tip, "data-g": type },
+    el("span", { class: "mi" }, icon(name)),
+    el("span", { class: "tr" }, el("i", { class: "fl", style: `width:${((100 * seconds) / total).toFixed(1)}%` })),
+    el("b", { text: elapsed(seconds) }));
+  return el("div", { class: "card panel dayp" },
+    el("h4", {}, icon("clock"), el("span", { class: "u", text: `time split · ${elapsed(k.duration_s)}` })),
+    row("speed", k.moving_s, "speed", "Moving"),
+    row("idle", k.idle_s, "neutral", "Idling: stopped, engine running"),
+    row("cut", k.cut_s, "fuel", "Injection cut (engine braking)"));
 }
-async function renderStats(view) {
+const DAY_KEY = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" });
+function daysCard(trips) {
+  const days = new Map();
+  for (const trip of trips) {
+    const key = DAY_KEY.format(startOf(trip));
+    days.set(key, (days.get(key) || 0) + trip.distance_km);
+  }
+  const keys = [...days.keys()].sort().slice(-DAYS_SHOWN);
+  const top = Math.max(...keys.map((k) => days.get(k)), 0.1);
+  return el("div", { class: "card panel dayp" },
+    el("h4", {}, icon("dist"), el("span", { class: "u", text: "km per day" })),
+    el("div", { class: "days" }, ...keys.map((key) => el("div", { class: "d", "data-tip": `${num(days.get(key), 1)} km` },
+      el("b", { text: num(days.get(key), 0) }), el("i", { style: `height:${((days.get(key) / top) * 80).toFixed(0)}%` }),
+      el("span", { text: `${key.slice(8)}/${key.slice(5, 7)}` })))));
+}
+function statsLayout(kpis, histograms, table, heat, side, overall, total) {
+  return el("div", { class: "all" },
+    el("div", { class: "kpis" }, ...kpis),
+    el("div", { class: "bands" }, ...BAND_KEYS.map((key) => bandsCard(key, histograms[key]))),
+    rangesCard(table, overall, total),
+    heatCard(heat),
+    side);
+}
+
+/* ---------- le trajet ouvert ---------- */
+async function renderTripStats(view) {
+  const id = S.info.id;
   const scope = S.sel ? `?from=${S.sel[0]}&to=${S.sel[1]}` : "";
-  const data = await api(`/api/session/${encodeURIComponent(S.info.id)}/stats${scope}`);
-  if (S.tab !== "stats") return;
-  view.replaceChildren(el("div", { class: "hint", text: S.sel ? `Section ${elapsed(S.sel[0])} – ${elapsed(S.sel[1])}` : "Whole trip" }), kpiRow(data.kpis));
-  const grid = el("div", { class: "grid2" });
-  for (const key of ["rpm", "speed", "pedal", "boost"]) grid.append(barsCard(data.histograms[key]));
-  view.append(grid);
-  if (data.heatmap) view.append(heatCard(data.heatmap));
-  view.append(statsTable(data.table));
+  const data = await api(`/api/session/${encodeURIComponent(id)}/stats${scope}`);
+  if (S.page !== "stats" || S.scope === "all" || !S.info || S.info.id !== id) return;
+  const k = data.kpis;
+  const fuelTip = k.fuel_source === "counter" ? "Fuel used ÷ distance · 66A counter" : k.trip_fuel_delta !== null && k.trip_fuel_delta !== undefined ? `Fuel used ÷ distance · trip computer ${num(k.trip_fuel_delta, 1)} L` : "Fuel used ÷ distance";
+  const kpis = [
+    kpi("dist", num(k.distance_km, 1), "km", k.trip_km_delta !== null && k.trip_km_delta !== undefined ? `Distance from speed · trip computer ${num(k.trip_km_delta, 1)} km` : "Distance from speed"),
+    kpi("clock", duration(k.duration_s), "driving time", `Engine running ${duration(k.running_s)}`),
+    kpi("speed", num(k.avg_speed_moving, 1), "km/h moving", "Average speed while moving"),
+    kpi("l100", num(k.l100_calc, 1), "L/100 km", k.fuel_calc_l !== null ? `${fuelTip} · ${num(k.fuel_calc_l, 2)} L` : fuelTip),
+    kpi("eco", k.eco_share === null ? "–" : `${Math.round(100 * k.eco_share)}%`, "eco mode", "Share of time in eco mode"),
+    kpi("idle", share(k.idle_s, k.duration_s), "idling", `Stopped, engine running · ${duration(k.idle_s)}`),
+    kpi("cut", duration(k.cut_s), "fuel cut", "Injection cut (engine braking)"),
+  ];
+  if (S.sel) {
+    kpis.unshift(el("button", { class: "card kpi selkpi", type: "button", "data-tip": "Statistics of the selection only. Click to clear.", onclick: clearSelection },
+      icon("x"), el("span", { class: "num big", text: `${elapsed(S.sel[0])}–${elapsed(S.sel[1])}` }), el("span", { class: "u", text: "selection" })));
+  }
+  view.replaceChildren(statsLayout(kpis, data.histograms, data.table, data.heatmap, splitCard(k), false, 1));
+  afterRender();
+}
+
+/* ---------- tous les trajets ---------- */
+/* Ce que le cumul laisse de côté, pour l'infobulle de l'indicateur des trajets. */
+function leftOut() {
+  const live = S.sessions.some((s) => s.live);
+  const stationary = S.sessions.filter((s) => !s.live && s.kind !== "trip").length;
+  const left = [];
+  if (live) left.push("the live trip, until it ends");
+  if (stationary) left.push(`${stationary} stationary or empty session${stationary > 1 ? "s" : ""}`);
+  return left.length ? `Finished trips · not counted: ${left.join(", ")}` : "Finished trips";
+}
+async function renderAll(view) {
+  const data = await api("/api/overall");
+  if (S.scope !== "all") return;
+  const k = data.totals;
+  if (!k.trips) { view.replaceChildren(el("div", { class: "empty big", text: "No finished trips yet." })); return; }
+  const counter = (k.fuel_sources || {}).counter || 0;
+  const kpis = [
+    kpi("flag", String(k.trips), "trips", leftOut()),
+    kpi("dist", num(k.distance_km, 1), "km", "Distance from speed"),
+    kpi("clock", hoursMinutes(k.moving_s), "driving time", `Engine running ${hoursMinutes(k.running_s)}`),
+    kpi("speed", num(k.avg_speed_moving, 1), "km/h moving", "Average speed while moving"),
+    kpi("l100", num(k.l100, 1), "L/100 km", `Fuel used ÷ distance · ${num(k.fuel_l, 1)} L over ${num(k.fuel_km, 1)} km${counter ? ` · ${counter} trip${counter > 1 ? "s" : ""} by 66A counter` : ""}`),
+    kpi("eco", k.eco_share === null ? "–" : `${Math.round(100 * k.eco_share)}%`, "eco mode", "Share of time in eco mode"),
+    kpi("idle", share(k.idle_s, k.duration_s), "idling", `Stopped, engine running · ${hoursMinutes(k.idle_s)}`),
+    kpi("cut", `${Math.round(k.cut_s / 60)} min`, "fuel cut", "Injection cut (engine braking)"),
+  ];
+  view.replaceChildren(statsLayout(kpis, data.histograms, data.table, data.heatmap, daysCard(data.trips), true, k.trips));
+  afterRender();
 }

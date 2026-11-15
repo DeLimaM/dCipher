@@ -43,7 +43,7 @@ function openTripPicker({ title = "Trips", exclude = null, selected = S.info && 
   const search = el("input", { class: "search", type: "search", placeholder: "Search: saturday, 7 november, 19:12, eco…", "aria-label": "Search trips", autocomplete: "off" });
   const kinds = el("div", { class: "seg", role: "group", "aria-label": "Which trips to show" });
   const pick = (id) => { dialog.close(); onPick(id); };
-  const close = el("button", { class: "icon", type: "button", "aria-label": "Close", text: "×", onclick: () => dialog.close() });
+  const close = el("button", { class: "iconbtn", type: "button", "aria-label": "Close", onclick: () => dialog.close() }, icon("x"));
   const matching = () => {
     const tokens = plain(state.query).split(/\s+/).filter(Boolean);
     return all.filter((info) => {
@@ -75,7 +75,7 @@ function openTripPicker({ title = "Trips", exclude = null, selected = S.info && 
     }
     if (!found.length) nodes.push(el("div", { class: "empty", text: state.query ? "No matching trips." : "No trips: try “All”." }));
     if (found.length > state.shown) {
-      nodes.push(el("button", { class: "btn more", type: "button", text: `Show more (${found.length - state.shown} left)`, onclick: () => { state.shown += TRIPS_PAGE; draw(); } }));
+      nodes.push(el("button", { class: "more", type: "button", text: `Show more (${found.length - state.shown} left)`, onclick: () => { state.shown += TRIPS_PAGE; draw(); } }));
     }
     list.replaceChildren(...nodes);
   };
@@ -108,26 +108,21 @@ function neighbours() {
   return { older: trips.find((s) => s.started < started) || null, newer: [...trips].reverse().find((s) => s.started > started) || null };
 }
 function paintTrip() {
-  const info = S.info;
-  $("pickerlabel").textContent = info ? tripName(info) : "No trip";
-  $("pickerfacts").textContent = info ? tripFacts(info) : "";
+  const info = S.info && !S.info.live ? S.info : null;
+  setText($("pickerlabel"), info ? tripName(info) : "No trip");
+  setText($("pickerfacts"), info ? tripFacts(info) : "");
   const { older, newer } = neighbours();
   $("older").disabled = !older;
   $("newer").disabled = !newer;
-  const node = $("badge");
-  node.hidden = !info || (!info.live && !info.interrupted);
-  if (info) {
-    node.className = `badge ${info.live ? "live" : ""}`;
-    node.textContent = info.live ? "● Live" : "Interrupted";
-  }
-  const live = S.sessions.find((s) => s.live);
-  $("golive").hidden = !live || (info && info.id === live.id);
+  const cut = $("interrupted");
+  setHidden(cut, !(info && info.interrupted));
+  cut.dataset.tip = "Recording interrupted";
+  paintTop();
 }
 async function refreshSessions() {
   const meta = await api("/api/sessions");
   S.meta = meta;
-  $("exportvideo").hidden = !S.meta.video; // seulement sur le NAS : le tableau de bord local ne sert qu'au direct et au rejeu
-  S.measures = Object.fromEntries(meta.measures.map((m) => [m.id, m]));
+  S.measures = Object.fromEntries([...meta.measures, CLUTCH].map((m) => [m.id, m]));
   S.sessions = meta.sessions;
   // Un trajet en direct change sans arrêt : sa version n'entre pas dans la clé, sinon le cache serait vidé toutes les 3 s.
   const key = S.sessions.map((s) => `${s.id}:${s.live ? "live" : s.stamp}`).join();
@@ -136,7 +131,7 @@ async function refreshSessions() {
     S.sessionsKey = key;
     S.cache.clear(); // un trajet a pu être recalculé
     paintTrip();
-    if (known && S.tab === "overall" && S.info) render(); // un trajet de plus ou de moins dans le cumul
+    if (known && S.scope === "all") render(); // un trajet de plus ou de moins dans le cumul
   }
   return S.sessions.find((s) => s.live);
 }
@@ -185,14 +180,18 @@ async function openSession(id, opts = {}) {
   S.t0 = data.t0;
   S.rowid = data.last_rowid;
   S.duration = Math.max(...Object.values(S.data).map((s) => (s.t.length ? s.t[s.t.length - 1] : 0)), 0);
-  S.follow = !!S.info.live;
+  S.version += 1;
+  S.zoom = opts.zoom && opts.zoom[1] <= S.duration + 1 ? opts.zoom : null;
+  if (!opts.keepScope) S.scope = S.info.live ? "live" : "trip";
+  S.follow = S.scope === "live" && opts.t === undefined;
+  S.lastSampleAt = performance.now();
+  S.counts = null;
   S.t = S.follow ? S.duration : 0;
-  if (opts.t !== undefined) S.t = Math.min(opts.t, S.duration);
+  if (opts.t !== undefined) S.t = clamp(opts.t, 0, S.duration);
   if (opts.sel) S.sel = opts.sel;
   paintTrip();
   render();
-  drawOverview();
-  paintTransport();
-  if (S.info.live) openStream();
+  paintLink();
+  if (S.info.live) { openStream(); pollCounts(); }
   else prefetchNeighbours();
 }

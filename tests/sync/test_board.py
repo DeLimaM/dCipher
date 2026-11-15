@@ -26,7 +26,15 @@ HEURE_MS = 1_790_000_000_000
 
 
 def etat(**champs):
-    return {"received": RECU, "pending": 0, **champs}
+    return {"received": RECU, **champs}
+
+
+def archive(**champs):
+    return {"state": "ready", "store": "sd", "sd": "ready", "card_mb": 30436, "unsent": 0, **champs}
+
+
+def faits(resume):
+    return {f["label"]: f for f in resume["facts"]}
 
 
 def repere(delai, unix_ms):
@@ -41,81 +49,129 @@ def test_jamais_de_contact():
 
 
 def test_tout_est_envoye():
-    resume = summarize(etat(trips=2, uploads_ok=2, rssi=-41, mode="listen", firmware="auto-1", defs="d"), NOW + 720)
+    resume = summarize(
+        etat(
+            archive=archive(),
+            archive_uploads_ok=2,
+            captures=3,
+            frames=120000,
+            rssi=-41,
+            mode="listen",
+            firmware="auto-20-wican",
+            defs="2026-11-11.1",
+            plan={"etag": "0123456789abcdef", "source": "nas"},
+            poll={"requests": 40, "answers": 38, "timeouts": 2},
+        ),
+        NOW + 720,
+    )
     assert (resume["state"], resume["label"], resume["age"]) == ("ok", "Board: all sent", "12 min ago")
-    faits = {f["label"]: f["value"] for f in resume["facts"]}
-    assert faits["Wi-Fi signal"] == "-41 dBm" and faits["Uploads since start"] == "2 ok, 0 failed"
-    assert faits["Firmware"] == "auto-1 (d)" and faits["Last error"] == "none"
+    valeurs = {k: f["value"] for k, f in faits(resume).items()}
+    assert valeurs["Archive"] == "SD card, 29.7 GB" and valeurs["Waiting for the NAS"] == "0.0 MB"
+    assert valeurs["Wi-Fi signal"] == "-41 dBm" and valeurs["Uploads since start"] == "2 ok, 0 failed"
+    assert valeurs["Captures since start"] == "3" and valeurs["Frames received"] == "120000"
+    assert valeurs["Poll list"] == "2026-11-11.1 (from the NAS)" and valeurs["Poll answers"] == "38 of 40, 2 timeouts"
+    assert valeurs["Firmware"] == "auto-20-wican" and valeurs["Last error"] == "none"
+    assert not any(f.get("alert") for f in resume["facts"])
 
 
-@pytest.mark.parametrize(("attente", "texte"), [(1, "1 trip waiting"), (3, "3 trips waiting")])
-def test_trajets_en_attente(attente, texte):
-    resume = summarize(etat(pending=attente), NOW)
-    assert resume["state"] == "waiting" and resume["label"] == f"Board: {texte}"
+def test_liste_d_interrogation_de_secours():
+    resume = summarize(etat(defs="2026-11-11.1", plan={"source": "firmware"}), NOW)
+    assert faits(resume)["Poll list"]["value"] == "2026-11-11.1 (from the firmware)"
+    assert faits(summarize(etat(), NOW))["Poll list"]["value"] == "–"
+
+
+def test_donnees_en_attente():
+    resume = summarize(etat(archive=archive(unsent=2560)), NOW)
+    assert resume["state"] == "waiting" and resume["label"] == "Board: 10.0 MB waiting"
+    assert faits(resume)["Waiting for the NAS"]["value"] == "10.0 MB"
 
 
 def test_envoi_en_cours():
-    resume = summarize(etat(state="uploading", upload_done=1, upload_total=3, pending=2), NOW + 5)
-    assert resume["state"] == "uploading" and resume["label"] == "Board: uploading 2/3"
+    resume = summarize(
+        etat(state="uploading", upload_done=256, upload_total=2560, archive=archive(unsent=2304)), NOW + 5
+    )
+    assert resume["state"] == "uploading" and resume["label"] == "Board: uploading 1.0 of 10.0 MB"
     assert summarize(etat(state="uploading"), NOW)["label"] == "Board: uploading"
-    assert summarize(etat(state="uploading", upload_done=3, upload_total=3), NOW)["label"] == "Board: uploading 3/3"
 
 
 def test_envoi_coupe_ne_reste_pas_affiche_en_cours():
-    resume = summarize(etat(state="uploading", upload_done=0, upload_total=2, pending=2), NOW + 500)
+    resume = summarize(etat(state="uploading", upload_done=0, upload_total=2, archive=archive(unsent=2)), NOW + 500)
     assert resume["state"] == "waiting"
     assert summarize(etat(state="uploading", received="pas une date"), NOW)["state"] == "ok"
 
 
 @pytest.mark.parametrize(
-    ("champ", "texte"),
+    ("champs", "texte", "libelle"),
     [
-        ("write_errors", "flash write errors"),
-        ("overwritten", "trips overwritten"),
-        ("bus_off", "CAN bus-off"),
-        ("rx_dropped", "frames dropped"),
+        ({"archive": archive(write_errors=2)}, "archive write errors", "Archive write errors"),
+        ({"archive": archive(overwritten=2)}, "unsent data overwritten", "Sectors overwritten unsent"),
+        ({"archive_lost": 2}, "records lost", "Records lost"),
+        ({"bus_off": 2}, "CAN bus-off", "Bus-off events"),
+        ({"rx_dropped": 2}, "frames dropped", "Dropped frames"),
     ],
 )
-def test_alertes(champ, texte):
-    resume = summarize(etat(pending=4, **{champ: 2}), NOW)
+def test_alertes(champs, texte, libelle):
+    champs.setdefault("archive", archive(unsent=4))
+    champs["archive"]["unsent"] = 4
+    resume = summarize(etat(**champs), NOW)
     assert resume["state"] == "alert" and resume["label"] == f"Board: {texte}"
-    assert [f["alert"] for f in resume["facts"] if f.get("alert")] == [True]
+    assert [f["label"] for f in resume["facts"] if f.get("alert")] == [libelle]
 
 
 def test_ancienne_erreur_sans_consequence_n_alerte_pas():
     """La carte garde sa dernière erreur (« Wi-Fi injoignable ») même une fois l'envoi réussi."""
     resume = summarize(etat(last_error="Wi-Fi injoignable"), NOW)
     assert resume["state"] == "ok"
-    assert {f["label"]: f["value"] for f in resume["facts"]}["Last error"] == "Wi-Fi injoignable"
+    assert faits(resume)["Last error"]["value"] == "Wi-Fi injoignable"
 
 
-def test_archive_de_la_microsd():
-    archive = {"state": "ready", "card_mb": 30436, "unsent": 2560, "write_errors": 0}
-    resume = summarize(etat(state="archive", archive=archive, archive_uploads_ok=3, archive_uploads_failed=1), NOW)
-    assert (resume["state"], resume["label"]) == ("uploading", "Board: sending bus archive")
-    faits = {f["label"]: f for f in resume["facts"]}
-    assert faits["SD card"]["value"] == "ready, 29.7 GB" and not faits["SD card"]["alert"]
-    assert faits["Bus archive to send"]["value"] == "10.0 MB"
-    assert faits["Archive uploads"]["value"] == "3 ok, 1 failed"
-    assert faits["Archive records lost"] == {"label": "Archive records lost", "value": "0", "alert": False}
-    assert summarize(etat(state="archive"), NOW + 500)["state"] == "ok"  # envoi coupé : pas affiché en cours
+def test_archive_en_memoire_interne():
+    resume = summarize(etat(archive=archive(store="flash", sd="absent", card_mb=0)), NOW)
+    assert faits(resume)["Archive"] == {"label": "Archive", "value": "internal flash (SD card absent)", "alert": False}
+    sans_lecteur = summarize(etat(archive=archive(store="flash", sd="none")), NOW)
+    assert faits(sans_lecteur)["Archive"]["value"] == "internal flash"
 
 
-def test_archive_en_panne_ou_absente():
-    panne = summarize(etat(archive={"state": "failed", "write_errors": 2}, archive_lost=7), NOW)
-    faits = {f["label"]: f for f in panne["facts"]}
-    assert faits["SD card"] == {"label": "SD card", "value": "failed, 2 write errors", "alert": True}
-    assert faits["Archive records lost"]["alert"]
-    absente = {f["label"]: f for f in summarize(etat(archive={"state": "absent"}), NOW)["facts"]}
-    assert absente["SD card"]["value"] == "absent" and not absente["SD card"]["alert"]
-    sans_lecteur = {f["label"] for f in summarize(etat(archive="x"), NOW)["facts"]}
-    assert "SD card" not in sans_lecteur
+def test_archive_en_panne_ou_pas_encore_prete():
+    panne = summarize(etat(archive=archive(state="failed", store="none", sd="failed", write_errors=3)), NOW)
+    assert (panne["state"], panne["label"]) == ("alert", "Board: archive failed")
+    assert faits(panne)["Archive"] == {"label": "Archive", "value": "none (SD card failed), failed", "alert": True}
+    demarrage = summarize(etat(archive={"state": "starting", "store": "none", "sd": "idle"}), NOW)
+    assert demarrage["state"] == "ok" and faits(demarrage)["Archive"]["value"] == "none (SD card idle), starting"
+    inconnue = summarize(etat(archive={"store": "tape"}), NOW)
+    assert faits(inconnue)["Archive"]["value"] == "tape"
+    assert "Archive" not in faits(summarize(etat(archive="x"), NOW))
+
+
+@pytest.mark.parametrize(
+    ("champs", "valeur", "panne"),
+    [
+        ({"reset": "sleep"}, "woke from sleep", False),
+        ({"reset": "poweron"}, "power on", False),
+        ({"reset": "brownout"}, "supply voltage drop (brownout)", True),
+        ({"reset": "panic", "crash": {"reason": "LoadProhibited"}}, "crash: LoadProhibited", True),
+        ({"reset": "task_wdt", "crash": {"reason": ""}}, "crash (task watchdog)", True),
+        ({"reset": "sdio", "crash": "x"}, "sdio", False),
+    ],
+)
+def test_raison_du_dernier_redemarrage(champs, valeur, panne):
+    fait = faits(summarize(etat(**champs), NOW))["Last restart"]
+    assert (fait["value"], fait["alert"]) == (valeur, panne)
+
+
+def test_pile_d_appels_du_plantage():
+    crash = {"reason": "abort() was called", "backtrace": ["0x42012345", "0x40380001"]}
+    resume = faits(summarize(etat(reset="panic", crash=crash), NOW))
+    assert resume["Crash backtrace"]["value"] == "0x42012345 0x40380001"
+    assert "Crash backtrace" not in faits(summarize(etat(reset="panic", crash={"backtrace": []}), NOW))
+    sans = faits(summarize(etat(reset=3), NOW))
+    assert sans["Last restart"]["value"] == "–" and "Crash backtrace" not in sans
 
 
 def test_champs_absents_ou_faux():
-    resume = summarize({"pending": "x", "rssi": "y", "trips": True, "received": 12}, NOW)
+    resume = summarize({"archive": {"unsent": "x"}, "rssi": "y", "captures": True, "received": 12}, NOW)
     assert resume["state"] == "ok" and resume["age"] == "unknown"
-    assert {f["label"]: f["value"] for f in resume["facts"]}["Wi-Fi signal"] == "–"
+    assert faits(resume)["Wi-Fi signal"]["value"] == "–" and faits(resume)["Captures since start"]["value"] == "0"
 
 
 @pytest.mark.parametrize(
@@ -181,7 +237,7 @@ def test_route_seulement_si_configuree(lancer, tmp_path):
     chemin = tmp_path / "device.json"
     server = lancer(chemin)
     assert json.loads(demande(server, "/api/board")[1])["state"] == "never"
-    chemin.write_text(json.dumps({"received": datetime.now(UTC).isoformat(), "pending": 2}))
+    chemin.write_text(json.dumps({"received": datetime.now(UTC).isoformat(), "archive": {"unsent": 2}}))
     resume = json.loads(demande(server, "/api/board")[1])
     assert resume["state"] == "waiting" and resume["age"] == "just now"
 
@@ -272,7 +328,7 @@ def test_sante_donne_l_heure(tmp_path):
 
 
 def test_module_documente_les_champs_de_l_envoi():
-    assert "upload_total" in boardstatus.__doc__
+    assert "upload_total" in boardstatus.__doc__ and "unsent" in boardstatus.__doc__
 
 
 # ------------------------------------------- compteur de minutes du véhicule ----
@@ -382,9 +438,9 @@ def test_totalisateur_et_compteur_decodes_sur_une_vraie_capture():
 
 
 def test_direct_par_le_partage_de_connexion():
-    resume = summarize(etat(state="live", pending=0), NOW + 5)
+    resume = summarize(etat(state="live"), NOW + 5)
     assert resume["state"] == "live" and resume["label"] == "Board: streaming"
 
 
 def test_direct_perime_n_est_plus_affiche():
-    assert summarize(etat(state="live", pending=0), NOW + 500)["state"] == "ok"
+    assert summarize(etat(state="live"), NOW + 500)["state"] == "ok"

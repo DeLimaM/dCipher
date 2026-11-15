@@ -1,4 +1,4 @@
-"""Le catalogue : une grandeur = une mesure, ses sources, son unité, sa couleur ; et les panneaux qui les montrent."""
+"""Le catalogue : une grandeur = une mesure, ses sources, son unité, sa couleur, son échelle."""
 
 from __future__ import annotations
 
@@ -22,6 +22,8 @@ RATE_LABEL = {"name": RATE_SIGNAL, "label": "Fuel counter rate", "unit": "counts
 
 # Une grandeur physique = une mesure, une unité, une couleur (son type). Les sources sont essayées dans l'ordre : la
 # première présente dans la session donne la valeur. Tout le reste (témoins, doublons) ne se voit qu'en diagnostic.
+# `range` : échelle des courbes, élargie aux valeurs du trajet sauf si `clip` (consommation instantanée : pics à
+# l'arrêt) ; absente, l'échelle suit les valeurs. `cap` : plafond appliqué après le facteur de la source.
 MEASURES: tuple[dict[str, Any], ...] = (
     {
         "id": "speed",
@@ -29,6 +31,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "type": "speed",
         "unit": "km/h",
         "digits": 0,
+        "range": (0, 100),
         "sources": [{"s": "speed"}, {"s": "speed_can"}],
     },
     {
@@ -37,52 +40,59 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "type": "rpm",
         "unit": "rpm",
         "digits": 0,
+        "range": (0, 3500),
         "sources": [{"s": "rpm"}, {"s": "rpm_can"}],
     },
-    {"id": "pedal", "title": "Pedal", "type": "pedal", "unit": "%", "digits": 0, "sources": [{"s": "pedal_pct"}]},
-    {"id": "load", "title": "Load", "type": "pedal", "unit": "%", "digits": 0, "sources": [{"s": "load"}]},
     {
-        "id": "brake",
-        "title": "Brake pressure",
-        "short": "Brake",
-        "type": "other",
-        "unit": "raw",
+        "id": "power",
+        "title": "Power (estimated)",
+        "short": "Power",
+        "type": "power",
+        "unit": "hp",
         "digits": 0,
-        "sources": [{"s": "brake_pressure"}],
-    },
-    {
-        "id": "lat_g",
-        "title": "Lateral acceleration",
-        "short": "Lateral",
-        "type": "acceleration",
-        "unit": "g",
-        "digits": 2,
-        "sources": [{"s": "lat_g"}],
-    },
-    {
-        "id": "long_g",
-        "title": "Longitudinal acceleration",
-        "short": "Longitudinal",
-        "type": "acceleration",
-        "unit": "g",
-        "digits": 2,
-        "sources": [{"s": "long_g"}],
+        "range": (-20, 90),
+        "sources": [{"s": "power_kw", "k": KW_TO_METRIC_HP}],
     },
     {
         "id": "torque",
         "title": "Torque",
-        "type": "torque",
+        "type": "power",
         "unit": "Nm",
         "digits": 0,
+        "range": (-50, 220),
         "sources": [{"s": "torque_nm"}, {"s": "torque_can"}],
     },
     {
-        "id": "power",
-        "title": "Power",
-        "type": "torque",
-        "unit": "hp",
+        "id": "pedal",
+        "title": "Accelerator pedal",
+        "short": "Accelerator",
+        "type": "pedal",
+        "unit": "%",
         "digits": 0,
-        "sources": [{"s": "power_kw", "k": KW_TO_METRIC_HP}],
+        "range": (0, 100),
+        "sources": [{"s": "pedal_pct"}],
+    },
+    {
+        "id": "load",
+        "title": "Engine load",
+        "short": "Load",
+        "type": "pedal",
+        "unit": "%",
+        "digits": 0,
+        "range": (0, 100),
+        "sources": [{"s": "load"}],
+    },
+    # Pression de freinage brute ramenée en % par ÷ 2, plafonnée à 100 ; le titre signale l'échelle provisoire.
+    {
+        "id": "brake",
+        "title": "Brake pedal (scale assumed)",
+        "short": "Brake",
+        "type": "pedal",
+        "unit": "%",
+        "digits": 0,
+        "range": (0, 100),
+        "cap": 100,
+        "sources": [{"s": "brake_pressure", "k": 0.5}],
     },
     {
         "id": "boost",
@@ -91,6 +101,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "type": "pressure",
         "unit": "bar",
         "digits": 2,
+        "range": (-0.2, 1.6),
         "sources": [{"s": "boost_rel_bar"}, {"s": "boost_kpa", "k": 0.01}],
     },
     {
@@ -100,6 +111,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "type": "pressure",
         "unit": "bar",
         "digits": 2,
+        "range": (-0.2, 1.6),
         "sources": [{"s": "boost_sp_rel_bar"}],
     },
     {
@@ -109,23 +121,34 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "type": "pressure",
         "unit": "bar",
         "digits": 0,
+        "range": (0, 1600),
         "sources": [{"s": "rail_kpa", "k": 0.01}],
     },
     {
         "id": "baro",
         "title": "Barometric pressure",
+        "short": "Baro",
         "type": "pressure",
         "unit": "bar",
         "digits": 2,
         "sources": [{"s": "baro_kpa", "k": 0.01}],
     },
     {
+        "id": "maf",
+        "title": "Air flow",
+        "type": "neutral",
+        "unit": "g/s",
+        "digits": 1,
+        "range": (0, 90),
+        "sources": [{"s": "maf"}],
+    },
+    {
         "id": "fuel_lh",
         "title": "Fuel flow",
-        "short": "Fuel flow",
         "type": "fuel",
         "unit": "L/h",
         "digits": 1,
+        "range": (0, 20),
         "sources": [{"s": "fuel_inj_lh"}, {"s": RATE_SIGNAL, "k": COUNTER_LH_PER_CPS}, {"s": "fuel_rate"}],
     },
     {
@@ -135,58 +158,96 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "type": "fuel",
         "unit": "L/100 km",
         "digits": 1,
+        "range": (0, 20),
+        "clip": True,
         "sources": [{"s": "fuel_inj_l100"}, {"s": "fuel_l100"}],
     },
     {
         "id": "fuel_qty",
-        "title": "Injected fuel",
+        "title": "Injected quantity",
+        "short": "Injected",
         "type": "fuel",
         "unit": "mg/stroke",
         "digits": 1,
+        "range": (0, 45),
         "sources": [{"s": "fuel_qty_mg"}],
     },
     {
         "id": "coolant",
-        "title": "Coolant",
+        "title": "Coolant temperature",
+        "short": "Coolant",
         "type": "temperature",
         "unit": "°C",
         "digits": 0,
+        "range": (0, 110),
         "warn": 105,
         "crit": 115,
         "sources": [{"s": "coolant"}, {"s": "coolant_can"}],
     },
     {
         "id": "intake",
-        "title": "Intake air",
+        "title": "Intake air temperature",
+        "short": "Intake air",
         "type": "temperature",
         "unit": "°C",
         "digits": 0,
+        "range": (0, 50),
         "sources": [{"s": "intake_temp"}],
     },
     {
         "id": "ambient",
-        "title": "Ambient",
+        "title": "Ambient temperature",
+        "short": "Ambient",
         "type": "temperature",
         "unit": "°C",
         "digits": 0,
         "sources": [{"s": "ambient_temp"}, {"s": "ambient_can"}],
     },
-    {"id": "maf", "title": "Air flow", "type": "other", "unit": "g/s", "digits": 1, "sources": [{"s": "maf"}]},
-    {"id": "odometer", "title": "Odometer", "type": "other", "unit": "km", "digits": 1, "sources": [{"s": "odometer"}]},
     {
         "id": "battery",
-        "title": "Battery",
-        "type": "other",
+        "title": "Battery voltage",
+        "short": "Battery",
+        "type": "neutral",
         "unit": "V",
         "digits": 1,
+        "range": (11, 15.5),
         "low": 11.8,
         "sources": [{"s": "battery"}],
     },
-    {"id": "soot", "title": "DPF soot", "type": "other", "unit": "g", "digits": 2, "sources": [{"s": "soot_g"}]},
+    {
+        "id": "odometer",
+        "title": "Odometer",
+        "type": "neutral",
+        "unit": "km",
+        "digits": 1,
+        "sources": [{"s": "odometer"}],
+    },
+    {"id": "soot", "title": "DPF soot", "type": "neutral", "unit": "g", "digits": 2, "sources": [{"s": "soot_g"}]},
+    {
+        "id": "lat_g",
+        "title": "Lateral acceleration",
+        "short": "Lateral",
+        "type": "neutral",
+        "unit": "g",
+        "digits": 2,
+        "range": (-0.7, 0.7),
+        "sources": [{"s": "lat_g"}],
+    },
+    {
+        "id": "long_g",
+        "title": "Longitudinal acceleration",
+        "short": "Longitudinal",
+        "type": "neutral",
+        "unit": "g",
+        "digits": 2,
+        "range": (-0.4, 0.4),
+        "sources": [{"s": "long_g"}],
+    },
     {
         "id": "eco",
-        "title": "Mode",
-        "type": "other",
+        "title": "Eco mode",
+        "short": "Mode",
+        "type": "neutral",
         "unit": "",
         "digits": 0,
         "state": True,
@@ -196,70 +257,6 @@ MEASURES: tuple[dict[str, Any], ...] = (
 
 
 MEASURE_BY_ID = {m["id"]: m for m in MEASURES}
-
-
-def _panel(panel: dict[str, Any]) -> dict[str, Any]:
-    first = MEASURE_BY_ID[panel["series"][0]["m"]]
-    return {**panel, "unit": first["unit"], "type": first["type"]}
-
-
-# Un panneau = une seule unité, un seul type de mesure donc une seule couleur, et au plus 4 courbes.
-PANELS: tuple[dict[str, Any], ...] = tuple(
-    _panel(p)
-    for p in (
-        {"id": "speed", "title": "Speed", "series": [{"m": "speed"}]},
-        {"id": "rpm", "title": "Engine speed", "series": [{"m": "rpm"}]},
-        {"id": "pedal", "title": "Pedal and load", "series": [{"m": "pedal"}, {"m": "load"}]},
-        {"id": "brake", "title": "Brake pressure", "series": [{"m": "brake"}]},
-        {
-            "id": "acceleration",
-            "title": "Acceleration",
-            "series": [{"m": "lat_g", "n": "Lateral"}, {"m": "long_g", "n": "Longitudinal"}],
-        },
-        {"id": "torque", "title": "Torque", "series": [{"m": "torque"}]},
-        {"id": "power", "title": "Power", "series": [{"m": "power"}]},
-        {
-            "id": "boost",
-            "title": "Boost pressure",
-            "series": [{"m": "boost", "n": "Measured"}, {"m": "boost_sp", "n": "Target"}],
-        },
-        {"id": "rail", "title": "Rail pressure", "series": [{"m": "rail"}]},
-        {"id": "fuel_flow", "title": "Fuel flow", "series": [{"m": "fuel_lh"}]},
-        {"id": "consumption", "title": "Instant consumption", "ymax": 40, "series": [{"m": "fuel_l100"}]},
-        {"id": "fuel_qty", "title": "Injected fuel", "series": [{"m": "fuel_qty"}]},
-        {
-            "id": "temperatures",
-            "title": "Temperatures",
-            "series": [{"m": "coolant"}, {"m": "intake"}, {"m": "ambient"}],
-        },
-        {"id": "air", "title": "Air flow", "series": [{"m": "maf"}]},
-        {"id": "battery", "title": "Battery", "series": [{"m": "battery"}]},
-        {"id": "soot", "title": "DPF soot", "series": [{"m": "soot"}]},
-        {"id": "eco", "title": "Mode", "step": True, "states": {"1": "Eco", "2": "Normal"}, "series": [{"m": "eco"}]},
-    )
-)
-
-
-COCKPIT = ("speed", "rpm", "pedal", "boost", "torque", "power")  # la vidéo n'en garde que les 4 premiers
-
-
-TILES = (
-    "speed",
-    "rpm",
-    "pedal",
-    "brake",
-    "lat_g",
-    "torque",
-    "power",
-    "boost",
-    "rail",
-    "coolant",
-    "battery",
-    "fuel_lh",
-    "fuel_l100",
-    "soot",
-    "odometer",
-)
 
 
 # Signaux enregistrés mais visibles seulement en diagnostic : doublons, témoins, valeurs constantes ou réfutées.
@@ -290,3 +287,10 @@ DIAGNOSTIC_ONLY = frozenset(
 def source_of(measure: dict[str, Any], series: dict[str, tuple[list[float], list[float]]]) -> dict[str, Any] | None:
     """La source qui donne la valeur de cette mesure dans cette session : la première présente."""
     return next((src for src in measure["sources"] if src["s"] in series and series[src["s"]][0]), None)
+
+
+def scaled(measure: dict[str, Any], source: dict[str, Any], value: float) -> float:
+    """Valeur brute de la source ramenée dans l'unité de la mesure : facteur, puis plafond éventuel."""
+    value *= source.get("k", 1.0)
+    cap = measure.get("cap")
+    return min(value, cap) if cap is not None else value

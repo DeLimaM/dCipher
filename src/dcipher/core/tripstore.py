@@ -1,5 +1,7 @@
 """Le dossier des données : captures reçues (`captures.py`), trajets produits, empreintes, heure d'un trajet.
 
+Les trajets viennent soit des captures filtrées de la carte (`captures/`), soit de l'archive du bus entier
+(`archive/<carte>/`, découpée dans `bus/<carte>/`) : `trips_from`. L'autre source est gardée sans donner de trajet.
 Utilisé par le service de réception du NAS et par l'import USB du laptop. Aucun chemin vers le bus.
 """
 
@@ -18,13 +20,27 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from .. import __version__
-from .archive import ArchiveStore
+from .archive import ArchiveResult, ArchiveStore
 from .captures import IFACE, CaptureStore
 from .decoder import Event
 from .definitions import Definitions
 from .frames import FrameRecorder
 from .storage import RawFrame, RawLog, SessionDb, utc_iso
-from .tripfile import TIME_ANCHOR, Trip, TripFormatError, TripTime, encode_trip, parse_trip
+from .tripfile import (
+    ANCHOR,
+    CLOCK_CAN_ID,
+    CLOCK_MIN_BYTES,
+    RECEPTION,
+    SAME_BOOT,
+    TIME_ANCHOR,
+    VEHICLE_CLOCK,
+    Trip,
+    TripFormatError,
+    TripFrame,
+    TripReader,
+    TripTime,
+    parse_trip,
+)
 
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 
@@ -56,7 +72,12 @@ CLOCK_RESET_SECONDS = 86400.0
 CLOCK_SEED_OFFSET_S = 1465097376.7
 
 
-ANCHOR, SAME_BOOT, VEHICLE_CLOCK, RECEPTION = "anchor", "same_boot", "vehicle_clock", "reception"
+TRIPS_FROM_CAPTURES, TRIPS_FROM_ARCHIVE = "captures", "archive"
+
+
+# Gardé de chaque démarrage de la carte dans `status/boots.jsonl` (save_status).
+BOOT_FIELDS = ("received", "boot", "uptime_ms", "reset", "crash", "firmware")
+TRIPS_FROM = (TRIPS_FROM_CAPTURES, TRIPS_FROM_ARCHIVE)
 
 
 @dataclass(frozen=True)
@@ -95,19 +116,83 @@ def trip_start(trip: Trip, boot_id: int, uptime_ms: int, now: float, clock_offse
     return TripTime(now - trip.duration_s, True, RECEPTION)
 
 
+@dataclass
+class _Decoded:
+    """Relevé pendant le décodage d'un trajet : premier relevé du compteur de minutes, durée."""
+
+    clock_reading: tuple[int, int] | None = None
+    duration_s: float = 0.0
+
+
 class TripStore:
-    def __init__(self, root: Path, defs: Definitions, sessions: Path | None = None) -> None:
+    def __init__(
+        self, root: Path, defs: Definitions, sessions: Path | None = None, trips_from: str = TRIPS_FROM_CAPTURES
+    ) -> None:
+        if trips_from not in TRIPS_FROM:
+            raise ValueError(f"source de trajets inconnue : {trips_from}")
         self.root = root
         self.defs = defs
+        self.trips_from = trips_from
         self.sessions = sessions or root / "sessions"
         self.rejected = root / "rejected"
         self.index = root / "index"
         self.status = root / "status"
         for folder in (self.sessions, self.rejected, self.index, self.status):
             folder.mkdir(parents=True, exist_ok=True)
-        self.captures = CaptureStore(root / "captures", self.sessions, defs, self._date, self._allocate, self._publish)
+        self.captures = CaptureStore(
+            root / "captures",
+            self.sessions,
+            defs,
+            self._date,
+            self._allocate,
+            self._publish,
+            cut=trips_from == TRIPS_FROM_CAPTURES,
+        )
         self.captures.resume()
         self.archive = ArchiveStore(root / "archive")
+        self._bus: dict[str, CaptureStore] = {}
+        if trips_from == TRIPS_FROM_ARCHIVE and (root / "bus").is_dir():
+            for folder in sorted((root / "bus").iterdir()):
+                if folder.is_dir():
+                    self._bus_store(folder.name).resume()
+
+    def _bus_store(self, card: str) -> CaptureStore:
+        store = self._bus.get(card)
+        if store is None:
+            store = CaptureStore(
+                self.root / "bus" / card,
+                self.sessions,
+                self.defs,
+                self._date,
+                self._allocate,
+                self._publish,
+                data_dir=self.root / "archive" / card,
+            )
+            self._bus[card] = store
+        return store
+
+    def _stores(self) -> list[CaptureStore]:
+        return [self.captures, *self._bus.values()]
+
+    def receive_archive(
+        self, card: str, first: int, body: bytes, boot: int = 0, uptime_ms: int = 0, now: float | None = None
+    ) -> ArchiveResult:
+        """Un morceau de l'archive du bus entier : gardé, puis découpé en trajets si c'est la source choisie."""
+        result = self.archive.receive(card, first, body)
+        if self.trips_from == TRIPS_FROM_ARCHIVE:
+            bus = self._bus_store(card)
+            for stem, offset, data in result.written:
+                bus.received(stem, offset, data, boot, uptime_ms, now)
+        return result
+
+    def session_ids(self) -> set[str]:
+        """Les trajets en cours de réception, à tenir à l'écart de la synchro : ils changeront encore."""
+        return set().union(*(store.session_ids() for store in self._stores()))
+
+    def settle(self, now: float | None = None) -> None:
+        """À appeler régulièrement : la carte peut avoir perdu le courant sans rien dire."""
+        for store in self._stores():
+            store.settle(now)
 
     def _date(self, trip: Trip, boot_id: int, uptime_ms: int, now: float) -> TripTime:
         return trip_start(trip, boot_id, uptime_ms, now, self.clock_offset())
@@ -115,15 +200,18 @@ class TripStore:
     def _allocate(self, start: float) -> str:
         return self._free_id(start)[0]
 
-    def _publish(self, session_id: str, trip: Trip, time_info: TripTime) -> bool:
+    def _publish(self, session_id: str, built: Path, truncated: bool, time_info: TripTime) -> bool:
         """Un trajet que le découpage vient de fermer : l'original d'abord, le décodage se refait."""
-        self.calibrate(trip, time_info)
-        _atomic_bytes(self.sessions / f"{session_id}.bin", encode_trip(trip))
+        trip_file = self.sessions / f"{session_id}.bin"
+        built.replace(trip_file)
+        found = _Decoded()
         try:
-            self._decode(session_id, trip, time_info)
+            self._decode(session_id, trip_file, truncated, time_info, found)
         except (sqlite3.Error, OSError, ValueError) as exc:
             print(f"ingest: décodage impossible de {session_id} : {exc}", flush=True)
             return False
+        finally:
+            self.calibrate(found.clock_reading, time_info)
         return True
 
     def _free_id(self, start: float) -> tuple[str, float]:
@@ -131,7 +219,7 @@ class TripStore:
         while True:
             session_id = datetime.fromtimestamp(start, UTC).strftime("%Y%m%dT%H%M%SZ")
             taken = any((self.sessions / f"{session_id}{suffix}").exists() for suffix in (".bin", ".sqlite", ".log"))
-            if not taken and session_id not in self.captures.session_ids():
+            if not taken and session_id not in self.session_ids():
                 return session_id, start
             start += 1.0
 
@@ -150,17 +238,25 @@ class TripStore:
         except (OSError, ValueError, KeyError, TypeError):
             return 0
 
-    def calibrate(self, trip: Trip, time_info: TripTime) -> None:
-        """Recale le compteur sur un trajet bien daté. Un vieux trajet renvoyé ne doit pas faire reculer le calage."""
-        reading = trip.clock_reading
+    def calibrate(self, reading: tuple[int, int] | None, time_info: TripTime) -> None:
+        """Recale le compteur sur un trajet bien daté. Un vieux trajet renvoyé ne doit pas faire reculer le calage.
+
+        `reading` : premier relevé du compteur de minutes du trajet (`Trip.clock_reading`).
+        """
         if reading is None or time_info.source not in (ANCHOR, SAME_BOOT):
             return
         offset = time_info.start + reading[0] / 1000 - reading[1] * 60
         if reading[1] >= self._stored_clock_minutes() or abs(offset - self.clock_offset()) > CLOCK_RESET_SECONDS:
             self.set_clock_offset(offset, reading[1])
 
-    def _decode(self, session_id: str, trip: Trip, time_info: TripTime) -> None:
+    def _decode(self, session_id: str, trip_file: Path, truncated: bool, time_info: TripTime, found: _Decoded) -> None:
+        """Le trajet relu par blocs depuis son fichier et décodé dans sa base.
+
+        `found` reçoit ce qui est relevé en route, même si le décodage échoue.
+        """
         start, approximate = time_info.start, time_info.approximate
+        reader = TripReader(trip_file)
+        trip = reader.header
         base = self.sessions / session_id
         temp = base.with_name(f".{session_id}.sqlite.tmp")
         for leftover in (temp, temp.with_name(temp.name + "-wal"), temp.with_name(temp.name + "-shm")):
@@ -176,18 +272,25 @@ class TripStore:
         )
         raw = RawLog(base.with_suffix(".log"))
         recorder = FrameRecorder(self.defs, raw, db, IFACE)
-        for frame in trip.frames:
-            recorder.handle(RawFrame(start + frame.ms / 1000, IFACE, frame.can_id, False, False, frame.data))
+        extra = []
+        for record in reader:
+            if isinstance(record, TripFrame):
+                recorder.handle(RawFrame(start + record.ms / 1000, IFACE, record.can_id, False, False, record.data))
+                found.duration_s = record.ms / 1000
+                clock = record.can_id == CLOCK_CAN_ID and len(record.data) >= CLOCK_MIN_BYTES
+                if clock and found.clock_reading is None:
+                    found.clock_reading = (record.ms, int.from_bytes(record.data[1:4], "big"))
+            elif record.kind != TIME_ANCHOR:
+                extra.append(Event(start + record.ms / 1000, record.kind, record.detail))
         raw.close()
-        extra = [Event(start + e.ms / 1000, e.kind, e.detail) for e in trip.events if e.kind != TIME_ANCHOR]
-        if trip.truncated:
-            extra.append(Event(start + trip.duration_s, "truncated_trip", "dernier enregistrement coupé"))
+        if truncated:
+            extra.append(Event(start + found.duration_s, "truncated_trip", "dernier enregistrement coupé"))
         if approximate:
             extra.append(Event(start, "time_approx", "la carte a redémarré depuis le trajet : heure approchée"))
         if time_info.source == VEHICLE_CLOCK:
             extra.append(Event(start, "time_vehicle_clock", "date tirée du compteur de minutes du véhicule"))
         recorder.add_events(extra)
-        db.close(ended_utc=utc_iso(start + trip.duration_s))
+        db.close(ended_utc=utc_iso(start + found.duration_s))
         # Le tableau de bord lit sur un montage en lecture seule : plus de WAL sur un trajet terminé.
         with sqlite3.connect(temp) as conn:
             conn.execute("PRAGMA journal_mode=DELETE")
@@ -218,7 +321,7 @@ class TripStore:
     def list_files(self) -> list[dict[str, Any]]:
         """Inventaire pour la synchro : la taille suffit à comparer des fichiers qui ne changent plus."""
         files = []
-        growing = self.captures.session_ids()  # un trajet ouvert change encore : il sera synchronisé une fois fermé
+        growing = self.session_ids()  # un trajet ouvert change encore : il sera synchronisé une fois fermé
         with os.scandir(self.sessions) as entries:
             for entry in entries:
                 if (
@@ -275,5 +378,20 @@ class TripStore:
         return marker.read_text(encoding="ascii").strip() if marker.exists() else None
 
     def save_status(self, status: dict[str, Any], now: float | None = None) -> None:
+        """Dernier état de la carte (`device.json`) ; à chaque nouveau démarrage, une ligne de plus dans `boots.jsonl`.
+
+        L'état ne décrit que le démarrage en cours : sans cet historique, la raison d'un redémarrage en route serait
+        écrasée dès le réveil suivant.
+        """
         stamped = {**status, "received": utc_iso(time.time() if now is None else now)}
-        _atomic_bytes(self.status / "device.json", json.dumps(stamped, ensure_ascii=False, indent=1).encode())
+        path = self.status / "device.json"
+        try:
+            previous = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            previous = None
+        boot = status.get("boot")
+        if boot is not None and (not isinstance(previous, dict) or previous.get("boot") != boot):
+            line = {key: stamped[key] for key in BOOT_FIELDS if key in stamped}
+            with (self.status / "boots.jsonl").open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(line, ensure_ascii=False) + "\n")
+        _atomic_bytes(path, json.dumps(stamped, ensure_ascii=False, indent=1).encode())

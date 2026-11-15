@@ -1,9 +1,8 @@
-"""Captures par USB : dialogue avec la carte (simulée), envoi au NAS qui découpe, accusé."""
+"""Carte par USB : dialogue avec la carte (simulée), état de la carte et de son archive, microSD."""
 
 import hashlib
 import threading
 import types
-import zlib
 from pathlib import Path
 
 import pytest
@@ -15,28 +14,21 @@ from dcipher.core.tripstore import TripStore
 from dcipher.server.ingest import make_ingest_server
 from dcipher.sync import board as board_module
 from dcipher.sync import commands as sync_commands
-from dcipher.sync.board import Board, BoardError, BoardTrip, open_port
-from dcipher.sync.sync import Nas, SyncConfig, Unreachable, load_sync_config
+from dcipher.sync.board import Board, BoardError, BoardInfo, open_port
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
-PAYLOAD = 4064
 
 
 class CarteSimulee:
-    """Même dialogue que tripusb.c, derrière l'interface de pyserial."""
+    """Même dialogue que board_service.c, derrière l'interface de pyserial."""
 
-    def __init__(self, trajets=()):
-        self.trajets = dict(trajets)
-        self.accuses = []
+    def __init__(self):
         self.tampon = bytearray()
-        self.lue = None
         self.ouverte = True
         self.silence = False
         self.canal_ouvert = False
-        self.abimer = False
-        self.fausse_longueur = False
-        self.xr_brut = None
         self.timeout = 3.0
+        self.xi = "XI auto-20-wican 2026-11-11.1 sd 200 7791000 2 1"
         self.xd = "XD ready 1 30436 1a2b3c4d 7791000 1201 1001 0 12 0"
         self.xt = "XT ok 86 0 30436"
         self.delais = []
@@ -64,41 +56,17 @@ class CarteSimulee:
         del self.tampon[: i + 1]
         return sortie
 
-    def _secteurs(self, corps):
-        return [corps[i : i + PAYLOAD] for i in range(0, len(corps), PAYLOAD)] or [b""]
-
     def _repond(self, ligne):
         if self.canal_ouvert:
             return b"\a"
-        mots = ligne.split()
-        if mots[0] == "XI":
-            return f"XI auto-3 d1 {len(self.trajets)} 3568 2 1\r".encode()
-        if mots[0] == "XL":
-            lignes = [f"XL {s} {len(self._secteurs(c))} {len(c)}\r" for s, c in self.trajets.items()]
-            return ("".join(lignes) + f"XLE {len(lignes)}\r").encode()
-        if mots[0] == "XR":
-            if self.xr_brut is not None:
-                return self.xr_brut
-            session, k = int(mots[1]), int(mots[2])
-            if session not in self.trajets:
-                return b"XE unknown-trip\r"
-            data = self._secteurs(self.trajets[session])[k]
-            crc = zlib.crc32(data) ^ (1 if self.abimer else 0)
-            longueur = len(data) + (1 if self.fausse_longueur else 0)
-            return f"XR {k} {longueur} {crc:08X} {data.hex().upper()}\r".encode()
-        if mots[0] == "XD":
+        if ligne == "XI":
+            return f"{self.xi}\r".encode()
+        if ligne == "XD":
             return f"{self.xd}\r".encode()
         if ligne == "XT erase":
             self.delais.append(self.timeout)
             return f"{self.xt}\r".encode()
-        if mots[0] == "XA":
-            session, sha = int(mots[1]), mots[2]
-            if hashlib.sha256(self.trajets[session]).hexdigest() != sha:
-                return b"XE bad-hash\r"
-            del self.trajets[session]
-            self.accuses.append(session)
-            return b"XA ok\r"
-        return b"XE bad-command\r"
+        return b"XE unknown\r"
 
 
 def trajet(boot=1):
@@ -120,64 +88,27 @@ def nas(tmp_path):
 
 @pytest.fixture
 def carte(monkeypatch):
-    simulee = CarteSimulee({3: trajet(1)})
+    simulee = CarteSimulee()
     monkeypatch.setattr(sync_commands, "open_port", lambda port: simulee)
     return simulee
 
 
-def lance(tmp_path, env, action):
-    return cli.main(["board", action, "--out", str(tmp_path / "local" / "sessions"), "--env", str(env)])
+def lance(*action):
+    return cli.main(["board", *action])
 
 
 # ---------------------------------------------------------- dialogue ----
 
 
-def test_etat_et_liste():
-    lien = Board(CarteSimulee({3: b"x" * 5000, 4: b"y"}))
-    info = lien.info()
-    assert (info.firmware, info.pending, info.sectors, info.overwritten, info.write_errors) == ("auto-3", 2, 3568, 2, 1)
-    assert lien.trips() == [BoardTrip(3, 2, 5000), BoardTrip(4, 1, 1)]
-
-
-def test_lecture_sur_plusieurs_secteurs():
-    corps = bytes(range(256)) * 40
-    lien = Board(CarteSimulee({3: corps}))
-    assert lien.read_trip(lien.trips()[0]) == corps
+def test_etat():
+    assert Board(CarteSimulee()).info() == BoardInfo("auto-20-wican", "2026-11-11.1", "sd", 200, 7791000, 2, 1)
 
 
 def test_octets_parasites_avant_la_reponse():
     simulee = CarteSimulee()
     lien = Board(simulee)
     simulee.tampon += b"ESP-ROM"
-    assert lien.info().firmware == "auto-3"
-
-
-@pytest.mark.parametrize(
-    ("reglage", "message"),
-    [("abimer", "damaged"), ("fausse_longueur", "damaged")],
-)
-def test_secteur_abime_refuse(reglage, message):
-    simulee = CarteSimulee({3: b"abc"})
-    setattr(simulee, reglage, True)
-    lien = Board(simulee)
-    with pytest.raises(BoardError, match=message):
-        lien.read_trip(BoardTrip(3, 1, 3))
-
-
-@pytest.mark.parametrize("brut", [b"XR 0\r", b"XR x 1 0 AA\r", b"XR 0 1 00000000 ZZ\r"])
-def test_reponse_de_lecture_illisible(brut):
-    simulee = CarteSimulee({3: b"a"})
-    simulee.xr_brut = brut
-    with pytest.raises(BoardError, match="unreadable"):
-        Board(simulee).read_trip(BoardTrip(3, 1, 1))
-
-
-def test_secteur_vide_et_taille_fausse():
-    simulee = CarteSimulee({3: b""})
-    lien = Board(simulee)
-    assert lien.read_trip(BoardTrip(3, 1, 0)) == b""
-    with pytest.raises(BoardError, match="expected"):
-        lien.read_trip(BoardTrip(3, 1, 9))
+    assert lien.info().firmware == "auto-20-wican"
 
 
 def test_carte_muette_ou_canal_ouvert():
@@ -192,25 +123,22 @@ def test_carte_muette_ou_canal_ouvert():
 
 
 def test_erreurs_de_la_carte():
-    lien = Board(CarteSimulee({3: b"x"}))
-    with pytest.raises(BoardError, match="unknown-trip"):
-        lien.read_trip(BoardTrip(9, 1, 1))
-    with pytest.raises(BoardError, match="bad-hash"):
-        lien.ack(3, "0" * 64)
+    simulee = CarteSimulee()
+    simulee.xi = "XE no-archive"
+    with pytest.raises(BoardError, match="no-archive"):
+        Board(simulee).info()
 
 
-def test_reponses_inattendues():
+@pytest.mark.parametrize("reponse", ["XI trop court", "XI a b sd 1 2 3", "XI a b sd 1 2 3 x", "XI a b sd 1 2 3 4 5"])
+def test_reponses_inattendues(reponse):
     simulee = CarteSimulee()
     lien = Board(simulee)
-    simulee._repond = lambda _: b"XI trop court\r"
+    simulee.xi = reponse
     with pytest.raises(BoardError, match="unexpected status"):
         lien.info()
     simulee._repond = lambda _: b"\r"
     with pytest.raises(BoardError, match="empty answer"):
         lien.info()
-    simulee._repond = lambda _: b"XL 3 1 100\r"
-    with pytest.raises(BoardError, match="cut short"):
-        lien.trips()
 
 
 def faux_serial(monkeypatch, ports, ouvre=None):
@@ -266,31 +194,35 @@ def test_pyserial_absent(monkeypatch):
 # ---------------------------------------------------------- commandes ----
 
 
-def test_commandes_status_et_list(carte, tmp_path, nas, capsys):
-    assert lance(tmp_path, nas[1], "status") == 0
-    assert "captures waiting: 1" in capsys.readouterr().out
-    assert lance(tmp_path, nas[1], "list") == 0
-    assert "1 capture waiting" in capsys.readouterr().out
-    carte.trajets[4] = b"x"
-    lance(tmp_path, nas[1], "list")
-    assert "2 captures waiting" in capsys.readouterr().out
+def test_commande_status(carte, capsys):
+    assert lance("status") == 0
+    sortie = capsys.readouterr().out
+    assert "firmware auto-20-wican, poll list 2026-11-11.1" in sortie
+    assert "archive on SD card: 7791000 sectors (29.7 GB)" in sortie
+    assert "waiting for the NAS: 200 sectors (0.8 MB)" in sortie and "write errors: 1" in sortie
+    carte.xi = "XI auto-20 2026-11-11.1 flash 0 3566 0 0"
+    assert lance("status") == 0
+    assert "archive on internal flash: 3566 sectors" in capsys.readouterr().out
+    carte.xi = "XI auto-20 2026-11-11.1 none 0 0 0 0"
+    assert lance("status") == 1
+    assert "nothing is recorded" in capsys.readouterr().out
     assert not carte.ouverte
 
 
-def test_microsd_etat(carte, tmp_path, nas, capsys):
-    assert lance(tmp_path, nas[1], "sd") == 0
+def test_microsd_etat(carte, capsys):
+    assert lance("sd") == 0
     sortie = capsys.readouterr().out
     assert "SD card: ready, 29.7 GB, archive 1a2b3c4d" in sortie and "(new)" not in sortie
     assert "1200 written" in sortie and "waiting for the NAS: 200 sectors (0.8 MB)" in sortie
     assert "found after the last checkpoint: 12" in sortie
     carte.xd = "XD ready 0 30436 1a2b3c4d 7791000 1 1 0 0 1"
-    lance(tmp_path, nas[1], "sd")
+    lance("sd")
     assert "(new)" in capsys.readouterr().out
     carte.xd = "XD absent 1"
-    assert lance(tmp_path, nas[1], "sd") == 1
+    assert lance("sd") == 1
     assert "SD card: absent (detect pin 1)" in capsys.readouterr().out
     carte.xd = "XD none"
-    assert lance(tmp_path, nas[1], "sd") == 1
+    assert lance("sd") == 1
     assert capsys.readouterr().out.strip() == "SD card: none"
 
 
@@ -302,10 +234,10 @@ def test_microsd_etat_illisible(reponse):
         Board(carte).sd()
 
 
-def test_microsd_controle(carte, tmp_path, nas, capsys):
-    assert lance(tmp_path, nas[1], "sd-check") == 2  # sans --erase : rien n'est envoyé à la carte
+def test_microsd_controle(carte, capsys):
+    assert lance("sd-check") == 2  # sans --erase : rien n'est envoyé à la carte
     assert "--erase" in capsys.readouterr().err and not carte.delais
-    erase = ["board", "sd-check", "--erase", "--env", str(nas[1])]
+    erase = ["board", "sd-check", "--erase"]
     assert cli.main(erase) == 0
     assert "SD card OK: 86 blocks written and read back across 29.7 GB" in capsys.readouterr().out
     assert carte.delais == [board_module.SD_CHECK_TIMEOUT] and carte.timeout == 3.0  # délai long le temps du contrôle
@@ -328,107 +260,16 @@ def test_microsd_controle_refuse(reponse, message):
         Board(carte).sd_check()
 
 
-def test_pull_copie_sans_rien_effacer_ni_decouper(carte, tmp_path, nas, capsys):
-    store, env, _ = nas
-    assert lance(tmp_path, env, "pull") == 0
-    copies = list((tmp_path / "local" / "board-captures").glob("*.bin"))
-    assert [c.read_bytes() for c in copies] == [trajet(1)]
-    assert carte.accuses == [] and not list(store.sessions.iterdir())
-    assert not (tmp_path / "local" / "sessions").exists()
-    assert "use `dcipher board sync`" in capsys.readouterr().out
-
-
-def test_sync_envoie_puis_libere_la_carte(carte, tmp_path, nas, capsys):
-    store, env, _ = nas
-    sha = hashlib.sha256(trajet(1)).hexdigest()
-    assert lance(tmp_path, env, "sync") == 0
-    assert carte.accuses == [3] and not carte.trajets
-    store.captures.flush()  # le NAS garde le trajet ouvert au cas où une suite arriverait
-    assert len(list(store.sessions.glob("*.bin"))) == 1
-    assert store.known_trip(sha) is not None
-    assert "confirmed by the NAS" in capsys.readouterr().out
-
-
-def test_renvoi_par_le_wifi_ne_double_pas(carte, tmp_path, nas):
-    """Reçue par l'USB puis envoyée aussi par le Wi-Fi : le NAS reconnaît l'empreinte."""
-    store, env, _ = nas
-    corps = trajet(1)
-    assert lance(tmp_path, env, "sync") == 0
-    deuxieme = store.store(corps, 1, 1000)
-    store.captures.flush()
-    assert deuxieme.duplicate and len(list(store.sessions.glob("*.bin"))) == 1
-
-
-def test_deja_recu_par_le_wifi(carte, tmp_path, nas, capsys):
-    store, env, _ = nas
-    store.store(trajet(1), 1, 1000)
-    assert lance(tmp_path, env, "sync") == 0
-    assert carte.accuses == [3] and "already on the NAS" in capsys.readouterr().out
-    assert not list((tmp_path / "local" / "sessions").glob("*.bin"))  # pas d'exemplaire en plus à réenvoyer
-
-
-def test_nas_injoignable_la_carte_garde_tout(carte, tmp_path, capsys):
-    env = tmp_path / "board.env"
-    env.write_text(f"SYNC_URL=http://127.0.0.1:9\nINGEST_TOKEN={TOKEN}\n")
-    env.chmod(0o600)
-    assert lance(tmp_path, env, "sync") == sync_commands.EXIT_SYNC_OFFLINE
-    assert carte.accuses == [] and "keeps its trips" in capsys.readouterr().err
-
-
-def test_envoi_non_confirme_la_carte_garde(carte, tmp_path, nas, monkeypatch, capsys):
-    store, env, _ = nas
-    monkeypatch.setattr(store, "known_trip", lambda sha: None)
-    assert lance(tmp_path, env, "sync") == sync_commands.EXIT_SYNC_INCOMPLETE
-    assert carte.accuses == [] and "kept on the board" in capsys.readouterr().out
-
-
-def test_capture_illisible_jamais_liberee(carte, tmp_path, nas, capsys):
-    carte.trajets = {3: b"pas un trajet du tout, vraiment pas, assez long ici"}
-    assert lance(tmp_path, nas[1], "sync") == sync_commands.EXIT_SYNC_INCOMPLETE
-    assert carte.accuses == [] and "kept on the board" in capsys.readouterr().out
-    assert len(list(nas[0].rejected.iterdir())) == 1
-
-
-def test_refus_du_nas_garde_la_capture(carte, tmp_path, nas, capsys):
-    env = nas[1]
-    corps = trajet(1)
-    assert Nas(load_sync_config(env)).upload_capture(corps, "0" * 64) == "HTTP 422"
-    assert carte.accuses == []
-    assert lance(tmp_path, env, "sync") == 0 and carte.accuses == [3]
-
-
-def test_upload_nas_injoignable(tmp_path):
-    env = tmp_path / "board.env"
-    env.write_text(f"SYNC_URL=http://127.0.0.1:9\nINGEST_TOKEN={TOKEN}\n")
-    env.chmod(0o600)
-    with pytest.raises(Unreachable):
-        Nas(load_sync_config(env)).upload_capture(b"x", "0" * 64)
-
-
-def test_reponses_du_nas_a_la_verification(nas, monkeypatch):
-    _, env, _ = nas
-    config = load_sync_config(env)
-    with pytest.raises(sync_commands.SyncError, match="HTTP 401"):
-        Nas(SyncConfig(config.url, "faux")).trip_known("a" * 64)
-    with pytest.raises(sync_commands.Unreachable):
-        Nas(SyncConfig("http://127.0.0.1:9", TOKEN)).trip_known("a" * 64)
-    assert Nas(config).trip_known("a" * 64) is False
-    monkeypatch.setattr("json.loads", lambda _: [])
-    with pytest.raises(sync_commands.SyncError, match="invalid answer"):
-        Nas(config).trip_known("a" * 64)
-
-
-def test_erreur_de_carte_et_de_reglages(carte, tmp_path, nas, monkeypatch, capsys):
+def test_carte_absente(monkeypatch, capsys):
     def absente(port):
         raise BoardError("board not found")
 
-    assert lance(tmp_path, tmp_path / "absent.env", "sync") == 2
-    assert "not found" in capsys.readouterr().err
     monkeypatch.setattr(sync_commands, "open_port", absente)
-    assert lance(tmp_path, nas[1], "status") == 2
+    assert lance("status") == 2
+    assert "not found" in capsys.readouterr().err
 
 
-# ------------------------------------------------------------ côté NAS ----
+# ------------------------------------------- côté NAS : trajet détenu ----
 
 
 def test_etat_d_un_trajet(nas):

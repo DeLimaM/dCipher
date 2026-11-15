@@ -5,7 +5,8 @@
 #
 # Variables des formules : A, B, C… = octets de données (convention SAE J1979).
 # Signal : obd_pid (mode 01) OU uds_did (service 0x22), bytes, formula, unit,
-# period (secondes entre deux interrogations).
+# period (secondes entre deux interrogations). Ces requêtes sont aussi celles de la carte : le NAS les lui sert
+# (`GET /api/poll`), 48 au plus.
 # Formules OBD : SAE J1979 / ISO 15031-5. Liste réellement supportée : masques de PIDs lus à l'identification.
 
 version: "2026-11-11.1"
@@ -18,6 +19,8 @@ ecu:
 poll:
   min_interval: 0.05   # ≥ 50 ms entre deux requêtes : 20 req/s au plus (départ modéré)
   timeout: 0.2
+  # La carte n'interroge que moteur tournant : 0x186 octets 0-1 = régime × 8 (rpm_can), 2400 = 300 tr/min.
+  engine: {can_id: 0x186, first_byte: 0, bytes: 2, min_raw: 2400}
 
 signals:
   - {name: rpm,          label: Engine speed,                     obd_pid: 0x0C, bytes: 2, formula: "(A*256+B)/4",    unit: rpm, period: 0.5}

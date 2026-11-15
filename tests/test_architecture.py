@@ -17,7 +17,7 @@ ALLOWED = {
     "sync": {"core", "sync"},
 }
 # Bibliothèques réservées à un module : c'est ici que la règle « seul logger atteint le bus » devient vérifiable.
-RESERVED = {"can": {"logger"}, "cairocffi": {"server"}, "serial": {"sync"}}
+RESERVED = {"can": {"logger"}, "serial": {"sync"}}
 
 
 def modules_of(package):

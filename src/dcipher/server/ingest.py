@@ -1,7 +1,8 @@
 """Réception des trajets : ceux de la carte (`/api/trip`) et les fichiers de session du laptop (`/api/session-file`).
 
 L'archive du bus entier (microSD du WiCAN) arrive à part, par morceaux de secteurs bruts (`/api/archive`,
-`core/archive.py`) : elle ne donne aucun trajet, elle se garde pour un décodage ultérieur.
+`core/archive.py`). Les trajets se tirent soit d'elle, soit des captures filtrées (`TripStore.trips_from`).
+La carte vient chercher ici la liste de ses requêtes de lecture (`/api/poll`, `core/pollplan.py`).
 
 Pour la carte : garde le fichier reçu, puis produit `.log` et `.sqlite`. Pour le laptop (`sync.py`) : copie telle
 quelle, écrite au fil de l'eau sur le disque. Derrière un jeton. Seul ce service écrit dans le dossier des trajets ;
@@ -23,6 +24,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from ..core.archive import CARD_ID, SECTOR_SIZE, ArchiveFormatError
+from ..core.pollplan import PollPlanError, poll_plan, poll_plan_text
 from ..core.tripfile import TripFormatError
 from ..core.tripstore import (
     BAD_HASH,
@@ -59,6 +61,13 @@ SESSION_FILE_PATH = re.compile(r"/api/session-file/([^/]+)")
 
 
 def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
+    try:
+        plan: dict[str, Any] | None = poll_plan(store.defs)
+        plan_error = ""
+    except PollPlanError as exc:
+        plan, plan_error = None, str(exc)
+        print(f"ingest: liste d'interrogation refusée, la carte garde la sienne : {exc}", flush=True)
+
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = "ecu-ingest"
@@ -66,10 +75,12 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
         def log_message(self, format: str, *args: Any) -> None:
             return
 
-        def _json(self, value: dict[str, Any], status: HTTPStatus = HTTPStatus.OK) -> None:
+        def _json(self, value: dict[str, Any], status: HTTPStatus = HTTPStatus.OK, etag: str = "") -> None:
             body = json.dumps(value).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
+            if etag:
+                self.send_header("ETag", f'"{etag}"')
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -127,6 +138,39 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 except (BrokenPipeError, ConnectionResetError):
                     self.close_connection = True  # le laptop a coupé : il recommencera
 
+        def do_HEAD(self) -> None:
+            # Le laptop demande si un fichier de session prolonge sa copie (trajet complété après qu'il l'a tiré) :
+            # 200 si les `prefix_size` premiers octets ont l'empreinte `prefix_sha256`, 409 sinon. Jamais de corps.
+            url = urlsplit(self.path)
+            file_match = SESSION_FILE_PATH.fullmatch(url.path)
+            if file_match is None:
+                status = HTTPStatus.NOT_FOUND
+            elif not self._authorized():
+                status = HTTPStatus.UNAUTHORIZED
+            else:
+                status = self._prefix_status(file_match.group(1), parse_qs(url.query))
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def _prefix_status(self, name: str, query: dict[str, list[str]]) -> HTTPStatus:
+            sha = query.get("prefix_sha256", [""])[0]
+            try:
+                size = int(query.get("prefix_size", [""])[0])
+            except ValueError:
+                return HTTPStatus.BAD_REQUEST
+            if not SESSION_FILE.fullmatch(name) or not SHA256_HEX.match(sha) or size < 0:
+                return HTTPStatus.BAD_REQUEST
+            path = store.sessions / name
+            if not path.is_file():
+                return HTTPStatus.NOT_FOUND
+            digest, left = hashlib.sha256(), size
+            with path.open("rb") as fh:
+                while left and (chunk := fh.read(min(READ_CHUNK, left))):
+                    digest.update(chunk)
+                    left -= len(chunk)
+            return HTTPStatus.OK if not left and digest.hexdigest() == sha else HTTPStatus.CONFLICT
+
         def do_GET(self) -> None:
             path = urlsplit(self.path).path
             if path == "/api/health":
@@ -134,16 +178,40 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 self._json({"ok": True, "now_ms": int(time.time() * 1000), "clock_offset_s": store.clock_offset()})
                 return
             file_match = SESSION_FILE_PATH.fullmatch(path)
-            if path not in ("/api/sessions", "/api/trip-status") and file_match is None:
+            if path not in ("/api/sessions", "/api/trip-status", "/api/poll") and file_match is None:
                 self._refuse(HTTPStatus.NOT_FOUND, "introuvable")
             elif not self._authorized():
                 self._refuse(HTTPStatus.UNAUTHORIZED, "jeton refusé")
+            elif path == "/api/poll":
+                self._send_poll_plan(parse_qs(urlsplit(self.path).query).get("format", ["json"])[0])
             elif file_match is not None:
                 self._send_session_file(file_match.group(1))
             elif path == "/api/trip-status":
                 self._trip_status(parse_qs(urlsplit(self.path).query).get("sha256", [""])[0])
             else:
                 self._json({"files": store.list_files()})
+
+        def _send_poll_plan(self, fmt: str) -> None:
+            # `format=text` : la forme lue par la carte (tripcore.h), même contenu et même ETag que le JSON.
+            if fmt not in ("json", "text"):
+                self._refuse(HTTPStatus.BAD_REQUEST, "format : json ou text")
+            elif plan is None:
+                self._json({"error": plan_error}, HTTPStatus.SERVICE_UNAVAILABLE)
+            elif self.headers.get("If-None-Match", "").strip('"') == plan["etag"]:
+                self.send_response(HTTPStatus.NOT_MODIFIED)
+                self.send_header("ETag", f'"{plan["etag"]}"')
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            elif fmt == "text":
+                body = poll_plan_text(plan).encode()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("ETag", f'"{plan["etag"]}"')
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self._json(plan, etag=plan["etag"])
 
         def _trip_status(self, sha: str) -> None:
             if not SHA256_HEX.match(sha):
@@ -178,14 +246,17 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
             else:
                 self._json({"sha256": sha, "outcome": outcome})
 
-        def _put_archive(self, query: dict[str, list[str]]) -> None:
+        def _put_archive(self, query: dict[str, list[str]], started: float) -> None:
             card, sha = query.get("card", [""])[0], query.get("sha256", [""])[0]
             try:
                 first, count = int(query.get("first", [""])[0]), int(query.get("count", [""])[0])
+                # Facultatifs : l'heure de la carte, pour dater une capture qui n'a pas encore de repère.
+                boot, uptime_ms = int(query.get("boot", ["0"])[0]), int(query.get("uptime_ms", ["0"])[0])
             except ValueError:
                 self._refuse(HTTPStatus.BAD_REQUEST, "first et count requis")
                 return
-            if not CARD_ID.match(card) or not SHA256_HEX.match(sha) or first < 1 or count < 1:
+            ids_ok = CARD_ID.match(card) and SHA256_HEX.match(sha)
+            if not ids_ok or min(first, count) < 1 or min(boot, uptime_ms) < 0:
                 self._refuse(HTTPStatus.BAD_REQUEST, "card, sha256, first ou count refusé")
                 return
             length = self._length(MAX_ARCHIVE_BYTES)
@@ -201,7 +272,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 self._json({"error": "empreinte fausse"}, HTTPStatus.UNPROCESSABLE_ENTITY)
                 return
             try:
-                result = store.archive.receive(card, first, body)
+                result = store.receive_archive(card, first, body, boot, uptime_ms, started)
             except ArchiveFormatError as exc:
                 self._json({"error": str(exc)}, HTTPStatus.UNPROCESSABLE_ENTITY)
                 return
@@ -218,6 +289,9 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
             )
 
         def do_PUT(self) -> None:
+            # La carte donne son uptime_ms au début de la requête : l'heure de réception se prend aussi avant le corps,
+            # dont l'envoi par le partage de connexion dure plusieurs secondes.
+            started = time.time()
             url = urlsplit(self.path)
             file_match = SESSION_FILE_PATH.fullmatch(url.path)
             if url.path not in ("/api/trip", "/api/archive") and file_match is None:
@@ -231,7 +305,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 self._put_session_file(file_match.group(1), query)
                 return
             if url.path == "/api/archive":
-                self._put_archive(query)
+                self._put_archive(query, started)
                 return
             sha = query.get("sha256", [""])[0]
             try:
@@ -252,7 +326,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
             if hashlib.sha256(body).hexdigest() != sha:
                 self._json({"error": "empreinte fausse"}, HTTPStatus.UNPROCESSABLE_ENTITY)
                 return
-            stored = store.store(body, boot_id, uptime_ms, settle=False)
+            stored = store.store(body, boot_id, uptime_ms, started, settle=False)
             print(f"ingest: {stored.session_id} {length} octets décodé={stored.decoded}", flush=True)
             # La carte n'efface son exemplaire qu'à la vue de cette empreinte.
             self._json(
@@ -265,7 +339,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 }
             )
 
-        def _post_live(self, query: dict[str, list[str]]) -> None:
+        def _post_live(self, query: dict[str, list[str]], started: float) -> None:
             try:
                 boot, session, offset, uptime_ms = (int(query.get(k, [""])[0]) for k in LIVE_FIELDS)
             except ValueError:
@@ -281,7 +355,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
             if body is None:
                 return  # coupure pendant l'envoi : rien de gardé, la carte reprend au dernier offset confirmé
             try:
-                result = store.captures.append(boot, session, offset, body, uptime_ms)
+                result = store.captures.append(boot, session, offset, body, uptime_ms, started)
             except TripFormatError as exc:
                 self._json({"error": str(exc)}, HTTPStatus.UNPROCESSABLE_ENTITY)
                 return
@@ -292,6 +366,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
             )
 
         def do_POST(self) -> None:
+            started = time.time()  # comme do_PUT
             url = urlsplit(self.path)
             if url.path not in ("/api/device", "/api/trip/live"):
                 self._refuse(HTTPStatus.NOT_FOUND, "introuvable")
@@ -300,7 +375,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 self._refuse(HTTPStatus.UNAUTHORIZED, "jeton refusé")
                 return
             if url.path == "/api/trip/live":
-                self._post_live(parse_qs(url.query))
+                self._post_live(parse_qs(url.query), started)
                 return
             length = self._length(MAX_STATUS_BYTES)
             if length is None:
@@ -337,7 +412,7 @@ class IngestServer(ThreadingHTTPServer):
             return
         self._settled_at = now
         try:
-            self.store.captures.settle()
+            self.store.settle()
         except Exception as exc:
             print(f"ingest: fin de trajet impossible : {exc}", flush=True)
 

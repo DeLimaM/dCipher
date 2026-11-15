@@ -1,7 +1,9 @@
 """Synchro des trajets entre cet ordinateur et le NAS, par `ingest` : chaque côté reçoit ce qui lui manque.
 
 Un trajet terminé ne change plus, et son nom vient de sa date : copier ce qui manque ne peut pas créer de conflit.
-Aucune suppression n'est propagée. Seuls les fichiers `.redecode.sqlite` peuvent changer : le plus récent gagne.
+Aucune suppression n'est propagée. Les fichiers `.redecode.sqlite` peuvent changer : le plus récent gagne. Un trajet
+de la carte peut aussi être complété par le NAS après que le laptop l'a tiré (carte qui reprend l'envoi) : le laptop
+prend la version du NAS si le NAS confirme que son `.bin` et son `.log` prolongent les siens octet pour octet.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ FILE_ORDER = (
     "sqlite",
     "redecode.sqlite",
 )  # la base en dernier : elle fait apparaître le trajet
+GROWING = ("bin", "log")  # ce qu'un trajet complété par le NAS prolonge ; sa base, elle, est refaite
 NETWORK_ERRORS = (OSError, http.client.HTTPException)
 
 
@@ -67,6 +70,7 @@ class SyncPlan:
     push: list[str] = field(default_factory=list)
     pull: list[str] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
+    completed: dict[str, list[str]] = field(default_factory=dict)  # trajet plus long sur le NAS : fichiers à reprendre
 
 
 @dataclass
@@ -184,7 +188,29 @@ def make_plan(local: dict[str, FileInfo], remote: dict[str, FileInfo], busy: set
             _newer_wins(name, here, there, plan)
         elif here.size != there.size:
             plan.conflicts.append(name)
+    _completed_on_nas(plan, local, remote, busy)
     return plan
+
+
+def _completed_on_nas(plan: SyncPlan, local: dict[str, FileInfo], remote: dict[str, FileInfo], busy: set[str]) -> None:
+    """Conflits qui ne sont peut-être qu'un trajet complété par le NAS : `.bin` ou `.log` plus long là-bas, aucun
+    plus long ici, rien d'autre de différent. Candidats seulement : le NAS doit confirmer le prolongement."""
+    for stem in sorted({name.split(".", 1)[0] for name in plan.conflicts}):
+        mine = [name for name in plan.conflicts if name.split(".", 1)[0] == stem]
+        growing = [f"{stem}.{kind}" for kind in GROWING if f"{stem}.{kind}" in local and f"{stem}.{kind}" in remote]
+        sizes = [(local[name].size, remote[name].size) for name in growing]
+        base = f"{stem}.sqlite"
+        names = growing + ([base] if base in local and base in remote else [])
+        if (
+            f"{stem}.bin" not in growing  # seul un trajet de la carte est complété par le NAS
+            or any(name.split(".", 1)[0] == stem for name in busy)
+            or any(here > there for here, there in sizes)
+            or all(here == there for here, there in sizes)
+            or any(name not in names for name in mine)
+        ):
+            continue
+        plan.completed[stem] = names
+        plan.conflicts = [name for name in plan.conflicts if name not in mine]
 
 
 @contextmanager
@@ -227,38 +253,6 @@ class Nas:
         except (ValueError, KeyError, TypeError) as exc:
             raise SyncError(f"invalid inventory from the NAS: {exc}") from exc
 
-    def trip_known(self, sha256: str) -> bool:
-        """Le NAS détient-il ce trajet, d'après son empreinte ? Seule preuve qui autorise l'effacement sur la carte."""
-        conn = self._connect(INVENTORY_TIMEOUT)
-        try:
-            conn.request("GET", f"/api/trip-status?sha256={sha256}", headers=self.headers)
-            response = conn.getresponse()
-            body = response.read()
-        except NETWORK_ERRORS as exc:
-            raise Unreachable(str(exc)) from exc
-        finally:
-            conn.close()
-        if response.status != 200:
-            raise SyncError(f"NAS refused the trip check (HTTP {response.status})")
-        try:
-            return json.loads(body)["known"] is True
-        except (ValueError, KeyError, TypeError) as exc:
-            raise SyncError(f"invalid answer from the NAS: {exc}") from exc
-
-    def upload_capture(self, body: bytes, sha256: str) -> str | None:
-        """Envoie une capture lue sur la carte : le NAS en tire les trajets. None si reçue, sinon la raison."""
-        conn = self._connect(TRANSFER_TIMEOUT)
-        try:
-            # boot 0 : jamais celui de la capture, le NAS la date avec ses repères (heure notée, compteur du véhicule).
-            conn.request("PUT", f"/api/trip?sha256={sha256}&boot=0&uptime_ms=0", body=body, headers=self.headers)
-            response = conn.getresponse()
-            response.read()
-        except NETWORK_ERRORS as exc:
-            raise Unreachable(str(exc)) from exc
-        finally:
-            conn.close()
-        return None if response.status == 200 else f"HTTP {response.status}"
-
     def upload(self, path: Path) -> str | None:
         """None si le NAS a le fichier ; sinon la raison du refus. Une coupure réseau remonte en exception."""
         conn = self._connect(TRANSFER_TIMEOUT)
@@ -276,20 +270,42 @@ class Nas:
             conn.close()
         return None if response.status == 200 else f"HTTP {response.status}"
 
+    def extends(self, path: Path) -> bool:
+        """Le fichier du NAS du même nom commence-t-il par le contenu de `path` ? Vérifié par le NAS, sans transfert."""
+        with path.open("rb") as fh:
+            size = os.fstat(fh.fileno()).st_size
+            digest = hashlib.file_digest(fh, "sha256").hexdigest()
+        conn = self._connect(TRANSFER_TIMEOUT)
+        try:
+            query = f"prefix_size={size}&prefix_sha256={digest}"
+            conn.request("HEAD", f"/api/session-file/{path.name}?{query}", headers=self.headers)
+            response = conn.getresponse()
+            response.read()
+        finally:
+            conn.close()
+        return response.status == 200
+
     def download(self, target: Path) -> str | None:
+        temp, error = self.fetch(target)
+        if temp is not None:
+            _install(temp, target)
+        return error
+
+    def fetch(self, target: Path) -> tuple[Path | None, str | None]:
+        """Le fichier du NAS, vérifié, à côté de `target` sous un nom temporaire : (chemin, None) ou (None, raison)."""
         conn = self._connect(TRANSFER_TIMEOUT)
         try:
             conn.request("GET", f"/api/session-file/{target.name}", headers=self.headers)
             response = conn.getresponse()
             if response.status != 200:
                 response.read()
-                return f"HTTP {response.status}"
-            return _store_download(response, target)
+                return None, f"HTTP {response.status}"
+            return _receive(response, target)
         finally:
             conn.close()
 
 
-def _store_download(response: http.client.HTTPResponse, target: Path) -> str | None:
+def _receive(response: http.client.HTTPResponse, target: Path) -> tuple[Path | None, str | None]:
     fd, temp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     temp = Path(temp_name)
     try:
@@ -300,16 +316,21 @@ def _store_download(response: http.client.HTTPResponse, target: Path) -> str | N
                 digest.update(chunk)
                 fh.write(chunk)
         if digest.hexdigest() != response.getheader("X-Content-SHA256"):
-            return "checksum mismatch"
+            temp.unlink()
+            return None, "checksum mismatch"
         mtime_ns = int(response.getheader("X-Mtime-Ns", "0"))
         os.utime(temp, ns=(mtime_ns, mtime_ns))
-        temp.replace(target)
-        if target.name.endswith(REPLACEABLE_SUFFIX):  # les journaux de l'ancienne version ne valent plus rien
-            for suffix in ("-wal", "-shm"):
-                target.with_name(target.name + suffix).unlink(missing_ok=True)
-        return None
-    finally:
+        return temp, None
+    except BaseException:
         temp.unlink(missing_ok=True)
+        raise
+
+
+def _install(temp: Path, target: Path) -> None:
+    temp.replace(target)
+    if target.suffix == ".sqlite":  # les journaux de l'ancienne version ne valent plus rien
+        for suffix in ("-wal", "-shm"):
+            target.with_name(target.name + suffix).unlink(missing_ok=True)
 
 
 # ------------------------------------------------------------ ensemble ----
@@ -331,6 +352,39 @@ def _transfer(
     return done, errors
 
 
+def _take_completed(
+    nas: Nas, folder: Path, plan: SyncPlan, sizes: tuple[dict[str, FileInfo], dict[str, FileInfo]], dry_run: bool
+) -> tuple[int, list[str], list[str]]:
+    """Les trajets complétés par le NAS, chacun en entier ou pas du tout : (fichiers repris, erreurs, conflits)."""
+    local, remote = sizes
+    taken, errors, conflicts = 0, [], []
+    for stem, names in plan.completed.items():
+        if not all(nas.extends(folder / name) for name in names if not name.endswith(".sqlite")):
+            conflicts += [name for name in names if local[name].size != remote[name].size]
+            continue
+        print(f"{'would take' if dry_run else 'take'} {stem}: completed on the NAS since it was pulled", flush=True)
+        if dry_run:
+            taken += len(names)
+            continue
+        fetched: dict[str, Path] = {}
+        try:
+            for name in names:
+                temp, error = nas.fetch(folder / name)
+                if temp is None:
+                    errors.append(f"{name}: {error}")
+                    print(f"  failed: {error}", flush=True)
+                    break
+                fetched[name] = temp
+            else:
+                for name, temp in fetched.items():
+                    _install(temp, folder / name)
+                taken += len(names)
+        finally:
+            for temp in fetched.values():
+                temp.unlink(missing_ok=True)
+    return taken, errors, conflicts
+
+
 def run_sync(
     config: SyncConfig, folder: Path, direction: str = BOTH, *, dry_run: bool = False, now: float | None = None
 ) -> SyncReport:
@@ -350,6 +404,10 @@ def run_sync(
                     plan.pull, "pull", remote, lambda n: nas.download(folder / n), dry_run
                 )
                 report.errors += errors
+                taken, errors, conflicts = _take_completed(nas, folder, plan, (local, remote), dry_run)
+                report.pulled += taken
+                report.errors += errors
+                report.conflicts += conflicts
         except NETWORK_ERRORS as exc:
             raise Unreachable(str(exc)) from exc
     for name in report.conflicts:

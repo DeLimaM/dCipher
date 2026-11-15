@@ -1,32 +1,30 @@
-/* État partagé, fonctions de base, formats, accès aux mesures. */
+/* État partagé, fonctions de base, icônes, formats, accès aux mesures, aide au survol. */
 "use strict";
 
-
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
-const WINDOWS = [[60, "1 min"], [120, "2 min"], [300, "5 min"], [900, "15 min"]];
-const HOLD_CAP = 30;
-const COCKPIT_MAX = 6;
-const HEAD_STEPS = 32;
-const HEAD_GAMMA = 1 / 2.2;
-const HEAD_HALF_EXTRA = 0.5; // le trait fait 2 px : décalé d'un demi-pixel pour rester centré sur l'instant courant
-const CHART_GAP_MIN = 33; // ms entre deux dessins des courbes du tableau de bord : 30 fois par seconde au plus
-const CHART_GAP_MAX = 250;
-const CHART_BUDGET = 6; // au plus une image sur 6 : mesuré sur l'image qui suit le dessin, peinture des canvas comprise
+const WINDOWS = [60, 120, 300]; // s : fenêtre du direct
+const HOLD_CAP = 30; // s : une valeur n'est pas prolongée au-delà, sauf trame à changement (can:)
 const HASH_DELAY = 250;
+const TIP_DELAY = 300; // ms de survol avant d'afficher une aide : un simple passage de la souris ne la montre pas
 const TRIPS_PAGE = 100;
-const MIN_CURVE_SECONDS = 3; // en comparaison : une tranche de pédale vue moins longtemps ne fait pas une moyenne
 const STATUS_LABEL = { unverified: "unverified", reduced_scale: "reduced scale", refuted: "refuted" };
-const TABS = ["dashboard", "charts", "stats", "overall", "compare", "diagnostics"];
+const PAGES = ["dash", "meas", "stats", "diag"];
+const COUNTS_POLL_MS = 5000; // compteurs de la liaison en direct
+const RATE_SPAN = 10; // s : débit d'échantillons du direct, sur les dernières secondes
 const ECO_LABEL = { eco: "Eco", normal: "Normal", mixed: "Mixed" };
-// Dans un panneau, une seule couleur (le type) : les courbes se distinguent par le tracé et une teinte plus claire.
-const LINE_DASH = [undefined, [6, 3], [2, 3], [10, 3, 2, 3]];
-const LINE_LIGHTEN = [0, 0.35, 0.55, 0.2];
+const STATE_LABEL = { 1: "Eco", 2: "Normal" }; // eco_mode
+const PICKED_KEY = "dcipher-picked";
+const MAX_PICKED = 4;
+// L'embrayage n'a pas encore de mesure : sa place existe, vide, jusqu'à ce qu'un signal soit trouvé.
+const CLUTCH = { id: "clutch", title: "Clutch pedal", short: "Clutch", type: "pedal", unit: "%", digits: 0, range: [0, 100], sources: [] };
 
 const S = {
-  meta: null, measures: {}, sessions: [], info: null, data: {}, catalog: {}, t0: 0, duration: 0, rowid: 0,
-  tab: "dashboard", t: 0, playing: false, speed: 1, loop: false, follow: false, win: 300, sel: null,
-  charts: [], source: null, tiles: [], lastFrame: 0, lastChartPaint: 0, lastChartT: 0, chartGap: CHART_GAP_MIN, chartsJustPainted: false, lastTilePaint: 0, lastLayout: 0, dirty: false, relayout: false,
-  sort: "index", sortDir: 1, overallGroup: "day", statsTimer: null, hashTimer: null, compareWith: null, cache: new Map(), sessionsKey: "", openCount: 0,
+  meta: null, measures: {}, sessions: [], info: null, data: {}, catalog: {}, t0: 0, duration: 0, rowid: 0, version: 0,
+  scope: "trip", page: "dash", lastPage: "dash",
+  t: 0, hoverT: null, sel: null, zoom: null, win: 120, follow: false, playing: false, speed: 1,
+  picked: ["speed", "rpm", "power", "pedal"], counts: null, countsTimer: null, statsTimer: null, lastSampleAt: 0,
+  source: null, cache: new Map(), sessionsKey: "", openCount: 0, hashTimer: null, dirty: true, lastFrame: 0,
+  extents: new Map(), nodes: null, lastTransport: 0, lastLayout: 0, relayout: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -34,6 +32,7 @@ const $ = (id) => document.getElementById(id);
 /* Écrire la même valeur coûte quand même un recalcul de style : ces fonctions n'écrivent que ce qui change. */
 function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
 function setHidden(node, hidden) { if (node.hidden !== hidden) node.hidden = hidden; }
+function setPressed(node, on) { const v = String(!!on); if (node.getAttribute("aria-pressed") !== v) node.setAttribute("aria-pressed", v); }
 
 /* Texte toujours inséré avec textContent : les libellés viennent de fichiers. */
 function el(tag, attrs = {}, ...children) {
@@ -47,43 +46,98 @@ function el(tag, attrs = {}, ...children) {
   for (const child of children) if (child !== null && child !== undefined && child !== false) node.append(child);
   return node;
 }
-const colorCache = new Map();
-function css(name) {
-  if (!colorCache.has(name)) colorCache.set(name, getComputedStyle(document.documentElement).getPropertyValue(name).trim());
-  return colorCache.get(name);
+
+/* ---------- icônes : traits seuls, couleur du texte ---------- */
+const ICONS = {
+  speed: '<path d="M4.5 18a8.5 8.5 0 1 1 15 0"/><path d="M12 14l4.2-5"/><circle cx="12" cy="15" r="1.2"/>',
+  rpm: '<circle cx="12" cy="12" r="8.5"/><path d="M12 12l3.4-4"/><path d="M12 3.5v2M3.5 12h2M20.5 12h-2M6 6l1.4 1.4M18 6l-1.4 1.4"/>',
+  power: '<path d="M13 2.5L4.5 14H11l-1 7.5L19.5 10H13z"/>',
+  torque: '<path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1"/><path d="M20.5 3.5V8h-4.5"/>',
+  pedal: '<path d="M9 3h6l2 14H7z"/><path d="M8 21h8"/><path d="M10 7h4M9.6 11h4.8"/>',
+  load: '<path d="M7 7h10l3 13H4z"/><circle cx="12" cy="4.5" r="1.8"/>',
+  boost: '<circle cx="12" cy="12" r="1.8"/><path d="M12 10.2C12 6 14 3.5 17 3.5M13.8 12c4.2 0 6.7 2 6.7 5M12 13.8C12 18 10 20.5 7 20.5M10.2 12c-4.2 0-6.7-2-6.7-5"/>',
+  rail: '<path d="M3 7h18"/><path d="M6 7v9l1.5 3 1.5-3V7M15 7v9l1.5 3 1.5-3V7"/>',
+  fuel: '<path d="M5 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M3 21h14"/><path d="M7.5 8h5"/><path d="M15 9h2a2 2 0 0 1 2 2v5a1.6 1.6 0 0 0 3.2 0V9L19 6"/>',
+  l100: '<path d="M12 2.8c3.4 4.2 5.6 7 5.6 10a5.6 5.6 0 0 1-11.2 0c0-3 2.2-5.8 5.6-10z"/><path d="M9.8 14a2.4 2.4 0 0 0 2.2 2.2"/>',
+  coolant: '<path d="M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0z"/><path d="M12 9v8"/>',
+  wind: '<path d="M3 8h10.5a2.7 2.7 0 1 0-2.7-2.7"/><path d="M3 12h15a3 3 0 1 1-3 3"/><path d="M3 16h7"/>',
+  intake: '<path d="M9 14.5V6a2 2 0 0 1 4 0v8.5a4 4 0 1 1-4 0z"/><path d="M17.5 6h3M17.5 10h3M17.5 14h3"/>',
+  battery: '<rect x="2.5" y="7" width="17" height="10" rx="2"/><path d="M22 11v2"/><path d="M8 12h5M10.5 9.5v5"/>',
+  lat: '<path d="M3.5 12h17"/><path d="M8 7.5L3.5 12 8 16.5M16 7.5l4.5 4.5-4.5 4.5"/>',
+  long: '<path d="M12 3.5v17"/><path d="M7.5 8L12 3.5 16.5 8M7.5 16l4.5 4.5 4.5-4.5"/>',
+  live: '<circle cx="12" cy="12" r="1.8"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.8 4.8a10.2 10.2 0 0 0 0 14.4M19.2 4.8a10.2 10.2 0 0 1 0 14.4"/>',
+  trips: '<circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><path d="M8.2 18H15a3.2 3.2 0 0 0 0-6.4H9a3.2 3.2 0 0 1 0-6.4h6.8"/>',
+  all: '<path d="M18 4.5H6.5l6 7.5-6 7.5H18"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"/>',
+  moon: '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/>',
+  play: '<path d="M7 4.5l12.5 7.5L7 19.5z"/>',
+  pause: '<path d="M8 4.5v15M16 4.5v15"/>',
+  link: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+  eco: '<path d="M5 19C5 10.5 10 5 20 4c0 10-5 15-14 15z"/><path d="M5 19l8-8"/>',
+  flag: '<path d="M5 21V4M5 4h12l-2.2 4L17 12H5"/>',
+  dist: '<path d="M8 3L5 21M16 3l3 18M12 5.5v3M12 11v3M12 16.5v3"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5.5l3.5 2"/>',
+  idle: '<circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/>',
+  cut: '<path d="M12 2.8c3.4 4.2 5.6 7 5.6 10a5.6 5.6 0 0 1-11.2 0c0-3 2.2-5.8 5.6-10z"/><path d="M3.5 3.5l17 17"/>',
+  chev: '<path d="M6 9l6 6 6-6"/>',
+  left: '<path d="M15 5l-7 7 7 7"/>',
+  right: '<path d="M9 5l7 7-7 7"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  cal: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  odo: '<path d="M3 17a9 9 0 0 1 18 0"/><path d="M7 14.5h2M11 11.5h2M15 14.5h2"/>',
+  clutch: '<path d="M8 3h8l1.5 7h-11z"/><path d="M6 14h12l1 7H5z"/>',
+  brake: '<rect x="3" y="8" width="18" height="8" rx="2"/><path d="M7 12h10"/>',
+  inj: '<path d="M12 3v5M8.5 8h7l-1 6h-5zM12 14v7"/>',
+  soot: '<path d="M7 18a4 4 0 0 1-.6-7.95A5.5 5.5 0 0 1 17 8.6 4.2 4.2 0 0 1 17.5 17z"/>',
+  amb: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"/>',
+  stat: '<path d="M4 20h16M7 20v-8M12 20V5M17 20v-5"/>',
+  grid: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2"/>',
+  warn: '<path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17v.2"/>',
+  board: '<rect x="4" y="6" width="16" height="12" rx="2"/><path d="M8 6V3.5M12 6V3.5M16 6V3.5M8 20.5V18M12 20.5V18M16 20.5V18"/>',
+};
+// Icône de chaque mesure (identifiants de measures.py).
+const MEASURE_ICON = {
+  speed: "speed", rpm: "rpm", power: "power", torque: "torque", pedal: "pedal", load: "load", clutch: "clutch", brake: "brake",
+  boost: "boost", boost_sp: "boost", rail: "rail", baro: "rail", maf: "wind", fuel_lh: "fuel", fuel_l100: "l100", fuel_qty: "inj",
+  coolant: "coolant", intake: "intake", ambient: "amb", battery: "battery", odometer: "odo", soot: "soot", lat_g: "lat", long_g: "long", eco: "eco",
+};
+const iconCache = new Map();
+function icon(name, cls = "") {
+  const key = `${name}|${cls}`;
+  if (!iconCache.has(key)) {
+    const box = document.createElement("template");
+    box.innerHTML = `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`; // textes constants de ce fichier
+    iconCache.set(key, box.content.firstChild);
+  }
+  return iconCache.get(key).cloneNode(true);
 }
-const typeColor = (type) => css(`--t-${type}`);
-function lineColor(type, index) {
-  const hex = typeColor(type), mix = LINE_LIGHTEN[index] || 0;
-  if (!mix) return hex;
-  const channel = (i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - mix) + 255 * mix).toString(16).padStart(2, "0");
-  return `#${channel(1)}${channel(3)}${channel(5)}`;
+function setIcon(button, name) {
+  if (button.dataset.icon === name) return;
+  button.dataset.icon = name;
+  const old = button.querySelector(":scope > svg");
+  if (old) old.replaceWith(icon(name));
+  else button.prepend(icon(name));
 }
-function typeDot(type) { return el("span", { class: "dot", style: `--c:${typeColor(type)}` }); }
-function lineKey(type, index) { return el("span", { class: `key d${index}`, style: `--c:${lineColor(type, index)}` }); }
 
 async function api(url) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url} : ${response.status}`);
   return response.json();
 }
+
 /* ---------- formats ---------- */
 const numberFormats = new Map();
 function num(value, digits = 1) {
   if (value === null || value === undefined || Number.isNaN(value)) return "–";
   if (!numberFormats.has(digits)) numberFormats.set(digits, new Intl.NumberFormat("en-GB", { maximumFractionDigits: digits, minimumFractionDigits: digits }));
-  return numberFormats.get(digits).format(value);
-}
-function auto(value) {
-  if (value === null || value === undefined) return "–";
-  const size = Math.abs(value);
-  return Number(value).toLocaleString("en-GB", { maximumFractionDigits: size >= 100 ? 0 : size >= 10 ? 1 : 2 });
+  const text = numberFormats.get(digits).format(value);
+  return /^-0(\.0+)?$/.test(text) ? text.slice(1) : text;
 }
 function elapsed(seconds) {
   const total = Math.max(0, Math.floor(seconds));
   const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
   const pad = (n) => String(n).padStart(2, "0");
-  return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 }
 function duration(seconds) {
   if (seconds === null || seconds === undefined) return "–";
@@ -93,9 +147,7 @@ function duration(seconds) {
   const m = Math.round(seconds / 60);
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
 }
-function wall(t) {
-  return new Date((S.t0 + t) * 1000).toLocaleTimeString("en-GB");
-}
+function wall(t) { return new Date((S.t0 + t) * 1000).toLocaleTimeString("en-GB"); }
 function startOf(info) { return info.t0 ? new Date(info.t0 * 1000) : new Date(info.started); }
 const HOUR_FORMAT = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 const DAY_FORMAT = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
@@ -107,14 +159,8 @@ function tripFacts(info) {
   if (!info.samples) return "no data";
   return info.kind === "trip" ? `${num(info.distance_km, 1)} km · ${duration(info.duration_s)}` : `stationary · ${duration(info.duration_s)}`;
 }
+
 /* ---------- données ---------- */
-function valueAt(name, t) {
-  const series = S.data[name];
-  if (!series || !series.t.length) return null;
-  const found = indexAt(series.t, t);
-  if (found < 0 || (t - series.t[found] > HOLD_CAP && !isOnChange(name))) return null;
-  return series.v[found];
-}
 function indexAt(xs, t) {
   let low = 0, high = xs.length - 1, found = -1;
   while (low <= high) {
@@ -126,10 +172,12 @@ function indexAt(xs, t) {
 function hasSignal(name) { return !!(S.data[name] && S.data[name].t.length); }
 function isOnChange(name) { return String((S.catalog[name] || {}).source || "").startsWith("can:"); }
 function statusOf(name) { return (S.catalog[name] || {}).status || ""; }
-function statusTag(name) {
-  const status = statusOf(name);
-  if (!status) return null;
-  return el("span", { class: "tag", text: STATUS_LABEL[status] || status, title: "Not confirmed against a reference on the car" });
+function valueAt(name, t) {
+  const series = S.data[name];
+  if (!series || !series.t.length) return null;
+  const found = indexAt(series.t, t);
+  if (found < 0 || (t - series.t[found] > HOLD_CAP && !isOnChange(name))) return null;
+  return series.v[found];
 }
 /* La source de cette mesure dans la session ouverte : la première présente. */
 function resolve(id) {
@@ -138,25 +186,152 @@ function resolve(id) {
   const source = measure.sources.find((x) => hasSignal(x.s));
   return source ? { measure, s: source.s, k: source.k || 1 } : null;
 }
-function panelLines(panel) {
-  const lines = [];
-  panel.series.forEach((entry, index) => {
-    const line = resolve(entry.m);
-    if (line) lines.push({ ...line, n: entry.n || line.measure.short || line.measure.title, index });
-  });
-  return lines;
+function scaledOf(line, raw) {
+  if (raw === null || raw === undefined) return null;
+  const value = raw * line.k;
+  return line.measure.cap !== undefined && value > line.measure.cap ? line.measure.cap : value;
 }
-function joinPanel(panel) {
-  const lines = panelLines(panel);
-  const tables = lines.map((line) => {
-    const data = S.data[line.s];
-    let xs = data.t, ys = line.k === 1 ? data.v : data.v.map((v) => +(v * line.k).toFixed(4));
-    if (isOnChange(line.s) && xs[xs.length - 1] < S.duration) {
-      xs = [...xs, S.duration];
-      ys = [...ys, ys[ys.length - 1]];
-    }
-    return [xs, ys];
-  });
-  if (!tables.length) return { lines, data: [[]] };
-  return { lines, data: uPlot.join(tables) };
+function valueOf(id, t) {
+  const line = resolve(id);
+  return line ? scaledOf(line, valueAt(line.s, t)) : null;
 }
+function typeOf(id) { return (S.measures[id] || {}).type || "neutral"; }
+function titleOf(id) {
+  const m = S.measures[id];
+  if (!m) return id;
+  const line = resolve(id);
+  const status = line && statusOf(line.s);
+  return `${m.title}${m.unit ? ` (${m.unit})` : ""}${status ? ` · ${STATUS_LABEL[status] || status}` : ""}${line ? "" : " · no signal"}`;
+}
+function fmt(id, value) { return num(value, (S.measures[id] || {}).digits ?? 1); }
+function stateText(value) { return value === null ? "–" : STATE_LABEL[value] || String(value); }
+
+/* Extrêmes d'un signal sur toute la session, dans l'unité de la mesure : élargit l'échelle des courbes. */
+function extentOf(line) {
+  const key = `${line.s}|${line.k}|${S.version}`;
+  let found = S.extents.get(key);
+  if (!found) {
+    let low = Infinity, high = -Infinity;
+    for (const v of S.data[line.s].v) { if (v < low) low = v; if (v > high) high = v; }
+    found = [scaledOf(line, low), scaledOf(line, high)];
+    if (S.extents.size > 200) S.extents.clear();
+    S.extents.set(key, found);
+  }
+  return found;
+}
+function niceStep(span, count) {
+  const raw = span / Math.max(count, 1);
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const f = raw / power;
+  return (f < 1.5 ? 1 : f < 2.25 ? 2 : f < 3.5 ? 2.5 : f < 7.5 ? 5 : 10) * power;
+}
+function niceTicks(low, high, count = 3) {
+  const step = niceStep(high - low, count);
+  const ticks = [];
+  for (let v = Math.ceil(low / step - 1e-9) * step; v <= high + step * 1e-6; v += step) ticks.push(Math.abs(v) < step * 1e-9 ? 0 : +v.toPrecision(12));
+  return ticks;
+}
+/* Échelle d'une mesure : celle du catalogue, élargie aux valeurs du trajet (sauf `clip`) ; sinon celle des valeurs. */
+function scaleOf(id) {
+  const measure = S.measures[id];
+  const line = resolve(id);
+  const extent = line ? extentOf(line) : null;
+  let low, high;
+  if (measure && measure.range) {
+    [low, high] = measure.range;
+    if (extent && !measure.clip) { low = Math.min(low, extent[0]); high = Math.max(high, extent[1]); }
+  } else if (extent) {
+    const pad = Math.max((extent[1] - extent[0]) * 0.1, 10 ** -((measure && measure.digits) || 0) * 5);
+    low = extent[0] - pad; high = extent[1] + pad;
+  } else { low = 0; high = 1; }
+  return { low, high, ticks: niceTicks(low, high, 3) };
+}
+
+/* Min, médiane, moyenne et max d'une mesure sur [a, b], échantillons tels que reçus ; gardés tant que rien ne change. */
+const statsCache = new Map();
+function rangeStats(id, a, b) {
+  const line = resolve(id);
+  if (!line || !(b > a)) return null;
+  const key = `${id}|${a}|${b}|${S.version}|${S.info && S.info.id}`;
+  if (statsCache.has(key)) return statsCache.get(key);
+  const { t, v } = S.data[line.s];
+  let i = indexAt(t, a);
+  if (i < 0) i = 0;
+  else if (t[i] < a && a - t[i] > HOLD_CAP && !isOnChange(line.s)) i += 1;
+  const values = [];
+  let low = Infinity, high = -Infinity, lowT = null, highT = null, sum = 0;
+  for (; i < t.length && t[i] <= b; i++) {
+    const value = scaledOf(line, v[i]);
+    values.push(value);
+    sum += value;
+    if (value < low) { low = value; lowT = Math.max(t[i], a); }
+    if (value > high) { high = value; highT = Math.max(t[i], a); }
+  }
+  let found = null;
+  if (values.length) {
+    values.sort((x, y) => x - y);
+    found = { min: low, max: high, mean: sum / values.length, med: values[values.length >> 1], minT: lowT, maxT: highT };
+  }
+  if (statsCache.size > 400) statsCache.clear();
+  statsCache.set(key, found);
+  return found;
+}
+
+/* ---------- aide au survol ----------
+   Tout élément qui porte data-tip montre ce texte dans #tip, au survol après TIP_DELAY ou au focus clavier : l'aide
+   reste hors de la page tant qu'on ne la cherche pas. */
+const hoverTip = { owner: null, pending: null, timer: 0 };
+function tipOwner(node) { return node && node.closest ? node.closest("[data-tip]") : null; }
+function showHoverTip(owner) {
+  const tip = $("tip");
+  if (!owner.dataset.tip) return;
+  // Une boîte de dialogue modale passe au-dessus de tout : la bulle doit y entrer pour rester visible.
+  const host = owner.closest("dialog[open]") || document.body;
+  if (tip.parentNode !== host) host.append(tip);
+  tip.replaceChildren(owner.dataset.tip);
+  tip.className = "tip text";
+  tip.hidden = false;
+  hoverTip.owner = owner;
+  // Sous l'élément, centrée, au-dessus s'il manque la place ; jamais hors de la fenêtre.
+  const margin = 8;
+  const box = owner.getBoundingClientRect(), size = tip.getBoundingClientRect();
+  const left = Math.min(Math.max(box.left + (box.width - size.width) / 2, margin), innerWidth - size.width - margin);
+  const below = box.bottom + margin;
+  const top = below + size.height <= innerHeight - margin ? below : Math.max(box.top - margin - size.height, margin);
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+function hideHoverTip() {
+  clearTimeout(hoverTip.timer);
+  hoverTip.pending = null;
+  if (!hoverTip.owner) return;
+  hoverTip.owner = null;
+  const tip = $("tip");
+  tip.hidden = true;
+  tip.className = "tip";
+  if (tip.parentNode !== document.body) document.body.append(tip);
+}
+document.addEventListener("mouseover", (event) => {
+  const owner = tipOwner(event.target);
+  if (!owner || owner === hoverTip.owner || owner === hoverTip.pending) return;
+  hideHoverTip();
+  hoverTip.pending = owner;
+  hoverTip.timer = setTimeout(() => {
+    hoverTip.pending = null;
+    if (owner.isConnected) showHoverTip(owner);
+  }, TIP_DELAY);
+});
+document.addEventListener("mouseout", (event) => {
+  const owner = tipOwner(event.target);
+  if (!owner || owner.contains(event.relatedTarget)) return;
+  if (owner === hoverTip.owner || owner === hoverTip.pending) hideHoverTip();
+});
+document.addEventListener("focusin", (event) => {
+  const owner = tipOwner(event.target);
+  if (owner && owner.matches(":focus-visible")) { hideHoverTip(); showHoverTip(owner); }
+});
+document.addEventListener("focusout", (event) => { if (tipOwner(event.target) === hoverTip.owner) hideHoverTip(); });
+// La bulle est en position fixe : elle ne suivrait pas un défilement. Un clic la ferme aussi (écran tactile).
+addEventListener("scroll", hideHoverTip, { passive: true, capture: true });
+document.addEventListener("pointerdown", hideHoverTip);
+document.addEventListener("close", hideHoverTip, true); // fermeture d'une boîte de dialogue (Échap compris)
