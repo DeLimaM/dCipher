@@ -67,3 +67,44 @@ def test_correctif_introuvable_refuse(tmp_path):
     donnees = archive_avec("rien ici\n")
     with pytest.raises(SystemExit, match="correctif"):
         fetch_tailnet.install("microlink", donnees, hashlib.sha256(donnees).hexdigest(), tmp_path)
+
+
+WIREGUARDIF = """static err_t wireguardif_peer_output(struct netif *netif, struct pbuf *q, \
+struct wireguard_peer *peer) {
+\tstruct wireguard_device *device = (struct wireguard_device *)netif->state;
+}
+static err_t wireguardif_output(struct netif *netif, struct pbuf *q, const ip4_addr_t *ipaddr) {
+\tstruct wireguard_device *device = (struct wireguard_device *)netif->state;
+}
+\t\tdevice->netif->state = NULL; netif_set_link_up(device->netif); device->netif->state = device;
+\t\tdevice->netif->state = NULL; netif_set_link_up(device->netif); device->netif->state = device;
+\t\tdevice->netif->state = NULL; netif_set_link_down(device->netif); device->netif->state = device;
+\t\tdevice->netif->state = NULL; netif_set_link_down(device->netif); device->netif->state = device;
+"""
+
+
+def installe_wireguard(tmp_path, contenu):
+    tampon = io.BytesIO()
+    with zipfile.ZipFile(tampon, "w") as zf:
+        zf.writestr("src/wireguardif.c", contenu)
+    donnees = tampon.getvalue()
+    fetch_tailnet.install("wireguard_lwip", donnees, hashlib.sha256(donnees).hexdigest(), tmp_path)
+    return (tmp_path / "wireguard_lwip" / "src" / "wireguardif.c").read_text()
+
+
+def test_wireguard_tolere_un_etat_nul_et_ne_bascule_le_lien_qu_aux_changements(tmp_path):
+    texte = installe_wireguard(tmp_path, WIREGUARDIF)
+    lecture = (
+        "(struct wireguard_device *)*(void *volatile *)&netif->state;\n\tif (device == NULL) {\n\t\treturn ERR_IF;"
+    )
+    assert texte.count(lecture) == 2 and "(struct wireguard_device *)netif->state;" not in texte
+    assert texte.count("if (!netif_is_link_up(device->netif)) { device->netif->state = NULL; netif_set_link_up") == 2
+    assert texte.count("if (netif_is_link_up(device->netif)) { device->netif->state = NULL; netif_set_link_down") == 2
+
+
+def test_wireguard_refuse_un_nombre_d_occurrences_inattendu(tmp_path):
+    une_de_moins = WIREGUARDIF.replace(
+        "\t\tdevice->netif->state = NULL; netif_set_link_up(device->netif); device->netif->state = device;\n", "", 1
+    )
+    with pytest.raises(SystemExit, match=r"1 au lieu de 2"):
+        installe_wireguard(tmp_path, une_de_moins)

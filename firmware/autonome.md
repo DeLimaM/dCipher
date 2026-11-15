@@ -80,7 +80,11 @@ Le pont ne repasse pas en enregistreur quand l'ordinateur part : la carte reste 
   `xtensa-esp32s3-elf-addr2line -pfiaC -e slcan_bridge.elf <adresses>`.
 - MicroLink : les sockets ordinaires échouent en `EHOSTUNREACH` tant que le tunnel n'est pas monté, d'où `tailnet_wake`.
   MicroLink n'ouvre qu'un relais DERP, codé en dur : `tools/fetch_tailnet.py` impose celui du NAS. Son identité est
-  gardée en NVS (espaces `microlink`, `ml_peers`).
+  gardée en NVS (espaces `microlink`, `ml_peers`). Le même script corrige `wireguard_lwip` : par le relais DERP, la
+  tâche de MicroLink qui traite les paquets reçus remettait `netif->state` à NULL pendant que le fil tcpip envoyait
+  (lwIP sans verrou du cœur), d'où un plantage `LoadProhibited` pendant les envois. Le lien n'est plus signalé qu'à un
+  vrai changement, et l'envoi refuse le paquet si l'état est NULL (TCP le réémet). Après un changement de ces
+  correctifs : relancer `python3 tools/fetch_tailnet.py`, puis rebâtir.
 
 ## Heure
 

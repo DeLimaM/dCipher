@@ -41,8 +41,51 @@ COMPONENTS = (
 
 # MicroLink n'ouvre qu'un relais DERP et y envoie tout, y compris vers un pair rattaché à un autre : le sien doit être
 # celui du NAS. Région codée en dur dans le composant (9, Dallas), 18 = Paris, celle du NAS.
+#
+# wireguard_lwip met netif->state à NULL le temps de signaler le lien levé ou tombé, et le fait à chaque paquet de
+# données reçu. Par le relais DERP, la tâche de MicroLink traite ces paquets pendant que le fil tcpip envoie (lwIP sans
+# verrou du cœur) : l'envoi lit alors un état NULL et la carte plante (LoadProhibited dans
+# peer_lookup_by_allowed_ip). Correctifs : le lien n'est signalé qu'à un vrai changement, et les deux fonctions
+# d'envoi lisent l'état une seule fois et refusent le paquet s'il est NULL (TCP le réémet).
+_LINK = r"device->netif->state = NULL; netif_set_link_{0}\(device->netif\); device->netif->state = device;"
+_STATE = r"\tstruct wireguard_device \*device = \(struct wireguard_device \*\)netif->state;\n"
+_STATE_READ = (
+    "\tstruct wireguard_device *device = (struct wireguard_device *)*(void *volatile *)&netif->state;\n"
+    "\tif (device == NULL) {\n\t\treturn ERR_IF;\n\t}\n"
+)
+# (fichier, motif, remplacement, nombre d'occurrences attendu)
 PATCHES = {
-    "microlink": (("include/microlink_internal.h", r"^(#define ML_DERP_REGION\s+)9\b", r"\g<1>18"),),
+    "microlink": (("include/microlink_internal.h", r"^(#define ML_DERP_REGION\s+)9\b", r"\g<1>18", 1),),
+    "wireguard_lwip": (
+        (
+            "src/wireguardif.c",
+            _LINK.format("up"),
+            "if (!netif_is_link_up(device->netif)) { "
+            "device->netif->state = NULL; netif_set_link_up(device->netif); device->netif->state = device; }",
+            2,
+        ),
+        (
+            "src/wireguardif.c",
+            _LINK.format("down"),
+            "if (netif_is_link_up(device->netif)) { "
+            "device->netif->state = NULL; netif_set_link_down(device->netif); device->netif->state = device; }",
+            2,
+        ),
+        (
+            "src/wireguardif.c",
+            r"(static err_t wireguardif_peer_output\(struct netif \*netif, struct pbuf \*q, "
+            r"struct wireguard_peer \*peer\) \{\n)" + _STATE,
+            "\\g<1>" + _STATE_READ,
+            1,
+        ),
+        (
+            "src/wireguardif.c",
+            r"(static err_t wireguardif_output\(struct netif \*netif, struct pbuf \*q, "
+            r"const ip4_addr_t \*ipaddr\) \{\n)" + _STATE,
+            "\\g<1>" + _STATE_READ,
+            1,
+        ),
+    ),
 }
 
 
@@ -60,11 +103,15 @@ def install(name: str, archive: bytes, expected: str, target: Path) -> None:
     folder.mkdir(parents=True)
     with zipfile.ZipFile(io.BytesIO(archive)) as zf:
         zf.extractall(folder)
-    for relative, pattern, replacement in PATCHES.get(name, ()):
+    apply_patches(name, folder)
+
+
+def apply_patches(name: str, folder: Path) -> None:
+    for relative, pattern, replacement, expected in PATCHES.get(name, ()):
         path = folder / relative
-        text, count = re.subn(pattern, replacement, path.read_text(encoding="utf-8"), count=1, flags=re.MULTILINE)
-        if count != 1:
-            raise SystemExit(f"{name} : correctif non applicable à {relative}")
+        text, count = re.subn(pattern, replacement, path.read_text(encoding="utf-8"), flags=re.MULTILINE)
+        if count != expected:
+            raise SystemExit(f"{name} : correctif non applicable à {relative} ({count} au lieu de {expected})")
         path.write_text(text, encoding="utf-8")
 
 
