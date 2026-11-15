@@ -54,6 +54,11 @@ Heure = décalage + minutes × 60. Décalage de départ `CLOCK_SEED_OFFSET_S`, r
 (`calibrate`, `status/clock.json`) : le compteur dérive. Un vieux trajet renvoyé ne recule pas le calage ; un écart de
 plus d'un jour (compteur remis à zéro) le force. Le compteur est précis à la minute : deux captures hors réseau ne se recollent qu'à cette précision.
 
+Carte redémarrée en route : sa capture arrive souvent après un autre redémarrage, donc datée par le seul compteur, et
+chevaucherait sa voisine (le découpage couperait le trajet). Si la capture précédente de l'archive vient d'un autre
+démarrage de la carte et que le compteur s'accorde à 90 s près, la capture est datée à la suite de la précédente :
+dernier enregistrement + 4 s (`CaptureStore._chained`, source `chained`). Cette source ne recale pas le compteur.
+
 ## Carte branchée en USB (`dcipher board`)
 
 Carte branchée au laptop, canal CAN fermé (aucun enregistrement en cours). Port trouvé seul (`--port` sinon).
@@ -89,7 +94,10 @@ enregistrements perdus, bus-off, trames perdues), secteurs en attente, tout envo
 carte garde sa dernière erreur même après un envoi réussi. Pendant un rattrapage, la carte envoie
 `state: "uploading"`, `upload_done`, `upload_total` (en secteurs, affichés en Mo) ; à jour pendant une capture,
 `state: "live"`. Sans message pendant 2 min, l'envoi n'est plus affiché en cours. Le détail montre aussi le stockage
-de l'archive et l'origine de la liste d'interrogation (NAS ou firmware).
+de l'archive et l'origine de la liste d'interrogation (NAS ou firmware), et la raison du dernier redémarrage
+(`reset`, alerte pour une panne : plantage, chute de tension, chien de garde), avec la cause et la pile d'appels d'un
+plantage. Chaque nouveau `boot` ajoute une ligne à `status/boots.jsonl` (`received`, `boot`, `uptime_ms`, `reset`,
+`crash`, `firmware`) : la raison d'un redémarrage en route reste lisible après le réveil suivant.
 
 ## Repli en écoute seule, accès
 

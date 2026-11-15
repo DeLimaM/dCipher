@@ -23,7 +23,8 @@ elle-même (~45 Mo), environ trois fois moins sur disque en lz4. Renommer le dat
     ├── archive/       bus entier envoyé par la carte, créé au premier envoi (`firmware/microsd.md`)
     ├── bus/           découpage de l'archive en trajets (`--trips-from archive`, `docs/synchro.md`)
     ├── index/         une empreinte SHA-256 par fichier reçu (renvois sans doublon)
-    └── status/        device.json (dernier état envoyé par la carte), clock.json (calage du compteur de minutes)
+    └── status/        device.json (dernier état envoyé par la carte), boots.jsonl (une ligne par démarrage de la
+                       carte, raison comprise), clock.json (calage du compteur de minutes)
 ```
 
 Droits : propriétaire `apps` (568) 770, entrée ACL nommée `truenas_admin` rwx, héritées. Le tableau de bord monte

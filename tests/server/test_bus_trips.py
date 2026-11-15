@@ -216,6 +216,65 @@ def test_trajet_recolle_quand_l_archive_reprend_apres_un_silence(tmp_path):
     assert len(parse_trip(premier.read_bytes()).frames) == 3 * 600
 
 
+def horloge(delai, minutes):
+    """Compteur de minutes du véhicule (0x350, octets 1 à 3)."""
+    return frame(delai, 0x350, b"\x00" + minutes.to_bytes(3, "big") + bytes(4))
+
+
+def metas(store):
+    """Source de date de chaque capture, dans l'ordre de l'archive."""
+    dossier = store.root / "bus" / CARD
+    return [json.loads(m.read_text())["source"] for m in sorted(dossier.glob("*.json"))]
+
+
+def route_coupee_par_des_redemarrages(store, ecart_reel=4.0, erreur_compteur=13.0, boot_b=8):
+    """Trois captures de la même route, la carte redémarrée entre chacune (démarrages 7, `boot_b`, 9).
+
+    A est envoyée pendant son démarrage (heure exacte) ; B n'arrive qu'au démarrage suivant (compteur de minutes,
+    `erreur_compteur` s de retard) ; C est envoyée pendant son démarrage. B commence `ecart_reel` s après A.
+    Rend le début réel de chaque capture.
+    """
+    debut_a = NOW - 70
+    raw, suivant = sectors(capture(ROULAGE, session=1, boot=7, start=1000), 1, session=1)
+    store.receive_archive(CARD, 1, raw, boot=7, uptime_ms=71_000, now=NOW)
+    debut_b = debut_a + 60 + ecart_reel  # dernier enregistrement de A à 60 s
+    minutes = 5_000_000
+    store.set_clock_offset(debut_b + erreur_compteur - minutes * 60, minutes)
+    raw, apres = sectors(capture(horloge(0, minutes) + ROULAGE, session=1, boot=boot_b), suivant, session=1)
+    store.receive_archive(CARD, suivant, raw, boot=9, uptime_ms=5_000, now=NOW + 1)
+    debut_c = debut_b + 60 + 4.0
+    raw, _ = sectors(capture(ROULAGE, session=1, boot=9, start=1000), apres, session=1)
+    recu_c = debut_c + 70
+    store.receive_archive(CARD, apres, raw, boot=9, uptime_ms=1000 + round((recu_c - debut_c) * 1000), now=recu_c)
+    return debut_a, debut_b, debut_c
+
+
+def test_capture_d_un_redemarrage_en_route_datee_a_la_suite_de_la_precedente(tmp_path):
+    store = bus_store(tmp_path)
+    debut_a, _, debut_c = route_coupee_par_des_redemarrages(store)
+    assert metas(store) == ["same_boot", "chained", "same_boot"]
+    store.settle(debut_c + 70 + SETTLE_SECONDS)
+    (trajet,) = bins(store)  # sans l'enchaînement, B déborderait de 9 s sur C : trajet coupé en deux
+    frames = parse_trip(trajet.read_bytes()).frames
+    assert len(frames) == 3 * 3 * 600 + 1
+    assert frames[-1].ms / 1000 == pytest.approx(debut_c + 60 - (debut_a + 0.05), abs=0.01)
+
+
+def test_compteur_trop_loin_de_l_enchainement_garde_sa_date(tmp_path):
+    """Carte éteinte bien plus longtemps qu'un redémarrage : B n'est pas collée à A, deux trajets."""
+    store = bus_store(tmp_path)
+    *_, debut_c = route_coupee_par_des_redemarrages(store, ecart_reel=600.0, erreur_compteur=0.0)
+    assert metas(store) == ["same_boot", "vehicle_clock", "same_boot"]
+    store.settle(debut_c + 70 + SETTLE_SECONDS)
+    assert len(bins(store)) == 2
+
+
+def test_capture_du_meme_demarrage_jamais_enchainee(tmp_path):
+    store = bus_store(tmp_path)
+    route_coupee_par_des_redemarrages(store, boot_b=7)
+    assert metas(store)[1] == "vehicle_clock"
+
+
 def test_reprise_apres_redemarrage_du_service(tmp_path):
     raw, _ = sectors(capture(ROULAGE), 1)
     bus_store(tmp_path).receive_archive(CARD, 1, raw[:SECTOR_SIZE], now=NOW)

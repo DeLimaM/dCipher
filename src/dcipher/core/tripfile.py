@@ -34,6 +34,10 @@ CLOCK_CAN_ID = 0x350  # octets 1-3 : minutes, le compteur tourne contact coupé
 CLOCK_MIN_BYTES = 4
 
 
+# D'où vient l'heure de début d'une capture, de la plus sûre à la moins sûre (tripstore.trip_start, CaptureStore).
+ANCHOR, SAME_BOOT, CHAINED, VEHICLE_CLOCK, RECEPTION = "anchor", "same_boot", "chained", "vehicle_clock", "reception"
+
+
 class TripTime(NamedTuple):
     start: float
     approximate: bool

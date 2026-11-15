@@ -143,6 +143,31 @@ def test_archive_en_panne_ou_pas_encore_prete():
     assert "Archive" not in faits(summarize(etat(archive="x"), NOW))
 
 
+@pytest.mark.parametrize(
+    ("champs", "valeur", "panne"),
+    [
+        ({"reset": "sleep"}, "woke from sleep", False),
+        ({"reset": "poweron"}, "power on", False),
+        ({"reset": "brownout"}, "supply voltage drop (brownout)", True),
+        ({"reset": "panic", "crash": {"reason": "LoadProhibited"}}, "crash: LoadProhibited", True),
+        ({"reset": "task_wdt", "crash": {"reason": ""}}, "crash (task watchdog)", True),
+        ({"reset": "sdio", "crash": "x"}, "sdio", False),
+    ],
+)
+def test_raison_du_dernier_redemarrage(champs, valeur, panne):
+    fait = faits(summarize(etat(**champs), NOW))["Last restart"]
+    assert (fait["value"], fait["alert"]) == (valeur, panne)
+
+
+def test_pile_d_appels_du_plantage():
+    crash = {"reason": "abort() was called", "backtrace": ["0x42012345", "0x40380001"]}
+    resume = faits(summarize(etat(reset="panic", crash=crash), NOW))
+    assert resume["Crash backtrace"]["value"] == "0x42012345 0x40380001"
+    assert "Crash backtrace" not in faits(summarize(etat(reset="panic", crash={"backtrace": []}), NOW))
+    sans = faits(summarize(etat(reset=3), NOW))
+    assert sans["Last restart"]["value"] == "–" and "Crash backtrace" not in sans
+
+
 def test_champs_absents_ou_faux():
     resume = summarize({"archive": {"unsent": "x"}, "rssi": "y", "captures": True, "received": 12}, NOW)
     assert resume["state"] == "ok" and resume["age"] == "unknown"

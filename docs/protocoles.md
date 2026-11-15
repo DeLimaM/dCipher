@@ -424,7 +424,7 @@ Service `ingest`, port 30131. HTTP simple, jeton `Authorization: Bearer …`.
 | `PUT /api/trip` | oui | `sha256`, `boot`, `uptime_ms`, capture filtrée, 32 Mio au plus (la carte ne s'en sert pas) | `sha256`, `session`, `decoded`, `duplicate`, `approximate_time` |
 | `PUT /api/archive` | oui | archive du bus entier : `card`, `first`, `count`, `sha256`, `boot` et `uptime_ms` (facultatifs, pour dater), `count` secteurs bruts de 4 Kio, 1 Mio au plus | `sha256`, `next` (prochain secteur attendu), `stored`, `duplicate`, `gaps` ; 422 : secteur refusé |
 | `POST /api/trip/live` | oui | capture filtrée en cours (la carte ne s'en sert pas) : `boot`, `session`, `offset`, `uptime_ms`, morceau binaire, 64 Kio au plus | `offset`, `session` (trajet ouvert) ; 409 : `offset` où reprendre ; 422 : capture refusée |
-| `POST /api/device` | oui | état JSON, 8 Kio au plus | `ok` |
+| `POST /api/device` | oui | état JSON, 8 Kio au plus (`reset`, `crash` : raison du démarrage, plantage) ; nouveau `boot` : ligne ajoutée à `status/boots.jsonl` | `ok` |
 | `GET /api/sessions` | oui | | `files` : nom, taille, date |
 | `GET /api/trip-status` | oui | `sha256` | `known`, `session` |
 | `GET /api/poll` | oui | `format` : `json` (défaut) ou `text` (lu par la carte) ; `If-None-Match` (facultatif) : `etag` de la liste détenue | liste d'interrogation, en-tête `ETag` ; 304 : inchangée ; 400 : format inconnu ; 503 : liste refusée par le NAS |
@@ -518,7 +518,9 @@ flowchart TB
     A -->|non| B{"Même boot_id<br/>que la réception ?"}
     B -->|oui| R2["now - uptime écoulé<br/>source same_boot"]
     B -->|non| C{"Compteur de minutes 350<br/>présent et date plausible :<br/>moins de 2 ans, pas future ?"}
-    C -->|oui| R3["décalage + minutes × 60<br/>source vehicle_clock"]
+    C -->|oui| D{"Capture précédente de l'archive<br/>d'un autre démarrage, compteur<br/>d'accord à 90 s près ?"}
+    D -->|oui| R5["fin de la précédente + 4 s<br/>source chained"]
+    D -->|non| R3["décalage + minutes × 60<br/>source vehicle_clock"]
     C -->|non| R4["réception - durée<br/>source reception, marquée approchée"]
     R1 --> CAL["Recale le décalage du compteur<br/>status/clock.json"]
     R2 --> CAL

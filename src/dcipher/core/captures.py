@@ -29,8 +29,10 @@ from .frames import FrameRecorder
 from .storage import RawFrame, RawLog, SessionDb, utc_iso
 from .tripcut import CUT_AFTER_S, TAIL_S, TripCutter
 from .tripfile import (
+    CHAINED,
     READ_BLOCK,
     TIME_ANCHOR,
+    VEHICLE_CLOCK,
     Trip,
     TripEvent,
     TripFormatError,
@@ -50,6 +52,16 @@ MAX_CAPTURE_BYTES = 32 * 1024 * 1024  # plus que le journal de la carte
 
 
 SETTLE_SECONDS = 150.0  # plus rien reçu depuis ce délai : le moteur est coupé depuis plus de 2 min, trajet fini
+
+
+# Carte redémarrée moteur tournant : sa capture suivante commence ~4 s après le dernier enregistrement de la précédente
+# (démarrage, puis bus rouvert).
+CHAIN_GAP_S = 4.0
+
+
+# Écart admis entre l'heure enchaînée et le compteur de minutes du véhicule : résolution d'une minute, plus la dérive
+# du calage. Au-delà, la carte est restée éteinte plus longtemps qu'un redémarrage : pas d'enchaînement.
+CHAIN_TOLERANCE_S = 90.0
 
 
 class LiveResult(NamedTuple):
@@ -292,6 +304,7 @@ class CaptureStore:
                 "last_ts": self._cutter.last_ts,
             }
         meta = {
+            "boot": header.boot_id,
             "start": when.start,
             "source": when.source,
             "approximate": when.approximate,
@@ -306,6 +319,23 @@ class CaptureStore:
         if trip is not None:
             trip.captures.append(stem)
             trip.approximate = trip.approximate or when.approximate
+
+    def _chained(self, header: Trip, when: TripTime) -> TripTime:
+        """Capture d'un autre démarrage de la carte, datée par le seul compteur de minutes : plutôt à la suite de la
+        capture précédente de l'archive, si le compteur le confirme.
+
+        La carte qui redémarre en route envoie souvent sa capture après un autre redémarrage, donc sans heure exacte ;
+        à la minute près, elle chevaucherait ou laisserait un trou avec ses voisines, et le trajet serait coupé.
+        """
+        if when.source != VEHICLE_CLOCK or self._stem is None or not self._cutter.last_ts:
+            return when
+        previous = self._meta(self._stem) or {}
+        if previous.get("boot", header.boot_id) == header.boot_id:
+            return when
+        start = self._cutter.last_ts + CHAIN_GAP_S
+        if abs(start - when.start) > CHAIN_TOLERANCE_S:
+            return when
+        return TripTime(start, False, CHAINED)
 
     def resume(self) -> None:
         """Après un redémarrage du service : l'état se recalcule depuis la dernière capture."""
@@ -417,7 +447,7 @@ class CaptureStore:
                     if offset:
                         raise TripFormatError("capture sans son début")
                     first = parse_trip(chunk)  # tout le morceau : un repère d'heure y est peut-être déjà
-                    self._begin(stem, first, self.date(first, boot, uptime_ms, now))
+                    self._begin(stem, first, self._chained(first, self.date(first, boot, uptime_ms, now)))
                 if stem == self._stem:
                     self._continue_settled(chunk, offset)
                     self._ingest(chunk)

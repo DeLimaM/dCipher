@@ -40,6 +40,7 @@
 #include "nvs_flash.h"
 #include "poll_plan.h"
 #include "psa/crypto.h"
+#include "reset_info.h"
 #include "status_led.h"
 #include "tailnet.h"
 #include "tcarchive.h"
@@ -726,8 +727,11 @@ static void fetch_plan(void)
 /* `progress` : champs JSON de l'envoi en cours (voir boardstatus.py), vide sinon. Tâche réseau seulement. */
 static void post_status(const char *progress)
 {
-    static char body[1536], archive[640];
+    static char body[2048], archive[640], reset[256];
     archive_status_json(archive, sizeof(archive));
+    if (reset_info_json(reset, sizeof(reset)) == 0) {
+        reset[0] = '\0';
+    }
     int rssi = 0;
     esp_wifi_sta_get_rssi(&rssi);
     int n = snprintf(body, sizeof(body),
@@ -737,12 +741,12 @@ static void post_status(const char *progress)
                      ",\"answers\":%" PRIu32 ",\"timeouts\":%" PRIu32 ",\"refused\":%" PRIu32
                      "},\"archive_lost\":%" PRIu32 ",\"archive_uploads_ok\":%" PRIu32
                      ",\"archive_uploads_failed\":%" PRIu32
-                     "%s,\"rssi\":%d,\"time_known\":%s,\"last_error\":\"%s\"%s}",
+                     "%s%s,\"rssi\":%d,\"time_known\":%s,\"last_error\":\"%s\"%s}",
                      FW_VERSION, s_plan_version, s_plan_etag, s_plan_from_nas ? "nas" : "firmware", s_boot_id,
                      now_ms(), s_cfg.bench ? "bench" : s_cfg.poll ? "poll" : "listen", s_stats.frames,
                      s_stats.captures, s_stats.rx_dropped, s_stats.bus_off, s_poll.requests, s_poll.answers,
                      s_poll.timeouts, s_poll.refused, s_stats.archive_lost, s_stats.archive_ok, s_stats.archive_fail,
-                     archive, rssi, atomic_load(&s_time_known) ? "true" : "false", s_stats.last_error, progress);
+                     archive, reset, rssi, atomic_load(&s_time_known) ? "true" : "false", s_stats.last_error, progress);
     esp_http_client_handle_t c = client_for("/api/device", HTTP_METHOD_POST);
     if (c == NULL) {
         return;

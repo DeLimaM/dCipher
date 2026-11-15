@@ -1,5 +1,7 @@
 #include "tripnet.h"
 
+#include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
 
 #define LED_SEARCH_HALF_MS 500u
@@ -118,6 +120,54 @@ static bool parse_number(const char *json, const char *key, uint64_t *out)
     }
     *out = value;
     return true;
+}
+
+const char *tn_reset_name(int reason, bool woke_from_sleep)
+{
+    static const char *const NAMES[] = {"unknown",  "poweron",   "ext",      "sw",   "panic", "int_wdt",
+                                        "task_wdt", "wdt",       "deepsleep", "brownout", "sdio",  "usb",
+                                        "jtag",     "efuse",     "pwr_glitch", "cpu_lockup"};
+    if (reason == 3 && woke_from_sleep) {
+        return "sleep";
+    }
+    return reason >= 0 && (size_t)reason < sizeof(NAMES) / sizeof(NAMES[0]) ? NAMES[reason] : "unknown";
+}
+
+size_t tn_reset_json(char *out, size_t size, const char *reset, const tn_crash_t *crash)
+{
+    int n = snprintf(out, size, ",\"reset\":\"%s\"", reset);
+    if (n < 0 || (size_t)n >= size) {
+        return 0;
+    }
+    size_t used = (size_t)n;
+    if (crash == NULL) {
+        return used;
+    }
+    char reason[TN_CRASH_REASON_SIZE];
+    size_t i = 0;
+    for (; i < sizeof(reason) - 1 && crash->reason[i] != '\0'; i++) {
+        char c = crash->reason[i];
+        reason[i] = c == '"' ? '\'' : c == '\\' ? '/' : (unsigned char)c < 0x20 ? ' ' : c;
+    }
+    reason[i] = '\0';
+    n = snprintf(out + used, size - used, ",\"crash\":{\"reason\":\"%s\",\"backtrace\":[", reason);
+    if (n < 0 || (size_t)n >= size - used) {
+        return 0;
+    }
+    used += (size_t)n;
+    uint8_t depth = crash->depth < TN_CRASH_DEPTH ? crash->depth : TN_CRASH_DEPTH;
+    for (uint8_t k = 0; k < depth; k++) {
+        n = snprintf(out + used, size - used, "%s\"0x%08" PRIx32 "\"", k ? "," : "", crash->pcs[k]);
+        if (n < 0 || (size_t)n >= size - used) {
+            return 0;
+        }
+        used += (size_t)n;
+    }
+    if (size - used < 3) {
+        return 0;
+    }
+    memcpy(out + used, "]}", 3);
+    return used + 2;
 }
 
 bool tn_parse_now_ms(const char *json, uint64_t *out)

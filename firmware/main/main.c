@@ -29,6 +29,7 @@
 #include "auto_mode.h"
 #include "board.h"
 #include "board_service.h"
+#include "reset_info.h"
 #include "sleep_mode.h"
 #include "status_led.h"
 #include "can_node.h"
@@ -479,6 +480,7 @@ static void bus_task(void *arg)
 
 void app_main(void)
 {
+    reset_info_start();
     board_early_init();
 
     s_rx_queue = xQueueCreate(RX_QUEUE_LEN, sizeof(rx_item_t));

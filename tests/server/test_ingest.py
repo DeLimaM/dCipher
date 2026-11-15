@@ -260,6 +260,26 @@ def test_etat_de_la_carte_enregistre(serveur, tmp_path):
     assert appel(serveur, "POST", "/api/device", b"pas du json")[0] == 400
 
 
+def test_chaque_demarrage_de_la_carte_garde_dans_l_historique(serveur, tmp_path):
+    """Une ligne par démarrage : la raison d'un redémarrage en route survit aux états suivants."""
+    plante = {"boot": 1, "uptime_ms": 31000, "reset": "panic", "crash": {"reason": "LoadProhibited"}, "rssi": -40}
+    for etat in (plante, {**plante, "uptime_ms": 61000}, {"boot": 2, "reset": "sleep"}, {"fw": "sans boot"}):
+        assert appel(serveur, "POST", "/api/device", json.dumps(etat).encode())[0] == 200
+    lignes = [json.loads(x) for x in (tmp_path / "status" / "boots.jsonl").read_text().splitlines()]
+    assert [(x["boot"], x["reset"]) for x in lignes] == [(1, "panic"), (2, "sleep")]
+    assert lignes[0]["crash"] == {"reason": "LoadProhibited"} and lignes[0]["uptime_ms"] == 31000
+    assert "rssi" not in lignes[0] and lignes[0]["received"]
+    assert appel(serveur, "POST", "/api/device", json.dumps({"boot": 2}).encode())[0] == 200  # après un état sans boot
+    assert len((tmp_path / "status" / "boots.jsonl").read_text().splitlines()) == 3
+
+
+def test_historique_des_demarrages_malgre_un_etat_illisible(serveur, tmp_path):
+    (tmp_path / "status").mkdir(exist_ok=True)
+    (tmp_path / "status" / "device.json").write_text("{abîmé")
+    assert appel(serveur, "POST", "/api/device", json.dumps({"boot": 5}).encode())[0] == 200
+    assert json.loads((tmp_path / "status" / "boots.jsonl").read_text())["boot"] == 5
+
+
 def test_chemins_inconnus_et_sante(serveur):
     assert appel(serveur, "GET", "/api/health")[0] == 200
     assert appel(serveur, "GET", "/autre")[0] == 404

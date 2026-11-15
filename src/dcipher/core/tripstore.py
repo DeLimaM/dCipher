@@ -27,9 +27,13 @@ from .definitions import Definitions
 from .frames import FrameRecorder
 from .storage import RawFrame, RawLog, SessionDb, utc_iso
 from .tripfile import (
+    ANCHOR,
     CLOCK_CAN_ID,
     CLOCK_MIN_BYTES,
+    RECEPTION,
+    SAME_BOOT,
     TIME_ANCHOR,
+    VEHICLE_CLOCK,
     Trip,
     TripFormatError,
     TripFrame,
@@ -68,10 +72,11 @@ CLOCK_RESET_SECONDS = 86400.0
 CLOCK_SEED_OFFSET_S = 1465097376.7
 
 
-ANCHOR, SAME_BOOT, VEHICLE_CLOCK, RECEPTION = "anchor", "same_boot", "vehicle_clock", "reception"
-
-
 TRIPS_FROM_CAPTURES, TRIPS_FROM_ARCHIVE = "captures", "archive"
+
+
+# Gardé de chaque démarrage de la carte dans `status/boots.jsonl` (save_status).
+BOOT_FIELDS = ("received", "boot", "uptime_ms", "reset", "crash", "firmware")
 TRIPS_FROM = (TRIPS_FROM_CAPTURES, TRIPS_FROM_ARCHIVE)
 
 
@@ -373,5 +378,20 @@ class TripStore:
         return marker.read_text(encoding="ascii").strip() if marker.exists() else None
 
     def save_status(self, status: dict[str, Any], now: float | None = None) -> None:
+        """Dernier état de la carte (`device.json`) ; à chaque nouveau démarrage, une ligne de plus dans `boots.jsonl`.
+
+        L'état ne décrit que le démarrage en cours : sans cet historique, la raison d'un redémarrage en route serait
+        écrasée dès le réveil suivant.
+        """
         stamped = {**status, "received": utc_iso(time.time() if now is None else now)}
-        _atomic_bytes(self.status / "device.json", json.dumps(stamped, ensure_ascii=False, indent=1).encode())
+        path = self.status / "device.json"
+        try:
+            previous = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            previous = None
+        boot = status.get("boot")
+        if boot is not None and (not isinstance(previous, dict) or previous.get("boot") != boot):
+            line = {key: stamped[key] for key in BOOT_FIELDS if key in stamped}
+            with (self.status / "boots.jsonl").open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(line, ensure_ascii=False) + "\n")
+        _atomic_bytes(path, json.dumps(stamped, ensure_ascii=False, indent=1).encode())

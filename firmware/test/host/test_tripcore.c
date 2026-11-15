@@ -211,6 +211,36 @@ static void test_hotspot_decisions(void)
     CHECK(tn_choose_link(&unready, true, 1) == TN_LINK_KNOWN);
     CHECK(tn_choose_link(&unready, true, -1) == TN_LINK_NONE);
 }
+static void test_reset_reason(void)
+{
+    CHECK(strcmp(tn_reset_name(1, false), "poweron") == 0);
+    CHECK(strcmp(tn_reset_name(3, false), "sw") == 0);
+    CHECK(strcmp(tn_reset_name(3, true), "sleep") == 0); /* réveil de veille : esp_restart() */
+    CHECK(strcmp(tn_reset_name(4, true), "panic") == 0); /* le réveil ne compte que pour un redémarrage logiciel */
+    CHECK(strcmp(tn_reset_name(9, false), "brownout") == 0);
+    CHECK(strcmp(tn_reset_name(15, false), "cpu_lockup") == 0);
+    CHECK(strcmp(tn_reset_name(16, false), "unknown") == 0 && strcmp(tn_reset_name(-1, false), "unknown") == 0);
+
+    char out[256];
+    CHECK(tn_reset_json(out, sizeof(out), "sleep", NULL) == strlen(",\"reset\":\"sleep\""));
+    CHECK(strcmp(out, ",\"reset\":\"sleep\"") == 0);
+    tn_crash_t crash = {.reason = "assert \"x\"\\\n", .pcs = {0x42012345u, 0x40380001u}, .depth = 2};
+    size_t n = tn_reset_json(out, sizeof(out), "panic", &crash);
+    static const char WANT[] =
+        ",\"reset\":\"panic\",\"crash\":{\"reason\":\"assert 'x'/ \",\"backtrace\":[\"0x42012345\",\"0x40380001\"]}";
+    CHECK(n == strlen(WANT) && strcmp(out, WANT) == 0);
+    tn_crash_t empty = {.depth = 200}; /* profondeur lue en mémoire RTC : bornée */
+    for (size_t k = 0; k < TN_CRASH_DEPTH; k++) {
+        empty.pcs[k] = (uint32_t)k;
+    }
+    n = tn_reset_json(out, sizeof(out), "panic", &empty);
+    CHECK(n > 0 && strstr(out, "\"0x00000007\"]}") != NULL && strstr(out, "\"reason\":\"\"") != NULL);
+    for (size_t size = 0; size < n; size++) { /* chaque coupure possible : jamais de JSON tronqué */
+        CHECK(tn_reset_json(out, size, "panic", &empty) == 0);
+    }
+    CHECK(tn_reset_json(out, n + 1, "panic", &empty) == n);
+}
+
 static void test_archive_ack(void)
 {
     static const char SHA[] = "ab12";
@@ -700,6 +730,7 @@ int main(void)
     test_net_decisions();
     test_parse_time();
     test_hotspot_decisions();
+    test_reset_reason();
     test_archive_ack();
     test_led();
     test_led_rgb();

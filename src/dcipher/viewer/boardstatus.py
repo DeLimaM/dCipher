@@ -4,6 +4,7 @@ Source : `device.json`, écrit par `ingest` à chaque `POST /api/device`. La car
 son archive (microSD, ou mémoire interne sans carte) : l'état de l'archive est dans `archive`, `unsent` en secteurs.
 Pendant un envoi, elle ajoute `state` à "uploading" (archive en retard), `upload_done` et `upload_total` en secteurs ;
 pendant une capture suivie au fil de l'eau, `state` à "live". `plan` dit d'où vient la liste d'interrogation.
+`reset` dit pourquoi le démarrage en cours a eu lieu, `crash` la cause et la pile d'appels du plantage qui l'a causé.
 Le contenu vient du réseau : tout champ peut manquer ou être faux.
 """
 
@@ -27,6 +28,20 @@ ALERTS = (
     ((None, "bus_off"), "CAN bus-off", "Bus-off events"),
     ((None, "rx_dropped"), "frames dropped", "Dropped frames"),
 )
+
+# Raison du démarrage en cours (`reset` : nom d'esp_reset_reason, "sleep" au réveil de veille) : libellé, panne ou non.
+RESETS = {
+    "sleep": ("woke from sleep", False),
+    "poweron": ("power on", False),
+    "sw": ("software restart", False),
+    "brownout": ("supply voltage drop (brownout)", True),
+    "pwr_glitch": ("power glitch", True),
+    "panic": ("crash", True),
+    "int_wdt": ("crash (interrupt watchdog)", True),
+    "task_wdt": ("crash (task watchdog)", True),
+    "wdt": ("crash (watchdog)", True),
+    "cpu_lockup": ("crash (CPU lockup)", True),
+}
 
 
 def read_status(path: Path) -> dict[str, Any] | None:
@@ -119,6 +134,22 @@ def _plan_fact(status: dict[str, Any]) -> dict[str, Any]:
     return {"label": "Poll list", "value": value}
 
 
+def _reset_facts(status: dict[str, Any]) -> list[dict[str, Any]]:
+    reset = status.get("reset")
+    if not isinstance(reset, str):
+        return [{"label": "Last restart", "value": "–"}]
+    text, fault = RESETS.get(reset, (reset, False))
+    crash = _block(status, "crash")
+    reason = crash.get("reason")
+    if isinstance(reason, str) and reason:
+        text += f": {reason}"
+    facts = [{"label": "Last restart", "value": text, "alert": fault}]
+    backtrace = crash.get("backtrace")
+    if isinstance(backtrace, list) and backtrace:
+        facts.append({"label": "Crash backtrace", "value": " ".join(str(pc) for pc in backtrace)})
+    return facts
+
+
 def _facts(status: dict[str, Any], age: float | None) -> list[dict[str, Any]]:
     archive = _block(status, "archive")
     poll = _block(status, "poll")
@@ -145,6 +176,7 @@ def _facts(status: dict[str, Any], age: float | None) -> list[dict[str, Any]]:
         count = _count(_block(status, block), key)
         facts.append({"label": label, "value": str(count), "alert": count > 0})
     facts.append({"label": "Last error", "value": str(status.get("last_error") or "none")})
+    facts += _reset_facts(status)
     facts.append({"label": "Firmware", "value": str(status.get("firmware", "–"))})
     return facts
 

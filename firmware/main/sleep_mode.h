@@ -14,3 +14,5 @@ void sleep_mode_start(sleep_prepare_t prepare);
 void sleep_mode_force(void);
 /* XV : « XV <mV> <état> » puis le bilan de la veille précédente, gardé en mémoire RTC à travers le redémarrage. */
 size_t sleep_mode_report(char *out, size_t size);
+/* Ce démarrage est le réveil d'une veille (tension remontée) : vrai avant comme après sleep_mode_start. */
+bool sleep_mode_woke(void);

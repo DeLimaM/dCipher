@@ -74,7 +74,10 @@ Le pont ne repasse pas en enregistreur quand l'ordinateur part : la carte reste 
   `../docs/protocoles.md`.
 - `POST /api/device` : état de la carte, toutes les 30 s pendant une connexion qui dure (`state: uploading`,
   `upload_done`, `upload_total` en secteurs pendant un rattrapage ; `live` une fois à jour pendant une capture) : seul
-  retour d'état, pas de console.
+  retour d'état, pas de console. `reset` donne la raison du démarrage en cours (nom d'`esp_reset_reason`, `sleep` pour
+  le réveil de veille) ; après un plantage, `crash` en donne la cause et la pile d'appels (`main/reset_info.c` :
+  gestionnaire de panique enveloppé, mémoire RTC). Adresses à traduire avec l'ELF du même build :
+  `xtensa-esp32s3-elf-addr2line -pfiaC -e slcan_bridge.elf <adresses>`.
 - MicroLink : les sockets ordinaires échouent en `EHOSTUNREACH` tant que le tunnel n'est pas monté, d'où `tailnet_wake`.
   MicroLink n'ouvre qu'un relais DERP, codé en dur : `tools/fetch_tailnet.py` impose celui du NAS. Son identité est
   gardée en NVS (espaces `microlink`, `ml_peers`).

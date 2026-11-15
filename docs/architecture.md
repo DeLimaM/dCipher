@@ -407,7 +407,7 @@ Une base par session, écrite en WAL. L'index `sample_signal_ts (signal, ts)` se
     ├── sessions/
     ├── rejected/        fichiers reçus illisibles, gardés
     ├── index/           une empreinte SHA-256 par fichier reçu
-    └── status/          device.json, clock.json
+    └── status/          device.json, boots.jsonl, clock.json
 ```
 
 ## 10. Serveur du tableau de bord

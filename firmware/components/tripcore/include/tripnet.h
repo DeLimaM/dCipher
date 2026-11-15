@@ -61,6 +61,23 @@ tn_link_t tn_choose_link(const tn_inputs_t *in, bool hotspot_seen, int best_know
 
 bool tn_parse_now_ms(const char *json, uint64_t *out);
 
+#define TN_CRASH_REASON_SIZE 96u
+#define TN_CRASH_DEPTH 8u
+/* Plantage gardé à travers le redémarrage (reset_info.c) : cause donnée par ESP-IDF, adresses de la pile d'appels. */
+typedef struct {
+    char reason[TN_CRASH_REASON_SIZE];
+    uint32_t pcs[TN_CRASH_DEPTH];
+    uint8_t depth;
+} tn_crash_t;
+
+/* Nom court d'une raison d'esp_reset_reason() (rang dans esp_reset_reason_t) ; « sleep » pour le réveil de veille,
+ * qui passe par esp_restart(). */
+const char *tn_reset_name(int reason, bool woke_from_sleep);
+/* Champs JSON de l'état sur le démarrage en cours : « ,"reset":"<nom>" », puis « ,"crash":{…} » si un plantage l'a
+ * causé (`crash` non nul). Les guillemets et les caractères de contrôle de la cause sont remplacés. 0 si `size` ne
+ * suffit pas. */
+size_t tn_reset_json(char *out, size_t size, const char *reset, const tn_crash_t *crash);
+
 typedef enum { TN_ACK_ERROR, TN_ACK_OK, TN_ACK_REFUSED } tn_ack_t;
 /* Accusé d'un morceau d'archive (PUT /api/archive) : statut 200, la même empreinte, et le NAS a tout jusqu'à `upto`. */
 bool tn_parse_archive_ack(int http_status, const char *json, const char *sha256, uint32_t upto);
