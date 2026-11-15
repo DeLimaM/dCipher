@@ -2,6 +2,7 @@
 
 L'archive du bus entier (microSD du WiCAN) arrive à part, par morceaux de secteurs bruts (`/api/archive`,
 `core/archive.py`). Les trajets se tirent soit d'elle, soit des captures filtrées (`TripStore.trips_from`).
+La carte vient chercher ici la liste de ses requêtes de lecture (`/api/poll`, `core/pollplan.py`).
 
 Pour la carte : garde le fichier reçu, puis produit `.log` et `.sqlite`. Pour le laptop (`sync.py`) : copie telle
 quelle, écrite au fil de l'eau sur le disque. Derrière un jeton. Seul ce service écrit dans le dossier des trajets ;
@@ -23,6 +24,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from ..core.archive import CARD_ID, SECTOR_SIZE, ArchiveFormatError
+from ..core.pollplan import PollPlanError, poll_plan
 from ..core.tripfile import TripFormatError
 from ..core.tripstore import (
     BAD_HASH,
@@ -59,6 +61,13 @@ SESSION_FILE_PATH = re.compile(r"/api/session-file/([^/]+)")
 
 
 def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
+    try:
+        plan: dict[str, Any] | None = poll_plan(store.defs)
+        plan_error = ""
+    except PollPlanError as exc:
+        plan, plan_error = None, str(exc)
+        print(f"ingest: liste d'interrogation refusée, la carte garde la sienne : {exc}", flush=True)
+
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = "ecu-ingest"
@@ -66,10 +75,12 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
         def log_message(self, format: str, *args: Any) -> None:
             return
 
-        def _json(self, value: dict[str, Any], status: HTTPStatus = HTTPStatus.OK) -> None:
+        def _json(self, value: dict[str, Any], status: HTTPStatus = HTTPStatus.OK, etag: str = "") -> None:
             body = json.dumps(value).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
+            if etag:
+                self.send_header("ETag", f'"{etag}"')
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -134,16 +145,29 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 self._json({"ok": True, "now_ms": int(time.time() * 1000), "clock_offset_s": store.clock_offset()})
                 return
             file_match = SESSION_FILE_PATH.fullmatch(path)
-            if path not in ("/api/sessions", "/api/trip-status") and file_match is None:
+            if path not in ("/api/sessions", "/api/trip-status", "/api/poll") and file_match is None:
                 self._refuse(HTTPStatus.NOT_FOUND, "introuvable")
             elif not self._authorized():
                 self._refuse(HTTPStatus.UNAUTHORIZED, "jeton refusé")
+            elif path == "/api/poll":
+                self._send_poll_plan()
             elif file_match is not None:
                 self._send_session_file(file_match.group(1))
             elif path == "/api/trip-status":
                 self._trip_status(parse_qs(urlsplit(self.path).query).get("sha256", [""])[0])
             else:
                 self._json({"files": store.list_files()})
+
+        def _send_poll_plan(self) -> None:
+            if plan is None:
+                self._json({"error": plan_error}, HTTPStatus.SERVICE_UNAVAILABLE)
+            elif self.headers.get("If-None-Match", "").strip('"') == plan["etag"]:
+                self.send_response(HTTPStatus.NOT_MODIFIED)
+                self.send_header("ETag", f'"{plan["etag"]}"')
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            else:
+                self._json(plan, etag=plan["etag"])
 
         def _trip_status(self, sha: str) -> None:
             if not SHA256_HEX.match(sha):

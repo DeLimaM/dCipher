@@ -446,10 +446,30 @@ Service `ingest`, port 30131. HTTP simple, jeton `Authorization: Bearer …`.
 | `POST /api/device` | oui | état JSON, 8 Kio au plus | `ok` |
 | `GET /api/sessions` | oui | | `files` : nom, taille, date |
 | `GET /api/trip-status` | oui | `sha256` | `known`, `session` |
+| `GET /api/poll` | oui | `If-None-Match` (facultatif) : `etag` de la liste détenue | liste d'interrogation, en-tête `ETag` ; 304 : inchangée ; 503 : liste refusée par le NAS |
 | `PUT /api/session-file/nom` | oui | `sha256`, `mtime_ns`, 8 Gio au plus | `sha256`, `outcome` |
 | `GET /api/session-file/nom` | oui | | fichier, `X-Content-SHA256`, `X-Mtime-Ns` |
 
 Codes d'erreur : 400 paramètre, 401 jeton, 404 inconnu, 409 fichier différent déjà présent, 411 longueur absente, 413 trop gros, 422 empreinte fausse.
+
+**Liste d'interrogation** (`GET /api/poll`, `core/pollplan.py`) : les requêtes de lecture de la carte, tirées de
+`definitions.yaml`, pour en changer sans flasher. Chaque requête repasse par la liste blanche ; la carte garde la
+sienne, figée dans le firmware. Le NAS refuse de servir (503) une liste que la carte ne pourrait pas tenir : plus de
+48 requêtes, intervalle sous 50 ms, période au-delà de 65 535 ms, service autre que 0x01 ou 0x22.
+
+```json
+{
+  "version": "2026-11-11.1", "defs_sha256": "…", "etag": "d6a0c2ccf70a2934",
+  "ecu": {"tx_id": 2016, "rx_id": 2024, "padding": 85},
+  "min_interval_ms": 50, "timeout_ms": 200,
+  "engine": {"can_id": 390, "first_byte": 0, "bytes": 2, "min_raw": 2400},
+  "requests": [{"name": "rpm", "service": 1, "ident": 12, "period_ms": 500}, …]
+}
+```
+
+`engine` : la carte n'interroge que moteur tournant, soit l'entier gros-boutiste de `bytes` octets lu à partir de
+`first_byte` dans la trame `can_id` au moins égal à `min_raw` (`null` : condition propre au firmware). `etag` ne
+dépend que du contenu servi : un commentaire changé dans `definitions.yaml` ne fait pas recharger la carte.
 
 Une connexion Wi-Fi de la carte (`net_session`) :
 

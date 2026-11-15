@@ -1,5 +1,6 @@
 """Réception des trajets de la carte : format, intégrité, reprise après coupure."""
 
+import dataclasses
 import hashlib
 import http.client
 import json
@@ -747,3 +748,39 @@ def test_serveur_referme_les_trajets_et_survit_a_une_erreur(tmp_path, monkeypatc
     server.service_actions()
     assert "fin de trajet impossible" in capsys.readouterr().out
     server.server_close()
+
+
+def lire_liste(server, etag=None, token=TOKEN):
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+    headers = {"Authorization": f"Bearer {token}"}
+    if etag is not None:
+        headers["If-None-Match"] = etag
+    conn.request("GET", "/api/poll", headers=headers)
+    reponse = conn.getresponse()
+    corps = reponse.read()
+    conn.close()
+    return reponse.status, reponse.getheader("ETag"), json.loads(corps) if corps else None
+
+
+def test_liste_d_interrogation_servie_a_la_carte(serveur):
+    code, etag, liste = lire_liste(serveur)
+    assert code == 200 and etag == f'"{liste["etag"]}"'
+    assert liste["requests"][0] == {"name": "rpm", "service": 1, "ident": 0x0C, "period_ms": 500}
+    assert lire_liste(serveur, etag) == (304, etag, None)
+    assert lire_liste(serveur, liste["etag"])[0] == 304
+    assert lire_liste(serveur, '"autre"')[0] == 200
+    assert lire_liste(serveur, token="x" * 40)[0] == 401
+
+
+def test_liste_d_interrogation_invalide_non_servie(magasin, capsys):
+    magasin.defs = dataclasses.replace(magasin.defs, min_interval=0.01)
+    server = make_ingest_server(magasin, TOKEN, "127.0.0.1", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        code, _, reponse = lire_liste(server)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert code == 503 and "min_interval" in reponse["error"]
+    assert "la carte garde la sienne" in capsys.readouterr().out

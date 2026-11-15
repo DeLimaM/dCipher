@@ -50,6 +50,17 @@ class Derived:
 
 
 @dataclass(frozen=True)
+class EngineGate:
+    """Moteur tournant d'après une trame diffusée : entier gros-boutiste de `nbytes` octets à partir de `first_byte`,
+    au moins `min_raw`. La carte n'interroge le calculateur que moteur tournant."""
+
+    can_id: int
+    first_byte: int
+    nbytes: int
+    min_raw: int
+
+
+@dataclass(frozen=True)
 class Broadcast:
     """Valeur lue dans une trame diffusée sur le bus, sans requête."""
 
@@ -75,6 +86,7 @@ class Definitions:
     signals: tuple[Signal, ...]
     derived: tuple[Derived, ...]
     broadcast: tuple[Broadcast, ...]
+    engine: EngineGate | None
     _by_key: dict[tuple[int, int], Signal] = field(repr=False, compare=False)
     _by_can_id: dict[int, tuple[Broadcast, ...]] = field(repr=False, compare=False)
 
@@ -100,6 +112,19 @@ def _positive(entry: dict[str, Any], key: str, default: float, where: str) -> fl
     if not isinstance(value, int | float) or isinstance(value, bool) or value <= 0:
         raise DefinitionError(f"{where} : « {key} » must be a number > 0")
     return float(value)
+
+
+def _engine_gate(poll: dict[str, Any]) -> EngineGate | None:
+    entry = poll.get("engine")
+    if entry is None:
+        return None
+    if not isinstance(entry, dict):
+        raise DefinitionError("poll.engine : must be a mapping")
+    where = "poll.engine"
+    first_byte = _int(entry, "first_byte", 0, 7, where)
+    nbytes = _int(entry, "bytes", 1, 8 - first_byte, where)
+    can_id = _int(entry, "can_id", 0, 0x7FF, where)
+    return EngineGate(can_id, first_byte, nbytes, _int(entry, "min_raw", 0, (1 << 8 * nbytes) - 1, where))
 
 
 def _formula(text: Any, where: str) -> Formula:
@@ -245,6 +270,7 @@ def parse(text: str) -> Definitions:
         signals=signals,
         derived=tuple(derived),
         broadcast=broadcast,
+        engine=_engine_gate(poll),
         _by_key=by_key,
         _by_can_id=by_can_id,
     )
