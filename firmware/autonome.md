@@ -48,6 +48,8 @@ Le pont ne repasse pas en enregistreur quand l'ordinateur part : la carte reste 
   (`If-None-Match` : rien ne transite si elle n'a pas changé), contrôlée par `tc_poll_plan_parse` (lecture seule,
   bornes), gardée en NVS (`main/poll_plan.c`) et prise entre deux requêtes. Sans liste gardée : celle compilée dans le
   firmware (`TC_POLL_PLAN_DEFAULT`, `tools/gen_tables.py`). La liste porte aussi la condition « moteur tournant ».
+  L'état envoyé au NAS dit d'où vient la liste en service (`plan.source`) : `nas` dès que le NAS l'a servie ou
+  confirmée (304), `firmware` sinon.
 - Une requête à la fois, 50 ms au moins, chaque trame passée par `slcan_tx_allowed`.
 - Un PID muet 5 fois de suite est retiré (`TC_POLL_MAX_MISSES`), un DID hors plage après 3 refus ; événement
   `signal_dropped`. Arrêt au bus-off, à un état d'erreur ou au refus du service (NRC 0x11) jusqu'au prochain démarrage

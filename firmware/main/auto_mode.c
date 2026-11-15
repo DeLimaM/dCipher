@@ -99,7 +99,7 @@ static tc_poll_plan_t s_plan_next;
 static atomic_bool s_plan_new;
 static char s_plan_etag[TC_POLL_ETAG_SIZE];
 static char s_plan_version[TC_POLL_VERSION_SIZE];
-static bool s_plan_from_nas;
+static bool s_plan_from_nas; /* liste reçue du NAS ou confirmée par lui (304) : tâche réseau, et le démarrage */
 
 static uint64_t now_ms(void)
 {
@@ -695,7 +695,11 @@ static void fetch_plan(void)
     }
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
-    if (status == 304 || status < 0) {
+    if (status < 0) {
+        return;
+    }
+    if (status == 304) {
+        s_plan_from_nas = true; /* la liste en service est celle du NAS, même compilée dans le firmware */
         return;
     }
     tc_poll_plan_t plan;
@@ -704,6 +708,7 @@ static void fetch_plan(void)
         return;
     }
     if (strcmp(plan.etag, s_plan_etag) == 0) {
+        s_plan_from_nas = true;
         return;
     }
     if (!poll_plan_save(s_plan_text, (size_t)len)) {
