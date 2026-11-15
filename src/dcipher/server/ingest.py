@@ -138,6 +138,39 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 except (BrokenPipeError, ConnectionResetError):
                     self.close_connection = True  # le laptop a coupé : il recommencera
 
+        def do_HEAD(self) -> None:
+            # Le laptop demande si un fichier de session prolonge sa copie (trajet complété après qu'il l'a tiré) :
+            # 200 si les `prefix_size` premiers octets ont l'empreinte `prefix_sha256`, 409 sinon. Jamais de corps.
+            url = urlsplit(self.path)
+            file_match = SESSION_FILE_PATH.fullmatch(url.path)
+            if file_match is None:
+                status = HTTPStatus.NOT_FOUND
+            elif not self._authorized():
+                status = HTTPStatus.UNAUTHORIZED
+            else:
+                status = self._prefix_status(file_match.group(1), parse_qs(url.query))
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def _prefix_status(self, name: str, query: dict[str, list[str]]) -> HTTPStatus:
+            sha = query.get("prefix_sha256", [""])[0]
+            try:
+                size = int(query.get("prefix_size", [""])[0])
+            except ValueError:
+                return HTTPStatus.BAD_REQUEST
+            if not SESSION_FILE.fullmatch(name) or not SHA256_HEX.match(sha) or size < 0:
+                return HTTPStatus.BAD_REQUEST
+            path = store.sessions / name
+            if not path.is_file():
+                return HTTPStatus.NOT_FOUND
+            digest, left = hashlib.sha256(), size
+            with path.open("rb") as fh:
+                while left and (chunk := fh.read(min(READ_CHUNK, left))):
+                    digest.update(chunk)
+                    left -= len(chunk)
+            return HTTPStatus.OK if not left and digest.hexdigest() == sha else HTTPStatus.CONFLICT
+
         def do_GET(self) -> None:
             path = urlsplit(self.path).path
             if path == "/api/health":

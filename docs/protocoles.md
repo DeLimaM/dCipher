@@ -430,6 +430,7 @@ Service `ingest`, port 30131. HTTP simple, jeton `Authorization: Bearer …`.
 | `GET /api/poll` | oui | `format` : `json` (défaut) ou `text` (lu par la carte) ; `If-None-Match` (facultatif) : `etag` de la liste détenue | liste d'interrogation, en-tête `ETag` ; 304 : inchangée ; 400 : format inconnu ; 503 : liste refusée par le NAS |
 | `PUT /api/session-file/nom` | oui | `sha256`, `mtime_ns`, 8 Gio au plus | `sha256`, `outcome` |
 | `GET /api/session-file/nom` | oui | | fichier, `X-Content-SHA256`, `X-Mtime-Ns` |
+| `HEAD /api/session-file/nom` | oui | `prefix_size`, `prefix_sha256` : début de la copie du laptop | 200 : le fichier commence par ces octets ; 409 : non ; jamais de corps |
 
 Codes d'erreur : 400 paramètre, 401 jeton, 404 inconnu, 409 fichier différent déjà présent, 411 longueur absente, 413 trop gros, 422 empreinte fausse.
 
@@ -555,6 +556,12 @@ sequenceDiagram
         N-->>L: fichier, X-Content-SHA256, X-Mtime-Ns
         L->>L: vérifie, garde la date, renomme
     end
+    loop Trajets complétés par le NAS
+        L->>N: HEAD /api/session-file/nom?prefix_size=…&prefix_sha256=… (.bin, .log)
+        N-->>L: 200 prolonge, 409 non
+        L->>N: GET .bin, .log, .sqlite si tout prolonge
+        L->>L: vérifie, renomme les trois ensemble
+    end
 ```
 
 La base est transférée en dernier, parce que c'est elle qui fait apparaître le trajet dans le tableau de bord.
@@ -572,7 +579,11 @@ flowchart TB
     SIZE -->|oui| SAME["Rien à faire"]
     SIZE -->|non| RED{".redecode.sqlite ?"}
     RED -->|oui| NEW["Le plus récent gagne"]
-    RED -->|non| CONF["Conflit signalé, rien n'est touché"]
+    RED -->|non| GROW{"Trajet de la carte (.bin) plus long<br/>sur le NAS, rien de plus long ici ?"}
+    GROW -->|non| CONF["Conflit signalé, rien n'est touché"]
+    GROW -->|oui| PREF{"Le NAS confirme :<br/>.bin et .log prolongent<br/>ceux du laptop ?"}
+    PREF -->|oui| TAKE[".bin, .log, .sqlite du NAS<br/>repris ensemble"]
+    PREF -->|non| CONF
 ```
 
 Aucune suppression n'est propagée. Code de sortie 3 : NAS injoignable, normal hors réseau.

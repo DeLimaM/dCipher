@@ -7,6 +7,7 @@ import os
 import shutil
 import sqlite3
 import threading
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -301,6 +302,22 @@ def test_coupure_pendant_un_transfert(nas, laptop, monkeypatch):
         run_sync(config, laptop, now=NOW)
 
 
+def test_coupure_pendant_un_telechargement_rien_ne_traine(nas, laptop, monkeypatch):
+    store, config, _ = nas
+    store.store(trip_bytes(TRAJET), 7, 61000, now=NOW)
+    vrai = http.client.HTTPResponse.read
+
+    def coupe(self, *args):
+        if self.getheader("X-Content-SHA256"):
+            raise ConnectionResetError("coupé")
+        return vrai(self, *args)
+
+    monkeypatch.setattr(http.client.HTTPResponse, "read", coupe)
+    with pytest.raises(sync.Unreachable, match="coupé"):
+        run_sync(config, laptop, PULL, now=NOW)
+    assert list(laptop.iterdir()) == [laptop / ".sync.lock"]
+
+
 def test_refus_d_un_fichier_n_arrete_pas_les_autres(nas, laptop, monkeypatch):
     store, config, _ = nas
     session(laptop)
@@ -332,6 +349,140 @@ def test_telechargement_refuse(nas, laptop):
     _, config, _ = nas
     assert sync.Nas(config).download(laptop / f"{A}.log") == "HTTP 404"
     assert noms(laptop) == []
+
+
+# ------------------------------------------------ trajet complété par le NAS ----
+
+
+def trajet_tire(nas, laptop):
+    """Un trajet de la carte publié par le NAS, déjà tiré par le laptop."""
+    store, config, _ = nas
+    session_id = store.store(trip_bytes(TRAJET), 7, 61000, now=NOW).session_id
+    assert run_sync(config, laptop, now=NOW).pulled == 3
+    return session_id
+
+
+def complete_sur_le_nas(store, session_id, reecrits=()):
+    """Le NAS republie le trajet plus long : `.bin` et `.log` prolongés (début changé pour `reecrits`), base refaite."""
+    for kind in ("bin", "log"):
+        fichier = store.sessions / f"{session_id}.{kind}"
+        contenu = fichier.read_bytes()
+        if kind in reecrits:
+            contenu = bytes([contenu[0] ^ 1]) + contenu[1:]
+        fichier.write_bytes(contenu + b"la suite du trajet")
+    base = store.sessions / f"{session_id}.sqlite"
+    taille = base.stat().st_size
+    with closing(sqlite3.connect(base)) as db:
+        db.executemany("INSERT INTO sample (ts, signal, value) VALUES (?, 1, 0)", [(t,) for t in range(5000)])
+        db.commit()
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    assert base.stat().st_size > taille
+
+
+def contenus(dossier, session_id):
+    return {kind: (dossier / f"{session_id}.{kind}").read_bytes() for kind in ("bin", "log", "sqlite")}
+
+
+def test_trajet_complete_par_le_nas_repris_en_entier(nas, laptop, capsys):
+    store, config, _ = nas
+    session_id = trajet_tire(nas, laptop)
+    (laptop / f"{session_id}.sqlite-shm").write_bytes(b"perime")
+    complete_sur_le_nas(store, session_id)
+    rapport = run_sync(config, laptop, now=NOW)
+    assert rapport.ok and rapport.pulled == 3
+    assert contenus(laptop, session_id) == contenus(store.sessions, session_id)
+    assert not (laptop / f"{session_id}.sqlite-shm").exists()
+    assert f"take {session_id}" in capsys.readouterr().out
+    assert run_sync(config, laptop, now=NOW).pulled == 0
+
+
+@pytest.mark.parametrize("reecrit", ["bin", "log"])
+def test_trajet_reecrit_sur_le_nas_reste_en_conflit(nas, laptop, monkeypatch, reecrit):
+    store, config, _ = nas
+    session_id = trajet_tire(nas, laptop)
+    avant = contenus(laptop, session_id)
+    complete_sur_le_nas(store, session_id, reecrits=(reecrit,))
+    monkeypatch.setattr(sync.Nas, "fetch", lambda *_: pytest.fail("rien ne doit être téléchargé"))
+    rapport = run_sync(config, laptop, now=NOW)
+    assert rapport.conflicts == [f"{session_id}.{kind}" for kind in ("bin", "log", "sqlite")]
+    assert rapport.pulled == 0 and contenus(laptop, session_id) == avant
+
+
+def test_trajet_complete_coupe_en_route_rien_de_remplace(nas, laptop, monkeypatch):
+    store, config, _ = nas
+    session_id = trajet_tire(nas, laptop)
+    avant = contenus(laptop, session_id)
+    complete_sur_le_nas(store, session_id)
+    vrai = sync.Nas.fetch
+
+    def fetch(self, target):
+        return (None, "HTTP 500") if target.suffix == ".log" else vrai(self, target)
+
+    monkeypatch.setattr(sync.Nas, "fetch", fetch)
+    rapport = run_sync(config, laptop, now=NOW)
+    assert rapport.errors == [f"{session_id}.log: HTTP 500"] and rapport.pulled == 0
+    assert contenus(laptop, session_id) == avant
+    assert [p.name for p in laptop.iterdir() if p.name.endswith(".tmp")] == []
+    monkeypatch.undo()
+    assert run_sync(config, laptop, now=NOW).pulled == 3
+    assert contenus(laptop, session_id) == contenus(store.sessions, session_id)
+
+
+def test_trajet_complete_essai_a_blanc_et_envoi_seul(nas, laptop, capsys):
+    store, config, _ = nas
+    session_id = trajet_tire(nas, laptop)
+    avant = contenus(laptop, session_id)
+    complete_sur_le_nas(store, session_id)
+    rapport = run_sync(config, laptop, dry_run=True, now=NOW)
+    assert rapport.ok and rapport.pulled == 3 and f"would take {session_id}" in capsys.readouterr().out
+    rapport = run_sync(config, laptop, PUSH, now=NOW)
+    assert rapport.ok and (rapport.pushed, rapport.pulled) == (0, 0)
+    assert contenus(laptop, session_id) == avant
+
+
+def tailles(**fichiers):
+    return {f"{A}.{kind.replace('_', '.')}": FileInfo(taille, 1) for kind, taille in fichiers.items()}
+
+
+@pytest.mark.parametrize(
+    ("ici", "la_bas", "occupe", "complete"),
+    [
+        (tailles(bin=10, log=5, sqlite=3), tailles(bin=20, log=8, sqlite=4), set(), True),
+        (tailles(bin=10, log=5, sqlite=3), tailles(bin=10, log=8, sqlite=4), set(), True),  # .bin déjà repris
+        (tailles(bin=10, sqlite=3), tailles(bin=20, sqlite=3), set(), True),  # base de même taille : reprise aussi
+        (tailles(bin=20, log=5), tailles(bin=10, log=8), set(), False),  # plus long ici
+        (tailles(bin=10, log=8), tailles(bin=20, log=5), set(), False),
+        (tailles(bin=10, log=5, sqlite=3), tailles(bin=10, log=5, sqlite=4), set(), False),  # base seule
+        (tailles(log=5, sqlite=3), tailles(log=8, sqlite=4), set(), False),  # session du laptop, sans .bin
+        (tailles(bin=10, dids_json=1), tailles(bin=20, dids_json=2), set(), False),
+        (tailles(bin=10, log=5), tailles(bin=20, log=8, sqlite=4), {f"{A}.sqlite"}, False),  # en cours ici
+    ],
+)
+def test_plan_trajet_complete_par_le_nas(ici, la_bas, occupe, complete):
+    plan = make_plan(ici, la_bas, occupe)
+    attendus = [n for n in (f"{A}.bin", f"{A}.log", f"{A}.sqlite") if n in ici and n in la_bas]
+    assert plan.completed == ({A: attendus} if complete else {})
+    assert bool(plan.conflicts) != complete
+
+
+def test_prolongement_verifie_par_le_nas(nas):
+    store, _, server = nas
+    (store.sessions / f"{A}.log").write_bytes(b"abcdef")
+
+    def tete(debut, nom=f"{A}.log", token=TOKEN):
+        requete = f"prefix_size={len(debut)}&prefix_sha256={hashlib.sha256(debut).hexdigest()}"
+        return appel(server, "HEAD", f"/api/session-file/{nom}?{requete}", token=token)
+
+    assert tete(b"abc") == (200, b"")
+    assert tete(b"abcdef")[0] == tete(b"")[0] == 200
+    assert tete(b"abd")[0] == tete(b"abcdefg")[0] == 409
+    assert tete(b"abc", nom=f"{B}.log")[0] == 404
+    assert tete(b"abc", nom="pas-une-session.txt")[0] == 400
+    assert tete(b"abc", token="faux")[0] == 401
+    assert appel(server, "HEAD", "/api/sessions")[0] == 404
+    zeros = "0" * 64
+    for requete in (f"prefix_size=x&prefix_sha256={zeros}", f"prefix_size=-1&prefix_sha256={zeros}", "prefix_size=1"):
+        assert appel(server, "HEAD", f"/api/session-file/{A}.log?{requete}")[0] == 400
 
 
 # ---------------------------------------------------------- côté NAS ----

@@ -82,16 +82,22 @@ l'USB : elles partent au NAS par le réseau.
 
 ## Synchro avec le NAS (`dcipher sync`, `push`, `pull`)
 
-`sync.py` : chaque côté reçoit ce qui lui manque, par `ingest` (`GET /api/sessions`, `PUT` et `GET /api/session-file/<nom>`).
+`sync.py` : chaque côté reçoit ce qui lui manque, par `ingest` (`GET /api/sessions`, `PUT`, `GET` et `HEAD /api/session-file/<nom>`).
 Rien à lancer à la main : `banc/enregistrer.sh` synchronise à la fin, le timer `dcipher-sync.timer` (`deploy/laptop/`,
 copié dans `~/.config/systemd/user/`) passe toutes les 15 min. Code 3 = NAS injoignable, normal hors réseau. Réglages
 dans `board.env` : `SYNC_URL` (adresse du NAS sur le tailnet, repli sur `INGEST_URL`) et `INGEST_TOKEN`.
 
 - Liste fermée de fichiers (`.log`, `.sqlite`, `.redecode.sqlite`, `.bin`, `.dids.json`) : jamais de `-wal`, `-shm`, ni de temporaire.
 - Session en cours (pas de fin notée, écrite il y a moins de 10 min) : ignorée. Coupée net : journal WAL vidé, puis envoyée.
-- Fichiers comparés par nom et taille ; taille différente = **conflit signalé, rien n'est touché** (par exemple un
-  trajet recollé par le NAS après avoir été rapatrié). Seuls les `.redecode.sqlite` changent : le plus récent gagne, à
-  la seconde près. Aucune suppression propagée. Empreinte SHA-256 vérifiée à chaque transfert.
+- Fichiers comparés par nom et taille ; taille différente = **conflit signalé, rien n'est touché**. Les
+  `.redecode.sqlite` changent : le plus récent gagne, à la seconde près. Aucune suppression propagée. Empreinte SHA-256
+  vérifiée à chaque transfert.
+- Trajet complété par le NAS après avoir été rapatrié (fermé faute de données reçues pendant 150 s, puis rouvert quand
+  la carte reprend l'envoi) : `.bin` ou `.log` plus long sur le NAS, aucun plus long sur le laptop, rien d'autre de
+  différent. Le NAS vérifie (`HEAD /api/session-file/<nom>`) que son `.bin` et son `.log` commencent par ceux du
+  laptop ; si oui, le laptop reprend `.bin`, `.log` et `.sqlite` du NAS, tous ou aucun (téléchargés puis renommés
+  ensemble). Sinon : conflit, rien n'est téléchargé. Un trajet redaté entre deux publications ne se prolonge pas
+  octet pour octet et reste en conflit.
 - Le jeton de la carte donne aussi accès en lecture aux trajets : même réseau requis (LAN ou tailnet).
 - Alias `dcipher` du `~/.zshrc` : sans argument, enregistre (`banc/enregistrer.sh`) ; avec arguments, équivaut à la commande `dcipher`.
 
