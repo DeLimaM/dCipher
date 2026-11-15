@@ -441,7 +441,7 @@ Service `ingest`, port 30131. HTTP simple, jeton `Authorization: Bearer …`.
 |---|---|---|---|
 | `GET /api/health` | non | | `ok`, `now_ms`, `clock_offset_s` |
 | `PUT /api/trip` | oui | `sha256`, `boot`, `uptime_ms`, trajet binaire, 32 Mio au plus | `sha256`, `session`, `decoded`, `duplicate`, `approximate_time` |
-| `PUT /api/archive` | oui | archive du bus entier : `card`, `first`, `count`, `sha256`, `boot`, `count` secteurs bruts de 4 Kio, 1 Mio au plus | `sha256`, `next` (prochain secteur attendu), `stored`, `duplicate`, `gaps` ; 422 : secteur refusé |
+| `PUT /api/archive` | oui | archive du bus entier : `card`, `first`, `count`, `sha256`, `boot` et `uptime_ms` (facultatifs, pour dater), `count` secteurs bruts de 4 Kio, 1 Mio au plus | `sha256`, `next` (prochain secteur attendu), `stored`, `duplicate`, `gaps` ; 422 : secteur refusé |
 | `POST /api/trip/live` | oui | capture en cours : `boot`, `session`, `offset`, `uptime_ms`, morceau binaire, 64 Kio au plus | `offset`, `session` (trajet ouvert) ; 409 : `offset` où reprendre ; 422 : capture refusée |
 | `POST /api/device` | oui | état JSON, 8 Kio au plus | `ok` |
 | `GET /api/sessions` | oui | | `files` : nom, taille, date |

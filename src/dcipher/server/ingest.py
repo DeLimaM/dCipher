@@ -1,7 +1,7 @@
 """Réception des trajets : ceux de la carte (`/api/trip`) et les fichiers de session du laptop (`/api/session-file`).
 
 L'archive du bus entier (microSD du WiCAN) arrive à part, par morceaux de secteurs bruts (`/api/archive`,
-`core/archive.py`) : elle ne donne aucun trajet, elle se garde pour un décodage ultérieur.
+`core/archive.py`). Les trajets se tirent soit d'elle, soit des captures filtrées (`TripStore.trips_from`).
 
 Pour la carte : garde le fichier reçu, puis produit `.log` et `.sqlite`. Pour le laptop (`sync.py`) : copie telle
 quelle, écrite au fil de l'eau sur le disque. Derrière un jeton. Seul ce service écrit dans le dossier des trajets ;
@@ -182,10 +182,13 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
             card, sha = query.get("card", [""])[0], query.get("sha256", [""])[0]
             try:
                 first, count = int(query.get("first", [""])[0]), int(query.get("count", [""])[0])
+                # Facultatifs : l'heure de la carte, pour dater une capture qui n'a pas encore de repère.
+                boot, uptime_ms = int(query.get("boot", ["0"])[0]), int(query.get("uptime_ms", ["0"])[0])
             except ValueError:
                 self._refuse(HTTPStatus.BAD_REQUEST, "first et count requis")
                 return
-            if not CARD_ID.match(card) or not SHA256_HEX.match(sha) or first < 1 or count < 1:
+            ids_ok = CARD_ID.match(card) and SHA256_HEX.match(sha)
+            if not ids_ok or min(first, count) < 1 or min(boot, uptime_ms) < 0:
                 self._refuse(HTTPStatus.BAD_REQUEST, "card, sha256, first ou count refusé")
                 return
             length = self._length(MAX_ARCHIVE_BYTES)
@@ -201,7 +204,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 self._json({"error": "empreinte fausse"}, HTTPStatus.UNPROCESSABLE_ENTITY)
                 return
             try:
-                result = store.archive.receive(card, first, body)
+                result = store.receive_archive(card, first, body, boot, uptime_ms)
             except ArchiveFormatError as exc:
                 self._json({"error": str(exc)}, HTTPStatus.UNPROCESSABLE_ENTITY)
                 return
@@ -337,7 +340,7 @@ class IngestServer(ThreadingHTTPServer):
             return
         self._settled_at = now
         try:
-            self.store.captures.settle()
+            self.store.settle()
         except Exception as exc:
             print(f"ingest: fin de trajet impossible : {exc}", flush=True)
 

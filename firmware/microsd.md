@@ -1,7 +1,8 @@
 # microSD du WiCAN Pro : archive du bus entier
 
 Le journal interne ne garde que les trames filtrées. Avec une microSD, le WiCAN Pro archive en plus **toutes** les
-trames 11 bits du bus, puis les envoie au NAS par les réseaux connus. La Waveshare n'a pas de lecteur (`XD none`).
+trames 11 bits du bus, puis les envoie au NAS par le lien du moment (réseau connu ou partage de connexion). La
+Waveshare n'a pas de lecteur (`XD none`).
 
 ## Mise en service
 
@@ -47,8 +48,9 @@ Un firmware sans archive ignore la carte, qui peut rester en place.
   capture est coupée entre deux enregistrements, puis reprend en un morceau neuf (en-tête, puis événement
   `archive_gap` = 6, nombre d'enregistrements perdus, compté dans `archive_lost`).
 - 3 écritures ratées de suite : archive abandonnée jusqu'au prochain démarrage (`state: failed`).
-- Envoi par la tâche réseau, **réseaux connus seulement, jamais le partage de connexion** (données mobiles) : après
-  les captures filtrées ; contact mis, en alternance avec le direct. Morceaux de 64 secteurs (256 Ko), relus et
+- Envoi par la tâche réseau, sur le lien du moment, comme les captures filtrées : un réseau connu, ou à défaut le
+  **partage de connexion** (données mobiles, ~45 Mo par heure de conduite). Après les captures filtrées ; contact mis,
+  en alternance avec le direct, qui passe toujours d'abord. Morceaux de 64 secteurs (256 Ko), 16 (64 Ko) par le partage, relus et
   contrôlés sur la carte, empreinte SHA-256. Le NAS refuse ou ne répond pas comme attendu : rien n'est marqué, nouvel
   essai dans 10 min. Un secteur illisible en tête est sauté (`skipped`) : le NAS voit un trou.
 - Veille et bascule en pont : capture fermée, tampons écrits, point de reprise posé, puis arrêt de la tâche `sd`
@@ -70,4 +72,5 @@ Côté laptop : `dcipher board sd`, `dcipher board sd-check --erase` (`src/dciph
 - Chaque capture devient `archive/<carte>/<numéro du premier secteur>.bin`, lisible par `parse_trip`. Un trou ferme
   la capture en cours ; la suite sans début est écartée (`orphans` dans `state.json`). Renvoi d'un morceau déjà reçu :
   ignoré (`duplicate`). Coupure entre données et état : réparée au morceau suivant.
-- Une archive n'est rattachée à aucun trajet et n'est pas convertie en `.log` : `parse_trip` la lit telle quelle.
+- Avec `dcipher ingest --trips-from archive`, les trajets, le direct et le tableau de bord sont tirés de l'archive
+  (`../docs/synchro.md`) ; sinon elle n'est rattachée à aucun trajet, et `parse_trip` la lit telle quelle.

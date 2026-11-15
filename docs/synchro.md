@@ -20,6 +20,14 @@ La carte n'envoie que des *captures* brutes (`../firmware/autonome.md`) ; **le N
   lecture seule.
 - `POST /api/device` : état de la carte dans `status/device.json`. `GET /api/health` donne `now_ms`.
 - `PUT /api/archive` : archive du bus entier de la microSD (`../firmware/microsd.md`).
+- **Source des trajets** : `dcipher ingest --trips-from captures` (défaut) ou `archive`. Avec `archive`, chaque morceau
+  reçu de l'archive est découpé et décodé au fil de l'eau (`core/captures.py`, état dans `data/bus/<carte>/`, captures
+  lues dans `data/archive/<carte>/`) : direct, trajets et tableau de bord viennent du bus entier, sans filtre. Les
+  captures filtrées sont alors gardées et accusées sans donner de trajet ; avec `captures`, c'est l'archive qui est
+  seulement gardée. Datation d'une capture de l'archive : sur son premier morceau reçu (repère d'heure, même démarrage
+  de la carte si `boot` et `uptime_ms` sont fournis, compteur de minutes du véhicule, heure de réception).
+- Les captures se relisent par blocs (`TripReader`) et un trajet fermé s'écrit au fil de l'eau (`TripWriter`) : la
+  mémoire du service ne dépend pas de la longueur d'un trajet.
 - Déploiement : `../deploy/nas/README.md`.
 
 ## Découpage en trajets (`core/tripcut.py`, seul endroit)

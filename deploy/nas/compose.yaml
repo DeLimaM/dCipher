@@ -35,8 +35,10 @@ services:
     environment:
       PYTHONPATH: /src/src
     # Toutes les interfaces, comme dash : LAN pour la carte, Tailscale pour la synchro du laptop. Jeton obligatoire.
+    # Trajets tirés de l'archive du bus entier ; les captures filtrées sont gardées sans donner de trajet.
     command: ["python", "-m", "dcipher.cli", "ingest", "--defs", "/src/definitions.yaml", "--root", "/data",
-              "--token-file", "/run/secrets/ingest-token", "--host", "0.0.0.0", "--port", "30131"]
+              "--token-file", "/run/secrets/ingest-token", "--host", "0.0.0.0", "--port", "30131",
+              "--trips-from", "archive"]
     volumes:
       - /mnt/apps/dCipher/data:/data
       - /mnt/apps/dCipher/config/ingest-token:/run/secrets/ingest-token:ro

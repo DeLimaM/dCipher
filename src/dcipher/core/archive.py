@@ -50,6 +50,8 @@ class ArchiveResult:
     stored: int
     duplicate: int
     gaps: int
+    # Ce qui vient d'être écrit, par capture : (nom du fichier sans `.bin`, offset dans le fichier, octets).
+    written: tuple[tuple[str, int, bytes], ...] = ()
 
 
 def parse_sector(raw: bytes, card_id: int) -> Sector:
@@ -108,6 +110,7 @@ class ArchiveStore:
             folder.mkdir(parents=True, exist_ok=True)
             state = self._state(folder)
             stored = duplicate = gaps = 0
+            written: list[tuple[str, int, bytearray]] = []
             out = None
             try:
                 if state["open"] is not None and not (folder / state["open"]).exists():
@@ -135,6 +138,11 @@ class ArchiveStore:
                         out = self._close(out, state)
                         continue
                     out.write(sector.payload)
+                    stem = state["open"].removesuffix(".bin")
+                    if written and written[-1][0] == stem:
+                        written[-1][2].extend(sector.payload)
+                    else:
+                        written.append((stem, state["size"], bytearray(sector.payload)))
                     state["size"] += len(sector.payload)
                     stored += 1
                 if out is not None:
@@ -144,7 +152,8 @@ class ArchiveStore:
                 if out is not None:
                     out.close()
             _atomic_json(folder / STATE, state)
-            return ArchiveResult(state["next"], stored, duplicate, gaps)
+            pieces = tuple((stem, offset, bytes(data)) for stem, offset, data in written)
+            return ArchiveResult(state["next"], stored, duplicate, gaps, pieces)
 
     @staticmethod
     def _close(out: Any, state: dict[str, Any]) -> None:
