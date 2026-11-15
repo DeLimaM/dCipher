@@ -1,0 +1,643 @@
+# Protocols
+
+What travels at each level, from the car's twisted pair to the dashboard API. How the stack fits together is in [`architecture.md`](architecture.md).
+
+Bytes are in hexadecimal. Example values are illustrative unless stated otherwise.
+
+**Contents**: [1. Layers](#1-layers) · [2. CAN](#2-can) · [3. ISO-TP](#3-iso-tp) · [4. OBD-II](#4-obd-ii) · [5. UDS](#5-uds) · [6. Broadcast frames](#6-broadcast-frames) · [7. Passive listening](#7-passive-listening) · [8. slcan](#8-slcan) · [9. candump format](#9-candump-format) · [10. Binary trip](#10-binary-trip-format) · [11. Archive](#11-whole-bus-archive) · [12. USB service](#12-usb-service) · [13. Reception](#13-http-reception) · [14. Dating](#14-dating-a-trip) · [15. Sync](#15-laptop--nas-sync) · [16. API](#16-dashboard-api)
+
+## 1. Layers
+
+```mermaid
+flowchart TB
+    subgraph APP["Application"]
+        A1["Signals: formulas from definitions.yaml"]
+    end
+    subgraph DIAG["Diagnostics"]
+        D1["OBD-II SAE J1979<br/>modes 01, 03, 09"]
+        D2["UDS ISO 14229<br/>services 19, 22"]
+    end
+    subgraph TRANSP["Transport"]
+        T1["ISO-TP ISO 15765-2<br/>segmentation"]
+    end
+    subgraph LINK["Link"]
+        L1["CAN 2.0 ISO 11898<br/>11-bit, 500 kbit/s"]
+    end
+    subgraph PHY["Physical"]
+        P1["CAN-H, CAN-L pair<br/>OBD pins 6 and 14"]
+    end
+    A1 --> D1
+    A1 --> D2
+    D1 --> T1
+    D2 --> T1
+    T1 --> L1
+    L1 --> P1
+    A2["Broadcast frames<br/>no diagnostics nor ISO-TP"] --> L1
+```
+
+The full path of a request sent from the laptop goes through the kernel and the bridge:
+
+```mermaid
+flowchart LR
+    A["IsoTpClient.request<br/>02 01 0C"] -->|"CAN_ISOTP socket"| B["Kernel: can-isotp<br/>padding 55"]
+    B -->|"CAN frame"| C["SocketCAN can0"]
+    C -->|"slcan line discipline"| D["slcand<br/>/dev/ttyACM0"]
+    D -->|"t7E0802010C5555555555"| E["USB-Serial-JTAG"]
+    E --> F["slcan_tx_allowed"]
+    F --> G["ESP32-S3 TWAI"]
+    G --> H["TJA1051<br/>isolated"]
+    H --> I(("CAN bus"))
+```
+
+## 2. CAN
+
+Standard frame, 11-bit identifier, 8 data bytes at most. The lower the identifier, the higher the frame's priority: diagnostic requests (0x7E0) are among the last served, hence the firmware's transmission retries.
+
+```
+SOF | Identifier | RTR | IDE r0 | DLC  | Data        | CRC | ACK | EOF
+ 1  |  11 bits   |  1  |   2    | 4    | 0 to 8 B    | 16  |  2  |  7
+```
+
+| Identifier | Sender | Role |
+|---|---|---|
+| 7DF | tester | OBD request to every ECU |
+| 7E0 to 7E7 | tester | request to one ECU. 7E0: engine |
+| 7E8 to 7EF | ECU | response. 7E8: engine |
+| 186, 354, 350, 66A… | ECUs | broadcast frames, see [section 6](#6-broadcast-frames) |
+
+## 3. ISO-TP
+
+A diagnostic message can exceed 7 bytes: ISO-TP splits it. The first nibble of each frame gives its type.
+
+```
+Single frame      | 0L | D1 D2 D3 D4 D5 D6 D7 |       L = length (1 to 7)
+First frame       | 1L LL | D1 D2 D3 D4 D5 D6 |       LLL = total length (12 bits)
+Consecutive frame | 2N | D D D D D D D |               N = sequence number (1, 2… F, 0…)
+Flow control      | 30 | BS | ST |                     BS = block size, ST = separation time
+```
+
+Example: 20-byte response to the VIN request (mode 09, InfoType 02, number masked).
+
+```mermaid
+sequenceDiagram
+    participant T as Tester 7E0
+    participant E as ECU 7E8
+    T->>E: 02 09 02 55 55 55 55 55 (single frame)
+    E->>T: 10 14 49 02 01 V V V (first frame, 20 bytes)
+    T->>E: 30 00 00 55 55 55 55 55 (flow control)
+    Note over T,E: BS 0: send everything without waiting for another flow control
+    E->>T: 21 V V V V V V V (consecutive 1)
+    E->>T: 22 V V V V V V V (consecutive 2)
+```
+
+The segmenter is the `can-isotp` kernel module. Flow control is therefore sent by the kernel, and it is the only non-single frame type the firmware guard lets through. First frames and consecutive frames are never sent: no request needs them.
+
+Requests fit in a single frame, padded to 8 bytes with `55` (`definitions.yaml`, `padding`).
+
+## 4. OBD-II
+
+| Mode | Request | Positive response | Use |
+|---|---|---|---|
+| 01 | `01 PID` (1 to 6 PIDs) | `41 PID data` | current values |
+| 03 | `03` | `43 …` | stored faults |
+| 09 | `09 InfoType` | `49 InfoType …` | 02 VIN, 04 CALID, 0A ECU name |
+
+The positive response is the service + 0x40.
+
+```mermaid
+sequenceDiagram
+    participant P as Poller
+    participant E as ECU
+
+    Note over P,E: Identification, once
+    P->>E: 09 02 (VIN)
+    E-->>P: 49 02 01 VIN
+    P->>E: 09 04 (CALID)
+    E-->>P: 49 04 …
+    P->>E: 09 0A (name)
+    E-->>P: 49 0A …
+    loop Chained masks 00, 20, 40…
+        P->>E: 01 base
+        E-->>P: 41 base 4-byte mask
+    end
+
+    Note over P,E: Loop, 50 ms at least between two requests
+    loop For the signal whose deadline is closest
+        P->>E: 01 0C (rpm)
+        alt Response within 200 ms
+            E-->>P: 41 0C 1A F8
+            Note over P: answers + 1
+        else Silence
+            Note over P: miss event
+        end
+    end
+```
+
+Reading a response, signal `rpm`, formula `(A*256+B)/4`:
+
+```
+On the bus  : 7E8  04 41 0C 1A F8 AA AA AA
+ISO-TP      :      04 → 4-byte single frame
+OBD         :         41 0C → response to PID 0C
+Data        :               A=1A  B=F8
+Value       :      (26 × 256 + 248) / 4 = 1726 rpm
+```
+
+Supported PID mask: 4 bytes, one bit per PID starting at `base + 1`, most significant bit first. The last bit announces the next mask. Response read on the car: `06 41 00 88 3B A0 17 AA`.
+
+## 5. UDS
+
+| Service | Request | Positive response |
+|---|---|---|
+| `22` ReadDataByIdentifier | `22 DID_h DID_l` | `62 DID_h DID_l data` |
+| `19` ReadDTCInformation | `19 sub-function …` | `59 …` |
+| Refusal | | `7F service NRC` |
+
+```mermaid
+sequenceDiagram
+    participant C as IsoTpClient
+    participant E as ECU
+
+    C->>E: 22 28 06 (injected quantity)
+    alt Direct response
+        E-->>C: 62 28 06 A B
+    else Busy
+        E-->>C: 7F 22 78 (response pending)
+        Note over C: timeout raised to 5 s (P2*)
+        E-->>C: 62 28 06 A B
+    else Refusal
+        E-->>C: 7F 22 31 (out of range)
+        Note over C: refused event, signal removed after 3 refusals
+    else Service missing
+        E-->>C: 7F 22 11
+        Note over C: inventory stopped
+    end
+```
+
+| NRC | Meaning | Reaction |
+|---|---|---|
+| 11 | service not supported | UDS sweep stopped. Firmware: no more polling until the next trip |
+| 31 | request out of range | signal dropped at the 3rd refusal |
+| 78 | response pending | wait up to 5 s |
+
+The whitelist decides before any frame goes out:
+
+```mermaid
+flowchart TB
+    R["Request"] --> E{"Empty or more<br/>than 7 bytes?"}
+    E -->|yes| NO["ForbiddenRequest"]
+    E -->|no| S{"Service in<br/>01, 03, 09, 19, 22?"}
+    S -->|no| NO
+    S -->|"01"| A{"1 to 6 PIDs?"}
+    S -->|"03"| B{"No parameter?"}
+    S -->|"09"| C{"A single InfoType?"}
+    S -->|"22"| D{"2-byte<br/>identifiers?"}
+    S -->|"19"| F{"Sub-function<br/>present?"}
+    A -->|yes| OK["Sent"]
+    B -->|yes| OK
+    C -->|yes| OK
+    D -->|yes| OK
+    F -->|yes| OK
+    A -->|no| NO
+    B -->|no| NO
+    C -->|no| NO
+    D -->|no| NO
+    F -->|no| NO
+```
+
+Explicitly refused, among others: `04` clearing OBD faults, `10`, `11`, `14`, `27`, `2E`, `2F`, `31`, `34`, `3E`.
+
+## 6. Broadcast frames
+
+No request: the ECUs send them continuously, so they remain readable in listen-only mode.
+
+| Id | Signal | Formula | Rate kept |
+|---|---|---|---|
+| 186 | `rpm_can` | `(A*256+B)/8` | `min_period` |
+| 186 | `torque_can` | `(C*16+(D>>4)-800)*0.5` | `min_period` |
+| 186 | `pedal_pct` | `F*0.4` | 0.1 s |
+| 354 | `speed_can` | `(A*256+B)*0.01` | `min_period` |
+| 5DA | `coolant_can` | `A-40` | on change |
+| 3B7 | `ambient_can` | `A-40` | on change |
+| 5DE | `eco_mode` | `H & 3` (1 eco, 2 normal) | on change |
+| 66A | `fuel_counter` | `D`, modulo 256 | on change |
+| 646 | `trip_l100`, `trip_km`, `trip_fuel_l` | see `definitions.yaml` | on change |
+| 5D7 | `odometer` | 28 bits, 0.01 km | on change |
+| 350 | `vehicle_minutes` | `(B<<16)\|(C<<8)\|D` | 30 s on the board |
+
+Source of truth: the `broadcast` section of `definitions.yaml`. The board keeps the whole bus; the NAS decodes these
+frames, at most one sample per `min_period`.
+
+## 7. Passive listening
+
+The recorder does not use the responses received by the poller: it listens to the bus and reassembles ISO-TP itself with `PassiveIsoTp`. That is what makes it possible to interpret a capture without having transmitted, and to recompute later.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Idle: 0L single frame, message complete
+    Idle --> InProgress: 1L first frame, stores the length
+    InProgress --> InProgress: 2N, expected number
+    InProgress --> Idle: length reached, message complete
+    InProgress --> Idle: 2N, wrong number, counted as an error
+    InProgress --> InProgress: 1L, new message, replaces
+    Idle --> Idle: 3x flow control, ignored
+```
+
+## 8. slcan
+
+Lawicel text protocol, every command ends with `\r`, over the board's USB or the WiCAN's TCP. Main commands:
+
+| Command | Effect | Response |
+|---|---|---|
+| `S6` | 500 kbit/s, **the only speed accepted** | `\r` |
+| `O` | opens for transmit and receive | `\r` |
+| `L` | opens listen-only | `\r` |
+| `Y` | self-test, bench only (non-standard) | `\r` |
+| `C` | closes, idempotent | `\r` |
+| `tIIILDD…` | sends an 11-bit frame | `z\r`, or BELL if refused |
+| `TIIIIIIIILDD…` | sends a 29-bit frame: always refused by the guard | BELL |
+| `V` | version | `V0100\r` |
+| `N` | serial number | `NVECU\r` |
+| `F` | status flags | `Fxx\r` |
+| `Z0`, `Z1` | timestamps | `\r` |
+| `X…` | service, channel closed only ([section 12](#12-usb-service)) | |
+
+Received frame, without timestamp: `t7E8804410C1AF8AAAAAA\r` means id `7E8`, length `8`, then 8 bytes.
+
+```mermaid
+sequenceDiagram
+    participant L as pont.sh + slcand
+    participant F as Firmware
+    participant B as CAN bus
+
+    L->>F: S6
+    F-->>L: accepted
+    alt Listen-only, default
+        L->>F: L
+        F->>B: TWAI opened without a TX pin
+    else --normal
+        L->>F: O
+        F->>B: TWAI opened for transmit
+    end
+    B->>F: frames
+    F-->>L: t186…, t7E8…, in blocks
+    L->>F: t7E0802010C5555555555
+    alt Accepted by slcan_tx_allowed
+        F->>B: frame, 16 attempts at most
+        F-->>L: z
+    else Refused
+        F-->>L: BELL
+    end
+    L->>F: C
+    F-->>L: closed, GPIO15 at recessive level
+```
+
+Firmware transmit guard (`slcan_tx_allowed`):
+
+```mermaid
+flowchart TB
+    F["Frame to send"] --> A{"29-bit, RTR<br/>or DLC 0?"}
+    A -->|yes| NO["BELL"]
+    A -->|no| B{"Id 7DF<br/>or 7E0 to 7E7?"}
+    B -->|no| NO
+    B -->|yes| C{"PCI nibble"}
+    C -->|"3: flow control"| OK["Sent"]
+    C -->|"1, 2 or other"| NO
+    C -->|"0: single frame"| D{"Length 1 to 7,<br/>fits in the DLC?"}
+    D -->|no| NO
+    D -->|yes| E{"Service in<br/>01, 03, 09, 19, 22?"}
+    E -->|no| NO
+    E -->|yes| OK
+```
+
+## 9. candump format
+
+`.log` file: one frame per line, read back by `canplayer`.
+
+```
+(1762608148.123456) can0 7E8#04410C1AF8AAAAAA
+ └ epoch, s           │   │   └ data
+                      │   └ identifier: 3 digits, 8 for 29-bit
+                      └ interface
+```
+
+## 10. Binary trip format
+
+Format of a board capture: written by `firmware/components/tripcore`, read by `core/tripfile.py`. **Both must change
+together.** Little-endian.
+
+Header, 40 bytes:
+
+```
+Offset  Size  Field
+ 0       4    signature "ETRP"
+ 4       1    version, currently 1
+ 5       1    mode: 0 listen, 1 polling
+ 6       2    reserved
+ 8       4    boot_id
+12       4    capture number since boot
+16       8    uptime at start, in ms
+24      16    firmware version, ASCII padded with 0
+```
+
+Then records. The delay is the time elapsed since the previous record:
+
+```
+Frame  | varint delay | u16 word: dlc << 11 | id (bit 15 = 0) | data, dlc bytes
+Event  | varint delay | u16 word: 0x8000 | type               | u8 length | content
+```
+
+The varint holds 7 bits per byte, most significant bit set to 1 if more bytes follow.
+
+| Type | Event | Content |
+|---|---|---|
+| 1 | `rx_overrun` | frames lost |
+| 2 | `bus_off` | |
+| 3 | `signal_dropped` | service, identifier |
+| 4 | `ring_overwrite` | sectors overwritten (read, no longer written by the board) |
+| 5 | `time_anchor` | u64, ms since 1970 |
+| 6 | `archive_gap` | u32, records lost for lack of buffer, at the head of a capture chunk |
+
+A power cut can truncate the last record. What precedes it stays readable and the capture is marked truncated.
+
+## 11. Whole-bus archive
+
+Code: `firmware/components/tripcore/tcarchive.c` (board), `core/archive.py` (NAS). Ring of 4,096-byte sectors written
+one after another, no file system: WiCAN microSD from block 2048, otherwise the internal memory's `trips` partition
+(14.6 MB) from its third sector. Each capture is stored there in the section 10 format, cut into sectors.
+
+Sector header, 32 bytes:
+
+```
+Offset  Size  Field
+ 0       4    signature "DCAR"
+ 4       4    archive identifier, drawn at formatting
+ 8       4    sector number, increasing forever
+12       4    capture number
+16       2    payload length, 4,064 at most
+18       1    flags, bit 0: first sector of a capture or of a capture chunk
+19       1    0
+20       4    CRC32 of the first 20 bytes then the data
+24       8    FF
+32    4064    data, padded with 0
+```
+
+Checkpoint, two alternating copies (microSD blocks 0 and 1, the internal partition's first two sectors), the most
+recent valid one wins: signature "DCSB", version 1, identifier, number of sectors, generation, head, next number, first
+number not confirmed by the NAS, overwritten sectors, CRC32. On mount, only the sectors written after the last
+checkpoint are reread.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Written: sector full, or capture closed
+    Written --> Sent: NAS confirms (PUT /api/archive, next beyond)
+    Written --> Overwritten: ring full, oldest unsent, counted
+    Sent --> Written: head came back here
+    Overwritten --> Written
+```
+
+## 12. USB service
+
+Bridge mode, CAN channel **closed**: BELL otherwise. These commands have no path to the bus, and no capture goes over
+USB.
+
+| Command | Response |
+|---|---|
+| `XI` | `XI firmware list storage waiting sectors overwritten errors`; storage `sd`, `flash` or `none` (nothing is kept); `list`: polling list version |
+| `XD` | WiCAN microSD (`firmware/microsd.md`): `XD ready detect MB card sectors next first_unsent overwritten reread new`, or `XD absent detect`, `XD failed detect`, `XD none` (no reader) |
+| `XT erase` | microSD capacity check, **erases the archive**: `XT ok positions 0 MB`, `XT bad positions fake MB` (-1: write refused) |
+| `XV`, `XS`, `XO` | WiCAN sleep (`firmware/sleep.md`) |
+| other | `XE unknown`; error: `XE reason` |
+
+On the laptop: `dcipher board status`, `sd`, `sd-check --erase` (`sync/board.py`).
+
+## 13. HTTP reception
+
+`ingest` service, port 30131. Plain HTTP, `Authorization: Bearer …` token.
+
+| Method, route | Token | Body or parameters | Response |
+|---|---|---|---|
+| `GET /api/health` | no | | `ok`, `now_ms`, `clock_offset_s` |
+| `PUT /api/trip` | yes | `sha256`, `boot`, `uptime_ms`, filtered capture, 32 MiB at most (unused by the board) | `sha256`, `session`, `decoded`, `duplicate`, `approximate_time` |
+| `PUT /api/archive` | yes | whole-bus archive: `card`, `first`, `count`, `sha256`, `boot` and `uptime_ms` (optional, for dating), `count` raw 4 KiB sectors, 1 MiB at most | `sha256`, `next` (next expected sector), `stored`, `duplicate`, `gaps`; 422: sector refused |
+| `POST /api/trip/live` | yes | filtered capture in progress (unused by the board): `boot`, `session`, `offset`, `uptime_ms`, binary chunk, 64 KiB at most | `offset`, `session` (open trip); 409: `offset` to resume from; 422: capture refused |
+| `POST /api/device` | yes | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash); new `boot`: line appended to `status/boots.jsonl` | `ok` |
+| `GET /api/sessions` | yes | | `files`: name, size, date |
+| `GET /api/trip-status` | yes | `sha256` | `known`, `session` |
+| `GET /api/poll` | yes | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the list held | polling list, `ETag` header; 304: unchanged; 400: unknown format; 503: list refused by the NAS |
+| `PUT /api/session-file/name` | yes | `sha256`, `mtime_ns`, 8 GiB at most | `sha256`, `outcome` |
+| `GET /api/session-file/name` | yes | | file, `X-Content-SHA256`, `X-Mtime-Ns` |
+| `HEAD /api/session-file/name` | yes | `prefix_size`, `prefix_sha256`: start of the laptop's copy | 200: the file starts with these bytes; 409: no; never a body |
+
+Error codes: 400 parameter, 401 token, 404 unknown, 409 different file already present, 411 length missing, 413 too large, 422 wrong hash.
+
+**Polling list** (`GET /api/poll`, `core/pollplan.py`): the board's read requests, derived from `definitions.yaml`, so
+they can change without flashing. Each request goes through the whitelist again; the board keeps its own, fixed in the
+firmware, and checks each received line again. The NAS refuses to serve (503) a list the board could not hold: more
+than 48 requests, interval under 50 ms, period beyond 65,535 ms, a service other than 0x01 or 0x22, responses outside
+0x7E8-0x7EF, engine condition missing, a version that is not a word of 23 characters at most, text form beyond
+4,096 bytes.
+
+```json
+{
+  "version": "2026-11-11.1", "defs_sha256": "…", "etag": "d6a0c2ccf70a2934",
+  "ecu": {"tx_id": 2016, "rx_id": 2024, "padding": 85},
+  "min_interval_ms": 50, "timeout_ms": 200,
+  "engine": {"can_id": 390, "first_byte": 0, "bytes": 2, "min_raw": 2400},
+  "requests": [{"name": "rpm", "service": 1, "ident": 12, "period_ms": 500}, …]
+}
+```
+
+`engine`: the board only polls with the engine running, i.e. when the big-endian integer of `bytes` bytes read from
+`first_byte` in frame `can_id` is at least `min_raw`. `etag` only depends on the content served: a comment changed in
+`definitions.yaml` does not make the board reload.
+
+Text form (`?format=text`), read by `tc_poll_plan_parse` (`firmware/components/tripcore/include/tripcore.h`) and kept
+in NVS by the board; identifiers in hexadecimal without prefix, durations and thresholds in decimal:
+
+```
+dcipher-poll 1
+etag d6a0c2ccf70a2934
+version 2026-11-11.1
+ecu 7E0 7E8 55
+timing 50 200
+engine 186 0 2 2400
+req 01 0C 500
+req 22 2401 1000
+end 2
+```
+
+A board connection (`link_session`, `firmware/main/auto_mode.c`), over known Wi-Fi as over the phone hotspot (then
+through Tailscale):
+
+```mermaid
+sequenceDiagram
+    participant C as Board
+    participant N as ingest
+
+    C->>C: strongest known network, otherwise phone hotspot
+    C->>N: GET /api/health
+    N-->>C: now_ms
+    C->>C: time anchor in the current capture
+    C->>N: GET /api/poll?format=text (If-None-Match)
+    alt List changed
+        N-->>C: 200, text list
+        C->>C: check, keep in NVS, swap in between two requests
+    else Unchanged
+        N-->>C: 304
+    end
+    loop While the link holds and sectors or a capture in progress remain
+        C->>N: POST /api/device every 30 s (state uploading or live, upload_done, upload_total)
+        C->>C: reads up to 64 sectors (16 over the hotspot), from the oldest unconfirmed, SHA-256
+        C->>N: PUT /api/archive?card&first&count&sha256&boot&uptime_ms
+        N->>N: checks each sector (CRC, identifier, consecutive numbers), then writes
+        alt Accepted or already received
+            N-->>C: 200, same sha256, next
+            C->>C: marks as sent up to first + count
+        else Refused
+            N-->>C: 422
+            Note over C: nothing marked, new attempt in 10 min
+        end
+    end
+    C->>N: POST /api/device (final status)
+```
+
+The board only marks as sent if the response contains its hash and a `next` at least equal to the last sector sent. A
+lost acknowledgement causes at worst a resend, which the NAS recognises (`duplicate`).
+
+## 14. Dating a trip
+
+The board has no set clock. `trip_start` picks the most reliable source:
+
+```mermaid
+flowchart TB
+    S["Trip received"] --> A{"Valid time_anchor:<br/>after 2020,<br/>less than 1 h in the future?"}
+    A -->|yes| R1["Exact time<br/>source anchor"]
+    A -->|no| B{"Same boot_id<br/>as at reception?"}
+    B -->|yes| R2["now - elapsed uptime<br/>source same_boot"]
+    B -->|no| C{"Minute counter 350<br/>present and plausible date:<br/>less than 2 years, not future?"}
+    C -->|yes| D{"Previous archive capture<br/>from another boot, counter<br/>agrees within 90 s?"}
+    D -->|yes| R5["end of the previous one + 4 s<br/>source chained"]
+    D -->|no| R3["offset + minutes × 60<br/>source vehicle_clock"]
+    C -->|no| R4["reception - duration<br/>source reception, marked approximate"]
+    R1 --> CAL["Recalibrates the counter offset<br/>status/clock.json"]
+    R2 --> CAL
+```
+
+Whole-bus archive: each capture is dated on its first received chunk, with the NAS time at the start of the request.
+The published trip then redates each capture on its `time_anchor` that arrived later (within 90 s), and a `chained`
+capture without an anchor follows the previous one's offset (`sync.md`, "Dating").
+
+## 15. Laptop ↔ NAS sync
+
+`dcipher sync`, at the end of a recording and every 15 min through the systemd timer.
+
+```mermaid
+sequenceDiagram
+    participant L as Laptop
+    participant N as ingest
+
+    L->>L: exclusive lock, otherwise "already running"
+    L->>L: inventory: finished sessions only
+    L->>N: GET /api/sessions
+    N-->>L: name, size, date
+    L->>L: plan: to send, to receive, conflicts
+    loop Files to send, the database last
+        L->>L: SHA-256
+        L->>N: PUT /api/session-file/name?sha256=…&mtime_ns=…
+        N->>N: writes, checks the hash
+        N-->>L: outcome
+    end
+    loop Files to receive
+        L->>N: GET /api/session-file/name
+        N-->>L: file, X-Content-SHA256, X-Mtime-Ns
+        L->>L: checks, keeps the date, renames
+    end
+    loop Trips completed by the NAS
+        L->>N: HEAD /api/session-file/name?prefix_size=…&prefix_sha256=… (.bin, .log)
+        N-->>L: 200 extends, 409 does not
+        L->>N: GET .bin, .log, .sqlite if everything extends
+        L->>L: checks, renames all three together
+    end
+```
+
+The database is transferred last, because it is what makes the trip appear in the dashboard.
+
+```mermaid
+flowchart TB
+    F["File known on one side at least"] --> NAME{"Name in the closed list?<br/>.log .sqlite .redecode.sqlite<br/>.bin .dids.json"}
+    NAME -->|no| IGN["Ignored: never -wal, -shm"]
+    NAME -->|yes| BUSY{"Session in progress:<br/>no end, written less than 10 min ago?"}
+    BUSY -->|yes| WAIT["Waits for the next run"]
+    BUSY -->|no| WHERE{"Present where?"}
+    WHERE -->|"laptop only"| PUSH["Sent"]
+    WHERE -->|"NAS only"| PULL["Received"]
+    WHERE -->|"both sides"| SIZE{"Same size?"}
+    SIZE -->|yes| SAME["Nothing to do"]
+    SIZE -->|no| RED{".redecode.sqlite?"}
+    RED -->|yes| NEW["The newest wins"]
+    RED -->|no| GROW{"Board trip (.bin) longer<br/>on the NAS, nothing longer here?"}
+    GROW -->|no| CONF["Conflict reported, nothing is touched"]
+    GROW -->|yes| PREF{"The NAS confirms:<br/>.bin and .log extend<br/>the laptop's?"}
+    PREF -->|yes| TAKE[".bin, .log, .sqlite from the NAS<br/>taken together"]
+    PREF -->|no| CONF
+```
+
+No deletion is propagated. Exit code 3: NAS unreachable, normal when off the network.
+
+## 16. Dashboard API
+
+`dash` service, port 30130 (NAS) or 8765 (laptop).
+
+| Method, route | Response |
+|---|---|
+| `GET /` and UI files | page, scripts, styles |
+| `GET /api/sessions` | trips, catalogue of signals and measurements |
+| `GET /api/session/id/data` | measurements reduced to 20,000 points per signal |
+| `GET /api/session/id/stats?from=&to=` | indicators, histograms, measurement ranges and extreme instants, engine map |
+| `GET /api/session/id/events` | events, achieved rates |
+| `GET /api/session/id/counts` | misses, refusals, error frames (live link) |
+| `GET /api/session/id/live?after=` | SSE stream |
+| `GET /api/overall` | every finished trip added up: totals, bands, engine map, ranges and percentiles, extremes and their trip, one line per trip |
+| `GET /api/board` | board status, NAS only |
+| `POST`, `DELETE` (any route) | 405: read-only server |
+
+Revalidating a file or a finished trip:
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant S as dash
+    B->>S: GET /api/session/id/data, Accept-Encoding gzip
+    S-->>B: 200, ETag "abc-gz", Content-Encoding gzip
+    Note over B: Cache-Control no-cache: kept, always revalidated
+    B->>S: same request, If-None-Match "abc-gz"
+    S-->>B: 304 without body
+```
+
+Live (Server-Sent Events):
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant S as dash
+    participant D as SQLite database in WAL
+    participant R as dcipher record
+
+    B->>S: GET /api/session/id/data
+    S-->>B: measurements, last_rowid
+    B->>S: GET /api/session/id/live?after=last_rowid
+    loop Every 0.5 s
+        R->>D: new rows, commit every second
+        S->>D: rowid above the last one, 5,000 at most
+        alt New rows
+            S-->>B: data: rowid, samples
+        else Nothing for 5 s
+            S-->>B: keep-alive comment
+        end
+    end
+    R->>D: ended_utc
+    S-->>B: event ended
+    B->>B: closes the stream, rereads the trip list
+```

@@ -1,40 +1,41 @@
-# LED d'état
+# Status LED
 
-Savoir d'un coup d'œil où en sont les données et ce que fait la carte. La couleur dit où en sont les données, le rythme
-ce que fait la carte.
+Shows at a glance where the data stands and what the board is doing. The colour says where the data stands, the rhythm
+what the board is doing.
 
-## WiCAN Pro (LED RGB)
+## WiCAN Pro (RGB LED)
 
-| Couleur | Les données… |
+| Colour | The data… |
 |---|---|
-| Bleu fixe | pont slcan (ordinateur branché) : pas d'enregistreur |
-| Vert | tout est sur le NAS (rien en attente, ou envoi au fil de l'eau pendant une capture) ; aussi sans réglage réseau |
-| Magenta | des données attendent le NAS |
-| Rouge fixe | archive indisponible (ni microSD ni mémoire interne) : rien ne s'enregistre |
+| Solid blue | slcan bridge (computer plugged in): no recorder |
+| Green | everything is on the NAS (nothing waiting, or streaming during a capture); also when no network is configured |
+| Magenta | data is waiting for the NAS |
+| Solid red | archive unavailable (neither microSD nor internal memory): nothing is recorded |
 
-| Rythme (vert, magenta) | La carte… |
+| Rhythm (green, magenta) | The board… |
 |---|---|
-| Fixe | capture en cours |
-| Éclat de 100 ms toutes les 2 s | éveillée, pas de capture |
-| Clignote vite (5 Hz, magenta seulement) | connectée, envoie son retard au NAS |
-| Éteinte | dort (ou n'est pas alimentée) ; aussi les ~3 à 5 s du démarrage |
+| Solid | capture in progress |
+| 100 ms flash every 2 s | awake, no capture |
+| Fast blink (5 Hz, magenta only) | connected, sending its backlog to the NAS |
+| Off | asleep (or not powered); also the ~3 to 5 s of boot |
 
-Un trajet sans réseau : vert fixe ou magenta fixe pendant la capture, magenta en éclats une fois le moteur coupé, puis
-5 Hz au retour à portée, et vert en éclats quand tout est passé. Un envoi raté ne s'affiche pas (la carte réessaie à la
-recherche suivante) : `last_error` dans l'état reçu par le NAS. Niveau 200 sur 255, celui de wican-fw.
+A trip without network: solid green or solid magenta during the capture, flashing magenta once the engine is off, then
+5 Hz back in range, and flashing green when everything has gone through. A failed upload is not shown (the board
+retries at the next scan): `last_error` in the status received by the NAS. Brightness 200 out of 255, as in wican-fw.
 
-Pas de jaune, de cyan ni de blanc : paires faciles à confondre avec le vert derrière le diffuseur. Bleu et magenta se
-ressemblent un peu, mais le bleu n'apparaît qu'ordinateur branché.
+No yellow, cyan or white: pairs easily confused with green behind the diffuser. Blue and magenta look a little alike,
+but blue only appears with a computer plugged in.
 
-## Waveshare (une LED verte)
+## Waveshare (one green LED)
 
-Le même rythme, sans la couleur : fixe = capture, éclat toutes les 2 s = éveillée, 5 Hz = envoi du retard, fixe aussi
-pour une archive indisponible. Éteinte en mode pont (`autonome.md`).
+Same rhythm, without the colour: solid = capture, flash every 2 s = awake, 5 Hz = sending the backlog, also solid for
+an unavailable archive. Off in bridge mode (`standalone.md`).
 
 ## Code
 
-- Règle en C pur, testée sur l'hôte : `tn_led_rgb` (`components/tripcore/tripnet.c`, tableau dans `tripnet.h`).
-- `main/status_led.{h,c}` : l'état courant et la tâche (25 ms). Alimenté par `auto_mode.c` : capture, panne de
-  l'archive, et où en sont les données (`status_led_net` : `TN_LED_SYNCED`, `TN_LED_WAITING`, `TN_LED_SENDING`, posé
-  par la tâche réseau à chaque tour et pendant l'envoi). Éteinte et arrêtée avant la veille (`status_led_park`).
-- `board_led_rgb` (`main/board.c`) : trois PWM de l'AW2023, initialisés comme wican-fw, écrits seulement aux changements.
+- Rule in plain C, tested on the host: `tn_led_rgb` (`components/tripcore/tripnet.c`, table in `tripnet.h`).
+- `main/status_led.{h,c}`: the current state and the task (25 ms). Fed by `auto_mode.c`: capture, archive failure,
+  and where the data stands (`status_led_net`: `TN_LED_SYNCED`, `TN_LED_WAITING`, `TN_LED_SENDING`, set by the network
+  task on every round and during uploads). Turned off and stopped before sleep (`status_led_park`).
+- `board_led_rgb` (`main/board.c`): the AW2023's three PWM channels, initialised as in wican-fw, written only on
+  changes.

@@ -1,100 +1,100 @@
 # Architecture
 
-Comment la stack est assemblée : machines, réseau, modules, processus, stockage. Le détail des échanges (trames, octets, requêtes) est dans [`protocoles.md`](protocoles.md).
+How the stack fits together: machines, network, modules, processes, storage. The detail of the exchanges (frames, bytes, requests) is in [`protocols.md`](protocols.md).
 
-Les schémas sont en Mermaid, affiché directement par GitHub.
+Diagrams are in Mermaid, rendered directly by GitHub.
 
-**Sommaire** : [1. Machines](#1-machines-et-liaisons) · [2. Chemins des trajets](#2-les-trois-chemins-dun-trajet) · [3. NAS](#3-déploiement-sur-le-nas) · [4. Réseau](#4-réseau-et-accès) · [5. Modules](#5-modules-python) · [6. Commande](#6-la-commande-dcipher) · [7. Enregistrement](#7-enregistrement-sur-le-laptop) · [8. Décodage](#8-du-bus-aux-mesures) · [9. Stockage](#9-stockage) · [10. Serveur du tableau de bord](#10-serveur-du-tableau-de-bord) · [11. Interface](#11-interface-web) · [12. Firmware](#12-firmware) · [13. Lecture seule](#13-lecture-seule--les-barrières)
+**Contents**: [1. Machines](#1-machines-and-links) · [2. Trip paths](#2-the-two-paths-of-a-trip) · [3. NAS](#3-deployment-on-the-nas) · [4. Network](#4-network-and-access) · [5. Modules](#5-python-modules) · [6. Command](#6-the-dcipher-command) · [7. Recording](#7-recording-on-the-laptop) · [8. Decoding](#8-from-the-bus-to-measurements) · [9. Storage](#9-storage) · [10. Dashboard server](#10-dashboard-server) · [11. UI](#11-web-ui) · [12. Firmware](#12-firmware) · [13. Read-only](#13-read-only-the-barriers)
 
-## 1. Machines et liaisons
+## 1. Machines and links
 
 ```mermaid
 flowchart TB
-    subgraph CAR["Voiture : Sandero 1.5 dCi"]
+    subgraph CAR["Car: Sandero 1.5 dCi"]
         direction LR
-        ECU["Calculateur moteur Bosch<br/>requêtes 7E0, réponses 7E8"] --- BUS(("Bus CAN<br/>500 kbit/s"))
-        OTHERS["Autres calculateurs<br/>trames diffusées"] --- BUS
-        BUS --- OBD["Prise OBD<br/>6 CAN-H, 14 CAN-L<br/>16 +12 V, 4 masse"]
+        ECU["Bosch engine ECU<br/>requests 7E0, responses 7E8"] --- BUS(("CAN bus<br/>500 kbit/s"))
+        OTHERS["Other ECUs<br/>broadcast frames"] --- BUS
+        BUS --- OBD["OBD port<br/>6 CAN-H, 14 CAN-L<br/>16 +12 V, 4 ground"]
     end
 
-    subgraph ADAPTER["Adaptateur"]
+    subgraph ADAPTER["Adapter"]
         direction LR
-        WICAN["WiCAN Pro, firmware dCipher<br/>pont slcan ou enregistreur autonome<br/>archive du bus entier sur microSD"]
-        WS["Waveshare ESP32-S3<br/>banc et repli<br/>archive en mémoire interne 14,6 Mo"]
+        WICAN["WiCAN Pro, dCipher firmware<br/>slcan bridge or standalone recorder<br/>whole-bus archive on microSD"]
+        WS["Waveshare ESP32-S3<br/>bench and fallback<br/>archive in 14.6 MB internal memory"]
     end
 
     subgraph LAPTOP["Laptop t14sg4"]
-        CAN0["can0 : slcand + SocketCAN"]
+        CAN0["can0: slcand + SocketCAN"]
         REC["dcipher record"]
-        LOCAL[("sessions locales")]
+        LOCAL[("local sessions")]
         DASHL["dcipher dash<br/>127.0.0.1:8765"]
         USBC["dcipher board"]
-        TIMER["dcipher sync<br/>timer 15 min"]
+        TIMER["dcipher sync<br/>15 min timer"]
         CAN0 --> REC --> LOCAL --> DASHL
         LOCAL <--> TIMER
     end
 
-    subgraph NAS["NAS TrueNAS"]
+    subgraph NAS["TrueNAS NAS"]
         INGEST["dcipher ingest<br/>:30131"]
         DATA[("data/sessions")]
         DASHN["dcipher dash<br/>:30130"]
         INGEST --> DATA --> DASHN
     end
 
-    HETZNER[("Hetzner Storage Box<br/>sauvegarde chiffrée")]
-    BROWSER["Navigateur"]
+    HETZNER[("Hetzner Storage Box<br/>encrypted backup")]
+    BROWSER["Browser"]
 
     OBD <--> WICAN
-    OBD -.->|"câble OBD"| WS
-    WICAN <-->|"USB : slcan"| CAN0
-    WS -.->|"USB : slcan"| CAN0
-    WICAN -->|"USB : commandes X, état"| USBC
-    WICAN -->|"Wi-Fi ou partage iPhone : PUT /api/archive"| INGEST
-    TIMER <-->|"HTTP + jeton"| INGEST
-    DATA -->|"chaque nuit"| HETZNER
+    OBD -.->|"OBD cable"| WS
+    WICAN <-->|"USB: slcan"| CAN0
+    WS -.->|"USB: slcan"| CAN0
+    WICAN -->|"USB: X commands, status"| USBC
+    WICAN -->|"Wi-Fi or iPhone hotspot: PUT /api/archive"| INGEST
+    TIMER <-->|"HTTP + token"| INGEST
+    DATA -->|"nightly"| HETZNER
     DASHN --> BROWSER
     DASHL --> BROWSER
 ```
 
-## 2. Les deux chemins d'un trajet
+## 2. The two paths of a trip
 
-Un trajet arrive au NAS par deux chemins. Tous deux passent par le même code de décodage (`core/frames.py`) et
-produisent les mêmes fichiers.
+A trip reaches the NAS by two paths. Both go through the same decoding code (`core/frames.py`) and produce the same
+files.
 
 ```mermaid
 flowchart TB
-    BUS(("Bus CAN"))
+    BUS(("CAN bus"))
 
-    subgraph A["A. Laptop en voiture"]
-        A1["Pont slcan USB"] --> A2["dcipher record<br/>interroge et écoute"]
-        A2 --> A3[".log + .sqlite<br/>bus entier"]
-        A3 --> A4["dcipher sync<br/>à la fin et toutes les 15 min"]
+    subgraph A["A. Laptop in the car"]
+        A1["USB slcan bridge"] --> A2["dcipher record<br/>polls and listens"]
+        A2 --> A3[".log + .sqlite<br/>whole bus"]
+        A3 --> A4["dcipher sync<br/>at the end and every 15 min"]
     end
 
-    subgraph B["B. Carte seule"]
-        B1["Enregistreur autonome<br/>bus entier, sans filtre"] --> B2["Archive<br/>microSD ou mémoire interne"]
-        B2 --> B3["PUT /api/archive<br/>plus ancien d'abord, Wi-Fi connu ou partage"]
+    subgraph B["B. Board alone"]
+        B1["Standalone recorder<br/>whole bus, unfiltered"] --> B2["Archive<br/>microSD or internal memory"]
+        B2 --> B3["PUT /api/archive<br/>oldest first, known Wi-Fi or hotspot"]
     end
 
     BUS --> A1
     BUS --> B1
 
-    STORE[("NAS : data/sessions<br/>.bin, .log, .sqlite")]
+    STORE[("NAS: data/sessions<br/>.bin, .log, .sqlite")]
     A4 -->|"PUT /api/session-file"| STORE
-    B3 -->|"ingest : archive, découpage, décodage"| STORE
-    STORE --> VIEW["Tableau de bord"]
+    B3 -->|"ingest: archive, splitting, decoding"| STORE
+    STORE --> VIEW["Dashboard"]
 ```
 
-| | A. Laptop | B. Carte seule |
+| | A. Laptop | B. Board alone |
 |---|---|---|
-| Trames gardées | toutes (~205 Mo/h) | toutes (~45 Mo/h, format binaire) |
-| Interroge le calculateur | oui | non par défaut (`POLL=1` pour oui), liste fournie par le NAS |
-| Découpage, décodage | en direct, sur le laptop | sur le NAS, au fil de la réception |
-| Libération de la carte | sans objet | secteurs marqués envoyés quand le NAS renvoie l'empreinte |
+| Frames kept | all (~205 MB/h) | all (~45 MB/h, binary format) |
+| Polls the ECU | yes | not by default (`POLL=1` for yes), list supplied by the NAS |
+| Splitting, decoding | live, on the laptop | on the NAS, as data arrives |
+| Freeing the card | not applicable | sectors marked as sent when the NAS returns the hash |
 
-## 3. Déploiement sur le NAS
+## 3. Deployment on the NAS
 
-Application TrueNAS `dcipher`, deux conteneurs en réseau hôte. Le code est lu dans le dataset : le mettre à jour ne demande pas de reconstruire l'image.
+TrueNAS app `dcipher`, two containers on the host network. The code is read from the dataset: updating it does not require rebuilding the image.
 
 ```mermaid
 flowchart TB
@@ -102,71 +102,72 @@ flowchart TB
         BASE["Python 3.12"]
     end
 
-    subgraph DASH["Conteneur dash : utilisateur 568, racine en lecture seule"]
-        D1["python -m dcipher.cli dash<br/>0.0.0.0:30130, lecture seule"]
+    subgraph DASH["dash container: user 568, read-only root"]
+        D1["python -m dcipher.cli dash<br/>0.0.0.0:30130, read-only"]
     end
 
-    subgraph INGEST["Conteneur ingest : utilisateur 568, racine en lecture seule"]
-        I1["python -m dcipher.cli ingest<br/>0.0.0.0:30131, jeton obligatoire"]
+    subgraph INGEST["ingest container: user 568, read-only root"]
+        I1["python -m dcipher.cli ingest<br/>0.0.0.0:30131, token required"]
     end
 
-    subgraph DATASET["Dataset apps/dCipher sur SSD"]
-        SRC[("src/<br/>copie du dépôt")]
+    subgraph DATASET["Dataset apps/dCipher on SSD"]
+        SRC[("src/<br/>copy of the repository")]
         SESSIONS[("data/sessions/")]
         STATUS[("data/status/")]
-        OTHER[("data/rejected/, data/index/")]
+        OTHER[("data/archive/, data/bus/, data/captures/,<br/>data/rejected/, data/index/")]
         TOKEN[("config/ingest-token")]
     end
 
-    HETZNER[("Hetzner<br/>tâche cloudsync 3, 00:00<br/>chiffrée, data/ seulement")]
+    HETZNER[("Hetzner<br/>cloudsync task 3, 00:00<br/>encrypted, data/ only")]
 
     IMAGE -.-> DASH
     IMAGE -.-> INGEST
-    SRC -->|"lecture seule"| D1
-    SRC -->|"lecture seule"| I1
-    SESSIONS -->|"lecture seule"| D1
-    STATUS -->|"lecture seule"| D1
-    I1 -->|"écriture"| SESSIONS
-    I1 -->|"écriture"| STATUS
-    I1 -->|"écriture"| OTHER
-    TOKEN -->|"lecture seule"| I1
+    SRC -->|"read-only"| D1
+    SRC -->|"read-only"| I1
+    SESSIONS -->|"read-only"| D1
+    STATUS -->|"read-only"| D1
+    I1 -->|"write"| SESSIONS
+    I1 -->|"write"| STATUS
+    I1 -->|"write"| OTHER
+    TOKEN -->|"read-only"| I1
     SESSIONS --> HETZNER
     STATUS --> HETZNER
     OTHER --> HETZNER
 ```
 
-Seul `ingest` écrit dans `data/`. Procédure : [`deploy/nas/README.md`](../deploy/nas/README.md).
+Only `ingest` writes to `data/`. Procedure: [`deploy/nas/README.md`](../deploy/nas/README.md).
 
-## 4. Réseau et accès
+## 4. Network and access
 
 ```mermaid
 flowchart LR
     subgraph CLIENTS["Clients"]
-        BOARD["Carte ESP32<br/>Wi-Fi maison"]
+        BOARD["ESP32 board<br/>home Wi-Fi or hotspot + tailnet"]
         LAPTOP["Laptop<br/>dcipher sync"]
-        USER["Navigateur"]
+        USER["Browser"]
     end
 
-    subgraph ACCESS["Accès au NAS"]
+    subgraph ACCESS["Access to the NAS"]
         LAN["LAN<br/>192.168.1.161"]
-        TS["Tailscale<br/>100.99.89.56, filtré par ACL"]
+        TS["Tailscale<br/>100.99.89.56, filtered by ACL"]
     end
 
     subgraph SERVICES["Services"]
         direction TB
-        CHECKH{"Hôte dans<br/>--allowed-host ?"}
-        CHECKT{"Jeton Bearer<br/>valable ?"}
-        DASH["dash :30130<br/>sans authentification"]
+        CHECKH{"Host in<br/>--allowed-host?"}
+        CHECKT{"Valid Bearer<br/>token?"}
+        DASH["dash :30130<br/>no authentication"]
         INGEST["ingest :30131"]
         R403["403"]
         R401["401"]
-        CHECKH -->|oui| DASH
-        CHECKH -->|non| R403
-        CHECKT -->|oui| INGEST
-        CHECKT -->|non| R401
+        CHECKH -->|yes| DASH
+        CHECKH -->|no| R403
+        CHECKT -->|yes| INGEST
+        CHECKT -->|no| R401
     end
 
     BOARD --> LAN
+    BOARD --> TS
     LAPTOP --> TS
     USER --> LAN
     USER --> TS
@@ -176,22 +177,22 @@ flowchart LR
     TS --> CHECKT
 ```
 
-`GET /api/health` est la seule route d'`ingest` sans jeton : la carte y lit l'heure. Le tableau de bord n'a pas d'authentification : seuls le réseau local et les ACL Tailscale limitent l'accès, et le filtre de nom bloque le rebinding DNS.
+`GET /api/health` is the only `ingest` route without a token: the board reads the time from it. The dashboard has no authentication: only the local network and the Tailscale ACLs restrict access, and the host name filter blocks DNS rebinding.
 
-## 5. Modules Python
+## 5. Python modules
 
-Une flèche signifie « importe ». Toute autre dépendance fait échouer `tests/test_architecture.py`.
+An arrow means "imports". Any other dependency makes `tests/test_architecture.py` fail.
 
 ```mermaid
 flowchart TB
-    CLI["cli.py<br/>assemble tout"]
-    LOGGER["<b>logger</b> : seul à atteindre le bus<br/>commands, poller, recorder,<br/>transport, dids, sim"]
-    SERVER["<b>server</b> : NAS<br/>commands, ingest"]
-    SYNC["<b>sync</b> : laptop<br/>commands, sync, board"]
-    VIEWER["<b>viewer</b> : laptop et NAS<br/>webserver, sessions, analysis, measures,<br/>boardstatus, web/"]
-    CORE["<b>core</b> : socle sans bus<br/>whitelist, definitions, formula, decoder, identification,<br/>isotp_passive, frames, storage, tripfile, tripstore, cli_support"]
+    CLI["cli.py<br/>wires everything"]
+    LOGGER["<b>logger</b>: the only one to reach the bus<br/>commands, poller, recorder,<br/>transport, dids, sim"]
+    SERVER["<b>server</b>: NAS<br/>commands, ingest"]
+    SYNC["<b>sync</b>: laptop<br/>commands, sync, board"]
+    VIEWER["<b>viewer</b>: laptop and NAS<br/>webserver, sessions, analysis, measures,<br/>boardstatus, web/"]
+    CORE["<b>core</b>: bus-free base<br/>whitelist, definitions, formula, decoder, identification,<br/>isotp_passive, frames, storage, tripfile, tripstore, cli_support"]
     DEFS[("definitions.yaml")]
-    FW["firmware/<br/>tables générées"]
+    FW["firmware/<br/>generated tables"]
 
     CLI --> LOGGER
     CLI --> SERVER
@@ -206,14 +207,14 @@ flowchart TB
     DEFS -->|"gen_tables.py"| FW
 ```
 
-| Bibliothèque externe | Réservée à |
+| External library | Reserved for |
 |---|---|
 | `python-can` | `logger` |
 | `cairocffi` | `server` |
 | `pyserial` | `sync` |
-| socket `AF_CAN` | `logger` |
+| `AF_CAN` socket | `logger` |
 
-Dans `core`, l'ordre d'empilement :
+Within `core`, the layering order:
 
 ```mermaid
 flowchart LR
@@ -234,9 +235,9 @@ flowchart LR
     DE --> TS
 ```
 
-## 6. La commande `dcipher`
+## 6. The `dcipher` command
 
-Chaque module déclare ses sous-commandes. Sans `python-can`, comme sur l'image du NAS une fois reconstruite, celles du bus disparaissent et le reste fonctionne.
+Each module declares its subcommands. Without `python-can`, as on the NAS image once rebuilt, the bus commands disappear and the rest works.
 
 ```mermaid
 flowchart LR
@@ -253,16 +254,16 @@ flowchart LR
     LC --> DC["dids-compare"]
     SC --> IN["ingest"]
     YC --> SY["sync, push, pull"]
-    YC --> BO["board status, list, pull, sync"]
+    YC --> BO["board status, sd, sd-check"]
 ```
 
-## 7. Enregistrement sur le laptop
+## 7. Recording on the laptop
 
-`banc/enregistrer.sh` (alias `dcipher` sans argument) enchaîne le montage du pont, le tableau de bord, l'enregistrement et la synchro.
+`banc/enregistrer.sh` (the `dcipher` alias without arguments) chains bringing up the bridge, the dashboard, recording and sync.
 
 ```mermaid
 sequenceDiagram
-    actor U as Conducteur
+    actor U as Driver
     participant S as enregistrer.sh
     participant P as pont.sh
     participant D as dcipher dash
@@ -270,98 +271,98 @@ sequenceDiagram
     participant N as NAS
 
     U->>S: dcipher
-    S->>S: cherche la carte (VID Espressif 303a)
-    S->>U: moteur tournant, Entrée pour démarrer
+    S->>S: looks for the board (Espressif VID 303a)
+    S->>U: engine running, Enter to start
     S->>P: sudo pont.sh up --normal
     P->>P: slcan, can-isotp, slcand, can0 up
-    S->>D: lance sur 127.0.0.1:8765 si absent
-    S->>U: ouvre le navigateur
+    S->>D: starts on 127.0.0.1:8765 if not running
+    S->>U: opens the browser
     S->>R: record --iface can0 --transmit-on-real-bus --no-uds
-    Note over R,D: pendant le trajet, dash lit la base en direct
-    U->>S: Ctrl-C une fois garé
-    R-->>S: fin, résumé
-    S->>D: arrêt
+    Note over R,D: during the trip, dash reads the database live
+    U->>S: Ctrl-C once parked
+    R-->>S: end, summary
+    S->>D: stop
     S->>P: sudo pont.sh down
     S->>N: dcipher sync
 ```
 
-Dans `record`, trois fils d'exécution se partagent le travail :
+Within `record`, three threads share the work:
 
 ```mermaid
 flowchart TB
-    subgraph THREADS["Processus dcipher record"]
+    subgraph THREADS["dcipher record process"]
         direction TB
-        POLLER["Fil principal : Poller<br/>une requête toutes les 50 ms au plus"]
-        NOTIFIER["Fil python-can Notifier<br/>reçoit chaque trame"]
-        COMMIT["Fil de validation<br/>toutes les secondes"]
+        POLLER["Main thread: Poller<br/>one request every 50 ms at most"]
+        NOTIFIER["python-can Notifier thread<br/>receives every frame"]
+        COMMIT["Commit thread<br/>every second"]
     end
 
     LIST["core.whitelist<br/>check_request"]
-    ISO["Socket ISO-TP noyau"]
-    RAWS["Socket CAN brute"]
+    ISO["Kernel ISO-TP socket"]
+    RAWS["Raw CAN socket"]
     BUS(("can0"))
     LOG[(".log")]
-    DB[(".sqlite en WAL")]
+    DB[(".sqlite in WAL")]
 
     POLLER --> LIST --> ISO --> BUS
     BUS --> RAWS --> NOTIFIER
-    NOTIFIER -->|"chaque trame"| LOG
-    NOTIFIER -->|"échantillons"| DB
+    NOTIFIER -->|"every frame"| LOG
+    NOTIFIER -->|"samples"| DB
     COMMIT -->|"flush"| LOG
     COMMIT -->|"commit"| DB
 ```
 
-Le poller ne décode rien. Les réponses sont décodées par l'écouteur : le même chemin sert en direct, en écoute seule et au recalcul.
+The poller decodes nothing. Responses are decoded by the listener: the same path serves live, listen-only and recomputation.
 
-## 8. Du bus aux mesures
+## 8. From the bus to measurements
 
 ```mermaid
 flowchart TB
-    FRAME["Trame CAN<br/>id, données"] --> RAW["Couche brute<br/>format candump"]
-    FRAME --> KIND{"id ?"}
+    FRAME["CAN frame<br/>id, data"] --> RAW["Raw layer<br/>candump format"]
+    FRAME --> KIND{"id?"}
 
-    KIND -->|"7E8 à 7EF"| ISO["PassiveIsoTp<br/>réassemble le message"]
-    KIND -->|"listée dans broadcast"| BC["decode_broadcast<br/>cadence min_period<br/>à chaque changement"]
-    KIND -->|"autre"| SKIP["brute seulement"]
+    KIND -->|"7E8 to 7EF"| ISO["PassiveIsoTp<br/>reassembles the message"]
+    KIND -->|"listed in broadcast"| BC["decode_broadcast<br/>min_period rate<br/>on every change"]
+    KIND -->|"other"| SKIP["raw only"]
 
     ISO --> SVC{"service"}
-    SVC -->|"41"| M01["Mode 01 : PID"]
-    SVC -->|"62"| U22["UDS 22 : DID"]
-    SVC -->|"49"| M09["Mode 09 : VIN, CALID"]
-    SVC -->|"43"| M03["Mode 03 : défauts"]
-    SVC -->|"7F"| NEG["Refus : événement"]
+    SVC -->|"41"| M01["Mode 01: PID"]
+    SVC -->|"62"| U22["UDS 22: DID"]
+    SVC -->|"49"| M09["Mode 09: VIN, CALID"]
+    SVC -->|"43"| M03["Mode 03: faults"]
+    SVC -->|"7F"| NEG["Refusal: event"]
 
-    M01 --> FORMULA["Formule de definitions.yaml<br/>évaluée sur l'AST, sans eval"]
+    M01 --> FORMULA["Formula from definitions.yaml<br/>evaluated on the AST, no eval"]
     U22 --> FORMULA
     BC --> FORMULA
-    FORMULA --> SAMPLE["Échantillon<br/>ts, signal, valeur"]
-    SAMPLE --> DERIVED["Dérivés<br/>suralimentation, L/100, puissance"]
-    DERIVED --> DB[("table sample")]
+    FORMULA --> SAMPLE["Sample<br/>ts, signal, value"]
+    SAMPLE --> DERIVED["Derived<br/>boost, L/100, power"]
+    DERIVED --> DB[("sample table")]
     SAMPLE --> DB
-    M09 --> EVT[("table event, VIN")]
+    M09 --> EVT[("event table, VIN")]
     M03 --> EVT
     NEG --> EVT
 ```
 
-Au moment de l'affichage, une **mesure** (`viewer/measures.py`) choisit la première source présente dans le trajet :
+At display time, a **measurement** (`viewer/measures.py`) picks the first source present in the trip:
 
 ```mermaid
 flowchart LR
-    M["Mesure rpm"] --> Q1{"rpm<br/>PID 0C"}
-    Q1 -->|"présent"| V1["utilisé"]
-    Q1 -->|"absent"| Q2{"rpm_can<br/>trame 186"}
-    Q2 -->|"présent"| V2["utilisé : cas de l'écoute seule"]
-    Q2 -->|"absent"| V3["tuile absente"]
+    M["rpm measurement"] --> Q1{"rpm<br/>PID 0C"}
+    Q1 -->|"present"| V1["used"]
+    Q1 -->|"missing"| Q2{"rpm_can<br/>frame 186"}
+    Q2 -->|"present"| V2["used: listen-only case"]
+    Q2 -->|"missing"| V3["no tile"]
 ```
 
-## 9. Stockage
+## 9. Storage
 
 ```mermaid
 erDiagram
     SESSION {
-        int id PK "toujours 1"
+        int id PK "always 1"
         text started_utc
-        text ended_utc "vide tant que le trajet tourne"
+        text ended_utc "empty while the trip runs"
         text iface
         text mode
         text vin
@@ -378,7 +379,7 @@ erDiagram
     }
     SAMPLE {
         real ts
-        text signal "nom du signal"
+        text signal "signal name"
         real value
     }
     EVENT {
@@ -386,64 +387,67 @@ erDiagram
         text kind
         text detail
     }
-    SIGNAL ||--o{ SAMPLE : "mesuré par"
+    SIGNAL ||--o{ SAMPLE : "measured by"
 ```
 
-Une base par session, écrite en WAL. L'index `sample_signal_ts (signal, ts)` sert à la lecture par signal.
+One database per session, written in WAL mode. The `sample_signal_ts (signal, ts)` index serves per-signal reads.
 
 ```
 ~/.local/share/voiture-ecu/sessions/     laptop
 /mnt/apps/dCipher/data/sessions/         NAS
-├── 20261108T132228Z.log                 brut, format candump, rejouable par canplayer
-├── 20261108T132228Z.sqlite              couche décodée à l'enregistrement
-├── 20261108T132228Z.redecode.sqlite     recalcul avec des définitions plus récentes, préféré à l'affichage
-├── 20261108T132228Z.bin                 trajet reçu de la carte, tel quel
-└── 20261107T160217Z.dids.json           inventaire des identifiants
+├── 20261108T132228Z.log                 raw, candump format, replayable with canplayer
+├── 20261108T132228Z.sqlite              decoded layer at recording time
+├── 20261108T132228Z.redecode.sqlite     recomputed with newer definitions, preferred for display
+├── 20261108T132228Z.bin                 trip received from the board, as is
+└── 20261107T160217Z.dids.json           identifier inventory
 
 /mnt/apps/dCipher/
-├── src/                 le code exécuté
-├── config/ingest-token  partagé avec la carte, 32 caractères au moins
-└── data/                seul ce qui est irremplaçable : sauvegardé
+├── src/                 the code that runs
+├── config/ingest-token  shared with the board, 32 characters at least
+└── data/                only what cannot be replaced: backed up
     ├── sessions/
-    ├── rejected/        fichiers reçus illisibles, gardés
-    ├── index/           une empreinte SHA-256 par fichier reçu
+    ├── archive/         whole bus sent by the board
+    ├── bus/             splitting of the archive into trips
+    ├── captures/        filtered captures (unused by the board)
+    ├── rejected/        unreadable received files, kept
+    ├── index/           one SHA-256 hash per received file
     └── status/          device.json, boots.jsonl, clock.json
 ```
 
-## 10. Serveur du tableau de bord
+## 10. Dashboard server
 
-Parcours d'une requête dans `viewer/webserver.py` :
+A request's path through `viewer/webserver.py`:
 
 ```mermaid
 flowchart TB
-    REQ["Requête"] --> METHOD{"POST, DELETE ?"}
-    METHOD -->|oui| F405["405 : lecture seule"]
-    METHOD -->|"non, GET"| HOST{"Hôte autorisé ?"}
-    HOST -->|non| F403["403"]
-    HOST -->|oui| ROUTE{"Route"}
+    REQ["Request"] --> METHOD{"POST, DELETE?"}
+    METHOD -->|yes| F405["405: read-only"]
+    METHOD -->|"no, GET"| HOST{"Host allowed?"}
+    HOST -->|no| F403["403"]
+    HOST -->|yes| ROUTE{"Route"}
 
-    ROUTE -->|"fichier de l'interface"| STAT["stat du fichier<br/>clé : nom, date, taille"]
-    ROUTE -->|"/api/session/id/live"| SSE["Flux SSE<br/>relit la base toutes les 0,5 s"]
-    ROUTE -->|"/api/sessions, /api/board"| DYN["JSON recalculé<br/>gzip niveau 1"]
-    ROUTE -->|"data, stats, events, counts, overall"| LIVE{"Trajet<br/>en direct ?"}
+    ROUTE -->|"UI file"| STAT["file stat<br/>key: name, date, size"]
+    ROUTE -->|"/api/session/id/live"| SSE["SSE stream<br/>rereads the database every 0.5 s"]
+    ROUTE -->|"/api/sessions, /api/board"| DYN["Recomputed JSON<br/>gzip level 1"]
+    ROUTE -->|"data, stats, events, counts, overall"| LIVE{"Live<br/>trip?"}
 
-    LIVE -->|oui| DYN
-    LIVE -->|non| KEY["Clé : action, fichier, version, portion"]
-    KEY --> CACHE{"Dans ResponseCache ?<br/>128 Mo au plus"}
+    LIVE -->|yes| DYN
+    LIVE -->|no| KEY["Key: action, file, version, range"]
+    KEY --> CACHE{"In ResponseCache?<br/>128 MB at most"}
     STAT --> CACHE
-    CACHE -->|oui| PAYLOAD["Payload<br/>corps, gzip, empreinte"]
-    CACHE -->|non| COMPUTE["Calcule, compresse en gzip 6,<br/>range dans le cache"]
+    CACHE -->|yes| PAYLOAD["Payload<br/>body, gzip, hash"]
+    CACHE -->|no| COMPUTE["Compute, gzip level 6,<br/>store in the cache"]
     COMPUTE --> PAYLOAD
     DYN --> PAYLOAD
 
-    PAYLOAD --> MATCH{"If-None-Match<br/>identique ?"}
-    MATCH -->|oui| R304["304 sans corps"]
-    MATCH -->|non| R200["200, gzip si accepté"]
+    PAYLOAD --> MATCH{"If-None-Match<br/>identical?"}
+    MATCH -->|yes| R304["304 without body"]
+    MATCH -->|no| R200["200, gzip if accepted"]
 ```
 
-La version d'un trajet (`stamp` : date et taille du fichier) entre dans la clé. Un `redecode --overwrite` n'est donc jamais servi depuis l'ancienne réponse. Les 4 derniers trajets gardent aussi leurs mesures en mémoire pour les statistiques d'une portion.
+A trip's version (`stamp`: file date and size) is part of the key. A `redecode --overwrite` is therefore never served from the old response. The last 4 trips also keep their measurements in memory for range statistics.
 
-Composition des fichiers :
+How the files fit together:
 
 ```mermaid
 flowchart LR
@@ -453,100 +457,100 @@ flowchart LR
     SE --> AN
     SE --> ME["measures.py"]
     AN --> ME
-    SE --> SQ[("SQLite<br/>ouvert en mode=ro")]
+    SE --> SQ[("SQLite<br/>opened with mode=ro")]
 ```
 
-## 11. Interface web
+## 11. Web UI
 
-Scripts classiques, sans bibliothèque ni étape de construction, chargés dans cet ordre et partageant un même état `S` :
+Classic scripts, no library and no build step, loaded in this order and sharing a single state `S`:
 
 ```mermaid
 flowchart LR
-    T["theme.js<br/>thème, avant la feuille de style"] --> B["base.js<br/>état, formats, mesures, icônes, infobulles"]
-    B --> P["plot.js<br/>dessin canvas : pistes, cadrans,<br/>vue d'ensemble, carte moteur"]
-    P --> C["dash.js, stats.js,<br/>diagnostics.js<br/>construction des pages"]
-    C --> V["trips.js, view.js<br/>trajets, rendu, direct, pointeur"]
-    V --> A["app.js<br/>démarrage"]
+    T["theme.js<br/>theme, before the stylesheet"] --> B["base.js<br/>state, formats, measurements, icons, tooltips"]
+    B --> P["plot.js<br/>canvas drawing: tracks, gauges,<br/>overview, engine map"]
+    P --> C["dash.js, stats.js,<br/>diagnostics.js<br/>page building"]
+    C --> V["trips.js, view.js<br/>trips, rendering, live, pointer"]
+    V --> A["app.js<br/>startup"]
     A --> X["board.js"]
 ```
 
-Une page est construite une fois (`render`), puis chaque image n'écrit que des valeurs :
+A page is built once (`render`), then each frame only writes values:
 
 ```mermaid
 flowchart TB
-    TICK["tick, à chaque image"] --> ADV{"Lecture<br/>ou direct ?"}
-    ADV -->|"lecture"| T1["Avance S.t selon la vitesse"]
-    ADV -->|"direct suivi"| T2["S.t = fin des données"]
-    ADV -->|"pause, rien de neuf"| WAIT["Rien à faire"]
+    TICK["tick, every frame"] --> ADV{"Playback<br/>or live?"}
+    ADV -->|"playback"| T1["Advance S.t according to speed"]
+    ADV -->|"following live"| T2["S.t = end of data"]
+    ADV -->|"paused, nothing new"| WAIT["Nothing to do"]
     T1 --> FRAME["paintFrame"]
     T2 --> FRAME
 
-    FRAME --> NEW{"Nouveau signal<br/>depuis 1 s ?"}
-    NEW -->|oui| RENDER["render : reconstruit la page"]
-    NEW -->|non| NODES["paintNodes : valeurs,<br/>barres, min/max, alertes"]
-    NODES --> DRAW["Chaque canvas : fond hors écran<br/>si sa clé a changé, puis curseur"]
-    DRAW --> BAR{"200 ms<br/>écoulées ?"}
-    BAR -->|oui| PT["Barre du bas, lien partageable"]
+    FRAME --> NEW{"New signal<br/>within 1 s?"}
+    NEW -->|yes| RENDER["render: rebuilds the page"]
+    NEW -->|no| NODES["paintNodes: values,<br/>bars, min/max, alerts"]
+    NODES --> DRAW["Each canvas: off-screen background<br/>if its key changed, then cursor"]
+    DRAW --> BAR{"200 ms<br/>elapsed?"}
+    BAR -->|yes| PT["Bottom bar, shareable link"]
 ```
 
-Toutes les 3 s, la liste des trajets est relue si la page est visible. Après l'ouverture d'un trajet terminé, le précédent et le suivant sont préchargés au repos.
+Every 3 s, the trip list is reread if the page is visible. After a finished trip is opened, the previous and next ones are preloaded when idle.
 
 ## 12. Firmware
 
-### Choix du mode au démarrage
+### Choosing the mode at boot
 
 ```mermaid
 flowchart TB
-    BOOT["app_main"] --> NVS["Lit les réglages NVS"]
-    NVS --> BENCH{"BENCH=1 ?"}
-    BENCH -->|oui| AUTO
-    BENCH -->|non| USB{"Trames SOF USB<br/>sous 1,5 s ?"}
-    USB -->|"oui : un ordinateur"| BRIDGE["Pont slcan"]
-    USB -->|"non : bornier, chargeur"| AUTO["Enregistreur autonome"]
+    BOOT["app_main"] --> NVS["Reads the NVS settings"]
+    NVS --> BENCH{"BENCH=1?"}
+    BENCH -->|yes| AUTO
+    BENCH -->|no| USB{"USB SOF frames<br/>within 1.5 s?"}
+    USB -->|"yes: a computer"| BRIDGE["slcan bridge"]
+    USB -->|"no: terminal block, charger"| AUTO["Standalone recorder"]
 ```
 
-### Mode pont
+### Bridge mode
 
 ```mermaid
 flowchart TB
-    TWAI["Contrôleur TWAI<br/>GPIO15 TX, GPIO16 RX"] -->|"interruption"| Q["File de réception<br/>256 trames"]
-    Q --> BT["bus_task<br/>cœur 1, priorité 6"]
-    BT -->|"texte slcan, par blocs"| USB["USB-Serial-JTAG"]
-    USB -->|"lecture directe de la FIFO"| HT["host_task<br/>cœur 0, priorité 5"]
+    TWAI["TWAI controller<br/>GPIO15 TX, GPIO16 RX"] -->|"interrupt"| Q["Receive queue<br/>256 frames"]
+    Q --> BT["bus_task<br/>core 1, priority 6"]
+    BT -->|"slcan text, in blocks"| USB["USB-Serial-JTAG"]
+    USB -->|"direct FIFO read"| HT["host_task<br/>core 0, priority 5"]
     HT --> PARSE["slcan_handle_line"]
     PARSE --> GUARD{"slcan_tx_allowed"}
-    GUARD -->|"accepté"| POOL["Pool d'émission<br/>8 trames, 16 essais au plus"]
-    GUARD -->|"refusé"| BELL["BELL, rien sur le bus"]
+    GUARD -->|"accepted"| POOL["Transmit pool<br/>8 frames, 16 attempts at most"]
+    GUARD -->|"refused"| BELL["BELL, nothing on the bus"]
     POOL --> TWAI
-    PARSE -->|"lignes X, canal fermé"| SVC["board_service : état, microSD, veille"]
+    PARSE -->|"X lines, channel closed"| SVC["board_service: status, microSD, sleep"]
 ```
 
-### Mode autonome
+### Standalone mode
 
 ```mermaid
 flowchart TB
-    subgraph LOGGER["logger_task : cœur 1, priorité 8"]
-        Q["File TWAI"] --> CAP["tc_capture_frame<br/>début, fin de capture"]
-        CAP --> ENC["Encodage, toutes les trames"]
-        POLL["tc_poll_next<br/>si POLL=1, moteur tournant, 50 ms au moins"]
-        HK["housekeeping<br/>débordements, repère d'heure, fin de capture"]
+    subgraph LOGGER["logger_task: core 1, priority 8"]
+        Q["TWAI queue"] --> CAP["tc_capture_frame<br/>capture start, end"]
+        CAP --> ENC["Encoding, every frame"]
+        POLL["tc_poll_next<br/>if POLL=1, engine running, 50 ms at least"]
+        HK["housekeeping<br/>overflows, time anchor, end of capture"]
     end
 
-    subgraph WRITER["archive : cœur 1, priorité 7"]
-        BUF["Tampons de 4 Ko<br/>réservoir de 256 en PSRAM"] --> STOREC{"microSD ?"}
-        STOREC -->|oui| SD[("microSD<br/>anneau de secteurs")]
-        STOREC -->|"non, ou 3 échecs"| FLASH[("Partition trips<br/>14,6 Mo")]
+    subgraph WRITER["archive: core 1, priority 7"]
+        BUF["4 KB buffers<br/>pool of 256 in PSRAM"] --> STOREC{"microSD?"}
+        STOREC -->|yes| SD[("microSD<br/>sector ring")]
+        STOREC -->|"no, or 3 failures"| FLASH[("trips partition<br/>14.6 MB")]
     end
 
-    subgraph NET["net_task : cœur 0, priorité 4"]
-        SCAN["Recherche<br/>toutes les 30 s, 5 s en début de capture"] --> PICK["Réseau connu le plus fort,<br/>sinon partage par Tailscale"]
-        PICK --> SESSION["Heure, liste d'interrogation,<br/>archive du plus ancien au plus récent, état"]
+    subgraph NET["net_task: core 0, priority 4"]
+        SCAN["Scan<br/>every 30 s, 5 s at the start of a capture"] --> PICK["Strongest known network,<br/>otherwise hotspot through Tailscale"]
+        PICK --> SESSION["Time, polling list,<br/>archive oldest first, status"]
     end
 
-    LED["led_task<br/>priorité 2"]
-    NAS["NAS : ingest"]
+    LED["led_task<br/>priority 2"]
+    NAS["NAS: ingest"]
     TWAIT["TWAI"]
-    NVS[("NVS : liste d'interrogation")]
+    NVS[("NVS: polling list")]
 
     TWAIT --> Q
     POLL -->|"slcan_tx_allowed"| TWAIT
@@ -559,75 +563,75 @@ flowchart TB
     SESSION --> LED
 ```
 
-### Vie d'un secteur de l'archive
+### Life of an archive sector
 
-Une *capture* va de la première trame jusqu'à 10 s de bus muet ; les trajets sont découpés par le NAS.
+A *capture* runs from the first frame until 10 s of silent bus; trips are split by the NAS.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> EnRAM: trames de la capture
-    EnRAM --> Ecrit: tampon plein, capture fermée, veille
-    EnRAM --> Perdu: plus de tampon libre, compté (archive_lost)
+    [*] --> InRAM: capture frames
+    InRAM --> Written: buffer full, capture closed, sleep
+    InRAM --> Lost: no free buffer, counted (archive_lost)
 
-    state Ecrit {
-        [*] --> EnAttente
-        EnAttente --> Envoi: lien au NAS
-        Envoi --> EnAttente: échec, nouvel essai
+    state Written {
+        [*] --> Waiting
+        Waiting --> Uploading: link to the NAS
+        Uploading --> Waiting: failure, new attempt
     }
 
-    Ecrit --> Envoye: empreinte confirmée par le NAS
-    Ecrit --> Ecrase: anneau plein, plus ancien non envoyé, compté
-    Envoye --> [*]: secteur réutilisé
-    Ecrase --> [*]
+    Written --> Sent: hash confirmed by the NAS
+    Written --> Overwritten: ring full, oldest unsent, counted
+    Sent --> [*]: sector reused
+    Overwritten --> [*]
 ```
 
-Couleur de la LED de l'enregistreur (WiCAN Pro) selon où en sont les données ; le rythme suit la carte (fixe =
-capture, éclat toutes les 2 s = éveillée, 5 Hz = envoi). Détail et Waveshare : `firmware/led.md`.
+Recorder LED colour (WiCAN Pro) according to where the data stands; the rhythm follows the board (solid = capture,
+flash every 2 s = awake, 5 Hz = uploading). Details and Waveshare: `firmware/led.md`.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Vert: rien en attente
-    Vert --> Magenta: capture gardée hors réseau
-    Magenta --> Magenta5Hz: connecté, envoi du retard
-    Magenta5Hz --> Vert: tout est sur le NAS
-    Magenta5Hz --> Magenta: lien perdu ou envoi raté
+    [*] --> Green: nothing waiting
+    Green --> Magenta: capture kept off-network
+    Magenta --> Magenta5Hz: connected, sending the backlog
+    Magenta5Hz --> Green: everything is on the NAS
+    Magenta5Hz --> Magenta: link lost or upload failed
 ```
 
-### État de la carte sur le tableau de bord
+### Board status on the dashboard
 
-`viewer/boardstatus.py` décide à partir du dernier `POST /api/device`, par priorité :
+`viewer/boardstatus.py` decides from the last `POST /api/device`, by priority:
 
 ```mermaid
 flowchart TB
-    S["device.json"] --> NEVER{"Reçu au moins une fois ?"}
-    NEVER -->|non| N["never : aucun contact"]
-    NEVER -->|oui| UP{"state uploading ou live<br/>depuis moins de 2 min ?"}
-    UP -->|oui| U["uploading ou live"]
-    UP -->|non| AL{"Archive en panne, erreurs d'écriture,<br/>secteurs écrasés, pertes, bus-off,<br/>trames perdues ?"}
-    AL -->|oui| A["alert"]
-    AL -->|non| PE{"Secteurs en attente ?"}
-    PE -->|oui| W["waiting"]
-    PE -->|non| O["ok : tout envoyé"]
+    S["device.json"] --> NEVER{"Received at least once?"}
+    NEVER -->|no| N["never: no contact"]
+    NEVER -->|yes| UP{"state uploading or live<br/>for less than 2 min?"}
+    UP -->|yes| U["uploading or live"]
+    UP -->|no| AL{"Archive failure, write errors,<br/>overwritten sectors, losses, bus-off,<br/>lost frames?"}
+    AL -->|yes| A["alert"]
+    AL -->|no| PE{"Sectors waiting?"}
+    PE -->|yes| W["waiting"]
+    PE -->|no| O["ok: everything sent"]
 ```
 
-## 13. Lecture seule : les barrières
+## 13. Read-only: the barriers
 
-La règle du projet est tenue par plusieurs couches indépendantes, de la commande jusqu'au matériel.
+The project rule is enforced by several independent layers, from the command down to the hardware.
 
 ```mermaid
 flowchart TB
-    REQ["Requête demandée"] --> B0{"Module logger ?<br/>tests/test_architecture.py"}
-    B0 -->|non| X0["Aucun chemin vers le bus"]
-    B0 -->|oui| B1{"Interface réelle ?<br/>--transmit-on-real-bus requis"}
-    B1 -->|"refus"| X1["Arrêt avant toute émission"]
-    B1 -->|"vcan ou option donnée"| B2{"core.whitelist<br/>services 01, 03, 09, 19, 22"}
-    B2 -->|"refus"| X2["ForbiddenRequest, rien n'est émis"]
-    B2 -->|"accepté"| B3["IsoTpClient.request<br/>seul chemin d'émission"]
-    B3 --> B4{"slcan_tx_allowed<br/>même liste dans le firmware"}
-    B4 -->|"refus"| X4["BELL, rien sur le bus"]
-    B4 -->|"accepté"| B5{"Canal ouvert en émission ?<br/>Écoute seule : aucune broche TX"}
-    B5 -->|"écoute seule"| X5["Émission matériellement impossible"]
-    B5 -->|"oui"| BUS(("Bus CAN"))
+    REQ["Requested request"] --> B0{"logger module?<br/>tests/test_architecture.py"}
+    B0 -->|no| X0["No path to the bus"]
+    B0 -->|yes| B1{"Real interface?<br/>--transmit-on-real-bus required"}
+    B1 -->|"refused"| X1["Stop before any transmission"]
+    B1 -->|"vcan or option given"| B2{"core.whitelist<br/>services 01, 03, 09, 19, 22"}
+    B2 -->|"refused"| X2["ForbiddenRequest, nothing is sent"]
+    B2 -->|"accepted"| B3["IsoTpClient.request<br/>the only transmit path"]
+    B3 --> B4{"slcan_tx_allowed<br/>same list in the firmware"}
+    B4 -->|"refused"| X4["BELL, nothing on the bus"]
+    B4 -->|"accepted"| B5{"Channel open for transmit?<br/>Listen-only: no TX pin"}
+    B5 -->|"listen-only"| X5["Transmission physically impossible"]
+    B5 -->|"yes"| BUS(("CAN bus"))
 ```
 
-Le WiCAN d'origine ne filtre rien : avec lui, `core.whitelist` reste la seule barrière côté émission.
+The stock WiCAN firmware filters nothing: with it, `core.whitelist` remains the only barrier on the transmit side.

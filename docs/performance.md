@@ -1,37 +1,36 @@
-# Performances du tableau de bord
+# Dashboard performance
 
-Choix de conception qui gardent la lecture fluide et les réponses du NAS rapides.
+Design choices that keep playback smooth and NAS responses fast.
 
-## Rendu dans le navigateur
+## Rendering in the browser
 
-- **Une boucle d'images** (`tick`, `view.js`) : rien n'est redessiné si rien n'a bougé (`S.dirty`, lecture en cours).
-  La construction de la page (`render`) et le dessin de chaque image (`paintFrame`) sont séparés : une image ne fait
-  qu'écrire des valeurs dans des nœuds relevés une fois (`afterRender`, attributs `data-val`, `data-bar`, `data-st`…),
-  textes écrits seulement s'ils changent (`setText`, `setHidden`).
-- **Pistes en deux couches** (`plot.js`) : le fond (grille, axes, courbes) est dessiné dans un canvas hors écran
-  (`canvas._base`), refait seulement si sa clé change (taille, thème, données, fenêtre au pixel près) ; chaque image ne
-  recopie que ce fond puis trace curseur et sélection. Même principe pour la vue d'ensemble.
-- **Tailles suivies par `ResizeObserver`**, jamais lues à chaque image ; un nouveau signal en direct ne reconstruit la
-  page qu'une fois par seconde au plus (`S.relayout`).
-- **Barre du bas** : repeinte toutes les 200 ms au plus pendant la lecture, chaque seconde sinon (fraîcheur du direct).
-- **Min, médiane, moyenne, max des pistes** (`rangeStats`) : mis en cache par mesure, portion et version des données.
-- **Liaison en direct** : `/api/session/<id>/counts` (une requête `GROUP BY` sur les événements) toutes les 5 s, page
-  visible seulement ; pas `/events`, qui relit tous les échantillons.
-- **Navigation** : trajets voisins préchargés au repos, le dernier clic l'emporte quel que soit l'ordre des réponses,
-  poll suspendu quand la page est cachée.
+- **A single frame loop** (`tick`, `view.js`): nothing is redrawn if nothing moved (`S.dirty`, playback running).
+  Building the page (`render`) and drawing each frame (`paintFrame`) are separate: a frame only writes values into
+  nodes looked up once (`afterRender`, attributes `data-val`, `data-bar`, `data-st`…), and text is written only when it
+  changes (`setText`, `setHidden`).
+- **Tracks in two layers** (`plot.js`): the background (grid, axes, curves) is drawn into an off-screen canvas
+  (`canvas._base`), redone only when its key changes (size, theme, data, window to the pixel); each frame only copies
+  that background and then draws the cursor and selection. The overview works the same way.
+- **Sizes tracked by `ResizeObserver`**, never read on every frame; a new live signal rebuilds the page at most once
+  per second (`S.relayout`).
+- **Bottom bar**: repainted at most every 200 ms during playback, every second otherwise (live freshness).
+- **Track min, median, mean, max** (`rangeStats`): cached per measurement, range and data version.
+- **Live link**: `/api/session/<id>/counts` (one `GROUP BY` query on events) every 5 s, only while the page is
+  visible; not `/events`, which rereads every sample.
+- **Navigation**: neighbouring trips are preloaded when idle, the last click wins whatever the order of responses,
+  polling is suspended while the page is hidden.
 
-## Réponses du serveur
+## Server responses
 
-- **`ResponseCache`** (`viewer/webserver.py`) : trajets terminés, 128 Mo au plus, clé = fichier + version (`stamp`),
-  donc jamais servi après un `redecode --overwrite`. Les 4 derniers trajets gardent leurs mesures en mémoire pour les
-  statistiques d'une portion. Rien de tout ça pour un trajet en direct.
-- **gzip et ETag** sur tout (`no-cache` : toujours revérifié, jamais périmé, y compris après un déploiement).
-- Recherche d'un trajet par parcours de la liste (`find`) : linéaire, à revoir si le nombre de trajets se compte en
-  milliers.
+- **`ResponseCache`** (`viewer/webserver.py`): finished trips, 128 MB at most, key = file + version (`stamp`),
+  so never served after a `redecode --overwrite`. The last 4 trips keep their measurements in memory for range
+  statistics. None of this applies to a live trip.
+- **gzip and ETag** on everything (`no-cache`: always revalidated, never stale, including after a deployment).
+- Looking up a trip walks the list (`find`): linear, to revisit if trips number in the thousands.
 
-## Mesurer
+## Measuring
 
-Le JavaScript n'a pas de tests automatiques. Chrome headless piloté par CDP (`--remote-debugging-port`) : métriques
-`Performance.getMetrics`, trace `devtools.timeline`, et `Emulation.setCPUThrottlingRate` pour simuler un téléphone.
-`--disable-gpu` alourdit la peinture des canvas par rapport à un vrai GPU. Pendant une mesure, `Page.navigate` vers la
-même page avec seul le `#` différent ne recharge rien. Firefox : `layout.frame_rate` pour simuler un écran rapide.
+The JavaScript has no automated tests. Headless Chrome driven over CDP (`--remote-debugging-port`): metrics from
+`Performance.getMetrics`, a `devtools.timeline` trace, and `Emulation.setCPUThrottlingRate` to simulate a phone.
+`--disable-gpu` makes canvas painting heavier than on a real GPU. During a measurement, `Page.navigate` to the same
+page with only the `#` changed reloads nothing. Firefox: `layout.frame_rate` to simulate a fast display.

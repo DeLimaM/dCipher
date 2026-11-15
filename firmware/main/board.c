@@ -45,11 +45,11 @@ void board_can_tx_recessive(void)
 #define OBD_SLEEP_GPIO GPIO_NUM_9
 /* État de la puce OBD (OBD_READY_PIN de wican-fw) : **0 = en marche, 1 = endormie**. Le commentaire de son hw_config.h
  * dit l'inverse (« High = Active »), son code non : elm327.h pose ELM327_READY = 0 et ELM327_SLEEP = 1, et sa veille
- * rendort la puce quand elle lit 0 (veille.md). Endormie, la puce ne répond plus (UART_WAKE est coupé) et n'émet
+ * rendort la puce quand elle lit 0 (sleep.md). Endormie, la puce ne répond plus (UART_WAKE est coupé) et n'émet
  * rien. À 0 aussi tant que NRST la tient. */
 #define OBD_READY_GPIO GPIO_NUM_7
 #define OBD_READY_TIMEOUT_MS 2000  /* elm327_init : dix lectures à 200 ms avant de renoncer */
-#define OBD_ASLEEP_TIMEOUT_MS 3000 /* au-delà des durées d'endormissement de la puce (veille.md) */
+#define OBD_ASLEEP_TIMEOUT_MS 3000 /* au-delà des durées d'endormissement de la puce (sleep.md) */
 /* UART1 vers la puce OBD (elm327.c de wican-fw) : TX = GPIO16, RX = GPIO15, 8N1. 2 Mbit/s, inscrits dans la puce par
  * wican-fw (STSBR puis STWBR) ; 115 200 d'origine, essayés ensuite comme lui. */
 #define OBD_UART UART_NUM_1

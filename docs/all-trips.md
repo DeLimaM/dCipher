@@ -1,0 +1,41 @@
+# All trips: totals across every trip
+
+Code: `viewer/analysis.py` (`trip_totals`, `merge_totals`, `heat_cells`, `heat_from_cells`),
+`viewer/sessions.py` (`finished_trips`, `trip_totals`, `overall`), route `GET /api/overall`, UI `viewer/web/stats.js` (`renderAll`), same layout as a single trip's Stats.
+Tests: `tests/viewer/test_dash.py`, "tous trajets confondus" section.
+
+## What is counted
+
+- **Finished trips only** (at least 0.2 km, like the selector's Trips filter). The live trip (until it ends) and
+  stationary or empty tests are shown in the header, not added up.
+- Totals: trips, distance (integrated speed), odometer (last value, difference since the first trip: it includes
+  unrecorded trips), driving time and engine-running time, idle, fuel cut-off, average speed while moving.
+- **Average consumption = litres ÷ kilometres over the trips whose fuel is known only**: injected quantity, otherwise
+  the 66A counter, as in Stats. The indicator says how many trips come from 66A.
+- Eco mode weighted by the time during which the mode is known.
+- Time per band (rpm, speed, pedal, boost) and engine map, added up. A band or the map that does not cover every trip
+  says so ("5 of 9 trips": boost is missing from listen-only trips).
+- Km per day over the last 10 days driven (`DAYS_SHOWN`), in the browser's time zone.
+- Measurement ranges: min, p05, median, p95, max, time-weighted mean and standard deviation, number of trips that have
+  the measurement, status of the current definitions. **Clicking a min or a max opens the trip at that instant** in
+  Dashboard.
+- **Percentiles from additive histograms**: each trip counts its time per fixed-width bin in the measurement's unit
+  (`PERCENTILE_STEP`, `value_bins`); the total adds the bins up and reads p05, median and p95 from their sum
+  (`bins_quantile`, precision: half a bin, bounded by the actual min and max). No measurement is reread.
+
+## Computation and cache
+
+- Each trip is summarised once per file version (`SessionStore._totals`, key file + `stamp`, a few KB); a summary is
+  dropped as soon as its file changes or disappears. Summaries are then added up without rereading measurements.
+- The whole response also goes through `ResponseCache`, key = versions of every trip included: one more trip only
+  recomputes its own summary.
+- Measurements read for these totals bypass the cache of the 4 open trips (the scan would evict them otherwise); they
+  are taken from that cache if the trip was just opened.
+- Engine map: the vertical scale is only known at the end. Each trip counts its time in fine bins (5 Nm, 2 %,
+  0.05 bar), then grouped in whole packs (16 rows at most): a fine bin never straddles two rows. Axis: the quantity
+  available in the most trips, torque first.
+- Extreme instants **rounded to the millisecond, like those of `session_data`**: otherwise the tile would show the
+  previous sample.
+- The page redraws when the trip list changes (a trip arrives or ends).
+- Limit: summaries live in memory only; after a restart, the first call rereads every trip. To revisit beyond a few
+  hundred trips (summaries on disk, for instance in `cache/`).

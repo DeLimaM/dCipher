@@ -1,55 +1,55 @@
-# Firmware dCipher sur le WiCAN Pro
+# dCipher firmware on the WiCAN Pro
 
-Construire, flasher, reprendre la main, et ce qui distingue le WiCAN Pro de la Waveshare.
+Building, flashing, regaining control, and what sets the WiCAN Pro apart from the Waveshare.
 
-## Construire, flasher
+## Build, flash
 
 ```sh
-BOARD=wican ./idf.sh build                  # build dans ~/.cache/voiture-ecu/firmware-build-wican/
-BOARD=wican ./idf.sh -p /dev/ttyACM0 flash  # WiCAN sur 12 V (prise OBD), USB-C au laptop
+BOARD=wican ./idf.sh build                  # build in ~/.cache/voiture-ecu/firmware-build-wican/
+BOARD=wican ./idf.sh -p /dev/ttyACM0 flash  # WiCAN on 12 V (OBD port), USB-C to the laptop
 ```
 
-Le WiCAN ne s'alimente **pas** par l'USB-C : 12 V sur la broche 16 obligatoire. `/dev/ttyACM0` est l'USB natif de
-l'ESP32 (`303a:1001`, comme la Waveshare) : `slcand`, `dcipher board` et le reste ne changent pas. Le réglage par
-`tools/provision.py --flash` se fait de même sur la prise OBD, contact coupé ; il n'écrit que la NVS (0x9000, même table
-de partitions) : l'archive reste et part à la première connexion.
+The WiCAN is **not** powered through USB-C: 12 V on pin 16 is required. `/dev/ttyACM0` is the ESP32's native USB
+(`303a:1001`, like the Waveshare): `slcand`, `dcipher board` and the rest do not change. Provisioning with
+`tools/provision.py --flash` is done the same way on the OBD port, ignition off; it only writes the NVS (0x9000, same
+partition table): the archive stays and goes out on the first connection.
 
-## Aiguillage USB (`main/board.c`)
+## USB switch (`main/board.c`)
 
-L'USB-C passe par un PI3USB102E : SEL (GPIO11) = 0 → CH342F (deux ports, Serial-A = UART0 avec reset auto par
-DTR/RTS), 1 → USB natif. Au démarrage :
+USB-C goes through a PI3USB102E: SEL (GPIO11) = 0 → CH342F (two ports, Serial-A = UART0 with auto-reset through
+DTR/RTS), 1 → native USB. At boot:
 
-1. **démarrage à froid** (mise sous tension, EN) : 3 s avec l'USB-C laissé au CH342F, **fenêtre de secours** ;
-2. D+/D− tirés à la masse, SEL = 1 maintenu par `gpio_hold`, 250 ms, puis D+ tiré au 3V3 (forçage laissé actif) :
-   l'hôte voit le CH342F partir et l'USB natif arriver.
+1. **cold boot** (power-up, EN): 3 s with USB-C left on the CH342F, the **rescue window**;
+2. D+/D− pulled to ground, SEL = 1 held by `gpio_hold`, 250 ms, then D+ pulled up to 3V3 (forcing left active):
+   the host sees the CH342F leave and the native USB arrive.
 
-Après un reset logiciel ou par esptool, `gpio_hold` garde SEL à 1 : esptool reste sur le même port et flashe par l'USB
-natif.
+After a software reset or an esptool reset, `gpio_hold` keeps SEL at 1: esptool stays on the same port and flashes
+over the native USB.
 
-Raisons de ces étapes : sans D+/D− tirés à la masse pendant la bascule, l'USB natif garde D+ haut ; l'hôte ne voit
-aucune déconnexion et continue de parler au CH342F, qui ne répond plus (`EPROTO`). Lever le forçage à la fin laisserait
-D+ sans tirage : l'USB natif n'apparaîtrait plus. La fenêtre de secours garde un accès au flash quand le firmware ne
-répond plus.
+Why these steps: without D+/D− pulled to ground during the switch, the native USB keeps D+ high; the host sees no
+disconnection and keeps talking to the CH342F, which no longer answers (`EPROTO`). Releasing the forcing at the end
+would leave D+ without a pull-up: the native USB would no longer appear. The rescue window keeps flash access when the
+firmware stops responding.
 
-## Reprendre la main
+## Regaining control
 
-- **Firmware qui répond** : flash normal ci-dessus.
-- **USB natif absent** : `tools/wican_secours.py`. WiCAN débranché de l'OBD, USB-C au laptop, lancer le script, brancher
-  l'OBD. Il saisit Serial-A avant ModemManager (TIOCEXCL), tient l'ESP32 en reset par RTS, le met en mode
-  téléchargement et flashe le build WiCAN pendant la fenêtre de 3 s.
-- **Dernier recours** : GPIO0 à la masse à la mise sous tension, sur le connecteur 6 broches interne (EN, TX0, RX0,
-  GPIO0, GND, 3V3) : boîtier à ouvrir.
-- **Retour à l'usine** : `esptool -p <port> write-flash 0 ~/.local/share/voiture-ecu/wican-usine/flash-16M.bin`.
+- **Firmware responding**: normal flash above.
+- **Native USB missing**: `tools/wican_secours.py`. WiCAN unplugged from the OBD port, USB-C to the laptop, run the
+  script, plug into the OBD port. It grabs Serial-A before ModemManager (TIOCEXCL), holds the ESP32 in reset through
+  RTS, puts it in download mode and flashes the WiCAN build during the 3 s window.
+- **Last resort**: GPIO0 to ground at power-up, on the internal 6-pin header (EN, TX0, RX0, GPIO0, GND, 3V3): the case
+  has to be opened.
+- **Factory restore**: `esptool -p <port> write-flash 0 ~/.local/share/voiture-ecu/wican-usine/flash-16M.bin`.
 
-## Comportements à connaître
+## Behaviours to know
 
-- **Puce OBD** : tenue en reset par défaut (`CONFIG_DCIPHER_WICAN_OBD_CHIP_RESET`), elle ne peut rien acquitter ; la
-  réception CAN est la même, puce en reset ou en marche. Veille : `veille.md`.
-- **Statut `F` en écoute seule** : `0x24` est normal, la HAL met le REC à 128 en écoute seule (erratum
-  `TWAI_LL_HAS_LOM_DOM_ISSUE` du S3, `twai_hal_v1.c`) ; `0x80` signale des erreurs de bus (timing du bit :
-  `README.md`). Les erreurs de CRC ne lèvent aucun bit de `F`. Dans `on_error`, le registre de capture n'est pas fiable
-  (déjà la capture suivante en rafale) : se fier aux drapeaux du pilote.
-- **WiCAN en veille (LED éteinte)** : brancher le laptop ne le réveille pas, pas de `/dev/ttyACM0` (le noyau voit un
-  appareil qui ne répond pas : `device descriptor read/64, error -71`). Le débrancher puis le rebrancher sur l'OBD,
-  laptop déjà branché : démarrage à froid, pont, pas de veille tant que le laptop est là.
-- ModemManager sonde chaque nouveau `ttyACM` pendant plusieurs secondes : `EBUSY` passager.
+- **OBD chip**: held in reset by default (`CONFIG_DCIPHER_WICAN_OBD_CHIP_RESET`), it cannot acknowledge anything; CAN
+  reception is the same with the chip in reset or running. Sleep: `sleep.md`.
+- **`F` status in listen-only**: `0x24` is normal, the HAL sets REC to 128 in listen-only (S3 erratum
+  `TWAI_LL_HAS_LOM_DOM_ISSUE`, `twai_hal_v1.c`); `0x80` signals bus errors (bit timing: `README.md`). CRC errors raise
+  no bit in `F`. In `on_error`, the capture register is not reliable (already the next capture in a burst): rely on the
+  driver flags.
+- **WiCAN asleep (LED off)**: plugging in the laptop does not wake it, no `/dev/ttyACM0` (the kernel sees a device that
+  does not answer: `device descriptor read/64, error -71`). Unplug it and plug it back into the OBD port with the
+  laptop already connected: cold boot, bridge, no sleep while the laptop is there.
+- ModemManager probes every new `ttyACM` for several seconds: transient `EBUSY`.

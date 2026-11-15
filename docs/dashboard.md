@@ -1,0 +1,93 @@
+# dCipher: dashboard (`dcipher dash`)
+
+Commands, recording, limits: [`application.md`](application.md). Performance: [`performance.md`](performance.md).
+All trips: [`all-trips.md`](all-trips.md).
+
+Local server with no added dependency (standard library), UI with no library and no network: everything is drawn
+on canvas by `viewer/web/plot.js`. Databases opened with `mode=ro`, listening on `127.0.0.1`, foreign hosts refused,
+**read-only server** (POST and DELETE: 405): no path to the bus. Live view follows the database written by
+`record` (Server-Sent Events).
+
+## Screen
+
+- **English UI, icons first**: every button, key figure or measurement carries an icon (`ICONS`,
+  `MEASURE_ICON` in `base.js`); the explanation sits in a tooltip, never as a sentence on the page.
+- **Header**: the **scope** (Live, greyed out when nothing is recording; Trips, one recorded trip, a second click opens
+  the selector; All trips), the open trip with ‹ › for its neighbours, the **pages** (`PAGES` in `base.js`): Dashboard,
+  Measures, Stats; on the right the link (throughput, opens Diagnostics), the recording board (NAS only) and the theme.
+- **Bottom bar** (trip or live scope): play, clock, replay speed (×0.25 to ×32, one click moves to the next), and the
+  trip **overview**: drag = zoom (2 s at least), click outside the zoom = recentre it, double-click = whole trip.
+  Live: 1, 2 or 5 min windows (`WINDOWS`), freshness (`−Ns` after 2 s without data, alert after 5 s), back to live.
+- **Selection**: drag on a track; the selection chip (or Esc) clears it. Track min, median, mean and max then apply to
+  it, and so does Stats.
+- **Shareable link**: `#s=<trip>&page=<page>&t=<s>&v=<speed>&sel=a-b&zoom=a-b`, or `#scope=all`. Old links
+  (`tab=…`, `tab=overall`) are still read (`OLD_TABS`, `view.js`).
+- **Keyboard**: space (play), `/` (selector), arrows (5 s, Shift: 30 s), `T` (theme), Esc.
+
+## Pages
+
+- **Dashboard** (`dash.js`, primary measurements only): speed, rpm, power and torque gauges; acceleration ball
+  (lateral, longitudinal, ±0.6 g); brake, clutch and accelerator pedals. Tiles: boost, coolant, L/100 km, battery, then
+  accelerator and load at double width. At the bottom, **up to 4 tracks** picked by clicking (or Enter) on a gauge or a
+  tile, remembered by the browser (`dcipher-picked`); a track can overlay two measurements with the same unit (solid
+  then dashed line, `PICK`). Each track gives min, median, mean and max of the window or selection; clicking min or max
+  jumps to that instant.
+- **Measures**: the 25 measurements (`MEAS_ORDER`), 5 × 5 grid, one curve each with clickable min and max.
+- **Stats**: key figures, time per band (rpm, speed, pedal, boost; empty leading and trailing bands hidden),
+  measurement ranges (p05–p95 bar, median, clickable min and max), rpm × torque map, and the **time split** (moving,
+  idle, fuel cut-off). With a selection: statistics of the selection only. Same layout as All trips, which replaces the
+  time split with km per day.
+- **Diagnostics** (link icon, second click = back): samples, misses, refusals, error frames, definitions version (and
+  the `redecode` command if it changed), every raw signal in its original unit, events.
+- **Clutch**: no known signal. `CLUTCH` (`base.js`) keeps an empty slot for it ("–", card without data); no
+  measurement on the server side.
+
+## Measurements and colours
+
+- **One quantity = one measurement** (`MEASURES` in `viewer/measures.py`): title, unit, type, number of decimals,
+  `range` scale (gauges, bars, curves) and sources tried in order (e.g. intake pressure: `2401`, otherwise PID `0B`).
+  Pressures in bar; intake and setpoint **relative** to atmosphere, 0 at idle. Raw signals, duplicates and indicators
+  (`DIAGNOSTIC_ONLY`) only show in Diagnostics; an added signal must be placed in one of the two (checked by
+  `test_dash.py`). `status:` in `definitions.yaml` shows a badge.
+- **Brake**: raw pressure ÷ 2, capped at 100 % (`cap`); its title says the scale is provisional.
+- **Power** (`power_kw`): torque × rpm / 9549, from frame 0x186, so also available listen-only. Shown in metric
+  horsepower (`hp`, 66 kW = 90, `KW_TO_METRIC_HP`). It is an **ECU estimate**, not a dyno measurement. Trips recorded
+  before a derived signal was added: `redecode --overwrite`.
+- **One colour per measurement type** (`TYPES` in `plot.js`): speed, rpm, power, pedal, pressure, fuel, temperature,
+  neutral; `data-g=<type>` sets `--c` on a block. Red is reserved for alerts. No information relies on the yellow/green
+  or white/cyan pair alone.
+
+## Themes, size, font
+
+- **Two themes**: the system one by default, light or dark on demand (button or `T`, remembered by the browser and
+  forgotten once it matches the system again; `theme.js`, loaded before the stylesheet). Tokens in `:root`
+  (`--bg`, `--surface`, `--ink`… and `--c-<type>`), redefined for dark under `prefers-color-scheme` and under
+  `[data-theme="dark"]` (every colour redefined: checked by `test_dash.py`). Switching theme rereads the colours
+  (`readColors`) and redraws.
+- **Size**: `html { font-size: clamp(13px, min(100vw / 120, 100vh / 67.5), 19px) }`, 14 px on a phone: everything is
+  in `rem`, so the screen keeps its proportions from 1920 × 1080 to 2560 × 1440. **On a computer, no page scrolls**:
+  the view fills the remaining height and the blocks share it. On a phone (≤ 600 px), one column, a single track, and
+  Measures, Stats and All trips scroll.
+- **Font**: Barlow and Barlow Semi Condensed (figures), embedded as woff2 (OFL licence, `Barlow.LICENSE`), tabular
+  figures.
+
+## Tooltips
+
+Any element with `data-tip` shows its text in `#tip` after 300 ms of hover or on keyboard focus. The bubble sits below
+the element, above it when space is short, and goes into an open dialog (top layer). It disappears on scroll, on click,
+when a dialog closes and on every render.
+
+## Computations
+
+- Server statistics are time-weighted: each value counts for as long as it remains the last known one
+  (`weighted_pairs`). `can:` frames are held until the next change, others for 30 s at most.
+- Track min, median, mean, max: computed in the browser over the window's samples (`rangeStats`, `base.js`).
+- Misses and refusals come from the original session: they do not exist in a `.redecode.sqlite`.
+  `redecode --overwrite` replaces a `.redecode.sqlite` (never the original session).
+
+## Checking
+
+The JavaScript has no automated tests; `test_dash.py` checks the structure (served scripts, pages, measurements,
+colours, scale, no scrolling). For the UI: headless Chrome driven over CDP (`--remote-debugging-port`), which sends real
+mouse and keyboard events (`Input.dispatchMouseEvent`) and collects console errors; Firefox:
+`firefox --headless --marionette`.
