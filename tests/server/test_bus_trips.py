@@ -3,6 +3,7 @@
 import hashlib
 import http.client
 import io
+import itertools
 import json
 import sqlite3
 import struct
@@ -396,3 +397,134 @@ def test_reprise_quand_la_derniere_capture_a_disparu(tmp_path):
     bus_store(tmp_path).receive_archive(CARD, 1, raw, now=NOW)
     (tmp_path / "data" / "archive" / CARD / "0000000001.bin").unlink()  # retirée à la main
     assert bus_store(tmp_path).session_ids() == set()
+
+
+# ------------------------------------------------- redatation sur le repère d'heure ----
+
+
+def repere(delai, unix_s):
+    """Repère d'heure écrit par la carte quand elle reçoit l'heure du NAS."""
+    return (
+        varint(delai)
+        + (tripfile.EVENT_FLAG | 5).to_bytes(2, "little")
+        + bytes([8])
+        + round(unix_s * 1000).to_bytes(8, "little")
+    )
+
+
+# Le repère arrive après 20 s de route : au-delà du premier secteur, qui a déjà daté la capture.
+AVANT_REPERE = b"".join(moteur(50) + autre(25) + autre(25, 0x7FF) for _ in range(200))
+APRES_REPERE = b"".join(moteur(50) + autre(25) + autre(25, 0x7FF) for _ in range(400))
+
+
+def capture_avec_repere(debut, boot, erreur=0.0):
+    """Une minute de route ; le repère d'heure arrive après 20 s, faux de `erreur` s."""
+    corps = capture(AVANT_REPERE + repere(0, debut + 20 + erreur) + APRES_REPERE, session=1, boot=boot, start=1000)
+    assert corps.index(APRES_REPERE) > PAYLOAD_MAX
+    return corps
+
+
+def envoie_en_retard(store, corps, premier, debut, boot, retard):
+    """Le premier secteur seul, daté par le démarrage avec `retard` s d'erreur (temps d'envoi), puis le reste."""
+    raw, suivant = sectors(corps, premier, session=1)
+    recu = debut + 20
+    store.receive_archive(CARD, premier, raw[:SECTOR_SIZE], boot=boot, uptime_ms=21_000, now=recu + retard)
+    store.receive_archive(CARD, premier + 1, raw[SECTOR_SIZE:], boot=boot, uptime_ms=22_000, now=recu + 1)
+    return suivant
+
+
+def ecarts(frames, seuil=1.0):
+    return [round((b.ms - a.ms) / 1000, 3) for a, b in itertools.pairwise(frames) if b.ms - a.ms > seuil * 1000]
+
+
+def debut_publie(store, session_id):
+    with sqlite3.connect(store.sessions / f"{session_id}.sqlite") as db:
+        return db.execute("SELECT * FROM session").fetchone()[1]
+
+
+def test_trajet_publie_redate_sur_les_reperes_arrives_apres_la_datation(tmp_path):
+    """Les erreurs différentes des deux captures cachaient le vrai trou de 2,8 s entre elles."""
+    store = bus_store(tmp_path)
+    debut_a = NOW - 200
+    debut_b = debut_a + 60 + 2.8
+    suivant = envoie_en_retard(store, capture_avec_repere(debut_a, 7), 1, debut_a, 7, retard=5.0)
+    envoie_en_retard(store, capture_avec_repere(debut_b, 8), suivant, debut_b, 8, retard=3.0)
+    (ouvert,) = store.session_ids()
+    assert ouvert == datetime.fromtimestamp(debut_a + 5.05, UTC).strftime("%Y%m%dT%H%M%SZ")
+    store.settle(NOW + SETTLE_SECONDS)
+    (publie,) = bins(store)
+    assert publie.stem == ouvert  # même identifiant : le trajet rejoué retombe sur son manifeste
+    frames = parse_trip(publie.read_bytes()).frames
+    assert ecarts(frames) == [2.85]  # dernier enregistrement de A à 60 s, premier régime de B à 50 ms
+    assert len(frames) == 2 * 3 * 600
+    assert debut_publie(store, ouvert) == datetime.fromtimestamp(debut_a + 0.05, UTC).isoformat(timespec="milliseconds")
+    assert [json.loads(m.read_text())["source"] for m in sorted((store.root / "bus" / CARD).glob("0*.json"))] == [
+        "same_boot",
+        "same_boot",
+    ]  # les métadonnées gardent l'heure du découpage
+
+
+def test_capture_enchainee_sans_repere_suit_le_decalage_de_la_precedente(tmp_path):
+    store = bus_store(tmp_path)
+    debut_a = NOW - 200
+    suivant = envoie_en_retard(store, capture_avec_repere(debut_a, 7), 1, debut_a, 7, retard=5.0)
+    minutes = 5_000_000
+    debut_b = debut_a + 60 + 4.0
+    store.set_clock_offset(debut_b + 5.0 + 20 - minutes * 60, minutes)  # compteur : 20 s d'erreur
+    raw, _ = sectors(capture(horloge(0, minutes) + ROULAGE, session=1, boot=8), suivant, session=1)
+    store.receive_archive(CARD, suivant, raw, boot=9, uptime_ms=5_000, now=NOW)
+    assert metas(store) == ["same_boot", "chained"]
+    store.settle(NOW + SETTLE_SECONDS)
+    (publie,) = bins(store)
+    frames = parse_trip(publie.read_bytes()).frames
+    assert ecarts(frames) == [4.0]  # B reste à CHAIN_GAP_S de A, toutes deux reculées de 5 s
+    assert debut_publie(store, publie.stem) == datetime.fromtimestamp(debut_a + 0.05, UTC).isoformat(
+        timespec="milliseconds"
+    )
+
+
+def test_repere_trop_loin_de_l_heure_du_decoupage_ignore(tmp_path):
+    store = bus_store(tmp_path)
+    debut_a = NOW - 200
+    envoie_en_retard(store, capture_avec_repere(debut_a, 7, erreur=-300.0), 1, debut_a, 7, retard=5.0)
+    store.settle(NOW + SETTLE_SECONDS)
+    (publie,) = bins(store)
+    assert debut_publie(store, publie.stem) == datetime.fromtimestamp(debut_a + 5.05, UTC).isoformat(
+        timespec="milliseconds"
+    )
+
+
+def test_capture_redatee_sur_la_precedente_repoussee_a_sa_suite(tmp_path):
+    """Repère de B faux de 3 s vers l'arrière : B chevaucherait A, elle commence juste après."""
+    store = bus_store(tmp_path)
+    debut_a = NOW - 200
+    debut_b = debut_a + 60 + 2.0
+    suivant = envoie_en_retard(store, capture_avec_repere(debut_a, 7), 1, debut_a, 7, retard=0.0)
+    envoie_en_retard(store, capture_avec_repere(debut_b, 8, erreur=-3.0), suivant, debut_b, 8, retard=0.0)
+    store.settle(NOW + SETTLE_SECONDS)
+    (publie,) = bins(store)
+    frames = parse_trip(publie.read_bytes()).frames
+    assert ecarts(frames, seuil=0.06) == [] and all(a.ms <= b.ms for a, b in itertools.pairwise(frames))
+    assert len(frames) == 2 * 3 * 600
+
+
+def test_http_heure_de_reception_prise_avant_le_corps(serveur, monkeypatch):
+    """Le corps met du temps à arriver par le partage : la datation prend l'heure du début de la requête."""
+    debut = [NOW]
+
+    class Horloge:
+        @staticmethod
+        def time():
+            debut[0] += 7.0  # chaque lecture de l'heure arrive 7 s plus tard
+            return debut[0]
+
+        monotonic = staticmethod(lambda: 0.0)
+
+    monkeypatch.setattr("dcipher.server.ingest.time", Horloge)
+    raw, _ = sectors(capture(moteur(0) + moteur(100), start=1000), 1)
+    sha = hashlib.sha256(raw).hexdigest()
+    count = len(raw) // SECTOR_SIZE
+    status, _ = put(serveur, f"card={CARD}&first=1&count={count}&sha256={sha}&boot=7&uptime_ms=61000", raw)
+    assert status == 200
+    (ouvert,) = serveur.store.session_ids()
+    assert ouvert == datetime.fromtimestamp(NOW + 7.0 - 60, UTC).strftime("%Y%m%dT%H%M%SZ")

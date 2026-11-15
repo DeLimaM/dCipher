@@ -29,8 +29,10 @@ from .frames import FrameRecorder
 from .storage import RawFrame, RawLog, SessionDb, utc_iso
 from .tripcut import CUT_AFTER_S, TAIL_S, TripCutter
 from .tripfile import (
+    ANCHOR,
     CHAINED,
     READ_BLOCK,
+    RECEPTION,
     TIME_ANCHOR,
     VEHICLE_CLOCK,
     Trip,
@@ -41,6 +43,7 @@ from .tripfile import (
     TripStream,
     TripTime,
     TripWriter,
+    anchor_start,
     parse_header,
     parse_trip,
 )
@@ -62,6 +65,12 @@ CHAIN_GAP_S = 4.0
 # Écart admis entre l'heure enchaînée et le compteur de minutes du véhicule : résolution d'une minute, plus la dérive
 # du calage. Au-delà, la carte est restée éteinte plus longtemps qu'un redémarrage : pas d'enchaînement.
 CHAIN_TOLERANCE_S = 90.0
+
+
+# Une capture est datée sur son premier morceau reçu, où son repère d'heure manque souvent (écrit quand la carte reçoit
+# l'heure, plus loin). Le trajet publié la redate sur ce repère, s'il n'est pas plus loin que ceci de l'heure qui a
+# servi au découpage.
+REDATE_MAX_S = 90.0
 
 
 class LiveResult(NamedTuple):
@@ -219,35 +228,79 @@ class CaptureStore:
             self._new_writer(self._open)
         self._touched.append(session_id)
 
-    def _write_trip(self, trip: _OpenTrip, last_engine: float, out: BinaryIO) -> bool:
-        """Le trajet retrouvé dans ses captures, du premier régime au dernier plus un rien.
+    def _anchored_start(self, stem: str) -> float | None:
+        return next((s for record in TripReader(self._data(stem)) if (s := anchor_start(record)) is not None), None)
 
-        Vrai si sa fin est coupée.
+    def _redated(self, trip: _OpenTrip) -> dict[str, tuple[float, str]]:
+        """Début de chaque capture du trajet pour le fichier publié, et sa source.
+
+        Le repère d'heure de la capture s'il est arrivé après sa datation ; une capture enchaînée suit le décalage de
+        la précédente. Les métadonnées gardent l'heure du découpage : un trajet rejoué retombe sur ses manifestes.
         """
-        end = last_engine + TAIL_S
-        writer: TripWriter | None = None
-        truncated = False
+        starts: dict[str, tuple[float, str]] = {}
+        shift = 0.0
         for stem in trip.captures:
             meta = self._meta(stem)
             assert meta is not None
-            start = float(meta["start"])
+            start, source = float(meta["start"]), str(meta["source"])
+            new = start
+            if source != ANCHOR:
+                anchored = self._anchored_start(stem)
+                if anchored is not None and abs(anchored - start) <= REDATE_MAX_S:
+                    new, source = anchored, ANCHOR
+                elif source == CHAINED:
+                    new = start + shift
+            shift = new - start
+            starts[stem] = (new, source)
+        return starts
+
+    def _write_trip(self, trip: _OpenTrip, last_engine: float, out: BinaryIO) -> tuple[bool, TripTime]:
+        """Le trajet retrouvé dans ses captures, du premier régime au dernier plus un rien.
+
+        Les bornes se lisent à l'heure du découpage, les enregistrements s'écrivent à l'heure redatée (`_redated`) ;
+        une capture qui chevaucherait la précédente est repoussée à sa suite. Rend la fin coupée ou non, et l'heure du
+        trajet publié.
+        """
+        end = last_engine + TAIL_S
+        starts = self._redated(trip)
+        first, first_source = starts[trip.captures[0]]
+        first_meta = self._meta(trip.captures[0])
+        assert first_meta is not None
+        t0 = trip.t0 + first - float(first_meta["start"])
+        approximate = trip.approximate and any(source == RECEPTION for _, source in starts.values())
+        writer: TripWriter | None = None
+        truncated = False
+        written: float | None = None
+        for stem in trip.captures:
+            meta = self._meta(stem)
+            assert meta is not None
+            start, (redated, _) = float(meta["start"]), starts[stem]
             reader = TripReader(self._data(stem))
             if writer is None:
                 h = reader.header
-                offset_ms = round((trip.t0 - start) * 1000)
+                offset_ms = round((t0 - redated) * 1000)
                 writer = TripWriter(out, Trip(h.mode, h.boot_id, h.session, h.start_uptime_ms + offset_ms, h.firmware))
             last_frame = None
+            push: float | None = None
             for record in reader:
                 ts = start + record.ms / 1000
                 if isinstance(record, TripFrame):
                     last_frame = ts
-                    if trip.t0 <= ts <= end:
-                        writer.add(TripFrame(round((ts - trip.t0) * 1000), record.can_id, record.data))
-                elif trip.t0 <= ts <= end:
-                    writer.add(TripEvent(round((ts - trip.t0) * 1000), record.kind, record.detail))
+                if not trip.t0 <= ts <= end:
+                    continue
+                at = redated + record.ms / 1000
+                if push is None:
+                    push = max(0.0, written - at) if written is not None else 0.0
+                written = at + push
+                ms = round((written - t0) * 1000)
+                if isinstance(record, TripFrame):
+                    writer.add(TripFrame(ms, record.can_id, record.data))
+                else:
+                    writer.add(TripEvent(ms, record.kind, record.detail))
             ends_inside = last_frame is not None and last_frame > end
             truncated = reader.truncated and not ends_inside  # coupée après la fin du trajet : sans effet sur lui
-        return truncated
+        source = first_source if first_source == ANCHOR else trip.source
+        return truncated, TripTime(t0, approximate, source)
 
     def _end_trip(self, last_engine: float) -> None:
         trip, self._open = self._open, None
@@ -258,10 +311,10 @@ class CaptureStore:
         trip.db.suspend()
         built = self.sessions / f".{trip.session_id}.bin.tmp"
         with built.open("wb") as out:
-            truncated = self._write_trip(trip, last_engine, out)
+            truncated, when = self._write_trip(trip, last_engine, out)
             out.flush()
             os.fsync(out.fileno())
-        ok = self.publish(trip.session_id, built, truncated, TripTime(trip.t0, trip.approximate, trip.source))
+        ok = self.publish(trip.session_id, built, truncated, when)
         self._manifest(trip.captures[0], trip.t0).write_text(
             json.dumps({"session": trip.session_id, "done": True}), encoding="utf-8"
         )

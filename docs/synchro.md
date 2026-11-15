@@ -16,7 +16,7 @@ tire les trajets, les signaux et le direct**.
 - Avec `dcipher ingest --trips-from archive` (réglage du NAS), chaque morceau reçu est découpé et décodé au fil de
   l'eau (`core/captures.py`, état dans `data/bus/<carte>/`) : direct, trajets et tableau de bord viennent du bus
   entier. Datation d'une capture : sur son premier morceau reçu (repère d'heure, même démarrage de la carte grâce à
-  `boot` et `uptime_ms`, compteur de minutes du véhicule, heure de réception).
+  `boot` et `uptime_ms`, compteur de minutes du véhicule, heure de réception), redatée sur son repère d'heure dans le trajet publié.
 - `GET /api/poll?format=text` : liste d'interrogation de la carte, tirée de `definitions.yaml` (`core/pollplan.py`).
 - `POST /api/device` : état de la carte dans `status/device.json`. `GET /api/health` donne `now_ms`.
 - `PUT /api/trip` et `POST /api/trip/live` reçoivent des captures filtrées, gardées dans `data/captures/` ; avec
@@ -58,6 +58,16 @@ Carte redémarrée en route : sa capture arrive souvent après un autre redémar
 chevaucherait sa voisine (le découpage couperait le trajet). Si la capture précédente de l'archive vient d'un autre
 démarrage de la carte et que le compteur s'accorde à 90 s près, la capture est datée à la suite de la précédente :
 dernier enregistrement + 4 s (`CaptureStore._chained`, source `chained`). Cette source ne recale pas le compteur.
+
+L'heure du NAS est prise au début de la requête, comme `uptime_ms` sur la carte : la lecture du corps, parfois
+longue par le partage de connexion, ne retarde pas la datation `same_boot`.
+
+Le premier morceau d'une capture n'a souvent pas encore son repère d'heure (écrit quand la carte reçoit l'heure du
+NAS). Le découpage garde la datation du premier morceau ; le trajet publié (`CaptureStore._write_trip`) redate chaque
+capture sur son repère s'il est à 90 s au plus de cette datation (`REDATE_MAX_S`), et une capture `chained` sans
+repère suit le décalage de la précédente. Une capture qui chevaucherait alors la précédente est repoussée juste après.
+Métadonnées et manifestes de `data/bus/` gardent l'heure du découpage : un rejeu retombe sur les mêmes trajets et le
+même identifiant de session, seul le fichier publié (début, source, heures des trames) change.
 
 ## Carte branchée en USB (`dcipher board`)
 

@@ -526,6 +526,10 @@ flowchart TB
     R2 --> CAL
 ```
 
+Archive du bus entier : chaque capture est datée sur son premier morceau reçu, avec l'heure du NAS au début de la
+requête. Le trajet publié redate ensuite chaque capture sur son repère `time_anchor` arrivé plus loin (à 90 s au plus),
+et une capture `chained` sans repère suit le décalage de la précédente (`synchro.md`, « Datation »).
+
 ## 15. Synchro laptop ↔ NAS
 
 `dcipher sync`, à la fin d'un enregistrement et toutes les 15 min par le timer systemd.

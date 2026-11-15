@@ -88,11 +88,17 @@ class Trip:
     @property
     def anchored_start(self) -> float | None:
         """Heure réelle du début (s), d'après le premier repère valable écrit par la carte."""
-        for event in self.events:
-            payload = bytes.fromhex(event.detail) if event.kind == TIME_ANCHOR else b""
-            if len(payload) == ANCHOR_BYTES and (unix_ms := int.from_bytes(payload, "little")) >= MIN_ANCHOR_MS:
-                return (unix_ms - event.ms) / 1000
+        return next((start for event in self.events if (start := anchor_start(event)) is not None), None)
+
+
+def anchor_start(record: TripFrame | TripEvent) -> float | None:
+    """Heure réelle (s) du début de la capture, si `record` est un repère d'heure valable."""
+    if not isinstance(record, TripEvent) or record.kind != TIME_ANCHOR:
         return None
+    payload = bytes.fromhex(record.detail)
+    if len(payload) != ANCHOR_BYTES or (unix_ms := int.from_bytes(payload, "little")) < MIN_ANCHOR_MS:
+        return None
+    return (unix_ms - record.ms) / 1000
 
 
 def _varint(body: bytes, pos: int) -> tuple[int, int]:
