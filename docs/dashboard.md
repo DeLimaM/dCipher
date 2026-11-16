@@ -66,14 +66,20 @@ on canvas by `viewer/web/plot.js`. Databases opened with `mode=ro`, listening on
   (`readColors`) and redraws.
 - **Size**: `html { font-size: clamp(13px, min(100vw / 120, 100vh / 67.5), 19px) }`, 14 px on a phone: everything is
   in `rem`, so the screen keeps its proportions from 1920 × 1080 to 2560 × 1440. **On a computer, no page scrolls**:
-  the view fills the remaining height and the blocks share it. On a phone (≤ 600 px), one column, a single track, and
-  Measures, Stats and All trips scroll.
+  the view fills the remaining height and the blocks share it. On a phone (≤ 600 px wide), one or two columns, a
+  single track, gauges at a fixed height, and every page scrolls. A phone in landscape (≤ 500 px high) gets the same
+  treatment: three gauges per row, every page scrolls.
+- **Touch screens**: hover styles only apply with a mouse or a pen (`@media (hover: hover)`), so a tap leaves no
+  highlighted button behind. On tracks and Measures curves, a horizontal drag selects and a vertical swipe scrolls the
+  page (`touch-action: pan-y`); a gesture taken over by scrolling neither selects nor moves the cursor. No text
+  inflation in landscape on iOS (`-webkit-text-size-adjust`).
 - **Font**: Barlow and Barlow Semi Condensed (figures), embedded as woff2 (OFL licence, `Barlow.LICENSE`), tabular
   figures.
 
 ## Tooltips
 
-Any element with `data-tip` shows its text in `#tip` after 300 ms of hover or on keyboard focus. The bubble sits below
+Any element with `data-tip` shows its text in `#tip` after 300 ms of hover (mouse or pen, never a tap) or on keyboard
+focus. The bubble sits below
 the element, above it when space is short, and goes into an open dialog (top layer). It disappears on scroll, on click,
 when a dialog closes and on every render.
 

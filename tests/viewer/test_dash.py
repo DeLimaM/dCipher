@@ -1148,7 +1148,7 @@ def test_api_compteurs_de_la_liaison_comme_les_evenements(serveur):
 
 
 def test_une_seule_piste_sur_telephone():
-    """On a phone, only the last chosen track stays: the dashboard fits the screen."""
+    """On a phone, only the last chosen track stays below the gauges."""
     feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
     telephone = feuille[feuille.index("@media (max-width: 600px) {\n") :]
     assert (
@@ -1157,6 +1157,42 @@ def test_une_seule_piste_sur_telephone():
     assert (
         ".meas { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 9.5em; overflow: auto;" in telephone
     )
+
+
+def test_telephone_jauges_lisibles_et_defilement():
+    """Phone, portrait or landscape: gauges keep a fixed height and the page scrolls instead of squashing them."""
+    feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
+    portrait = feuille[feuille.index("@media (max-width: 600px) {\n") :].split("\n}", 1)[0]
+    assert (
+        ".a-cluster { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(3, 11em);"
+        in portrait
+    )
+    assert "grid-auto-rows: max-content; overflow-y: auto; }" in portrait
+    paysage = feuille[feuille.index("@media (max-height: 500px) and (min-width: 601px) {\n") :].split("\n}", 1)[0]
+    assert (
+        ".a-cluster { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, 11em); }"
+        in paysage
+    )
+    for regle in (".a-grid {", ".meas {", ".all {"):
+        bloc = paysage[paysage.index(regle) :].split("}", 1)[0]
+        assert "overflow" in bloc, regle
+    # Comes after the tablet block, which it overrides at equal specificity.
+    assert feuille.index("@media (max-height: 500px)") > feuille.index("@media (max-width: 1100px)")
+
+
+def test_ecran_tactile():
+    """iOS: no text inflation in landscape, no hover state stuck after a tap, swiping over a curve scrolls."""
+    feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
+    assert "-webkit-text-size-adjust: 100%" in feuille
+    survol = feuille[feuille.index("@media (hover: hover) {") :].split("\n}", 1)[0]
+    hors_survol = feuille.replace(survol, "")
+    assert ":hover" not in hors_survol and '.trip:not([aria-current="true"]):hover' in survol
+    for regle in (".strip canvas {", ".mc canvas {"):
+        assert "touch-action: pan-y;" in feuille[feuille.index(regle) :].split("}", 1)[0], regle
+    base = (webserver.STATIC_DIR / "base.js").read_text(encoding="utf-8")
+    assert '"mouseover"' not in base and 'if (event.pointerType === "touch") return;' in base
+    app = (webserver.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert '"pointercancel", onPointerCancel' in app  # a swipe taken over by scrolling does not jump in time
 
 
 def test_bureau_sans_defilement():

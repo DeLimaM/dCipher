@@ -92,7 +92,7 @@ function setupEvents() {
     target.addEventListener("pointerdown", onPointerDown);
     target.addEventListener("pointermove", onPointerMove);
     target.addEventListener("pointerup", onPointerUp);
-    target.addEventListener("pointercancel", onPointerUp);
+    target.addEventListener("pointercancel", onPointerCancel);
     target.addEventListener("pointerout", onPointerLeave);
   }
   $("view").addEventListener("click", onViewClick);

@@ -311,7 +311,10 @@ function hideHoverTip() {
   tip.className = "tip";
   if (tip.parentNode !== document.body) document.body.append(tip);
 }
-document.addEventListener("mouseover", (event) => {
+// Pointer events rather than mouse events: a tap on a touch screen also sends mouseover, which would leave a bubble
+// behind. Only a mouse or a pen shows the help on hover.
+document.addEventListener("pointerover", (event) => {
+  if (event.pointerType === "touch") return;
   const owner = tipOwner(event.target);
   if (!owner || owner === hoverTip.owner || owner === hoverTip.pending) return;
   hideHoverTip();
@@ -321,7 +324,7 @@ document.addEventListener("mouseover", (event) => {
     if (owner.isConnected) showHoverTip(owner);
   }, TIP_DELAY);
 });
-document.addEventListener("mouseout", (event) => {
+document.addEventListener("pointerout", (event) => {
   const owner = tipOwner(event.target);
   if (!owner || owner.contains(event.relatedTarget)) return;
   if (owner === hoverTip.owner || owner === hoverTip.pending) hideHoverTip();
