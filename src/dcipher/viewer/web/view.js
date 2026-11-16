@@ -266,6 +266,14 @@ function onPointerUp(event) {
     writeHash();
   } else setSelection(drag.from, t);
 }
+// The browser took the gesture over (vertical swipe = scroll): neither a selection nor a jump in time.
+function onPointerCancel() {
+  if (!drag.canvas) return;
+  drag.canvas = null;
+  drag.zoom = null;
+  S.hoverT = null;
+  S.dirty = true;
+}
 function onPointerLeave(event) {
   if (drag.canvas || !pointerCanvas(event)) return;
   S.hoverT = null;
