@@ -34,7 +34,7 @@ ENGINE_RUNNING_RPM = 300.0
 
 
 MOVING_KMH = 1.0
-STOP_MIN_S = 3
+STOP_MIN_S = 5
 
 
 CUT_MIN_RPM = 900.0  # fuel cut-off: engine driven above idle
