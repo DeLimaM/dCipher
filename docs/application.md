@@ -69,7 +69,8 @@ missing. `tests/tooling/` covers the bench scripts with stubs and a simulated br
 
 - Single-PID requests (the decoder already reads multi-PID responses).
 - Broadcast frames: all recorded raw; only those in the
-  `broadcast` section of `definitions.yaml` are decoded (eco mode, actual pedal, fuel counter, trip computer).
+  `broadcast` section of `definitions.yaml` are decoded (eco mode, pedal, fuel counter,
+  trip computer, accelerations, and the fields taken from Renault's CAN-V list).
 - No recovery after the bridge disconnects.
 
 ## Dashboard (`dcipher dash`)

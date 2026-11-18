@@ -83,6 +83,11 @@ def test_invalid(body, message):
         parse(body)
 
 
+def test_balises_python_refusees():
+    with pytest.raises(DefinitionError, match="invalid YAML"):
+        parse("!!python/object/apply:os.getcwd []")
+
+
 def test_definitions_reelles_lisent_le_maximum_de_pression_collecteur():
     """0x4F byte D × 10 kPa: used to validate the scale of PID 0x0B."""
     defs = load(Path(__file__).resolve().parents[2] / "definitions.yaml")
@@ -158,19 +163,46 @@ def test_nom_partage_entre_derive_et_trame_diffusee_refuse():
         )
 
 
+# 350 with the engine running, no indicator, every door, the tailgate and the bonnet closed, unlocked.
+PORTE_FERMEE_MOTEUR = {
+    "vehicle_state": 7.0,
+    "blinker_command": 0.0,
+    "driver_door": 1.0,
+    "passenger_door": 1.0,
+    "rear_left_door": 1.0,
+    "rear_right_door": 1.0,
+    "tailgate": 1.0,
+    "hood": 2.0,
+    "locked_outside": 0.0,
+}
+# 55D states that stayed off on every trip.
+CONFORT_ETEINT = {
+    "driver_door_locked": 0.0,
+    "high_beam": 0.0,
+    "rear_defrost": 0.0,
+    "front_defrost": 0.0,
+    "ac_request": 0.0,
+    "washer": 1.0,
+}
+
+
 @pytest.mark.parametrize(
     ("can_id", "trame", "attendu"),
     [
-        (0x646, "00410A2881562AA0", {"trip_l100": 6.5, "trip_km": 520.0, "trip_fuel_l": 34.2}),  # dashboard display
-        (0x186, "00002F9320FA22", {"pedal_pct": 100.0, "rpm_can": 0.0, "torque_can": -19.5}),
-        (0x186, "00002F93200022", {"pedal_pct": 0.0, "rpm_can": 0.0, "torque_can": -19.5}),
-        (0x66A, "05FE006363C00000", {"fuel_counter": 99.0}),
+        (  # dashboard display
+            0x646,
+            "00410A2881562AA0",
+            {"trip_l100": 6.5, "trip_km": 520.0, "trip_fuel_l": 34.2, "trip_avg_speed": 68.2},
+        ),
+        (0x186, "00002F9320FA22", {"pedal_pct": 100.0, "rpm_can": 0.0, "torque_can": -19.5, "requested_torque": 0.0}),
+        (0x186, "00002F93200022", {"pedal_pct": 0.0, "rpm_can": 0.0, "torque_can": -19.5, "requested_torque": 0.0}),
+        (0x66A, "05FE006363C00000", {"fuel_counter": 99.0, "shift_indicator": 3.0}),
         # 12E in a right turn, then braking: lateral, longitudinal and yaw from the ESP sensor
         (0x12E, "B67F9B6A60FFFF00", {"lat_g": -101 * 0.00444, "long_g": -17 * 0.00474, "yaw_rate": -346 * 0.1119}),
         (0x12E, "8A80088100FFFF00", {"lat_g": 8 * 0.00444, "long_g": -61 * 0.00474, "yaw_rate": 16 * 0.1119}),
         (0x352, "5D00003D", {"brake_pressure": 61.0}),
-        (0x350, "C753AE5014989485", {"brake_switch": 0.0, "vehicle_minutes": 5_484_112.0}),
-        (0x350, "C753AE5314C89485", {"brake_switch": 1.0, "vehicle_minutes": 5_484_115.0}),
+        (0x350, "C753AE5014989485", {"brake_switch": 0.0, "vehicle_minutes": 5_484_112.0, **PORTE_FERMEE_MOTEUR}),
+        (0x350, "C753AE5314C89485", {"brake_switch": 1.0, "vehicle_minutes": 5_484_115.0, **PORTE_FERMEE_MOTEUR}),
     ],
 )
 def test_trames_diffusees_comparees_a_la_voiture(can_id, trame, attendu):
@@ -178,6 +210,158 @@ def test_trames_diffusees_comparees_a_la_voiture(can_id, trame, attendu):
     data = bytes.fromhex(trame)
     lu = {b.name: b.formula(byte_variables(data[: b.nbytes])) for b in defs.broadcast_for(can_id)}
     assert lu == pytest.approx(attendu)
+
+
+# Frames recorded on the car, expected values from an independent decoder of Renault's CAN-V list.
+@pytest.mark.parametrize(
+    ("can_id", "trame", "attendu"),
+    [
+        (
+            0x0C6,
+            "96A181547FECA6E2",
+            {"steering_angle": 579.4, "steering_rate": 34.1},
+        ),  # largest angle seen, to the left
+        (0x0C6, "7C67738A7FEDB6FD", {"steering_angle": -92.0, "steering_rate": -318.9}),
+        (0x090, "010005DAF0000000", {"brake_vacuum_kpa": 75.0}),
+        (0x18A, "4CF8C826AA040000", {"friction_torque": 26.5, "powertrain_setpoint": 100.0, "kickdown": 1.0}),
+        (0x1B0, "0E2C2AC000000000", {"aux_power_w": 560.0, "alternator_setpoint": 11.7, "battery_current": -149.0}),
+        (0x1B0, "1D8B55C800000000", {"aux_power_w": 1160.0, "alternator_setpoint": 14.075, "battery_current": 23.0}),
+        (
+            0x1F6,
+            "0060803C00FFFFFE",
+            {"ac_pressure": 6.0, "engine_status": 2.0, "ac_compressor": 0.0, "engine_fan": 0.0},
+        ),
+        (0x217, "FFFF003D62620038", {"speed_displayed": 98.2}),
+        (0x242, "8000FFEFFE000D00", {"abs_active": 1.0}),
+        (0x29A, "4C284C5A24DA02E5", {"wheel_fl": 0x4C5A * 0.0417, "wheel_fr": 0x4C28 * 0.0417}),
+        (0x29C, "4BF04B7FFFFF24D1", {"wheel_rl": 0x4BF0 * 0.0417, "wheel_rr": 0x4B7F * 0.0417}),
+        (0x41D, "F120380000000000", {"alternator_current": 112.0}),
+        (0x4AC, "83867820A0000000", {"battery_bcm": 14.04, "battery_soc": 97.0}),
+        (0x4F8, "661030FFFF03FF00", {"fuel_low": 1.0, "handbrake": 1.0}),
+        (0x4F8, "581030FFFF03FF00", {"fuel_low": 0.0, "handbrake": 2.0}),
+        # Reverse with the clutch down, then neutral with the low beam on.
+        (
+            0x55D,
+            "01E5A0C092800000",
+            {
+                "reverse_gear": 2.0,
+                "neutral": 1.0,
+                "clutch_full": 2.0,
+                "clutch_touch": 2.0,
+                "low_beam": 0.0,
+                **CONFORT_ETEINT,
+            },
+        ),
+        (
+            0x55D,
+            "39D952C091C00000",
+            {
+                "reverse_gear": 1.0,
+                "neutral": 2.0,
+                "clutch_full": 1.0,
+                "clutch_touch": 1.0,
+                "low_beam": 1.0,
+                **CONFORT_ETEINT,
+            },
+        ),
+        (0x5DA, "327700007D340C00", {"coolant_can": 10.0, "idle_target": 952.0, "oil_drain_km": 13324.0}),
+        (0x648, "0000005FFC7EC606", {"eco_accel": 95.0, "eco_fluency": 126.0, "eco_gear": 126.0, "eco_meter": 99.0}),
+        (0x653, "0050080000000000", {"belt_driver": 1.0, "belt_passenger": 1.0}),
+        (0x65C, "66FE000000000000", {"engine_air_temp": 11.0, "alternator_load": 254 * 0.390625}),
+        (0x6FB, "0F03FF2000FF0036", {"fuel_level_l": 16.0}),
+        (0x6FB, "0F03FF1600FF0036", {"fuel_level_l": 11.0}),
+        # Position lights on, eco mode off; fog lights off.
+        (
+            0x5DE,
+            "0400000000000042",
+            {"eco_mode": 2.0, "position_lights": 1.0, "front_fog": 0.0, "rear_fog": 0.0, "rear_wiper": 1.0},
+        ),
+    ],
+)
+def test_trames_de_la_table_renault(can_id, trame, attendu):
+    defs = load(REELLES)
+    data = bytes.fromhex(trame)
+    lu = {b.name: b.formula(byte_variables(data[: b.nbytes])) for b in defs.broadcast_for(can_id)}
+    assert lu == pytest.approx(attendu)
+
+
+def test_signaux_de_la_table_renault_a_verifier():
+    defs = load(REELLES)
+    statuts = defs.statuses()
+    nouveaux = [b for b in defs.broadcast if b.name in RENAULT_LIST]
+    assert len(nouveaux) == len(RENAULT_LIST) == 62
+    assert all(statuts[b.name] == "unverified" for b in nouveaux)
+    # A field past the frame length seen on the car would never decode (only a "truncated" event).
+    longueurs = {0x090: 5, 0x186: 7, 0x18A: 6, 0x1B0: 4, 0x41D: 3, 0x4AC: 5, 0x653: 4, 0x65C: 3}
+    assert all(b.nbytes <= longueurs.get(b.can_id, 8) for b in nouveaux)
+
+
+RENAULT_LIST = frozenset(
+    [
+        "steering_angle",
+        "steering_rate",
+        "brake_vacuum_kpa",
+        "requested_torque",
+        "friction_torque",
+        "powertrain_setpoint",
+        "kickdown",
+        "aux_power_w",
+        "alternator_setpoint",
+        "battery_current",
+        "ac_pressure",
+        "engine_status",
+        "speed_displayed",
+        "abs_active",
+        "wheel_fl",
+        "wheel_fr",
+        "wheel_rl",
+        "wheel_rr",
+        "vehicle_state",
+        "blinker_command",
+        "driver_door",
+        "alternator_current",
+        "battery_bcm",
+        "battery_soc",
+        "fuel_low",
+        "handbrake",
+        "reverse_gear",
+        "neutral",
+        "clutch_full",
+        "clutch_touch",
+        "low_beam",
+        "idle_target",
+        "oil_drain_km",
+        "trip_avg_speed",
+        "eco_accel",
+        "eco_fluency",
+        "eco_gear",
+        "eco_meter",
+        "belt_driver",
+        "belt_passenger",
+        "engine_air_temp",
+        "alternator_load",
+        "shift_indicator",
+        "fuel_level_l",
+        "passenger_door",
+        "rear_left_door",
+        "rear_right_door",
+        "tailgate",
+        "hood",
+        "locked_outside",
+        "driver_door_locked",
+        "high_beam",
+        "rear_defrost",
+        "front_defrost",
+        "ac_request",
+        "washer",
+        "front_fog",
+        "rear_fog",
+        "position_lights",
+        "rear_wiper",
+        "ac_compressor",
+        "engine_fan",
+    ]
+)
 
 
 def test_min_period_de_broadcast():
