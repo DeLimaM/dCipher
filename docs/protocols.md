@@ -224,7 +224,7 @@ No request: the ECUs send them continuously, so they remain readable in listen-o
 | 646 | `trip_l100`, `trip_km`, `trip_fuel_l` | see `definitions.yaml` | on change |
 | 5D7 | `odometer` | 28 bits, 0.01 km | on change |
 | 350 | `vehicle_minutes` | `(B<<16)\|(C<<8)\|D` | 30 s on the board |
-| 090, 0C6, 186, 18A, 1B0, 1F6, 217, 242, 29A, 29C, 350, 41D, 4AC, 4F8, 55D, 5DA, 5DE, 646, 648, 653, 65C, 66A, 6FB | 62 signals (steering, wheel speeds, battery and alternator, fuel in tank, clutch, gears, doors, lights, A/C, eco scores…) | Renault's CAN-V list, `status: unverified` | `min_period` |
+| 090, 0C6, 186, 18A, 1B0, 1F6, 217, 242, 29A, 29C, 350, 41D, 4AC, 4F8, 55D, 5DA, 5DE, 646, 648, 653, 65C, 66A, 6FB | 62 signals (steering, wheel speeds, battery and alternator, fuel in tank, clutch, gears, doors, lights, A/C, eco scores…) | Renault's CAN-V list; `status: unverified` until checked on the car (12 checked: wheel speeds, displayed speed, battery and alternator voltage, oil change distance, steering angle, clutch, neutral, reverse) | `min_period` |
 
 Positions, scales and state codes of the last group come from Renault's CAN-V message list for the T4 env A
 architecture (DDT database, `canv_t4enva09`); the state codes are in each signal's unit.

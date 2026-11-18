@@ -290,11 +290,30 @@ def test_signaux_de_la_table_renault_a_verifier():
     statuts = defs.statuses()
     nouveaux = [b for b in defs.broadcast if b.name in RENAULT_LIST]
     assert len(nouveaux) == len(RENAULT_LIST) == 62
-    assert all(statuts[b.name] == "unverified" for b in nouveaux)
+    assert {b.name for b in nouveaux if b.name not in statuts} == RENAULT_CHECKED
+    assert all(statuts[b.name] == "unverified" for b in nouveaux if b.name not in RENAULT_CHECKED)
     # A field past the frame length seen on the car would never decode (only a "truncated" event).
     longueurs = {0x090: 5, 0x186: 7, 0x18A: 6, 0x1B0: 4, 0x41D: 3, 0x4AC: 5, 0x653: 4, 0x65C: 3}
     assert all(b.nbytes <= longueurs.get(b.can_id, 8) for b in nouveaux)
 
+
+# Checked against an independent reading on the car (OBD speed, battery voltage, DIDs, physics).
+RENAULT_CHECKED = frozenset(
+    [
+        "alternator_setpoint",
+        "battery_bcm",
+        "clutch_full",
+        "neutral",
+        "oil_drain_km",
+        "reverse_gear",
+        "speed_displayed",
+        "steering_angle",
+        "wheel_fl",
+        "wheel_fr",
+        "wheel_rl",
+        "wheel_rr",
+    ]
+)
 
 RENAULT_LIST = frozenset(
     [
