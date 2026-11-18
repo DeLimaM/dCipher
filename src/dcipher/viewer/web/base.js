@@ -12,11 +12,8 @@ const PAGES = ["dash", "meas", "stats", "diag"];
 const COUNTS_POLL_MS = 5000; // live link counters
 const RATE_SPAN = 10; // s: live sample rate, over the last seconds
 const ECO_LABEL = { eco: "Eco", normal: "Normal", mixed: "Mixed" };
-const STATE_LABEL = { 1: "Eco", 2: "Normal" }; // eco_mode
 const PICKED_KEY = "dcipher-picked";
 const MAX_PICKED = 4;
-// The clutch has no measure yet: its slot exists, empty, until a signal is found.
-const CLUTCH = { id: "clutch", title: "Clutch pedal", short: "Clutch", type: "pedal", unit: "%", digits: 0, range: [0, 100], sources: [] };
 
 const S = {
   meta: null, measures: {}, sessions: [], info: null, data: {}, catalog: {}, t0: 0, duration: 0, rowid: 0, version: 0,
@@ -184,11 +181,12 @@ function resolve(id) {
   const measure = S.measures[id];
   if (!measure) return null;
   const source = measure.sources.find((x) => hasSignal(x.s));
-  return source ? { measure, s: source.s, k: source.k || 1 } : null;
+  return source ? { measure, s: source.s, k: source.k ?? 1, b: source.b || 0, valid: source.valid || null } : null;
 }
+/* Raw value in the measure's unit; null outside `valid` (switch unavailable or invalid). */
 function scaledOf(line, raw) {
-  if (raw === null || raw === undefined) return null;
-  const value = raw * line.k;
+  if (raw === null || raw === undefined || (line.valid && !line.valid.includes(raw))) return null;
+  const value = raw * line.k + line.b;
   return line.measure.cap !== undefined && value > line.measure.cap ? line.measure.cap : value;
 }
 function valueOf(id, t) {
@@ -204,16 +202,25 @@ function titleOf(id) {
   return `${m.title}${m.unit ? ` (${m.unit})` : ""}${status ? ` · ${STATUS_LABEL[status] || status}` : ""}${line ? "" : " · no signal"}`;
 }
 function fmt(id, value) { return num(value, (S.measures[id] || {}).digits ?? 1); }
-function stateText(value) { return value === null ? "–" : STATE_LABEL[value] || String(value); }
+function stateText(id, value) {
+  if (value === null) return "–";
+  const labels = (S.measures[id] || {}).labels || {};
+  return labels[value] ?? String(value);
+}
 
 /* Extremes of a signal over the whole session, in the measure's unit: widens the curve scale. */
 function extentOf(line) {
-  const key = `${line.s}|${line.k}|${S.version}`;
+  const key = `${line.s}|${line.k}|${line.b}|${S.version}`;
   let found = S.extents.get(key);
   if (!found) {
     let low = Infinity, high = -Infinity;
-    for (const v of S.data[line.s].v) { if (v < low) low = v; if (v > high) high = v; }
-    found = [scaledOf(line, low), scaledOf(line, high)];
+    for (const raw of S.data[line.s].v) {
+      const v = scaledOf(line, raw);
+      if (v === null) continue;
+      if (v < low) low = v;
+      if (v > high) high = v;
+    }
+    found = low <= high ? [low, high] : null;
     if (S.extents.size > 200) S.extents.clear();
     S.extents.set(key, found);
   }
@@ -262,6 +269,7 @@ function rangeStats(id, a, b) {
   let low = Infinity, high = -Infinity, lowT = null, highT = null, sum = 0;
   for (; i < t.length && t[i] <= b; i++) {
     const value = scaledOf(line, v[i]);
+    if (value === null) continue;
     values.push(value);
     sum += value;
     if (value < low) { low = value; lowT = Math.max(t[i], a); }

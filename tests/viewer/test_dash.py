@@ -512,9 +512,46 @@ def test_accelerations_et_frein_presentes():
     assert measures.scaled(frein, frein["sources"][0], 80.0) == 40.0
     assert measures.scaled(frein, frein["sources"][0], 254.0) == 100
     assert measures.scaled(measures.MEASURE_BY_ID["rpm"], {"s": "rpm"}, 900.0) == 900.0
-    assert {"brake_switch", "yaw_rate"} <= measures.DIAGNOSTIC_ONLY
-    # The clutch has no measure: only the page keeps an empty slot for it.
-    assert "clutch" not in measures.MEASURE_BY_ID
+    assert {"brake_switch", "yaw_rate"} <= {src["s"] for m in measures.MEASURES for src in m["sources"]}
+
+
+def test_embrayage_lu_sur_le_contacteur_de_fond_de_course():
+    embrayage = measures.MEASURE_BY_ID["clutch"]
+    source = embrayage["sources"][0]
+    assert source["s"] == "clutch_full" and "floor switch" in embrayage["title"] and not embrayage.get("group")
+    assert measures.scaled(embrayage, source, 1.0) == 0.0 and measures.scaled(embrayage, source, 2.0) == 100.0
+    # 3 = invalid on a Renault switch: the sample is skipped, as if not received.
+    series = {"clutch_full": ([T0, T0 + 4, T0 + 5, T0 + 10], [1.0, 3.0, 2.0, 1.0])}
+    assert measures.source_series(source, series) == ([T0, T0 + 5, T0 + 10], [1.0, 2.0, 1.0])
+    ligne = {r["id"]: r for r in measure_rows(series, {}, frozenset({"clutch_full"}), T0, T0 + 20)}["clutch"]
+    assert ligne["min"] == 0.0 and ligne["max"] == 100.0 and ligne["mean"] == pytest.approx(25.0)
+    assert ligne["stddev"] == pytest.approx(43.30, abs=0.01)
+    assert measures.source_of(embrayage, {"clutch_full": ([T0], [3.0])}) is None
+    # Without invalid value, the series is the same object: nothing is copied.
+    propre = {"clutch_full": ([T0], [2.0])}
+    assert measures.source_series(source, propre) is propre["clutch_full"]
+
+
+def test_doublons_en_repli_et_signaux_ranges_par_groupe():
+    assert measures.MEASURE_BY_ID["speed"]["sources"][-1] == {"s": "speed_displayed"}
+    assert measures.MEASURE_BY_ID["rpm"]["sources"][-1] == {"s": "rpm_ddt"}
+    assert measures.MEASURE_BY_ID["battery"]["sources"][-1] == {"s": "battery_bcm"}
+    groupes = [m["group"] for m in measures.MEASURES if m.get("group")]
+    ordre = ["Chassis", "Engine", "Electrical", "Trip computer", "Eco coaching", "States"]
+    assert list(dict.fromkeys(groupes)) == ordre
+    for mesure in measures.MEASURES:
+        if mesure.get("state"):
+            assert mesure["labels"] and set(mesure.get("on", [])) <= set(mesure["labels"]), mesure["id"]
+        else:
+            assert "labels" not in mesure, mesure["id"]
+    assert measures.MEASURE_BY_ID["eco"]["labels"] == {1: "Eco", 2: "Normal"}
+    assert measures.MEASURE_BY_ID["brake_vacuum"]["sources"] == [{"s": "brake_vacuum_kpa", "k": 0.01}]
+
+
+def test_les_etats_restent_hors_des_statistiques():
+    series = {"reverse_gear": ([T0], [2.0]), "steering_angle": ([T0, T0 + 5], [-10.0, 30.0])}
+    lignes = {r["id"]: r for r in measure_rows(series, {}, frozenset(), T0, T0 + 10)}
+    assert "reverse" not in lignes and lignes["steering_angle"]["max"] == 30.0
 
 
 def test_frein_plafonne_dans_les_statistiques():
@@ -572,16 +609,17 @@ def test_chaque_type_de_mesure_a_sa_couleur():
 def test_tableau_de_bord_et_page_des_mesures_designent_des_mesures_existantes():
     dash = (webserver.STATIC_DIR / "dash.js").read_text(encoding="utf-8")
     base = (webserver.STATIC_DIR / "base.js").read_text(encoding="utf-8")
-    connues = set(measures.MEASURE_BY_ID) | {"clutch"}
+    connues = set(measures.MEASURE_BY_ID)
     choix = re.search(r"const PICK = \{(.*?)\};", dash, re.S).group(1)
     for ident in re.findall(r'"([a-z_0-9]+)"', choix):
         assert ident in connues, ident
     ordre = re.findall(r'"([a-z_0-9]+)"', re.search(r"const MEAS_ORDER = \[(.*?)\];", dash, re.S).group(1))
-    assert len(ordre) == 25 == len(set(ordre)) and set(ordre) <= connues  # 5 × 5 grid
+    principales = {m["id"] for m in measures.MEASURES if not m.get("group")}
+    assert len(ordre) == 25 == len(set(ordre)) and set(ordre) == principales  # 5 × 5 grid
     icones = re.search(r"const MEASURE_ICON = \{(.*?)\};", base, re.S).group(1)
-    for ident in connues:
+    for ident in principales:  # the grouped ones show their name instead
         assert re.search(rf"\b{ident}: ", icones), ident
-    assert 'const CLUTCH = { id: "clutch"' in base and "sources: [] }" in base  # no signal: empty bar
+    assert "CLUTCH" not in base and "STATE_LABEL" not in base
 
 
 # ----------------------------------------------------------------- sessions ----

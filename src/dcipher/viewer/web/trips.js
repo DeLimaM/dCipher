@@ -122,7 +122,7 @@ function paintTrip() {
 async function refreshSessions() {
   const meta = await api("/api/sessions");
   S.meta = meta;
-  S.measures = Object.fromEntries([...meta.measures, CLUTCH].map((m) => [m.id, m]));
+  S.measures = Object.fromEntries(meta.measures.map((m) => [m.id, m]));
   S.sessions = meta.sessions;
   // A live trip changes constantly: its version is not part of the key, otherwise the cache would be emptied every 3 s.
   const key = S.sessions.map((s) => `${s.id}:${s.live ? "live" : s.stamp}`).join();

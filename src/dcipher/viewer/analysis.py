@@ -18,6 +18,7 @@ from .measures import (
     MEASURES,
     scaled,
     source_of,
+    source_series,
 )
 
 HOLD_CAP_SECONDS = 30.0  # a value is not extended beyond this: beyond it, nothing is known
@@ -121,7 +122,7 @@ def measure_rows(
         if source is None or measure.get("state"):
             continue
         name = source["s"]
-        stats = weighted_stats(*series[name], start, end, cap_for(name, changes))
+        stats = weighted_stats(*source_series(source, series), start, end, cap_for(name, changes))
         if stats is None:
             continue
         values = {key: scaled(measure, source, stats[key]) for key in ("min", "max", "mean", "p05", "median", "p95")}
@@ -129,7 +130,7 @@ def measure_rows(
             {
                 **stats,
                 **values,
-                "stddev": stats["stddev"] * source.get("k", 1.0),
+                "stddev": stats["stddev"] * abs(source.get("k", 1.0)),
                 "id": measure["id"],
                 "name": name,
                 "label": measure["title"],
@@ -331,7 +332,7 @@ def measure_column(
     if source is None:
         return [None] * n
     measure = MEASURE_BY_ID[measure_id]
-    column = hold_column(*series[source["s"]], start, n, cap=cap_for(source["s"], on_change))
+    column = hold_column(*source_series(source, series), start, n, cap=cap_for(source["s"], on_change))
     return [None if v is None else scaled(measure, source, v) for v in column]
 
 
@@ -493,11 +494,11 @@ def trip_totals(
         cells = heat_cells(columns["rpm"], y, HEAT_FINE_STEP[heat_y])
     moments = {}
     for row in measure_rows(series, {}, on_change, start, end):  # whole trip: min and max cover the whole series
-        ts, vs = series[row["name"]]
-        low = min(range(len(vs)), key=vs.__getitem__)
-        high = max(range(len(vs)), key=vs.__getitem__)
         measure = MEASURE_BY_ID[row["id"]]
         source = next(src for src in measure["sources"] if src["s"] == row["name"])
+        ts, vs = source_series(source, series)
+        low = min(range(len(vs)), key=vs.__getitem__)
+        high = max(range(len(vs)), key=vs.__getitem__)
         pairs, _ = weighted_pairs(ts, vs, start, end, cap_for(row["name"], on_change))
         step = PERCENTILE_STEP.get(row["id"], 10.0 ** -measure["digits"])
         moments[row["id"]] = {

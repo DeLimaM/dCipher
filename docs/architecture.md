@@ -352,7 +352,9 @@ flowchart LR
     Q1 -->|"present"| V1["used"]
     Q1 -->|"missing"| Q2{"rpm_can<br/>frame 186"}
     Q2 -->|"present"| V2["used: listen-only case"]
-    Q2 -->|"missing"| V3["no tile"]
+    Q2 -->|"missing"| Q3{"rpm_ddt<br/>DID 2002"}
+    Q3 -->|"present"| V3["used"]
+    Q3 -->|"missing"| V4["no tile"]
 ```
 
 ## 9. Storage
