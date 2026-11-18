@@ -169,13 +169,14 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 .mc canvas { flex: 1; min-height: 0; width: 100%; display: block; cursor: crosshair; touch-action: pan-y; }
 .mc .state { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--ink2); }
 .mc.nodata .hd .big { color: var(--ink3); }
-/* Below the grid, one section per group: cards with their name, states as text. */
+/* Measures page: one section per group, cards with their name, states as text. */
 .measpage { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
-.measpage > .meas:first-child { flex: 0 0 100%; }
 .msec { flex: none; padding: .2em 1em .4em; }
 .msec:last-child { padding-bottom: 1em; }
 .msec h4 { margin: .6em 0 .5em; font-weight: 500; color: var(--ink2); font-size: .95rem; }
-.meas.sub { flex: none; padding: 0; grid-auto-rows: 8.5em; }
+.meas.sub { flex: none; padding: 0; grid-auto-rows: 8.5em; overflow: visible; }
+.nm .mi { margin-right: .35em; vertical-align: -.2em; }
+.nm .mi .ic { width: 1.15em; height: 1.15em; }
 .mc .nm { color: var(--ink2); font-size: .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .mc.grp .hd .big { font-size: 1.4rem; }
 .mc.grp.nodata .hd .big { color: var(--ink3); }
@@ -223,6 +224,17 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 .heatp { grid-column: span 4; }
 .heatp canvas { flex: 1; min-height: 0; width: 100%; display: block; }
 .dayp { grid-column: span 3; }
+/* Trip page: time split at its own height, driver actions below it. */
+.sidep { grid-column: span 3; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: .8em; }
+.sidep .dayp { flex: none; gap: .3em; }
+.sidep .hb.split { flex: none; height: 2.4em; }
+.sidep .actp { flex: 1; }
+.acts { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: .6em; }
+.act { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: .6em; align-content: center; min-width: 0; }
+.act .mi { grid-row: 1 / 3; color: var(--c); }
+.act .mi .ic { width: 1.6em; height: 1.6em; }
+.act .num { font-size: 1.7rem; line-height: 1.1; }
+.act .u { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .days { flex: 1; min-height: 0; display: flex; align-items: flex-end; gap: .5em; }
 .days .d { flex: 1; display: flex; flex-direction: column; align-items: center; gap: .3em; height: 100%; justify-content: flex-end; color: var(--ink3); font-size: .78rem; min-width: 0; }
 .days .d i { display: block; width: 100%; background: var(--c-speed); border-radius: .3em .3em 0 0; }
@@ -300,14 +312,14 @@ dialog::backdrop { background: var(--shade); }
   .a-grid { grid-template-rows: minmax(0, 1.6fr) auto minmax(0, 1fr); }
   .dial-c .big { font-size: 3rem; }
   .meas { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 9.5em; overflow: auto; }
-  .measpage > .meas:first-child { flex: none; overflow: visible; }
   .meas.sub { padding: 0; }
   .all { grid-template-rows: none; grid-auto-rows: max-content; overflow: auto; }
   .bands { grid-column: 1 / -1; grid-auto-rows: max-content; }
   .hb, .rg { flex: none; }
   .rg { padding: .4em 0; }
   .ranges { grid-column: 1 / -1; grid-row: auto; }
-  .heatp, .dayp { grid-column: span 6; }
+  .heatp, .dayp, .sidep { grid-column: span 6; }
+  .acts { grid-auto-rows: 4.2em; }
   .heatp canvas { height: 14em; flex: none; }
   .days { height: 10em; flex: none; }
 }
@@ -341,10 +353,10 @@ dialog::backdrop { background: var(--shade); }
   .strip .sh .big { font-size: 1.8rem; }
   .strip .ss { display: none; }
   .meas { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 9.5em; overflow: auto; padding: .6em .7em; gap: .6em; }
-  .measpage > .meas:first-child { flex: none; overflow: visible; }
   .meas.sub { padding: 0; }
   .all { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: max-content; overflow: auto; padding: .6em .7em; }
-  .bands, .ranges, .heatp, .dayp { grid-column: 1 / -1; grid-row: auto; }
+  .bands, .ranges, .heatp, .dayp, .sidep { grid-column: 1 / -1; grid-row: auto; }
+  .acts { grid-auto-rows: 4.2em; }
   .bands { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; }
   .hb, .rg { flex: none; }
   .rg { padding: .45em 0; grid-template-columns: 1.4em 3em minmax(3em, 1fr) 3em 3em 3em; }
@@ -368,14 +380,14 @@ dialog::backdrop { background: var(--shade); }
   .a-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .a-strips .strip { flex: none; height: 8em; }
   .meas { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 9.5em; overflow: auto; }
-  .measpage > .meas:first-child { flex: none; overflow: visible; }
   .meas.sub { padding: 0; }
   .all { grid-template-rows: none; grid-auto-rows: max-content; overflow: auto; }
   .bands { grid-column: 1 / -1; grid-auto-rows: max-content; }
   .hb, .rg { flex: none; }
   .rg { padding: .4em 0; }
   .ranges { grid-column: 1 / -1; grid-row: auto; }
-  .heatp, .dayp { grid-column: span 6; }
+  .heatp, .dayp, .sidep { grid-column: span 6; }
+  .acts { grid-auto-rows: 4.2em; }
   .heatp canvas { height: 14em; flex: none; }
   .days { height: 10em; flex: none; }
 }

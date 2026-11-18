@@ -413,6 +413,37 @@ def _delta(column: list[float | None]) -> float | None:
     return known[-1] - known[0] if len(known) >= 2 else None
 
 
+# Renault 2-bit switch: 1 = released, 2 = pressed; 0 and 3 (unavailable, invalid) are dropped.
+SWITCH_OFF, SWITCH_ON = 1, 2
+
+
+def switch_presses(
+    series: dict[str, tuple[list[float], list[float]]], name: str, start: float, end: float
+) -> int | None:
+    """Released-to-pressed transitions within the span, None without the signal.
+
+    An on-change switch is sent only when it moves: its state at `start` is the last value before.
+    """
+    if name not in series:
+        return None
+    kept = [(t, v) for t, v in zip(*series[name], strict=True) if t <= end and v in (SWITCH_OFF, SWITCH_ON)]
+    first = next((k for k, (t, _) in enumerate(kept) if t >= start), len(kept))
+    values = [v for _, v in kept[max(first - 1, 0) :]]
+    return sum(1 for a, b in pairwise(values) if a == SWITCH_OFF and b == SWITCH_ON)
+
+
+def _stops(speed: list[float | None], rpm: list[float | None]) -> tuple[int, int]:
+    """Number of stops after moving, and the longest idling run, in seconds."""
+    stops = longest = run = 0
+    for k, s in enumerate(speed):
+        if s is not None and k and speed[k - 1] is not None and speed[k - 1] >= MOVING_KMH > s:
+            stops += 1
+        r = rpm[k]
+        run = run + 1 if s is not None and r is not None and s < MOVING_KMH and r >= ENGINE_RUNNING_RPM else 0
+        longest = max(longest, run)
+    return stops, longest
+
+
 def compute_kpis(
     series: dict[str, tuple[list[float], list[float]]],
     start: float,
@@ -448,6 +479,14 @@ def compute_kpis(
         return load[k] is not None and load[k] <= 1
 
     cut = sum(1 for k in range(n) if in_cut(k))
+    stops, longest_idle = _stops(speed, rpm)
+    if "clutch_full" in series:
+        ts, vs = series["clutch_full"]
+        kept = [(t, v) for t, v in zip(ts, vs, strict=True) if v in (SWITCH_OFF, SWITCH_ON)]
+        held = hold_column([t for t, _ in kept], [v for _, v in kept], start, n, cap=cap_for("clutch_full", on_change))
+        clutch_s: int | None = sum(1 for v in held if v == SWITCH_ON)
+    else:
+        clutch_s = None
     eco_known = [v for v in eco if v is not None]
     counter_ts, counter_vs = series.get("fuel_counter", ([], []))
     counts = counter_total([v for t, v in zip(counter_ts, counter_vs, strict=False) if start <= t <= end])
@@ -472,6 +511,11 @@ def compute_kpis(
         "trip_fuel_delta": _delta(col("trip_fuel_l")),
         "eco_share": sum(1 for v in eco_known if v == 1) / len(eco_known) if eco_known else None,
         "eco_known_s": len(eco_known),
+        "stops": stops,
+        "longest_idle_s": longest_idle,
+        "clutch_presses": switch_presses(series, "clutch_full", start, end),
+        "clutch_s": clutch_s,
+        "reverse_count": switch_presses(series, "reverse_gear", start, end),
     }
 
 

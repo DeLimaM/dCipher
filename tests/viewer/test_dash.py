@@ -242,6 +242,33 @@ def test_indicateurs_du_trajet():
     assert k["counter_counts"] == 120.0
 
 
+def test_actions_du_conducteur():
+    # Moving 0-9 s, stopped 10-29 s (engine running), moving 30-39 s, stopped 40-59 s.
+    vitesse = [(float(t), "speed", 0.0 if 10 <= t < 30 or t >= 40 else 30.0) for t in range(60)]
+    regime = [(float(t), "rpm", 850.0) for t in range(60)]
+    # On-change switches: clutch down 8-12 s and 38-41 s (3 = invalid, dropped); reverse once, at 45 s.
+    embrayage = [(0.0, 1.0), (8.0, 2.0), (12.0, 1.0), (20.0, 3.0), (25.0, 1.0), (38.0, 2.0), (41.0, 1.0)]
+    marche = [(0.0, 1.0), (45.0, 2.0), (50.0, 1.0)]
+    rows = (
+        vitesse + regime + [(t, "clutch_full", v) for t, v in embrayage] + [(t, "reverse_gear", v) for t, v in marche]
+    )
+    changes = frozenset({"clutch_full", "reverse_gear"})
+    k = compute_kpis(series_of(rows), T0, T0 + 60, changes)
+    assert k["stops"] == 2 and k["longest_idle_s"] == 20
+    assert k["clutch_presses"] == 2 and k["clutch_s"] == 4 + 3 and k["reverse_count"] == 1
+    # A selection starting while reverse is engaged: the press happened before, it is not counted.
+    assert compute_kpis(series_of(rows), T0 + 46, T0 + 60, changes)["reverse_count"] == 0
+    # Starting before the press, on a switch sent only when it moves: the state at the start is known.
+    assert compute_kpis(series_of(rows), T0 + 44, T0 + 60, changes)["reverse_count"] == 1
+    assert compute_kpis(series_of(rows), T0 + 30, T0 + 60, changes)["clutch_presses"] == 1
+
+
+def test_actions_sans_contacteurs():
+    k = compute_kpis(series_of([(float(t), "speed", 30.0) for t in range(10)]), T0, T0 + 10)
+    assert k["clutch_presses"] is None and k["clutch_s"] is None and k["reverse_count"] is None
+    assert k["stops"] == 0 and k["longest_idle_s"] == 0
+
+
 def test_carburant_du_compteur_si_la_quantite_n_est_pas_lue():
     rows = [(float(t), "speed", 36.0) for t in range(0, 101)] + [
         (float(t), "fuel_counter", t * 2.0) for t in range(0, 101)
@@ -518,7 +545,7 @@ def test_accelerations_et_frein_presentes():
 def test_embrayage_lu_sur_le_contacteur_de_fond_de_course():
     embrayage = measures.MEASURE_BY_ID["clutch"]
     source = embrayage["sources"][0]
-    assert source["s"] == "clutch_full" and "floor switch" in embrayage["title"] and not embrayage.get("group")
+    assert source["s"] == "clutch_full" and "floor switch" in embrayage["title"] and embrayage["group"] == "Pedals"
     assert measures.scaled(embrayage, source, 1.0) == 0.0 and measures.scaled(embrayage, source, 2.0) == 100.0
     # 3 = invalid on a Renault switch: the sample is skipped, as if not received.
     series = {"clutch_full": ([T0, T0 + 4, T0 + 5, T0 + 10], [1.0, 3.0, 2.0, 1.0])}
@@ -536,14 +563,16 @@ def test_doublons_en_repli_et_signaux_ranges_par_groupe():
     assert measures.MEASURE_BY_ID["speed"]["sources"][-1] == {"s": "speed_displayed"}
     assert measures.MEASURE_BY_ID["rpm"]["sources"][-1] == {"s": "rpm_ddt"}
     assert measures.MEASURE_BY_ID["battery"]["sources"][-1] == {"s": "battery_bcm"}
-    groupes = [m["group"] for m in measures.MEASURES if m.get("group")]
-    ordre = ["Chassis", "Engine", "Electrical", "Trip computer", "Eco coaching", "States"]
-    assert list(dict.fromkeys(groupes)) == ordre
+    # Every measure has a section, in the order of `GROUPS`; the States section holds the states only.
+    groupes = [m["group"] for m in measures.MEASURES]
+    assert list(dict.fromkeys(groupes)) == list(measures.GROUPS)
+    assert groupes[:4] == ["Driving"] * 4 and measures.MEASURES[0]["id"] == "speed"
     for mesure in measures.MEASURES:
+        assert (mesure["group"] == "States") == bool(mesure.get("state")), mesure["id"]
         if mesure.get("state"):
             assert mesure["labels"] and set(mesure.get("on", [])) <= set(mesure["labels"]), mesure["id"]
-            if mesure.get("group"):  # a value without a label (3 = invalid on a switch) is shown as unknown
-                assert mesure["sources"][0]["valid"] == tuple(mesure["labels"]), mesure["id"]
+            # A value without a label (3 = invalid on a switch) is shown as unknown.
+            assert mesure["sources"][0]["valid"] == tuple(mesure["labels"]), mesure["id"]
         else:
             assert "labels" not in mesure, mesure["id"]
     assert measures.MEASURE_BY_ID["eco"]["labels"] == {1: "Eco", 2: "Normal"}
@@ -615,12 +644,10 @@ def test_tableau_de_bord_et_page_des_mesures_designent_des_mesures_existantes():
     choix = re.search(r"const PICK = \{(.*?)\};", dash, re.S).group(1)
     for ident in re.findall(r'"([a-z_0-9]+)"', choix):
         assert ident in connues, ident
-    ordre = re.findall(r'"([a-z_0-9]+)"', re.search(r"const MEAS_ORDER = \[(.*?)\];", dash, re.S).group(1))
-    principales = {m["id"] for m in measures.MEASURES if not m.get("group")}
-    assert len(ordre) == 25 == len(set(ordre)) and set(ordre) == principales  # 5 × 5 grid
+    # The Measures page follows the catalogue sections: no list of its own to keep in step.
+    assert "MEAS_ORDER" not in dash and "measure.group" in dash
     icones = re.search(r"const MEASURE_ICON = \{(.*?)\};", base, re.S).group(1)
-    for ident in principales:  # the grouped ones show their name instead
-        assert re.search(rf"\b{ident}: ", icones), ident
+    assert set(re.findall(r"\b([a-z_0-9]+): ", icones)) <= connues
     assert "CLUTCH" not in base and "STATE_LABEL" not in base
 
 
@@ -1292,3 +1319,10 @@ def test_aide_en_infobulle_plutot_qu_en_phrase():
     assert ".tip {" in feuille
     # A modal dialog goes above #tip: the bubble goes inside it while it is shown.
     assert 'closest("dialog[open]")' in scripts["base.js"]
+
+
+def test_actions_du_conducteur_sur_la_page_d_un_trajet_seulement():
+    stats = (webserver.STATIC_DIR / "stats.js").read_text(encoding="utf-8")
+    trajet = stats.split("async function renderTripStats", 1)[1].split("\nasync function", 1)[0]
+    tous = stats.split("async function renderAll", 1)[1]
+    assert "splitCard(k), actionsCard(k)" in trajet and "actionsCard" not in tous and "daysCard" in tous

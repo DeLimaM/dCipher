@@ -37,7 +37,7 @@ def _m(group: str, ident: str, title: str, kind: str, unit: str, digits: int, si
     }
 
 
-# Signals of Renault's CAN list and other broadcast frames, below the main grid of the Measures page.
+# Signals of Renault's CAN list and other broadcast frames.
 GROUPED: tuple[dict[str, Any], ...] = (
     _m("Chassis", "steering_angle", "Steering wheel angle (left +)", "neutral", "°", 0, "steering_angle"),
     _m("Chassis", "steering_rate", "Steering wheel speed", "neutral", "°/s", 0, "steering_rate"),
@@ -49,9 +49,9 @@ GROUPED: tuple[dict[str, Any], ...] = (
     _m("Chassis", "wheel_rr", "Wheel rear right", "speed", "rpm", 0, "wheel_rr"),
     _m("Engine", "requested_torque", "Requested torque", "power", "Nm", 0, "requested_torque"),
     _m("Engine", "friction_torque", "Engine friction torque", "power", "Nm", 0, "friction_torque"),
-    _m("Engine", "powertrain_setpoint", "Powertrain setpoint", "pedal", "%", 0, "powertrain_setpoint", range=(0, 100)),
+    _m("Pedals", "powertrain_setpoint", "Powertrain setpoint", "pedal", "%", 0, "powertrain_setpoint", range=(0, 100)),
     _m("Engine", "idle_target", "Idle speed target", "rpm", "rpm", 0, "idle_target"),
-    _m("Engine", "engine_air_temp", "Engine air temperature", "temperature", "°C", 0, "engine_air_temp"),
+    _m("Temperatures", "engine_air_temp", "Engine air temperature", "temperature", "°C", 0, "engine_air_temp"),
     _m("Engine", "ac_pressure", "A/C high pressure", "pressure", "bar", 1, "ac_pressure"),
     _m("Electrical", "alternator_setpoint", "Alternator voltage request", "neutral", "V", 2, "alternator_setpoint"),
     _m("Electrical", "battery_current", "Battery current", "neutral", "A", 0, "battery_current"),
@@ -148,11 +148,12 @@ STATES: tuple[dict[str, Any], ...] = (
 # stopped); without it, the scale follows the values. `cap`: ceiling applied after the source factor.
 # Source: `k` factor, then `b` offset; `valid`: the only raw values kept (two-bit switches: 0 and 3 mean
 # "unavailable" and "invalid"), the others are skipped as if not received.
-# `group`: section of the Measures page below the main grid; none = main grid (and dashboard).
+# `group`: section of the Measures page (`GROUPS` gives their order).
 # `state`: shown as text, `labels` gives the text of each raw value.
 MEASURES: tuple[dict[str, Any], ...] = (
     {
         "id": "speed",
+        "group": "Driving",
         "title": "Speed",
         "type": "speed",
         "unit": "km/h",
@@ -162,6 +163,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "rpm",
+        "group": "Driving",
         "title": "Engine speed",
         "type": "rpm",
         "unit": "rpm",
@@ -171,6 +173,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "power",
+        "group": "Driving",
         "title": "Power (estimated)",
         "short": "Power",
         "type": "power",
@@ -181,6 +184,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "torque",
+        "group": "Driving",
         "title": "Torque",
         "type": "power",
         "unit": "Nm",
@@ -190,6 +194,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "pedal",
+        "group": "Pedals",
         "title": "Accelerator pedal",
         "short": "Accelerator",
         "type": "pedal",
@@ -200,6 +205,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "load",
+        "group": "Pedals",
         "title": "Engine load",
         "short": "Load",
         "type": "pedal",
@@ -211,6 +217,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     # Raw brake pressure brought to % by ÷ 2, capped at 100; the title flags the provisional scale.
     {
         "id": "brake",
+        "group": "Pedals",
         "title": "Brake pedal (scale assumed)",
         "short": "Brake",
         "type": "pedal",
@@ -223,6 +230,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     # Floor switch of the pedal: 0 % released, 100 % pressed to the floor, nothing in between.
     {
         "id": "clutch",
+        "group": "Pedals",
         "title": "Clutch pedal (floor switch)",
         "short": "Clutch",
         "type": "pedal",
@@ -233,6 +241,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "boost",
+        "group": "Engine",
         "title": "Boost pressure",
         "short": "Boost",
         "type": "pressure",
@@ -243,6 +252,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "boost_sp",
+        "group": "Engine",
         "title": "Boost target",
         "short": "Target",
         "type": "pressure",
@@ -253,6 +263,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "rail",
+        "group": "Engine",
         "title": "Rail pressure",
         "short": "Rail",
         "type": "pressure",
@@ -263,6 +274,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "baro",
+        "group": "Engine",
         "title": "Barometric pressure",
         "short": "Baro",
         "type": "pressure",
@@ -272,6 +284,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "maf",
+        "group": "Engine",
         "title": "Air flow",
         "type": "neutral",
         "unit": "g/s",
@@ -281,6 +294,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "fuel_lh",
+        "group": "Fuel",
         "title": "Fuel flow",
         "type": "fuel",
         "unit": "L/h",
@@ -290,6 +304,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "fuel_l100",
+        "group": "Fuel",
         "title": "Instant consumption",
         "short": "Consumption",
         "type": "fuel",
@@ -301,6 +316,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "fuel_qty",
+        "group": "Fuel",
         "title": "Injected quantity",
         "short": "Injected",
         "type": "fuel",
@@ -311,6 +327,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "coolant",
+        "group": "Temperatures",
         "title": "Coolant temperature",
         "short": "Coolant",
         "type": "temperature",
@@ -323,6 +340,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "intake",
+        "group": "Temperatures",
         "title": "Intake air temperature",
         "short": "Intake air",
         "type": "temperature",
@@ -333,6 +351,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "ambient",
+        "group": "Temperatures",
         "title": "Ambient temperature",
         "short": "Ambient",
         "type": "temperature",
@@ -342,6 +361,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "battery",
+        "group": "Electrical",
         "title": "Battery voltage",
         "short": "Battery",
         "type": "neutral",
@@ -353,15 +373,25 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "odometer",
+        "group": "Trip computer",
         "title": "Odometer",
         "type": "neutral",
         "unit": "km",
         "digits": 1,
         "sources": [{"s": "odometer"}],
     },
-    {"id": "soot", "title": "DPF soot", "type": "neutral", "unit": "g", "digits": 2, "sources": [{"s": "soot_g"}]},
+    {
+        "id": "soot",
+        "group": "Engine",
+        "title": "DPF soot",
+        "type": "neutral",
+        "unit": "g",
+        "digits": 2,
+        "sources": [{"s": "soot_g"}],
+    },
     {
         "id": "lat_g",
+        "group": "Chassis",
         "title": "Lateral acceleration",
         "short": "Lateral",
         "type": "neutral",
@@ -372,6 +402,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "long_g",
+        "group": "Chassis",
         "title": "Longitudinal acceleration",
         "short": "Longitudinal",
         "type": "neutral",
@@ -382,6 +413,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "eco",
+        "group": "States",
         "title": "Eco mode",
         "short": "Mode",
         "type": "neutral",
@@ -389,11 +421,29 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "digits": 0,
         "state": True,
         "labels": {1: "Eco", 2: "Normal"},
-        "sources": [{"s": "eco_mode"}],
+        "sources": [{"s": "eco_mode", "valid": (1, 2)}],
     },
     *GROUPED,
     *STATES,
 )
+
+
+GROUPS = (
+    "Driving",
+    "Pedals",
+    "Engine",
+    "Fuel",
+    "Temperatures",
+    "Chassis",
+    "Electrical",
+    "Trip computer",
+    "Eco coaching",
+    "States",
+)
+
+
+# In section order, catalogue order within a section: the Measures page follows it.
+MEASURES = tuple(sorted(MEASURES, key=lambda m: GROUPS.index(m["group"])))
 
 
 MEASURE_BY_ID = {m["id"]: m for m in MEASURES}

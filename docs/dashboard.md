@@ -32,15 +32,18 @@ on canvas by `viewer/web/plot.js`. Databases opened with `mode=ro`, listening on
   tile, remembered by the browser (`dcipher-picked`); a track can overlay two measurements with the same unit (solid
   then dashed line, `PICK`). Each track gives min, median, mean and max of the window or selection; clicking min or max
   jumps to that instant.
-- **Measures**: the 25 primary measurements (`MEAS_ORDER`), 5 × 5 grid filling the screen, one curve each with
-  clickable min and max. Scrolling down: the measurements with a `group` (chassis, engine, electrical, trip computer,
-  eco coaching), one section each, cards named in full with their badge; then the **States** section, one text chip
-  per state (gear, pedal switches, lights, doors, A/C...). A chip whose value stands out (pressed, open, on, `on` in
-  the catalogue) gets a darker border and a "●" before the text.
+- **Measures**: every measurement, one section per `group` of the catalogue, in the order of `GROUPS` (driving,
+  pedals, engine, fuel, temperatures, chassis, electrical, trip computer, eco coaching): one card each, named in full
+  with its icon and badge, one curve, clickable min and max. The page scrolls. Last, the **States** section, one text
+  chip per state (gear, pedal switches, lights, doors, A/C...). A chip whose value stands out (pressed, open, on, `on`
+  in the catalogue) gets a darker border and a "●" before the text; a value without a label shows "–".
 - **Stats**: key figures, time per band (rpm, speed, pedal, boost; empty leading and trailing bands hidden),
-  measurement ranges (p05–p95 bar, median, clickable min and max), rpm × torque map, and the **time split** (moving,
-  idle, fuel cut-off). With a selection: statistics of the selection only. Same layout as All trips, which replaces the
-  time split with km per day.
+  measurement ranges (p05–p95 bar, median, clickable min and max), rpm × torque map, the **time split** (moving,
+  idle, fuel cut-off) and, below it, **driver actions**: stops after moving, longest idling run, km between stops,
+  clutch presses and time on the floor switch (`clutch_full`), reverse gear engagements (`reverse_gear`). Switch
+  counts keep only the values 1 and 2 and start from the state just before the span; without the frame they show
+  "–". With a selection: statistics of the selection only. Same layout as All trips, which replaces these two tiles
+  with km per day.
 - **Diagnostics** (link icon, second click = back): samples, misses, refusals, error frames, definitions version (and
   the `redecode` command if it changed), every raw signal in its original unit, events.
 - **Clutch**: the car only has two on/off switches. The clutch bar and card read the floor switch `clutch_full`:
