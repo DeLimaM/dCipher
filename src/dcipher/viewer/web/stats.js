@@ -113,7 +113,7 @@ function actionsCard(k) {
   return el("div", { class: "card panel actp" },
     el("h4", {}, icon("flag"), el("span", { class: "u", text: "driver actions" })),
     el("div", { class: "acts" },
-      cell("idle", String(k.stops), "stops", `Stopped 3 s or more after moving${perKm(k.stops)}`, "neutral"),
+      cell("idle", String(k.stops), "stops", `Stopped 5 s or more after moving${perKm(k.stops)}`, "neutral"),
       cell("clock", k.longest_idle_s ? elapsed(k.longest_idle_s) : "–", "longest idle", "Longest run stopped with the engine running", "neutral"),
       cell("clutch", known(k.clutch_presses), "clutch presses", k.clutch_presses === null ? noSwitch : `Clutch pressed to the floor${perKm(k.clutch_presses)}`, "pedal"),
       cell("clutch", k.clutch_s === null ? "–" : elapsed(k.clutch_s), "clutch down", k.clutch_s === null ? noSwitch : `Time with the clutch on the floor · ${share(k.clutch_s, k.duration_s)} of the time`, "pedal"),
