@@ -73,7 +73,7 @@ GROUPED: tuple[dict[str, Any], ...] = (
 
 
 def _s(ident: str, title: str, signal: str, labels: dict[int, str], on: tuple[int, ...]) -> dict:
-    """A state shown as text; `on`: raw values that stand out (pressed, open, on)."""
+    """A state shown as text; `on`: raw values that stand out (pressed, open, on). Unlabelled values: unknown."""
     return {
         "id": ident,
         "title": title,
@@ -84,7 +84,7 @@ def _s(ident: str, title: str, signal: str, labels: dict[int, str], on: tuple[in
         "state": True,
         "labels": labels,
         "on": list(on),
-        "sources": [{"s": signal}],
+        "sources": [{"s": signal, "valid": tuple(labels)}],
     }
 
 

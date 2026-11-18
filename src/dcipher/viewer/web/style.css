@@ -175,7 +175,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 .msec { flex: none; padding: .2em 1em .4em; }
 .msec:last-child { padding-bottom: 1em; }
 .msec h4 { margin: .6em 0 .5em; font-weight: 500; color: var(--ink2); font-size: .95rem; }
-.meas.more { flex: none; padding: 0; grid-auto-rows: 8.5em; }
+.meas.sub { flex: none; padding: 0; grid-auto-rows: 8.5em; }
 .mc .nm { color: var(--ink2); font-size: .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .mc.grp .hd .big { font-size: 1.4rem; }
 .mc.grp.nodata .hd .big { color: var(--ink3); }
@@ -301,7 +301,7 @@ dialog::backdrop { background: var(--shade); }
   .dial-c .big { font-size: 3rem; }
   .meas { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 9.5em; overflow: auto; }
   .measpage > .meas:first-child { flex: none; overflow: visible; }
-  .meas.more { padding: 0; }
+  .meas.sub { padding: 0; }
   .all { grid-template-rows: none; grid-auto-rows: max-content; overflow: auto; }
   .bands { grid-column: 1 / -1; grid-auto-rows: max-content; }
   .hb, .rg { flex: none; }
@@ -342,7 +342,7 @@ dialog::backdrop { background: var(--shade); }
   .strip .ss { display: none; }
   .meas { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 9.5em; overflow: auto; padding: .6em .7em; gap: .6em; }
   .measpage > .meas:first-child { flex: none; overflow: visible; }
-  .meas.more { padding: 0; }
+  .meas.sub { padding: 0; }
   .all { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: max-content; overflow: auto; padding: .6em .7em; }
   .bands, .ranges, .heatp, .dayp { grid-column: 1 / -1; grid-row: auto; }
   .bands { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; }
@@ -369,7 +369,7 @@ dialog::backdrop { background: var(--shade); }
   .a-strips .strip { flex: none; height: 8em; }
   .meas { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 9.5em; overflow: auto; }
   .measpage > .meas:first-child { flex: none; overflow: visible; }
-  .meas.more { padding: 0; }
+  .meas.sub { padding: 0; }
   .all { grid-template-rows: none; grid-auto-rows: max-content; overflow: auto; }
   .bands { grid-column: 1 / -1; grid-auto-rows: max-content; }
   .hb, .rg { flex: none; }

@@ -147,6 +147,6 @@ function renderMeas(view) {
   }
   const sections = [...groups].map(([name, ids]) => el("section", { class: "msec" },
     el("h4", { text: name }),
-    el("div", { class: ids.every((id) => S.measures[id].state) ? "states" : "meas more" }, ...ids.map(groupCard))));
+    el("div", { class: ids.every((id) => S.measures[id].state) ? "states" : "meas sub" }, ...ids.map(groupCard))));
   view.append(el("div", { class: "measpage" }, el("div", { class: "meas" }, ...MEAS_ORDER.map(measureCard)), ...sections));
 }

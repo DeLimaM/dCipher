@@ -542,6 +542,8 @@ def test_doublons_en_repli_et_signaux_ranges_par_groupe():
     for mesure in measures.MEASURES:
         if mesure.get("state"):
             assert mesure["labels"] and set(mesure.get("on", [])) <= set(mesure["labels"]), mesure["id"]
+            if mesure.get("group"):  # a value without a label (3 = invalid on a switch) is shown as unknown
+                assert mesure["sources"][0]["valid"] == tuple(mesure["labels"]), mesure["id"]
         else:
             assert "labels" not in mesure, mesure["id"]
     assert measures.MEASURE_BY_ID["eco"]["labels"] == {1: "Eco", 2: "Normal"}
