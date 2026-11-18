@@ -102,7 +102,7 @@ function splitCard(k) {
     row("idle", k.idle_s, "neutral", "Idling: stopped, engine running"),
     row("cut", k.cut_s, "fuel", "Injection cut (engine braking)"));
 }
-/* What the driver did: stops, clutch and reverse gear (clutch floor switch and reverse switch, checked on the car). */
+/* What the driver did: stops, clutch presses on the floor switch, reverse gear. */
 function actionsCard(k) {
   const km = k.distance_km >= 1 ? k.distance_km : null;
   const perKm = (count) => (count === null || count === undefined || !km ? "" : ` · ${num(count / km, 1)} per km`);
@@ -113,10 +113,10 @@ function actionsCard(k) {
   return el("div", { class: "card panel actp" },
     el("h4", {}, icon("flag"), el("span", { class: "u", text: "driver actions" })),
     el("div", { class: "acts" },
-      cell("idle", String(k.stops), "stops", `Came to a halt after moving${perKm(k.stops)}`, "neutral"),
+      cell("idle", String(k.stops), "stops", `Stopped 3 s or more after moving${perKm(k.stops)}`, "neutral"),
       cell("clock", k.longest_idle_s ? elapsed(k.longest_idle_s) : "–", "longest idle", "Longest run stopped with the engine running", "neutral"),
       cell("clutch", known(k.clutch_presses), "clutch presses", k.clutch_presses === null ? noSwitch : `Clutch pressed to the floor${perKm(k.clutch_presses)}`, "pedal"),
-      cell("clutch", k.clutch_s === null ? "–" : elapsed(k.clutch_s), "clutch down", k.clutch_s === null ? noSwitch : `Time with the clutch on the floor · ${share(k.clutch_s, k.duration_s)} of the trip`, "pedal"),
+      cell("clutch", k.clutch_s === null ? "–" : elapsed(k.clutch_s), "clutch down", k.clutch_s === null ? noSwitch : `Time with the clutch on the floor · ${share(k.clutch_s, k.duration_s)} of the time`, "pedal"),
       cell("dist", k.stops && km ? num(km / k.stops, 1) : "–", "km between stops", "Distance ÷ number of stops", "speed"),
       cell("left", known(k.reverse_count), "reverse", k.reverse_count === null ? "No reverse frame in this trip" : "Times reverse gear was engaged", "neutral")));
 }

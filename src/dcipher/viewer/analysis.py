@@ -34,6 +34,7 @@ ENGINE_RUNNING_RPM = 300.0
 
 
 MOVING_KMH = 1.0
+STOP_MIN_S = 3
 
 
 CUT_MIN_RPM = 900.0  # fuel cut-off: engine driven above idle
@@ -433,11 +434,22 @@ def switch_presses(
 
 
 def _stops(speed: list[float | None], rpm: list[float | None]) -> tuple[int, int]:
-    """Number of stops after moving, and the longest idling run, in seconds."""
-    stops = longest = run = 0
+    """Number of stops after moving, and the longest idling run, in seconds.
+
+    A stop lasts at least `STOP_MIN_S`: shorter dips below `MOVING_KMH` are creeping in traffic.
+    """
+    stops = longest = run = still = 0
+    moved = False
     for k, s in enumerate(speed):
-        if s is not None and k and speed[k - 1] is not None and speed[k - 1] >= MOVING_KMH > s:
-            stops += 1
+        if s is None:
+            still = 0
+        elif s >= MOVING_KMH:
+            moved, still = True, 0
+        else:
+            still += 1
+            if still == STOP_MIN_S and moved:
+                stops += 1
+                moved = False
         r = rpm[k]
         run = run + 1 if s is not None and r is not None and s < MOVING_KMH and r >= ENGINE_RUNNING_RPM else 0
         longest = max(longest, run)

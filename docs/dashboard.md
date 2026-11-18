@@ -39,7 +39,7 @@ on canvas by `viewer/web/plot.js`. Databases opened with `mode=ro`, listening on
   in the catalogue) gets a darker border and a "●" before the text; a value without a label shows "–".
 - **Stats**: key figures, time per band (rpm, speed, pedal, boost; empty leading and trailing bands hidden),
   measurement ranges (p05–p95 bar, median, clickable min and max), rpm × torque map, the **time split** (moving,
-  idle, fuel cut-off) and, below it, **driver actions**: stops after moving, longest idling run, km between stops,
+  idle, fuel cut-off) and, below it, **driver actions**: stops after moving (3 s still at least, `STOP_MIN_S`), longest idling run, km between stops,
   clutch presses and time on the floor switch (`clutch_full`), reverse gear engagements (`reverse_gear`). Switch
   counts keep only the values 1 and 2 and start from the state just before the span; without the frame they show
   "–". With a selection: statistics of the selection only. Same layout as All trips, which replaces these two tiles

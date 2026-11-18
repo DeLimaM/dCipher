@@ -267,6 +267,10 @@ def test_actions_sans_contacteurs():
     k = compute_kpis(series_of([(float(t), "speed", 30.0) for t in range(10)]), T0, T0 + 10)
     assert k["clutch_presses"] is None and k["clutch_s"] is None and k["reverse_count"] is None
     assert k["stops"] == 0 and k["longest_idle_s"] == 0
+    # Creeping in traffic: a 2 s dip below 1 km/h is no stop, a 3 s one is.
+    for arret, attendu in ((range(4, 6), 0), (range(4, 7), 1)):
+        rows = [(float(t), "speed", 0.0 if t in arret else 5.0) for t in range(10)]
+        assert compute_kpis(series_of(rows), T0, T0 + 10)["stops"] == attendu
 
 
 def test_carburant_du_compteur_si_la_quantite_n_est_pas_lue():
