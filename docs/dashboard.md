@@ -32,23 +32,34 @@ on canvas by `viewer/web/plot.js`. Databases opened with `mode=ro`, listening on
   tile, remembered by the browser (`dcipher-picked`); a track can overlay two measurements with the same unit (solid
   then dashed line, `PICK`). Each track gives min, median, mean and max of the window or selection; clicking min or max
   jumps to that instant.
-- **Measures**: the 25 measurements (`MEAS_ORDER`), 5 × 5 grid, one curve each with clickable min and max.
+- **Measures**: every measurement, one section per `group` of the catalogue, in the order of `GROUPS` (driving,
+  pedals, engine, fuel, temperatures, chassis, electrical, trip computer, eco coaching): one card each, named in full
+  with its icon and badge, one curve, clickable min and max. The page scrolls. Last, the **States** section, one text
+  chip per state (gear, pedal switches, lights, doors, A/C...). A chip whose value stands out (pressed, open, on, `on`
+  in the catalogue) gets a darker border and a "●" before the text; a value without a label shows "–".
 - **Stats**: key figures, time per band (rpm, speed, pedal, boost; empty leading and trailing bands hidden),
-  measurement ranges (p05–p95 bar, median, clickable min and max), rpm × torque map, and the **time split** (moving,
-  idle, fuel cut-off). With a selection: statistics of the selection only. Same layout as All trips, which replaces the
-  time split with km per day.
+  measurement ranges (p05–p95 bar, median, clickable min and max), rpm × torque map, the **time split** (moving,
+  idle, fuel cut-off) and, below it, **driver actions**: stops after moving (3 s still at least, `STOP_MIN_S`), longest idling run, km between stops,
+  clutch presses and time on the floor switch (`clutch_full`), reverse gear engagements (`reverse_gear`). Switch
+  counts keep only the values 1 and 2 and start from the state just before the span; without the frame they show
+  "–". With a selection: statistics of the selection only. Same layout as All trips, which replaces these two tiles
+  with km per day.
 - **Diagnostics** (link icon, second click = back): samples, misses, refusals, error frames, definitions version (and
   the `redecode` command if it changed), every raw signal in its original unit, events.
-- **Clutch**: only two on/off switches (`clutch_touch`, `clutch_full`), shown in Diagnostics. `CLUTCH` (`base.js`)
-  keeps an empty slot for it ("–", card without data); no measurement on the server side.
+- **Clutch**: the car only has two on/off switches. The clutch bar and card read the floor switch `clutch_full`:
+  0 % released, 100 % pressed to the floor, nothing in between (title "floor switch"). `clutch_touch` is a state.
 
 ## Measurements and colours
 
 - **One quantity = one measurement** (`MEASURES` in `viewer/measures.py`): title, unit, type, number of decimals,
   `range` scale (gauges, bars, curves) and sources tried in order (e.g. intake pressure: `2401`, otherwise PID `0B`).
-  Pressures in bar; intake and setpoint **relative** to atmosphere, 0 at idle. Raw signals, duplicates and indicators
-  (`DIAGNOSTIC_ONLY`) only show in Diagnostics; an added signal must be placed in one of the two (checked by
-  `test_dash.py`). `status:` in `definitions.yaml` shows a badge.
+  Pressures in bar; intake and setpoint **relative** to atmosphere, 0 at idle. Duplicates serve as last sources
+  (displayed speed, DDT rpm, BCM battery voltage). Raw signals and refuted ones (`DIAGNOSTIC_ONLY`) only show in
+  Diagnostics; an added signal must be placed in one of the two (checked by `test_dash.py`). `status:` in
+  `definitions.yaml` shows a badge.
+- **Source options**: `k` factor, then `b` offset; `valid` lists the only raw values kept (Renault two-bit switches:
+  0 = unavailable, 3 = invalid), the others are skipped as if not received, in the statistics (`source_series`) as on
+  the page (`scaledOf` returns null). A `state` measurement shows `labels[raw value]` and stays out of the statistics.
 - **Brake**: raw pressure ÷ 2, capped at 100 % (`cap`); its title says the scale is provisional.
 - **Power** (`power_kw`): torque × rpm / 9549, from frame 0x186, so also available listen-only. Shown in metric
   horsepower (`hp`, 66 kW = 90, `KW_TO_METRIC_HP`). It is an **ECU estimate**, not a dyno measurement. Trips recorded

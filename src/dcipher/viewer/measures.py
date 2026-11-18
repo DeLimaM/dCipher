@@ -20,31 +20,160 @@ COUNTER_LH_PER_CPS = COUNTER_ML_PER_COUNT * 3.6
 RATE_LABEL = {"name": RATE_SIGNAL, "label": "Fuel counter rate", "unit": "counts/s", "source": "computed"}
 
 
+SWITCH_VALUES = (1, 2)  # Renault two-bit switch: 1 = no, 2 = yes
+
+
+def _m(group: str, ident: str, title: str, kind: str, unit: str, digits: int, signal: str, **extra: Any) -> dict:
+    source = {"s": signal, **({"k": extra.pop("k")} if "k" in extra else {})}
+    return {
+        "id": ident,
+        "title": title,
+        "type": kind,
+        "unit": unit,
+        "digits": digits,
+        "group": group,
+        "sources": [source],
+        **extra,
+    }
+
+
+# Signals of Renault's CAN list and other broadcast frames.
+GROUPED: tuple[dict[str, Any], ...] = (
+    _m("Chassis", "steering_angle", "Steering wheel angle (left +)", "neutral", "°", 0, "steering_angle"),
+    _m("Chassis", "steering_rate", "Steering wheel speed", "neutral", "°/s", 0, "steering_rate"),
+    _m("Chassis", "yaw_rate", "Yaw rate", "neutral", "°/s", 1, "yaw_rate"),
+    _m("Chassis", "brake_vacuum", "Brake servo vacuum", "pressure", "bar", 2, "brake_vacuum_kpa", k=0.01),
+    _m("Chassis", "wheel_fl", "Wheel front left", "speed", "rpm", 0, "wheel_fl"),
+    _m("Chassis", "wheel_fr", "Wheel front right", "speed", "rpm", 0, "wheel_fr"),
+    _m("Chassis", "wheel_rl", "Wheel rear left", "speed", "rpm", 0, "wheel_rl"),
+    _m("Chassis", "wheel_rr", "Wheel rear right", "speed", "rpm", 0, "wheel_rr"),
+    _m("Engine", "requested_torque", "Requested torque", "power", "Nm", 0, "requested_torque"),
+    _m("Engine", "friction_torque", "Engine friction torque", "power", "Nm", 0, "friction_torque"),
+    _m("Pedals", "powertrain_setpoint", "Powertrain setpoint", "pedal", "%", 0, "powertrain_setpoint", range=(0, 100)),
+    _m("Engine", "idle_target", "Idle speed target", "rpm", "rpm", 0, "idle_target"),
+    _m("Temperatures", "engine_air_temp", "Engine air temperature", "temperature", "°C", 0, "engine_air_temp"),
+    _m("Engine", "ac_pressure", "A/C high pressure", "pressure", "bar", 1, "ac_pressure"),
+    _m("Electrical", "alternator_setpoint", "Alternator voltage request", "neutral", "V", 2, "alternator_setpoint"),
+    _m("Electrical", "battery_current", "Battery current", "neutral", "A", 0, "battery_current"),
+    _m("Electrical", "alternator_current", "Alternator current", "neutral", "A", 0, "alternator_current"),
+    _m("Electrical", "alternator_load", "Alternator load", "pedal", "%", 0, "alternator_load", range=(0, 100)),
+    _m("Electrical", "battery_soc", "Battery state of charge", "neutral", "%", 0, "battery_soc"),
+    _m("Electrical", "aux_power", "Accessory electrical power", "neutral", "W", 0, "aux_power_w"),
+    _m("Trip computer", "fuel_tank", "Fuel in tank (displayed)", "fuel", "L", 0, "fuel_level_l"),
+    _m("Trip computer", "oil_drain", "Distance to oil change", "neutral", "km", 0, "oil_drain_km"),
+    _m("Trip computer", "trip_km", "Trip distance", "neutral", "km", 1, "trip_km"),
+    _m("Trip computer", "trip_fuel", "Trip fuel", "fuel", "L", 1, "trip_fuel_l"),
+    _m("Trip computer", "trip_l100", "Trip average consumption", "fuel", "L/100 km", 1, "trip_l100"),
+    _m("Trip computer", "trip_avg_speed", "Trip average speed", "speed", "km/h", 1, "trip_avg_speed"),
+    _m("Eco coaching", "eco_meter", "Econometer", "neutral", "%", 0, "eco_meter"),
+    _m("Eco coaching", "eco_accel", "Eco score: acceleration", "neutral", "%", 0, "eco_accel"),
+    _m("Eco coaching", "eco_fluency", "Eco score: anticipation", "neutral", "%", 0, "eco_fluency"),
+    _m("Eco coaching", "eco_gear", "Eco score: gear shifts", "neutral", "%", 0, "eco_gear"),
+)
+
+
+def _s(ident: str, title: str, signal: str, labels: dict[int, str], on: tuple[int, ...]) -> dict:
+    """A state shown as text; `on`: raw values that stand out (pressed, open, on). Unlabelled values: unknown."""
+    return {
+        "id": ident,
+        "title": title,
+        "type": "neutral",
+        "unit": "",
+        "digits": 0,
+        "group": "States",
+        "state": True,
+        "labels": labels,
+        "on": list(on),
+        "sources": [{"s": signal, "valid": tuple(labels)}],
+    }
+
+
+NO_YES = {1: "No", 2: "Yes"}
+CLOSED_OPEN = {1: "Closed", 2: "Open"}
+OFF_ON = {0: "Off", 1: "On"}
+
+STATES: tuple[dict[str, Any], ...] = (
+    _s("reverse", "Reverse gear", "reverse_gear", {1: "No", 2: "Engaged"}, (2,)),
+    _s("neutral_gear", "Neutral", "neutral", {1: "In gear", 2: "Neutral"}, (2,)),
+    _s("clutch_touch", "Clutch touched", "clutch_touch", NO_YES, (2,)),
+    _s("shift", "Gear shift indicator", "shift_indicator", {1: "Up", 2: "Down", 3: "None"}, (1, 2)),
+    _s("brake_switch", "Brake pedal switch", "brake_switch", {0: "Released", 1: "Pressed"}, (1,)),
+    _s("handbrake", "Handbrake", "handbrake", {1: "Released", 2: "Applied"}, (2,)),
+    _s("kickdown", "Kick-down", "kickdown", OFF_ON, (1,)),
+    _s("abs", "ABS regulating", "abs_active", {0: "No", 1: "Active"}, (1,)),
+    _s("engine_status", "Engine status", "engine_status", {0: "Stopped", 2: "Running", 3: "Driven"}, (3,)),
+    _s(
+        "vehicle_state",
+        "Vehicle state",
+        "vehicle_state",
+        {3: "Battery", 4: "Accessory", 5: "Ignition", 6: "Starting", 7: "Engine running"},
+        (6,),
+    ),
+    _s("blinker", "Indicator stalk", "blinker_command", {0: "Off", 1: "Left", 2: "Right"}, (1, 2)),
+    _s("low_beam", "Low beam", "low_beam", OFF_ON, (1,)),
+    _s("high_beam", "High beam", "high_beam", OFF_ON, (1,)),
+    _s("position_lights", "Position lights", "position_lights", OFF_ON, (1,)),
+    _s("front_fog", "Front fog lights", "front_fog", OFF_ON, (1,)),
+    _s("rear_fog", "Rear fog light", "rear_fog", OFF_ON, (1,)),
+    _s("driver_door", "Driver door", "driver_door", CLOSED_OPEN, (2,)),
+    _s("passenger_door", "Passenger door", "passenger_door", CLOSED_OPEN, (2,)),
+    _s("rear_left_door", "Rear left door", "rear_left_door", CLOSED_OPEN, (2,)),
+    _s("rear_right_door", "Rear right door", "rear_right_door", CLOSED_OPEN, (2,)),
+    _s("tailgate", "Tailgate", "tailgate", CLOSED_OPEN, (2,)),
+    _s("hood", "Bonnet", "hood", {1: "Open", 2: "Closed"}, (1,)),
+    _s("locked_outside", "Locked from outside", "locked_outside", {0: "No", 1: "Locked"}, (1,)),
+    _s("driver_door_locked", "Driver door lock", "driver_door_locked", {0: "Unlocked", 1: "Locked"}, (1,)),
+    _s("belt_driver", "Driver seatbelt reminder", "belt_driver", {0: "Off", 1: "Warning", 2: "Warning"}, (1, 2)),
+    _s(
+        "belt_passenger",
+        "Passenger seatbelt reminder",
+        "belt_passenger",
+        {0: "Off", 1: "Warning", 2: "Warning"},
+        (1, 2),
+    ),
+    _s("fuel_low", "Low fuel warning", "fuel_low", {0: "No", 1: "Low"}, (1,)),
+    _s("rear_defrost", "Rear window defrost", "rear_defrost", OFF_ON, (1,)),
+    _s("front_defrost", "Windscreen defrost", "front_defrost", OFF_ON, (1,)),
+    _s("ac_request", "A/C requested", "ac_request", {0: "No", 1: "Requested"}, (1,)),
+    _s("ac_compressor", "A/C compressor clutch", "ac_compressor", {0: "Off", 1: "Engaged"}, (1,)),
+    _s("engine_fan", "Engine fan request", "engine_fan", {0: "Off", 1: "Low", 2: "Mid", 3: "High"}, (1, 2, 3)),
+    _s("washer", "Windscreen washer", "washer", {1: "No", 2: "Washing"}, (2,)),
+    _s("rear_wiper", "Rear wiper", "rear_wiper", {1: "On", 2: "Off"}, (1,)),
+)
+
+
 # One physical quantity = one measure, one unit, one colour (its type). Sources are tried in order: the first one
-# present in the session gives the value. Everything else (indicators, duplicates) is only seen in diagnostics.
+# present in the session gives the value. Everything else (duplicates, raw values) is only seen in diagnostics.
 # `range`: scale of the curves, widened to the trip values unless `clip` (instantaneous consumption: spikes when
 # stopped); without it, the scale follows the values. `cap`: ceiling applied after the source factor.
+# Source: `k` factor, then `b` offset; `valid`: the only raw values kept (two-bit switches: 0 and 3 mean
+# "unavailable" and "invalid"), the others are skipped as if not received.
+# `group`: section of the Measures page (`GROUPS` gives their order).
+# `state`: shown as text, `labels` gives the text of each raw value.
 MEASURES: tuple[dict[str, Any], ...] = (
     {
         "id": "speed",
+        "group": "Driving",
         "title": "Speed",
         "type": "speed",
         "unit": "km/h",
         "digits": 0,
         "range": (0, 100),
-        "sources": [{"s": "speed"}, {"s": "speed_can"}],
+        "sources": [{"s": "speed"}, {"s": "speed_can"}, {"s": "speed_displayed"}],
     },
     {
         "id": "rpm",
+        "group": "Driving",
         "title": "Engine speed",
         "type": "rpm",
         "unit": "rpm",
         "digits": 0,
         "range": (0, 3500),
-        "sources": [{"s": "rpm"}, {"s": "rpm_can"}],
+        "sources": [{"s": "rpm"}, {"s": "rpm_can"}, {"s": "rpm_ddt"}],
     },
     {
         "id": "power",
+        "group": "Driving",
         "title": "Power (estimated)",
         "short": "Power",
         "type": "power",
@@ -55,6 +184,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "torque",
+        "group": "Driving",
         "title": "Torque",
         "type": "power",
         "unit": "Nm",
@@ -64,6 +194,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "pedal",
+        "group": "Pedals",
         "title": "Accelerator pedal",
         "short": "Accelerator",
         "type": "pedal",
@@ -74,6 +205,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "load",
+        "group": "Pedals",
         "title": "Engine load",
         "short": "Load",
         "type": "pedal",
@@ -85,6 +217,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     # Raw brake pressure brought to % by ÷ 2, capped at 100; the title flags the provisional scale.
     {
         "id": "brake",
+        "group": "Pedals",
         "title": "Brake pedal (scale assumed)",
         "short": "Brake",
         "type": "pedal",
@@ -94,8 +227,21 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "cap": 100,
         "sources": [{"s": "brake_pressure", "k": 0.5}],
     },
+    # Floor switch of the pedal: 0 % released, 100 % pressed to the floor, nothing in between.
+    {
+        "id": "clutch",
+        "group": "Pedals",
+        "title": "Clutch pedal (floor switch)",
+        "short": "Clutch",
+        "type": "pedal",
+        "unit": "%",
+        "digits": 0,
+        "range": (0, 100),
+        "sources": [{"s": "clutch_full", "k": 100, "b": -100, "valid": SWITCH_VALUES}],
+    },
     {
         "id": "boost",
+        "group": "Engine",
         "title": "Boost pressure",
         "short": "Boost",
         "type": "pressure",
@@ -106,6 +252,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "boost_sp",
+        "group": "Engine",
         "title": "Boost target",
         "short": "Target",
         "type": "pressure",
@@ -116,6 +263,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "rail",
+        "group": "Engine",
         "title": "Rail pressure",
         "short": "Rail",
         "type": "pressure",
@@ -126,6 +274,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "baro",
+        "group": "Engine",
         "title": "Barometric pressure",
         "short": "Baro",
         "type": "pressure",
@@ -135,6 +284,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "maf",
+        "group": "Engine",
         "title": "Air flow",
         "type": "neutral",
         "unit": "g/s",
@@ -144,6 +294,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "fuel_lh",
+        "group": "Fuel",
         "title": "Fuel flow",
         "type": "fuel",
         "unit": "L/h",
@@ -153,6 +304,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "fuel_l100",
+        "group": "Fuel",
         "title": "Instant consumption",
         "short": "Consumption",
         "type": "fuel",
@@ -164,6 +316,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "fuel_qty",
+        "group": "Fuel",
         "title": "Injected quantity",
         "short": "Injected",
         "type": "fuel",
@@ -174,6 +327,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "coolant",
+        "group": "Temperatures",
         "title": "Coolant temperature",
         "short": "Coolant",
         "type": "temperature",
@@ -186,6 +340,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "intake",
+        "group": "Temperatures",
         "title": "Intake air temperature",
         "short": "Intake air",
         "type": "temperature",
@@ -196,6 +351,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "ambient",
+        "group": "Temperatures",
         "title": "Ambient temperature",
         "short": "Ambient",
         "type": "temperature",
@@ -205,6 +361,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "battery",
+        "group": "Electrical",
         "title": "Battery voltage",
         "short": "Battery",
         "type": "neutral",
@@ -212,19 +369,29 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "digits": 1,
         "range": (11, 15.5),
         "low": 11.8,
-        "sources": [{"s": "battery"}],
+        "sources": [{"s": "battery"}, {"s": "battery_bcm"}],
     },
     {
         "id": "odometer",
+        "group": "Trip computer",
         "title": "Odometer",
         "type": "neutral",
         "unit": "km",
         "digits": 1,
         "sources": [{"s": "odometer"}],
     },
-    {"id": "soot", "title": "DPF soot", "type": "neutral", "unit": "g", "digits": 2, "sources": [{"s": "soot_g"}]},
+    {
+        "id": "soot",
+        "group": "Engine",
+        "title": "DPF soot",
+        "type": "neutral",
+        "unit": "g",
+        "digits": 2,
+        "sources": [{"s": "soot_g"}],
+    },
     {
         "id": "lat_g",
+        "group": "Chassis",
         "title": "Lateral acceleration",
         "short": "Lateral",
         "type": "neutral",
@@ -235,6 +402,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "long_g",
+        "group": "Chassis",
         "title": "Longitudinal acceleration",
         "short": "Longitudinal",
         "type": "neutral",
@@ -245,114 +413,82 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "eco",
+        "group": "States",
         "title": "Eco mode",
         "short": "Mode",
         "type": "neutral",
         "unit": "",
         "digits": 0,
         "state": True,
-        "sources": [{"s": "eco_mode"}],
+        "labels": {1: "Eco", 2: "Normal"},
+        "sources": [{"s": "eco_mode", "valid": (1, 2)}],
     },
+    *GROUPED,
+    *STATES,
 )
+
+
+GROUPS = (
+    "Driving",
+    "Pedals",
+    "Engine",
+    "Fuel",
+    "Temperatures",
+    "Chassis",
+    "Electrical",
+    "Trip computer",
+    "Eco coaching",
+    "States",
+)
+
+
+# In section order, catalogue order within a section: the Measures page follows it.
+MEASURES = tuple(sorted(MEASURES, key=lambda m: GROUPS.index(m["group"])))
 
 
 MEASURE_BY_ID = {m["id"]: m for m in MEASURES}
 
 
-# Signals recorded but only visible in diagnostics: duplicates, indicators, constant, refuted or unverified values.
+# Signals recorded but only visible in diagnostics: duplicates, raw values, refuted ones.
 DIAGNOSTIC_ONLY = frozenset(
     {
-        "abs_active",
-        "ac_compressor",
-        "ac_pressure",
-        "ac_request",
-        "alternator_current",
-        "alternator_load",
-        "alternator_setpoint",
-        "aux_power_w",
-        "battery_bcm",
-        "battery_current",
-        "battery_soc",
-        "belt_driver",
-        "belt_passenger",
-        "blinker_command",
         "boost_mbar",
         "boost_sp_hpa",
-        "brake_switch",
-        "brake_vacuum_kpa",
-        "clutch_full",
-        "clutch_touch",
-        "driver_door",
-        "driver_door_locked",
-        "eco_accel",
-        "eco_fluency",
-        "eco_gear",
-        "eco_meter",
-        "engine_air_temp",
-        "engine_fan",
-        "engine_status",
-        "friction_torque",
-        "front_defrost",
-        "front_fog",
         "fuel_counter",
         "fuel_level",
-        "fuel_level_l",
-        "fuel_low",
-        "handbrake",
-        "high_beam",
-        "hood",
-        "idle_target",
-        "kickdown",
-        "locked_outside",
-        "low_beam",
         "map_kpa",
         "map_max_kpa",
         "map_mbar",
-        "neutral",
-        "oil_drain_km",
         "oil_pid",
         "oil_temp",
-        "passenger_door",
         "pedal",
-        "position_lights",
-        "powertrain_setpoint",
-        "rear_defrost",
-        "rear_fog",
-        "rear_left_door",
-        "rear_right_door",
-        "rear_wiper",
         "regen_ok",
-        "requested_torque",
-        "reverse_gear",
-        "rpm_ddt",
-        "shift_indicator",
-        "speed_displayed",
-        "steering_angle",
-        "steering_rate",
-        "tailgate",
-        "trip_avg_speed",
-        "trip_fuel_l",
-        "trip_km",
-        "trip_l100",
         "vehicle_minutes",
-        "vehicle_state",
-        "washer",
-        "wheel_fl",
-        "wheel_fr",
-        "wheel_rl",
-        "wheel_rr",
-        "yaw_rate",
     }
 )
 
 
-def source_of(measure: dict[str, Any], series: dict[str, tuple[list[float], list[float]]]) -> dict[str, Any] | None:
+Series = dict[str, tuple[list[float], list[float]]]
+
+
+def source_series(source: dict[str, Any], series: Series) -> tuple[list[float], list[float]]:
+    """Samples of a source, without the raw values outside `valid`."""
+    entry = series.get(source["s"], ([], []))
+    ts, vs = entry
+    valid = source.get("valid")
+    if valid is None or all(v in valid for v in vs):
+        return entry
+    kept = [(t, v) for t, v in zip(ts, vs, strict=True) if v in valid]
+    return [t for t, _ in kept], [v for _, v in kept]
+
+
+def source_of(measure: dict[str, Any], series: Series) -> dict[str, Any] | None:
     """The source giving this measure's value in this session: the first one present."""
-    return next((src for src in measure["sources"] if src["s"] in series and series[src["s"]][0]), None)
+    return next((src for src in measure["sources"] if source_series(src, series)[0]), None)
 
 
 def scaled(measure: dict[str, Any], source: dict[str, Any], value: float) -> float:
-    """Raw value of the source brought to the measure's unit: factor, then optional ceiling."""
-    value *= source.get("k", 1.0)
+    """Raw value of the source brought to the measure's unit: factor, offset, then optional ceiling."""
+    value = value * source.get("k", 1.0) + source.get("b", 0.0)
     cap = measure.get("cap")
     return min(value, cap) if cap is not None else value

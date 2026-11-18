@@ -355,7 +355,7 @@ function drawOverviewBase(canvas) {
   const { ctx, w, h } = box;
   const line = resolve("speed") || resolve("rpm");
   if (!line || !S.duration) return;
-  const extent = extentOf(line);
+  const extent = extentOf(line) || [0, 1];
   const top = Math.max(extent[1], 1);
   const X = (t) => (t / S.duration) * w, Y = (v) => h - 2 - (Math.max(v, 0) / top) * (h - 6);
   const segments = tracePoints(line, 0, S.duration, X, Y);

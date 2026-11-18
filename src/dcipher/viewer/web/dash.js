@@ -14,11 +14,6 @@ const PICK_TIP = {
   boost: "Boost pressure (solid) and target (dashed), bar",
 };
 const TILES = ["boost", "coolant", "fuel_l100", "battery"]; // then the accelerator and the load, double width
-// Measures page: 25 cards, 5 × 5 grid.
-const MEAS_ORDER = [
-  "speed", "rpm", "power", "torque", "pedal", "load", "brake", "clutch", "boost", "boost_sp", "rail", "baro", "maf",
-  "fuel_lh", "fuel_l100", "fuel_qty", "coolant", "intake", "ambient", "battery", "odometer", "soot", "lat_g", "long_g", "eco",
-];
 
 function loadPicked() {
   try {
@@ -105,23 +100,32 @@ function renderDash(view) {
     el("div", { class: "card a-strips" }, ...strips)));
 }
 
-/* ---------------- all measures ---------- */
-function measureCard(id) {
+/* ---------------- all measures, one section per group ---------- */
+/* A measure: its icon when it has one, its name in full, its badge. */
+function groupCard(id) {
   const measure = S.measures[id];
-  if (!measure) return null;
+  const status = statusOf((resolve(id) || {}).s);
+  const tag = status ? el("span", { class: "tag", text: STATUS_LABEL[status] || status }) : null;
+  const name = el("span", { class: "nm", "data-tip": titleOf(id) }, MEASURE_ICON[id] ? el("span", { class: "mi" }, icon(MEASURE_ICON[id])) : null, measure.title);
   if (measure.state) {
-    return el("div", { class: "card mc", "data-g": typeOf(id) },
-      el("div", { class: "hd" }, measureIcon(id)),
-      el("div", { class: "state" }, el("span", { class: "num big", "data-state": id, text: "–" })));
+    return el("div", { class: `card stc${resolve(id) ? "" : " nodata"}` }, name, tag,
+      el("span", { class: "num", "data-state": id, text: "–" }));
   }
-  const missing = !resolve(id);
-  return el("div", { class: `card mc${missing ? " nodata" : ""}`, "data-g": typeOf(id) },
-    el("div", { class: "hd" }, measureIcon(id), value(id), unit(id), alertMark(id),
+  return el("div", { class: `card mc grp${resolve(id) ? "" : " nodata"}`, "data-g": typeOf(id) },
+    el("div", { class: "hd" }, name, tag),
+    el("div", { class: "hd" }, value(id), unit(id),
       el("span", { class: "mm" },
         el("span", { "data-tip": "Minimum · click: go to that moment", class: "jump" }, "↓", el("b", { "data-st": `min:${id}`, text: "–" })),
         el("span", { "data-tip": "Maximum · click: go to that moment", class: "jump" }, "↑", el("b", { "data-st": `max:${id}`, text: "–" })))),
     el("canvas", { "data-k": "card", "data-m": id }));
 }
 function renderMeas(view) {
-  view.append(el("div", { class: "meas" }, ...MEAS_ORDER.map(measureCard)));
+  const groups = new Map();
+  for (const measure of Object.values(S.measures)) {
+    if (measure.group) groups.set(measure.group, [...(groups.get(measure.group) || []), measure.id]);
+  }
+  const sections = [...groups].map(([name, ids]) => el("section", { class: "msec" },
+    el("h4", { text: name }),
+    el("div", { class: ids.every((id) => S.measures[id].state) ? "states" : "meas sub" }, ...ids.map(groupCard))));
+  view.append(el("div", { class: "measpage" }, ...sections));
 }

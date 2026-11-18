@@ -91,7 +91,12 @@ function paintNodes() {
     const height = value === null ? "0%" : `${(clamp((value - low) / (high - low), 0, 1) * 100).toFixed(1)}%`;
     if (node.style.height !== height) node.style.height = height;
   }
-  for (const [node, id] of nodes.states) setText(node, stateText(valueOf(id, t)));
+  for (const [node, id] of nodes.states) {
+    const value = valueOf(id, t);
+    setText(node, stateText(id, value));
+    const on = value !== null && ((S.measures[id] || {}).on || []).includes(value);
+    if (node.parentNode.classList.contains("on") !== on) node.parentNode.classList.toggle("on", on);
+  }
   for (const [node, id] of nodes.alerts) {
     const m = S.measures[id];
     const value = valueOf(id, t);

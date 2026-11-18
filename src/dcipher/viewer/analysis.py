@@ -18,6 +18,7 @@ from .measures import (
     MEASURES,
     scaled,
     source_of,
+    source_series,
 )
 
 HOLD_CAP_SECONDS = 30.0  # a value is not extended beyond this: beyond it, nothing is known
@@ -33,6 +34,7 @@ ENGINE_RUNNING_RPM = 300.0
 
 
 MOVING_KMH = 1.0
+STOP_MIN_S = 3
 
 
 CUT_MIN_RPM = 900.0  # fuel cut-off: engine driven above idle
@@ -121,7 +123,7 @@ def measure_rows(
         if source is None or measure.get("state"):
             continue
         name = source["s"]
-        stats = weighted_stats(*series[name], start, end, cap_for(name, changes))
+        stats = weighted_stats(*source_series(source, series), start, end, cap_for(name, changes))
         if stats is None:
             continue
         values = {key: scaled(measure, source, stats[key]) for key in ("min", "max", "mean", "p05", "median", "p95")}
@@ -129,7 +131,7 @@ def measure_rows(
             {
                 **stats,
                 **values,
-                "stddev": stats["stddev"] * source.get("k", 1.0),
+                "stddev": stats["stddev"] * abs(source.get("k", 1.0)),
                 "id": measure["id"],
                 "name": name,
                 "label": measure["title"],
@@ -331,7 +333,7 @@ def measure_column(
     if source is None:
         return [None] * n
     measure = MEASURE_BY_ID[measure_id]
-    column = hold_column(*series[source["s"]], start, n, cap=cap_for(source["s"], on_change))
+    column = hold_column(*source_series(source, series), start, n, cap=cap_for(source["s"], on_change))
     return [None if v is None else scaled(measure, source, v) for v in column]
 
 
@@ -412,6 +414,48 @@ def _delta(column: list[float | None]) -> float | None:
     return known[-1] - known[0] if len(known) >= 2 else None
 
 
+# Renault 2-bit switch: 1 = released, 2 = pressed; 0 and 3 (unavailable, invalid) are dropped.
+SWITCH_OFF, SWITCH_ON = 1, 2
+
+
+def switch_presses(
+    series: dict[str, tuple[list[float], list[float]]], name: str, start: float, end: float
+) -> int | None:
+    """Released-to-pressed transitions within the span, None without the signal.
+
+    An on-change switch is sent only when it moves: its state at `start` is the last value before.
+    """
+    if name not in series:
+        return None
+    kept = [(t, v) for t, v in zip(*series[name], strict=True) if t <= end and v in (SWITCH_OFF, SWITCH_ON)]
+    first = next((k for k, (t, _) in enumerate(kept) if t >= start), len(kept))
+    values = [v for _, v in kept[max(first - 1, 0) :]]
+    return sum(1 for a, b in pairwise(values) if a == SWITCH_OFF and b == SWITCH_ON)
+
+
+def _stops(speed: list[float | None], rpm: list[float | None]) -> tuple[int, int]:
+    """Number of stops after moving, and the longest idling run, in seconds.
+
+    A stop lasts at least `STOP_MIN_S`: shorter dips below `MOVING_KMH` are creeping in traffic.
+    """
+    stops = longest = run = still = 0
+    moved = False
+    for k, s in enumerate(speed):
+        if s is None:
+            still = 0
+        elif s >= MOVING_KMH:
+            moved, still = True, 0
+        else:
+            still += 1
+            if still == STOP_MIN_S and moved:
+                stops += 1
+                moved = False
+        r = rpm[k]
+        run = run + 1 if s is not None and r is not None and s < MOVING_KMH and r >= ENGINE_RUNNING_RPM else 0
+        longest = max(longest, run)
+    return stops, longest
+
+
 def compute_kpis(
     series: dict[str, tuple[list[float], list[float]]],
     start: float,
@@ -447,6 +491,14 @@ def compute_kpis(
         return load[k] is not None and load[k] <= 1
 
     cut = sum(1 for k in range(n) if in_cut(k))
+    stops, longest_idle = _stops(speed, rpm)
+    if "clutch_full" in series:
+        ts, vs = series["clutch_full"]
+        kept = [(t, v) for t, v in zip(ts, vs, strict=True) if v in (SWITCH_OFF, SWITCH_ON)]
+        held = hold_column([t for t, _ in kept], [v for _, v in kept], start, n, cap=cap_for("clutch_full", on_change))
+        clutch_s: int | None = sum(1 for v in held if v == SWITCH_ON)
+    else:
+        clutch_s = None
     eco_known = [v for v in eco if v is not None]
     counter_ts, counter_vs = series.get("fuel_counter", ([], []))
     counts = counter_total([v for t, v in zip(counter_ts, counter_vs, strict=False) if start <= t <= end])
@@ -471,6 +523,11 @@ def compute_kpis(
         "trip_fuel_delta": _delta(col("trip_fuel_l")),
         "eco_share": sum(1 for v in eco_known if v == 1) / len(eco_known) if eco_known else None,
         "eco_known_s": len(eco_known),
+        "stops": stops,
+        "longest_idle_s": longest_idle,
+        "clutch_presses": switch_presses(series, "clutch_full", start, end),
+        "clutch_s": clutch_s,
+        "reverse_count": switch_presses(series, "reverse_gear", start, end),
     }
 
 
@@ -493,11 +550,11 @@ def trip_totals(
         cells = heat_cells(columns["rpm"], y, HEAT_FINE_STEP[heat_y])
     moments = {}
     for row in measure_rows(series, {}, on_change, start, end):  # whole trip: min and max cover the whole series
-        ts, vs = series[row["name"]]
-        low = min(range(len(vs)), key=vs.__getitem__)
-        high = max(range(len(vs)), key=vs.__getitem__)
         measure = MEASURE_BY_ID[row["id"]]
         source = next(src for src in measure["sources"] if src["s"] == row["name"])
+        ts, vs = source_series(source, series)
+        low = min(range(len(vs)), key=vs.__getitem__)
+        high = max(range(len(vs)), key=vs.__getitem__)
         pairs, _ = weighted_pairs(ts, vs, start, end, cap_for(row["name"], on_change))
         step = PERCENTILE_STEP.get(row["id"], 10.0 ** -measure["digits"])
         moments[row["id"]] = {

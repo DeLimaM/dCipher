@@ -102,6 +102,24 @@ function splitCard(k) {
     row("idle", k.idle_s, "neutral", "Idling: stopped, engine running"),
     row("cut", k.cut_s, "fuel", "Injection cut (engine braking)"));
 }
+/* What the driver did: stops, clutch presses on the floor switch, reverse gear. */
+function actionsCard(k) {
+  const km = k.distance_km >= 1 ? k.distance_km : null;
+  const perKm = (count) => (count === null || count === undefined || !km ? "" : ` · ${num(count / km, 1)} per km`);
+  const known = (count) => (count === null || count === undefined ? "–" : String(count));
+  const cell = (name, text, label, tip, type) => el("div", { class: "act", "data-tip": tip, "data-g": type },
+    el("span", { class: "mi" }, icon(name)), el("b", { class: "num", text }), el("span", { class: "u", text: label }));
+  const noSwitch = "No clutch frame (0x55D) in this trip";
+  return el("div", { class: "card panel actp" },
+    el("h4", {}, icon("flag"), el("span", { class: "u", text: "driver actions" })),
+    el("div", { class: "acts" },
+      cell("idle", String(k.stops), "stops", `Stopped 3 s or more after moving${perKm(k.stops)}`, "neutral"),
+      cell("clock", k.longest_idle_s ? elapsed(k.longest_idle_s) : "–", "longest idle", "Longest run stopped with the engine running", "neutral"),
+      cell("clutch", known(k.clutch_presses), "clutch presses", k.clutch_presses === null ? noSwitch : `Clutch pressed to the floor${perKm(k.clutch_presses)}`, "pedal"),
+      cell("clutch", k.clutch_s === null ? "–" : elapsed(k.clutch_s), "clutch down", k.clutch_s === null ? noSwitch : `Time with the clutch on the floor · ${share(k.clutch_s, k.duration_s)} of the time`, "pedal"),
+      cell("dist", k.stops && km ? num(km / k.stops, 1) : "–", "km between stops", "Distance ÷ number of stops", "speed"),
+      cell("left", known(k.reverse_count), "reverse", k.reverse_count === null ? "No reverse frame in this trip" : "Times reverse gear was engaged", "neutral")));
+}
 const DAY_KEY = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" });
 function daysCard(trips) {
   const days = new Map();
@@ -147,7 +165,7 @@ async function renderTripStats(view) {
     kpis.unshift(el("button", { class: "card kpi selkpi", type: "button", "data-tip": "Statistics of the selection only. Click to clear.", onclick: clearSelection },
       icon("x"), el("span", { class: "num big", text: `${elapsed(S.sel[0])}–${elapsed(S.sel[1])}` }), el("span", { class: "u", text: "selection" })));
   }
-  view.replaceChildren(statsLayout(kpis, data.histograms, data.table, data.heatmap, splitCard(k), false, 1));
+  view.replaceChildren(statsLayout(kpis, data.histograms, data.table, data.heatmap, el("div", { class: "sidep" }, splitCard(k), actionsCard(k)), false, 1));
   afterRender();
 }
 
