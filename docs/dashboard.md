@@ -39,8 +39,8 @@ on canvas by `viewer/web/plot.js`. Databases opened with `mode=ro`, listening on
   time split with km per day.
 - **Diagnostics** (link icon, second click = back): samples, misses, refusals, error frames, definitions version (and
   the `redecode` command if it changed), every raw signal in its original unit, events.
-- **Clutch**: no known signal. `CLUTCH` (`base.js`) keeps an empty slot for it ("–", card without data); no
-  measurement on the server side.
+- **Clutch**: only two on/off switches (`clutch_touch`, `clutch_full`), shown in Diagnostics. `CLUTCH` (`base.js`)
+  keeps an empty slot for it ("–", card without data); no measurement on the server side.
 
 ## Measurements and colours
 

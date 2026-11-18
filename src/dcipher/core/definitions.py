@@ -15,6 +15,8 @@ from .whitelist import ForbiddenRequest, check_request, check_tx_id
 OBD_CURRENT_DATA = 0x01
 UDS_READ_DID = 0x22
 RESPONSE_IDS = range(0x7E8, 0x7F0)
+# Safe loader, with libyaml when PyYAML was built with it: much faster than the pure-Python parser.
+YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 class DefinitionError(ValueError):
@@ -208,7 +210,7 @@ def _broadcast(entry: dict[str, Any], index: int) -> Broadcast:
 
 def parse(text: str) -> Definitions:
     try:
-        doc = yaml.safe_load(text)
+        doc = yaml.load(text, Loader=YAML_LOADER)
     except yaml.YAMLError as exc:
         raise DefinitionError(f"invalid YAML: {exc}") from exc
     if not isinstance(doc, dict):
