@@ -2,7 +2,9 @@
 
 The whole-bus archive (WiCAN microSD) arrives separately, in chunks of raw sectors (`/api/archive`,
 `core/archive.py`). Trips are drawn either from it or from the filtered captures (`TripStore.trips_from`).
-The board comes here to fetch its list of read requests (`/api/poll`, `core/pollplan.py`).
+The board comes here to fetch its list of read requests (`/api/poll`, `core/pollplan.py`) and its settings that may
+change without flashing (`/api/config`, `core/boardconfig.py`: networks, hotspot, Tailscale, secrets included, so
+only behind the token and never written to the logs).
 
 For the board: keeps the received file, then produces `.log` and `.sqlite`. For the laptop (`sync.py`): copied as is,
 written to disk as it arrives. Behind a token. Only this service writes to the trips folder; the dashboard only has
@@ -24,6 +26,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from ..core.archive import CARD_ID, SECTOR_SIZE, ArchiveFormatError
+from ..core.boardconfig import BoardConfigFile
 from ..core.pollplan import PollPlanError, poll_plan, poll_plan_text
 from ..core.tripfile import TripFormatError
 from ..core.tripstore import (
@@ -60,7 +63,8 @@ LIVE_FIELDS = ("boot", "session", "offset", "uptime_ms")
 SESSION_FILE_PATH = re.compile(r"/api/session-file/([^/]+)")
 
 
-def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
+def make_handler(store: TripStore, token: str, config: BoardConfigFile | None = None) -> type[BaseHTTPRequestHandler]:
+    settings = config if config is not None else BoardConfigFile(None)
     try:
         plan: dict[str, Any] | None = poll_plan(store.defs)
         plan_error = ""
@@ -178,10 +182,12 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 self._json({"ok": True, "now_ms": int(time.time() * 1000), "clock_offset_s": store.clock_offset()})
                 return
             file_match = SESSION_FILE_PATH.fullmatch(path)
-            if path not in ("/api/sessions", "/api/trip-status", "/api/poll") and file_match is None:
+            if path not in ("/api/sessions", "/api/trip-status", "/api/poll", "/api/config") and file_match is None:
                 self._refuse(HTTPStatus.NOT_FOUND, "introuvable")
             elif not self._authorized():
                 self._refuse(HTTPStatus.UNAUTHORIZED, "jeton refusé")
+            elif path == "/api/config":
+                self._send_config(parse_qs(urlsplit(self.path).query).get("format", [""])[0])
             elif path == "/api/poll":
                 self._send_poll_plan(parse_qs(urlsplit(self.path).query).get("format", ["json"])[0])
             elif file_match is not None:
@@ -198,10 +204,7 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
             elif plan is None:
                 self._json({"error": plan_error}, HTTPStatus.SERVICE_UNAVAILABLE)
             elif self.headers.get("If-None-Match", "").strip('"') == plan["etag"]:
-                self.send_response(HTTPStatus.NOT_MODIFIED)
-                self.send_header("ETag", f'"{plan["etag"]}"')
-                self.send_header("Content-Length", "0")
-                self.end_headers()
+                self._not_modified(plan["etag"])
             elif fmt == "text":
                 body = poll_plan_text(plan).encode()
                 self.send_response(HTTPStatus.OK)
@@ -212,6 +215,33 @@ def make_handler(store: TripStore, token: str) -> type[BaseHTTPRequestHandler]:
                 self.wfile.write(body)
             else:
                 self._json(plan, etag=plan["etag"])
+
+        def _not_modified(self, etag: str) -> None:
+            self.send_response(HTTPStatus.NOT_MODIFIED)
+            self.send_header("ETag", f'"{etag}"')
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def _send_config(self, fmt: str) -> None:
+            # Text only: the board's form. No JSON, so that no other client is tempted to read the secrets.
+            current, error = settings.current()
+            if fmt != "text":
+                self._refuse(HTTPStatus.BAD_REQUEST, "format : text")
+            elif error:
+                self._json({"error": error}, HTTPStatus.SERVICE_UNAVAILABLE)
+            elif current is None:
+                self._json({"error": "aucun réglage pour la carte"}, HTTPStatus.NOT_FOUND)
+            elif self.headers.get("If-None-Match", "").strip('"') == current.etag:
+                self._not_modified(current.etag)
+            else:
+                body = current.text.encode()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("ETag", f'"{current.etag}"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
 
         def _trip_status(self, sha: str) -> None:
             if not SHA256_HEX.match(sha):
@@ -417,5 +447,7 @@ class IngestServer(ThreadingHTTPServer):
             print(f"ingest: fin de trajet impossible : {exc}", flush=True)
 
 
-def make_ingest_server(store: TripStore, token: str, host: str, port: int) -> ThreadingHTTPServer:
-    return IngestServer((host, port), make_handler(store, token), store)
+def make_ingest_server(
+    store: TripStore, token: str, host: str, port: int, config: BoardConfigFile | None = None
+) -> ThreadingHTTPServer:
+    return IngestServer((host, port), make_handler(store, token, config), store)

@@ -426,10 +426,11 @@ On the laptop: `dcipher board status`, `sd`, `sd-check --erase` (`sync/board.py`
 | `PUT /api/trip` | yes | `sha256`, `boot`, `uptime_ms`, filtered capture, 32 MiB at most (unused by the board) | `sha256`, `session`, `decoded`, `duplicate`, `approximate_time` |
 | `PUT /api/archive` | yes | whole-bus archive: `card`, `first`, `count`, `sha256`, `boot` and `uptime_ms` (optional, for dating), `count` raw 4 KiB sectors, 1 MiB at most | `sha256`, `next` (next expected sector), `stored`, `duplicate`, `gaps`; 422: sector refused |
 | `POST /api/trip/live` | yes | filtered capture in progress (unused by the board): `boot`, `session`, `offset`, `uptime_ms`, binary chunk, 64 KiB at most | `offset`, `session` (open trip); 409: `offset` to resume from; 422: capture refused |
-| `POST /api/device` | yes | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash); new `boot`: line appended to `status/boots.jsonl` | `ok` |
+| `POST /api/device` | yes | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash; `config`: etags of the settings `applied` and `stored`); new `boot`: line appended to `status/boots.jsonl` | `ok` |
 | `GET /api/sessions` | yes | | `files`: name, size, date |
 | `GET /api/trip-status` | yes | `sha256` | `known`, `session` |
 | `GET /api/poll` | yes | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the list held | polling list, `ETag` header; 304: unchanged; 400: unknown format; 503: list refused by the NAS |
+| `GET /api/config` | yes | `format=text` (required); `If-None-Match` (optional): `etag` of the settings held | board settings, `ETag` header; 304: unchanged; 400: other format; 404: no settings file; 503: settings refused by the NAS |
 | `PUT /api/session-file/name` | yes | `sha256`, `mtime_ns`, 8 GiB at most | `sha256`, `outcome` |
 | `GET /api/session-file/name` | yes | | file, `X-Content-SHA256`, `X-Mtime-Ns` |
 | `HEAD /api/session-file/name` | yes | `prefix_size`, `prefix_sha256`: start of the laptop's copy | 200: the file starts with these bytes; 409: no; never a body |
@@ -472,6 +473,38 @@ req 22 2401 1000
 end 2
 ```
 
+**Board settings** (`GET /api/config`, `core/boardconfig.py`): what may change without flashing, beyond the polling
+list. Source: the file given by `dcipher ingest --board-config` (on the NAS, `config/board.env`), in the format of the
+laptop's `board.env` (`firmware/tools/provision.py`), read again when its date or size changes. The board keeps the
+text in NVS and applies it **at the next boot** (fetched during a trip, used from the following one), on top of its
+provisioned bootstrap. `etag`: hash of the content keyed with the ingest token (it shows on the dashboard):
+
+| Key in the file | Board side |
+|---|---|
+| `WIFI_SSID` / `WIFI_PASS`, `WIFI_SSID_1` to `_3` / `WIFI_PASS_n` | known networks added after the provisioned ones, four in all; a provisioned name is never replaced |
+| `HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL` (all four or none) | replace the provisioned hotspot and Tailscale settings |
+| `POLL` | `0` turns polling off; `1` keeps it only if the provisioning allowed it: the NAS never turns transmission on |
+| `INGEST_URL`, `INGEST_TOKEN`, `BENCH`; `SYNC_URL` | ignored: provisioning only, so a mistake on the NAS cannot cut the board off from it; laptop only |
+
+Unknown keys, a key given twice, a lone SSID or password, an SSID over 32 bytes, a password outside 8 to 64 bytes, a
+`TS_URL` other than `http://` or a text form beyond 2,048 bytes: refused (503, error naming the key, never its value).
+The whitelist, the bit rate and the polling bounds stay compiled into the firmware: no setting reaches them. The
+response holds the Wi-Fi passwords and the Tailscale key: served only behind the token, no JSON form, never logged.
+Over the home Wi-Fi it travels in plain HTTP, like the token itself; over the hotspot, inside the WireGuard tunnel.
+
+Text form, read by `tcfg_parse` (`firmware/components/tripcore/include/tripconf.h`); strings in hexadecimal (an SSID
+or a password may hold spaces or any byte), `end` gives the number of `wifi` lines:
+
+```
+dcipher-config 1
+etag 4857ea1a65bf018b
+wifi 486f6d65 70617373776f726431
+hotspot 6950686f6e65206465204d 686f7473706f742d70617373
+tailnet 687474703a2f2f3130302e39392e38392e35363a3330313331 74736b65792d617574682d616263
+poll 1
+end 1
+```
+
 A board connection (`link_session`, `firmware/main/auto_mode.c`), over known Wi-Fi as over the phone hotspot (then
 through Tailscale):
 
@@ -490,6 +523,13 @@ sequenceDiagram
         C->>C: check, keep in NVS, swap in between two requests
     else Unchanged
         N-->>C: 304
+    end
+    C->>N: GET /api/config?format=text (If-None-Match)
+    alt Settings changed
+        N-->>C: 200, text settings
+        C->>C: check, keep in NVS for the next boot
+    else Unchanged or no settings
+        N-->>C: 304 or 404
     end
     loop While the link holds and sectors or a capture in progress remain
         C->>N: POST /api/device every 30 s (state uploading or live, upload_done, upload_total)

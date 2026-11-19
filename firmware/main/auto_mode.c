@@ -38,6 +38,7 @@
 #include "freertos/task.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#include "nas_config.h"
 #include "poll_plan.h"
 #include "psa/crypto.h"
 #include "reset_info.h"
@@ -123,6 +124,23 @@ static void read_str(nvs_handle_t h, const char *key, char *out, size_t size)
     }
 }
 
+/* Last settings received from the NAS, on top of the bootstrap: extra networks, hotspot and Tailscale, polling off. */
+static void apply_nas_config(auto_config_t *cfg)
+{
+    static tcfg_t nas;
+    if (!nas_config_load(&nas)) {
+        return;
+    }
+    cfg->net_count = tcfg_merge_networks(cfg->net, cfg->net_count, nas.net, nas.net_count);
+    if (nas.has_hotspot) {
+        cfg->hotspot = nas.hotspot;
+        snprintf(cfg->ts_url, sizeof(cfg->ts_url), "%s", nas.ts_url);
+        snprintf(cfg->ts_key, sizeof(cfg->ts_key), "%s", nas.ts_key);
+    }
+    cfg->poll = tcfg_poll_allowed(cfg->poll, nas.poll);
+    snprintf(cfg->config_etag, sizeof(cfg->config_etag), "%s", nas.etag);
+}
+
 void auto_config_load(auto_config_t *cfg)
 {
     memset(cfg, 0, sizeof(*cfg));
@@ -159,6 +177,7 @@ void auto_config_load(auto_config_t *cfg)
     v = 0;
     cfg->bench = nvs_get_u8(h, "bench", &v) == ESP_OK && v == 1;
     nvs_close(h);
+    apply_nas_config(cfg);
 }
 
 
@@ -722,6 +741,55 @@ static void fetch_plan(void)
     atomic_store(&s_plan_new, true);
 }
 
+/* -------------------------------------------------------------------------------------------- settings ---- */
+
+static char s_config_text[TCFG_MAX_TEXT + 1]; /* network task only */
+static char s_config_stored[TCFG_ETAG_SIZE];  /* settings kept in NVS, applied at the next boot */
+
+/* NAS settings, if they changed: kept in NVS for the next boot (the network in use is never switched mid-upload). A NAS
+ * without settings (404) or with refused ones leaves the board as it is. */
+static void fetch_config(void)
+{
+    esp_http_client_handle_t c = client_for("/api/config?format=text", HTTP_METHOD_GET);
+    if (c == NULL) {
+        return;
+    }
+    char etag[TCFG_ETAG_SIZE + 2];
+    snprintf(etag, sizeof(etag), "\"%s\"", s_config_stored);
+    esp_http_client_set_header(c, "If-None-Match", etag);
+    int len = 0;
+    bool ok = esp_http_client_open(c, 0) == ESP_OK;
+    int64_t length = ok ? esp_http_client_fetch_headers(c) : -1;
+    int status = ok ? esp_http_client_get_status_code(c) : -1;
+    if (status == 200 && length > 0 && length <= (int64_t)TCFG_MAX_TEXT) {
+        while (len < length) {
+            int got = esp_http_client_read(c, s_config_text + len, (int)length - len);
+            if (got <= 0) {
+                break;
+            }
+            len += got;
+        }
+    }
+    esp_http_client_close(c);
+    esp_http_client_cleanup(c);
+    if (status != 200) {
+        return; /* 304: unchanged; 404: no settings on the NAS; otherwise, try again on the next connection */
+    }
+    static tcfg_t cfg;
+    if (len != length || !tcfg_parse(s_config_text, (size_t)len, &cfg)) {
+        note_error("réglages du NAS refusés");
+        return;
+    }
+    if (strcmp(cfg.etag, s_config_stored) == 0) {
+        return;
+    }
+    if (!nas_config_save(s_config_text, (size_t)len)) {
+        note_error("réglages du NAS non gardés");
+        return;
+    }
+    snprintf(s_config_stored, sizeof(s_config_stored), "%s", cfg.etag);
+}
+
 /* --------------------------------------------------------------------------------------------- status ---- */
 
 /* `progress`: JSON fields of the upload in progress (see boardstatus.py), empty otherwise. Network task only. */
@@ -735,14 +803,16 @@ static void post_status(const char *progress)
     int rssi = 0;
     esp_wifi_sta_get_rssi(&rssi);
     int n = snprintf(body, sizeof(body),
-                     "{\"firmware\":\"%s\",\"defs\":\"%s\",\"plan\":{\"etag\":\"%s\",\"source\":\"%s\"},\"boot\":%" PRIu32
+                     "{\"firmware\":\"%s\",\"defs\":\"%s\",\"plan\":{\"etag\":\"%s\",\"source\":\"%s\"},"
+                     "\"config\":{\"applied\":\"%s\",\"stored\":\"%s\"},\"boot\":%" PRIu32
                      ",\"uptime_ms\":%" PRIu64 ",\"mode\":\"%s\",\"frames\":%" PRIu32 ",\"captures\":%" PRIu32
                      ",\"rx_dropped\":%" PRIu32 ",\"bus_off\":%" PRIu32 ",\"poll\":{\"requests\":%" PRIu32
                      ",\"answers\":%" PRIu32 ",\"timeouts\":%" PRIu32 ",\"refused\":%" PRIu32
                      "},\"archive_lost\":%" PRIu32 ",\"archive_uploads_ok\":%" PRIu32
                      ",\"archive_uploads_failed\":%" PRIu32
                      "%s%s,\"rssi\":%d,\"time_known\":%s,\"last_error\":\"%s\"%s}",
-                     FW_VERSION, s_plan_version, s_plan_etag, s_plan_from_nas ? "nas" : "firmware", s_boot_id,
+                     FW_VERSION, s_plan_version, s_plan_etag, s_plan_from_nas ? "nas" : "firmware", s_cfg.config_etag,
+                     s_config_stored, s_boot_id,
                      now_ms(), s_cfg.bench ? "bench" : s_cfg.poll ? "poll" : "listen", s_stats.frames,
                      s_stats.captures, s_stats.rx_dropped, s_stats.bus_off, s_poll.requests, s_poll.answers,
                      s_poll.timeouts, s_poll.refused, s_stats.archive_lost, s_stats.archive_ok, s_stats.archive_fail,
@@ -840,6 +910,7 @@ static bool link_session(const auto_network_t *net, bool via_tailnet)
     }
     if (ok) {
         fetch_plan();
+        fetch_config();
         ok = drain(via_tailnet);
     }
     if (via_tailnet) {
@@ -940,6 +1011,7 @@ void auto_mode_start(const auto_config_t *cfg, bool watch_host, bool host_armed)
     status_led_start(false);
     tc_poll_plan_t plan;
     s_plan_from_nas = poll_plan_load(&plan);
+    snprintf(s_config_stored, sizeof(s_config_stored), "%s", s_cfg.config_etag);
     tc_poll_init(&s_poll, &plan);
     snprintf(s_plan_etag, sizeof(s_plan_etag), "%s", plan.etag);
     snprintf(s_plan_version, sizeof(s_plan_version), "%s", plan.version);

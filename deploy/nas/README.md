@@ -15,7 +15,8 @@ trips or trips derived from the board's archive): ~230 to 320 MB (mostly the `.l
 /mnt/apps/dCipher/
 ├── src/               copy of the repository: the code that runs (no .venv nor .git)
 ├── config/
-│   └── ingest-token   token shared with the board (32 characters at least)
+│   ├── ingest-token   token shared with the board (32 characters at least)
+│   └── board.env      board settings served at /api/config (optional, `docs/protocols.md`): secrets, mode 600
 └── data/              only what cannot be replaced: to back up
     ├── sessions/      <id>.bin (received from the board), <id>.log, <id>.sqlite; also the laptop's trips
     ├── rejected/      unreadable received files, kept
@@ -51,7 +52,9 @@ domain name must be in `--allowed-host`, otherwise the dashboard refuses the req
    `data/sessions`. Job option: `-j`, not `-job`.
 2. Token in `config/ingest-token`, copied into `~/.config/voiture-ecu/board.env` (laptop, mode 600), then a recursive
    `midclt call -j filesystem.chown` to 568: without it, the file belongs to `truenas_admin` and the containers (568)
-   cannot read it. **Redo after every `rsync`** to the dataset.
+   cannot read it. **Redo after every `rsync`** to the dataset. Same for `config/board.env` (board settings,
+   optional): copied from the laptop's `board.env`, the NAS ignores `INGEST_URL`, `INGEST_TOKEN`, `BENCH` and `SYNC_URL`. Read
+   again when it changes, no redeploy needed; the board applies it at its next boot.
 3. Sources (without sudo), then the image (**sudo, run by hand**). `rsync` exit code 23 on the root folder's date: no
    consequence, the user does not own it. Sources are 660 and `COPY` keeps those permissions: the Dockerfile's
    `chmod -R a+rX /app` is required (without it: `Permission denied` on `/app/definitions.yaml`, containers stopped

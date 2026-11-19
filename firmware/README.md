@@ -26,7 +26,7 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 | File | Role |
 |---|---|
 | `components/slcan/` | slcan protocol + read-only guard, plain C without ESP-IDF |
-| `components/tripcore/` | Captures and polling list (`tripcore`), network and LED decisions (`tripnet`), sleep (`tripsleep`), ring archive (`tcarchive`), plain C |
+| `components/tripcore/` | Captures and polling list (`tripcore`), network and LED decisions (`tripnet`), sleep (`tripsleep`), ring archive (`tcarchive`), settings from the NAS (`tripconf`), plain C |
 | `main/main.c` | TWAI, USB, FreeRTOS tasks |
 | `main/board.{h,c}` | Pins, transceiver standby, LED, OBD chip and battery voltage depending on the board |
 | `main/auto_mode.c` | Standalone recorder: `standalone.md` |
@@ -34,6 +34,7 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 | `main/sleep_mode.c`, `components/tripcore/tripsleep.c` | WiCAN Pro sleep, based on wican-fw (GPL-3.0): `sleep.md` |
 | `main/archive.c`, `components/tripcore/tcarchive.c` | Whole-bus archive: WiCAN Pro microSD, otherwise internal memory (`microsd.md`) |
 | `main/poll_plan.c` | Polling list received from the NAS, kept in NVS (`standalone.md`) |
+| `main/nas_config.c` | Settings received from the NAS (networks, hotspot, Tailscale, polling off), kept in NVS (`standalone.md`) |
 | `main/board_service.c` | USB service commands `X…` (`standalone.md`) |
 | `sdkconfig.wican` | Addition for the WiCAN Pro (`CONFIG_DCIPHER_BOARD_WICAN_PRO`) |
 | `sdkconfig.defaults` | The only versioned config (console on UART0, USB reserved for slcan) |

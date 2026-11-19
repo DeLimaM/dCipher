@@ -65,7 +65,7 @@ cut, or sleep then wake-up on the WiCAN).
   and immediately when a capture closes. Hotspot configured and capture in progress: every 5 s during the first
   3 minutes of the capture (a hotspot is only visible briefly), then every 15 s. Connected to the hotspot, the board
   looks for a known network every 30 s and joins it as soon as it appears, capture in progress or not (arriving home).
-- On every connection: time (`GET /api/health`), polling list, then the archive **from the oldest sector to the
+- On every connection: time (`GET /api/health`), polling list, settings (`GET /api/config`, next section), then the archive **from the oldest sector to the
   newest** (`PUT /api/archive`, chunks of 64 sectors, 16 over the hotspot, SHA-256 hash; marked as sent only when the
   NAS returns the same one). Once caught up during a capture, sectors go out as they come, once per second: that is
   the live view, nothing more. The NAS refuses a chunk: new attempt in 10 min. Format: `../docs/protocols.md`.
@@ -82,6 +82,30 @@ cut, or sleep then wake-up on the WiCAN).
   core locking), causing a `LoadProhibited` crash during uploads. The link is now only reported on a real change, and
   sending drops the packet if the state is NULL (TCP retransmits it). After changing these patches: rerun
   `python3 tools/fetch_tailnet.py`, then rebuild.
+
+## Settings from the NAS
+
+Two layers, so that the firmware does not change when a network, the hotspot or polling does:
+
+- **Bootstrap**, written by `tools/provision.py` (next sections): at least one known Wi-Fi, the NAS address and the
+  token, enough to reach the NAS. Never replaced by the NAS: a mistake there cannot cut the board off from it.
+- **NAS settings** (`GET /api/config?format=text`, `main/nas_config.c`, format and keys: `../docs/protocols.md`):
+  extra known networks (after the provisioned ones, four in all, a provisioned name never replaced), hotspot and
+  Tailscale (replace the provisioned ones), `poll 0` (turns polling off). Read on every connection (`If-None-Match`),
+  checked by `tcfg_parse`, kept in NVS (`config` key) and **applied at the next boot**: the board never switches
+  networks in the middle of an upload. It restarts on every wake-up from sleep, but reads its settings before its
+  first connection: settings changed while the car sleeps are fetched during the next trip and used from the one
+  after.
+- **Polling**: the provisioned `POLL` is a ceiling. The NAS can turn it off, never on: transmitting on the bus stays a
+  decision made at provisioning, with the board in hand.
+- Status (`POST /api/device`): `config.applied` is the etag in use since this boot (empty: provisioning only),
+  `config.stored` the one waiting for the next boot. The dashboard shows it under "Board settings".
+- Never served by the NAS, compiled into the firmware: the whitelist, the bit rate, the polling bounds (`tripcore.h`),
+  the sleep thresholds.
+- A NAS without settings (404), or refusing them, leaves the board on what it has.
+
+Remaining reason to flash for polling: answers are read as single frames only (`tc_poll_response`), so a DID answering
+more than 4 data bytes is timed out and dropped.
 
 ## Time
 
@@ -104,9 +128,10 @@ where the data stands): `led.md`.
 
 ## Provisioning (`tools/provision.py`)
 
-From `~/.config/voiture-ecu/board.env`: Wi-Fi (`WIFI_SSID`, extra networks `WIFI_SSID_1` to `_3`), NAS (`INGEST_URL`,
+The bootstrap (previous section). From `~/.config/voiture-ecu/board.env`: Wi-Fi (`WIFI_SSID`, extra networks `WIFI_SSID_1` to `_3`), NAS (`INGEST_URL`,
 `INGEST_TOKEN`), hotspot (`HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL`), `POLL`, `BENCH`. `--flash` writes the
-image to the NVS partition (0x9000) only: archive kept, NAS polling list erased (fetched again on the next connection),
+image to the NVS partition (0x9000) only: archive kept, NAS polling list and settings erased (fetched again on the next
+connection, the settings applied at the boot after),
 MicroLink identity erased (the board registers again, hence a reusable, pre-approved Tailscale key). Without
 provisioning, the board records but sends nothing and does not poll.
 

@@ -2,7 +2,7 @@
 
 Exchange diagrams: [`protocols.md`](protocols.md), sections 11 to 15. Code: `sync/` (sync, board over USB),
 `viewer/boardstatus.py`, `server/ingest.py`, `core/archive.py`, `core/captures.py`, `core/tripcut.py`,
-`core/tripstore.py`.
+`core/tripstore.py`, `core/boardconfig.py`.
 
 ## Receiving the board's archive (`dcipher ingest`)
 
@@ -18,6 +18,8 @@ derives trips, signals and the live view from it**.
   capture: on its first received chunk (time anchor, same board boot thanks to `boot` and `uptime_ms`, vehicle minute
   counter, reception time), redated on its time anchor in the published trip.
 - `GET /api/poll?format=text`: the board's polling list, derived from `definitions.yaml` (`core/pollplan.py`).
+- `GET /api/config?format=text`: the board's settings that may change without flashing (networks, hotspot, Tailscale,
+  polling off), from `--board-config` (`core/boardconfig.py`, `protocols.md`).
 - `POST /api/device`: board status in `status/device.json`. `GET /api/health` returns `now_ms`.
 - `PUT /api/trip` and `POST /api/trip/live` receive filtered captures, kept in `data/captures/`; with
   `--trips-from captures` (the command's default), trips are derived from them and the archive is only stored. The

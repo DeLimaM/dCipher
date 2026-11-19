@@ -15,6 +15,9 @@ Secrets stay outside Nextcloud: ~/.config/voiture-ecu/board.env (mode 600), for 
     POLL=0                      (0: listen-only; 1: polls the ECU with the engine running)
     BENCH=0                     (1: simulated trip on the bench, CAN never opened)
 
+This is the bootstrap: the NAS never replaces it. Extra networks, hotspot, Tailscale and turning polling off can also
+come from the NAS (`GET /api/config`, `docs/protocols.md`), without provisioning again; POLL=1 can only be set here.
+
 Without --flash: builds the image and prints the command. With --flash: writes it (board on USB, WITHOUT a CAN bus).
 """
 
