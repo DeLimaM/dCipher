@@ -7,6 +7,8 @@
 void reset_info_start(void);
 /* Just before esp_restart(): the restart applies the NAS settings with this etag. */
 void reset_info_mark_settings(const char *etag);
+/* Just before esp_restart(): the computer left the slcan bridge. */
+void reset_info_mark_host_left(void);
 /* Etag the previous boot restarted for (reset_info_mark_settings), empty otherwise. */
 const char *reset_info_settings_etag(void);
 /* JSON fields `,"reset":…[,"crash":{…}]` (tn_reset_json); 0 if `size` is not enough. */

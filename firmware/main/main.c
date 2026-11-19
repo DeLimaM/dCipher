@@ -8,6 +8,8 @@
  * At boot, two exclusive uses (README, "Standalone recording"):
  * - board plugged into a computer (USB active): slcan bridge;
  * - otherwise (12 V terminal, USB charger): standalone recorder, auto_mode.c.
+ * Each switches to the other by a restart: computer plugged in during recording (auto_mode.c), computer gone from
+ * the bridge (host_task).
  *
  * Safety:
  * - at boot and in listen-only mode, the TWAI does not drive its TX pin: it
@@ -34,9 +36,11 @@
 #include "status_led.h"
 #include "can_node.h"
 #include "esp_attr.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "hal/usb_serial_jtag_ll.h"
 #include "slcan.h"
+#include "tripnet.h"
 
 /* 500 kbit/s bit set by hand: 80 MHz (APB) / 8 = 20 quanta of 100 ns, sample point after 1 + 16 quanta (85 %).
  * The driver's computation (esp_twai.c) gives the same bit but a SJW of 1 quantum (phase_seg2 / 2), too short to
@@ -437,17 +441,27 @@ static void bridge_park(void)
  * Here the RX interrupt is disabled and the FIFO is only read at the
  * processing rate: FIFO full → the hardware answers NAK and the host
  * waits (USB flow control). Added latency: 1 ms at most.
+ *
+ * Computer gone (tn_host_gone_due): CAN closed, then restart into the recorder. Checked here, between two commands,
+ * so that a service command (XT erase) is never cut by this restart.
  */
 static void host_task(void *arg)
 {
     (void)arg;
     uint8_t buf[64];
     int n;
+    tn_gone_t gone;
+    tn_gone_init(&gone);
     /* Bytes the driver may have captured before the interrupt was disabled. */
     while ((n = usb_serial_jtag_read_bytes(buf, sizeof(buf), 0)) > 0) {
         slcan_feed(&s_slcan, buf, (size_t)n);
     }
     for (;;) {
+        if (tn_host_gone_due(&gone, usb_serial_jtag_is_connected(), (uint64_t)(esp_timer_get_time() / 1000))) {
+            hal_close(NULL);
+            reset_info_mark_host_left();
+            esp_restart();
+        }
         tx_retry_pending();
         uint32_t got = usb_serial_jtag_ll_read_rxfifo(buf, sizeof(buf));
         if (got == 0) {

@@ -16,10 +16,9 @@ internal memory.
 4. `dcipher board status`: `archive on SD card`. `dcipher board sd`: `SD card: ready, 29.x GB, archive xxxxxxxx
    (new)`. Then `dcipher board sd-check --erase`: `SD card OK: 80 blocks written and read back…`. `FAILED`: return the
    card. `absent`: card not seen (badly inserted).
-5. First test: laptop unplugged, **WiCAN unplugged and plugged back into the OBD port** (otherwise it stays in bridge
-   mode, which archives nothing), ignition on for 1 to 2 min, ignition off, then plug the laptop back in **without
-   waiting for sleep** (asleep, USB does not wake it): `dcipher board status` should show sectors (~185 per minute of
-   whole bus) waiting for the NAS.
+5. First test: laptop unplugged (the bridge hands over to the recorder within 3 s), ignition on for 1 to 2 min,
+   ignition off, then plug the laptop back in **without waiting for sleep** (asleep, USB does not wake it):
+   `dcipher board status` should show sectors (~185 per minute of whole bus) waiting for the NAS.
 6. Within range of a known network: `archive/<card>/` fills up on the NAS, the dashboard shows `Archive`
    (`SD card, 29.x GB`), `Waiting for the NAS`, `Uploads since start`, `Records lost` (expected: 0).
 

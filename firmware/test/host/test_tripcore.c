@@ -213,16 +213,19 @@ static void test_hotspot_decisions(void)
 }
 static void test_reset_reason(void)
 {
-    CHECK(strcmp(tn_reset_name(1, false, false), "poweron") == 0);
-    CHECK(strcmp(tn_reset_name(3, false, false), "sw") == 0);
-    CHECK(strcmp(tn_reset_name(3, true, false), "sleep") == 0); /* wake-up from sleep: esp_restart() */
-    CHECK(strcmp(tn_reset_name(4, true, false), "panic") == 0); /* the wake-up only counts for a software restart */
-    CHECK(strcmp(tn_reset_name(3, false, true), "settings") == 0); /* restart that applies the NAS settings */
-    CHECK(strcmp(tn_reset_name(3, true, true), "settings") == 0);  /* awake again since the wake-up */
-    CHECK(strcmp(tn_reset_name(4, false, true), "panic") == 0);    /* stale mark: a crash stays a crash */
-    CHECK(strcmp(tn_reset_name(9, false, false), "brownout") == 0);
-    CHECK(strcmp(tn_reset_name(15, false, false), "cpu_lockup") == 0);
-    CHECK(strcmp(tn_reset_name(16, false, false), "unknown") == 0 && strcmp(tn_reset_name(-1, false, false), "unknown") == 0);
+    CHECK(strcmp(tn_reset_name(1, false, TN_MARK_NONE), "poweron") == 0);
+    CHECK(strcmp(tn_reset_name(3, false, TN_MARK_NONE), "sw") == 0);
+    CHECK(strcmp(tn_reset_name(3, true, TN_MARK_NONE), "sleep") == 0); /* wake-up from sleep: esp_restart() */
+    CHECK(strcmp(tn_reset_name(4, true, TN_MARK_NONE), "panic") == 0); /* the wake-up only counts for a software restart */
+    CHECK(strcmp(tn_reset_name(3, false, TN_MARK_SETTINGS), "settings") == 0); /* restart that applies the NAS settings */
+    CHECK(strcmp(tn_reset_name(3, true, TN_MARK_SETTINGS), "settings") == 0);  /* awake again since the wake-up */
+    CHECK(strcmp(tn_reset_name(4, false, TN_MARK_SETTINGS), "panic") == 0);    /* stale mark: a crash stays a crash */
+    CHECK(strcmp(tn_reset_name(3, false, TN_MARK_HOST_LEFT), "host_left") == 0); /* computer gone from the bridge */
+    CHECK(strcmp(tn_reset_name(3, true, TN_MARK_HOST_LEFT), "host_left") == 0);
+    CHECK(strcmp(tn_reset_name(15, false, TN_MARK_HOST_LEFT), "cpu_lockup") == 0); /* stale mark */
+    CHECK(strcmp(tn_reset_name(9, false, TN_MARK_NONE), "brownout") == 0);
+    CHECK(strcmp(tn_reset_name(15, false, TN_MARK_NONE), "cpu_lockup") == 0);
+    CHECK(strcmp(tn_reset_name(16, false, TN_MARK_NONE), "unknown") == 0 && strcmp(tn_reset_name(-1, false, TN_MARK_NONE), "unknown") == 0);
 
     char out[256];
     CHECK(tn_reset_json(out, sizeof(out), "sleep", NULL) == strlen(",\"reset\":\"sleep\""));
@@ -365,6 +368,25 @@ static void test_host_switch(void)
     CHECK(!tn_host_switch_due(&h, false, 200000));                 /* already re-armed: nothing changes */
     CHECK(!tn_host_switch_due(&h, true, 300000));
     CHECK(tn_host_switch_due(&h, true, 300000 + TN_HOST_CONFIRM_MS));
+}
+
+static void test_host_gone(void)
+{
+    tn_gone_t g;
+    tn_gone_init(&g);
+    CHECK(!tn_host_gone_due(&g, true, 0) && !tn_host_gone_due(&g, true, 60000)); /* computer there */
+    CHECK(!tn_host_gone_due(&g, false, 70000));                                   /* cable pulled */
+    CHECK(!tn_host_gone_due(&g, false, 70000 + TN_HOST_GONE_MS - 1));
+    CHECK(tn_host_gone_due(&g, false, 70000 + TN_HOST_GONE_MS)); /* absent without interruption */
+    CHECK(tn_host_gone_due(&g, false, 90000));
+
+    tn_gone_init(&g); /* a single SOF restarts the delay: a USB glitch keeps the bridge */
+    CHECK(!tn_host_gone_due(&g, false, 0));
+    CHECK(!tn_host_gone_due(&g, false, 2900));
+    CHECK(!tn_host_gone_due(&g, true, 2950));
+    CHECK(!tn_host_gone_due(&g, false, 3000));
+    CHECK(!tn_host_gone_due(&g, false, 3000 + TN_HOST_GONE_MS - 1));
+    CHECK(tn_host_gone_due(&g, false, 3000 + TN_HOST_GONE_MS));
 }
 
 static bool rgb_is(tn_rgb_t c, unsigned r, unsigned g, unsigned b)
@@ -700,6 +722,7 @@ int main(void)
     test_archive_ack();
     test_led_rgb();
     test_host_switch();
+    test_host_gone();
     test_sleep_voltage();
     test_sleep_states();
     test_sleep_chip();

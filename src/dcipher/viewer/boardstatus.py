@@ -31,12 +31,14 @@ ALERTS = (
 )
 
 # Reason for the current boot (`reset`: esp_reset_reason name, "sleep" on wake-up, "settings" for the restart that
-# applies the NAS settings): label, fault or not.
+# applies the NAS settings, "host_left" for the restart out of the bridge once the computer is gone): label, fault or
+# not.
 RESETS = {
     "sleep": ("woke from sleep", False),
     "poweron": ("power on", False),
     "sw": ("software restart", False),
     "settings": ("restart to apply the NAS settings", False),
+    "host_left": ("restart after the computer left the bridge", False),
     "brownout": ("supply voltage drop (brownout)", True),
     "pwr_glitch": ("power glitch", True),
     "panic": ("crash", True),
