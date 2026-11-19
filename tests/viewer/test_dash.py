@@ -656,6 +656,16 @@ def test_tableau_de_bord_et_page_des_mesures_designent_des_mesures_existantes():
     assert "CLUTCH" not in base and "STATE_LABEL" not in base
 
 
+def test_chaque_etat_a_une_icone_dessinee():
+    base = (webserver.STATIC_DIR / "base.js").read_text(encoding="utf-8")
+    dessinees = set(re.findall(r"^  (\w+): '<", re.search(r"const ICONS = \{(.*?)\n\};", base, re.S).group(1), re.M))
+    table = re.search(r"const MEASURE_ICON = \{(.*?)\};", base, re.S).group(1)
+    icones = dict(re.findall(r"\b([a-z_0-9]+): \"(\w+)\"", table))
+    etats = {m["id"] for m in measures.MEASURES if m.get("state")}
+    assert etats <= set(icones), etats - set(icones)
+    assert set(icones.values()) <= dessinees, set(icones.values()) - dessinees
+
+
 # ----------------------------------------------------------------- sessions ----
 
 

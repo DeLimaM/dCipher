@@ -180,10 +180,13 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 .mc .nm { color: var(--ink2); font-size: .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .mc.grp .hd .big { font-size: 1.4rem; }
 .mc.grp.nodata .hd .big { color: var(--ink3); }
-.states { display: grid; grid-template-columns: repeat(auto-fill, minmax(11em, 1fr)); gap: .5em; }
-.stc { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .15em .4em; padding: .4em .7em; }
+.states { display: grid; grid-template-columns: repeat(auto-fill, minmax(12.5em, 1fr)); gap: .5em; }
+.stc { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .15em .4em; padding: .4em .7em .4em .55em; }
+.stc > .mi { grid-row: 1 / 3; color: var(--ink3); }
+.stc > .mi .ic { width: 1.9em; height: 1.9em; }
+.stc.on > .mi { color: var(--ink); }
 .stc .nm { color: var(--ink3); font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.stc .num { grid-column: 1 / -1; font-size: 1.1rem; font-weight: 500; color: var(--ink2); }
+.stc .num { grid-column: 2 / -1; font-size: 1.1rem; font-weight: 500; color: var(--ink2); }
 .stc.on { border-color: var(--ink2); }
 .stc.on .num { color: var(--ink); font-weight: 700; }
 .stc.on .num::before { content: "● "; }
