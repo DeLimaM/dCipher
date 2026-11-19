@@ -69,17 +69,17 @@ Details: [`docs/architecture.md`](docs/architecture.md) for how it fits together
 
 ## Modules
 
-| Module | Role | May depend on |
-|---|---|---|
-| `src/dcipher/core` | signals, decoding, storage, trip format and trip folder | nothing |
-| `src/dcipher/logger` | polling and recording on the bus, simulator. **Only module that reaches the bus** | `core` |
-| `src/dcipher/viewer` | dashboard: API (`webserver`, `sessions`, `analysis`, `measures`) and UI (`web/`), identical on laptop and NAS | `core` |
-| `src/dcipher/server` | NAS only: trip reception (`ingest`) | `core`, `viewer` |
-| `src/dcipher/sync` | laptop: sync with the NAS, board status over USB | `core` |
-| `src/dcipher/cli.py` | the `dcipher` command: wires the modules together | all |
-| `firmware/` | ESP32-S3 (ESP-IDF): slcan bridge and standalone recording | `definitions.yaml` |
-| `banc/` | system scripts: `vcan0`, `can0`, recording | `logger` |
-| `deploy/` | NAS (Docker, TrueNAS), laptop (systemd) | |
+| Module               | Role                                                                                                          | May depend on      |
+|----------------------|---------------------------------------------------------------------------------------------------------------|--------------------|
+| `src/dcipher/core`   | signals, decoding, storage, trip format and trip folder                                                       | nothing            |
+| `src/dcipher/logger` | polling and recording on the bus, simulator. **Only module that reaches the bus**                             | `core`             |
+| `src/dcipher/viewer` | dashboard: API (`webserver`, `sessions`, `analysis`, `measures`) and UI (`web/`), identical on laptop and NAS | `core`             |
+| `src/dcipher/server` | NAS only: trip reception (`ingest`)                                                                           | `core`, `viewer`   |
+| `src/dcipher/sync`   | laptop: sync with the NAS, board status over USB                                                              | `core`             |
+| `src/dcipher/cli.py` | the `dcipher` command: wires the modules together                                                             | all                |
+| `firmware/`          | ESP32-S3 (ESP-IDF): slcan bridge and standalone recording                                                     | `definitions.yaml` |
+| `banc/`              | system scripts: `vcan0`, `can0`, recording, transmission probe (`sonde_emission.py`)                          | `logger`           |
+| `deploy/`            | NAS (Docker, TrueNAS), laptop (systemd)                                                                       |                    |
 
 ```mermaid
 flowchart TB

@@ -47,6 +47,7 @@ $L redecode <session>.log                       # new decoded layer from the raw
 $L dash                                         # dashboard: http://127.0.0.1:8765/
 $L dids --iface can0 --transmit-on-real-bus     # inventory: DID masks and 4 identifiers
 $L dids-compare <x>.dids.json <base>.zip        # compare with files of the same software
+                                                # --top N: closest files listed (12 by default)
 ```
 
 - Identification (start of `record`, or `identify` alone): mode 09 (VIN,
