@@ -20,8 +20,8 @@ on canvas by `viewer/web/plot.js`. Databases opened with `mode=ro`, listening on
   Live: 1, 2 or 5 min windows (`WINDOWS`), freshness (`−Ns` after 2 s without data, alert after 5 s), back to live.
 - **Selection**: drag on a track; the selection chip (or Esc) clears it. Track min, median, mean and max then apply to
   it, and so does Stats.
-- **Shareable link**: `#s=<trip>&page=<page>&t=<s>&v=<speed>&sel=a-b&zoom=a-b`, or `#scope=all`. Old links
-  (`tab=…`, `tab=overall`) are still read (`OLD_TABS`, `view.js`).
+- **Shareable link**: `#s=<trip>&page=<page>&t=<s>&v=<speed>&sel=a,b&zoom=a,b` (seconds from the start of the
+  trip), or `#scope=all`. Old links (`tab=…`, `tab=overall`) are still read (`OLD_TABS`, `view.js`).
 - **Keyboard**: space (play), `/` (selector), arrows (5 s, Shift: 30 s), `T` (theme), Esc.
 
 ## Pages
@@ -34,10 +34,11 @@ on canvas by `viewer/web/plot.js`. Databases opened with `mode=ro`, listening on
   jumps to that instant.
 - **Measures**: every measurement, one section per `group` of the catalogue, in the order of `GROUPS` (driving,
   pedals, engine, fuel, temperatures, chassis, electrical, trip computer, eco coaching): one card each, named in full
-  with its icon and badge, one curve, clickable min and max. The page scrolls. Last, the **States** section, one text
-  chip per state (gear, pedal switches, lights, doors, A/C...), led by a large icon: the Sandero 2 cluster telltale
-  when there is one (lights, indicators, (!) handbrake, ABS, seatbelt, low fuel), otherwise the usual pictogram. A chip whose value stands out (pressed, open, on, `on`
-  in the catalogue) gets a darker border and a "●" before the text; a value without a label shows "–".
+  with its icon and badge, one curve, clickable min and max. The page scrolls inside the view. Last, the **States**
+  section, one text chip per state (gear, pedal switches, lights, doors, A/C...), led by a large icon over both lines:
+  the Sandero 2 cluster telltale when there is one (lights, indicators, (!) handbrake, ABS, seatbelt, low fuel),
+  otherwise the usual pictogram. A chip whose value stands out (pressed, open, on, `on` in the catalogue) gets a darker
+  border, a darker icon and a "●" before the text; a value without a label shows "–"; the full name is in the tooltip.
 - **Stats**: key figures, time per band (rpm, speed, pedal, boost; empty leading and trailing bands hidden),
   measurement ranges (p05–p95 bar, median, clickable min and max), rpm × torque map, the **time split** (moving,
   idle, fuel cut-off) and, below it, **driver actions**: stops after moving (5 s still at least, `STOP_MIN_S`), longest idling run, km between stops,
@@ -77,9 +78,9 @@ on canvas by `viewer/web/plot.js`. Databases opened with `mode=ro`, listening on
   `[data-theme="dark"]` (every colour redefined: checked by `test_dash.py`). Switching theme rereads the colours
   (`readColors`) and redraws.
 - **Size**: `html { font-size: clamp(13px, min(100vw / 120, 100vh / 67.5), 19px) }`, 14 px on a phone: everything is
-  in `rem`, so the screen keeps its proportions from 1920 × 1080 to 2560 × 1440. **On a computer, no page scrolls**:
-  the view fills the remaining height and the blocks share it. On a phone (≤ 600 px wide), one or two columns, a
-  single track, gauges at a fixed height, and every page scrolls. A phone in landscape (≤ 500 px high) gets the same
+  in `rem`, so the screen keeps its proportions from 1920 × 1080 to 2560 × 1440. **On a computer, the page itself never
+  scrolls**: the view fills the remaining height and the blocks share it (Measures scrolls inside the view). On a phone
+  (≤ 600 px wide), one or two columns, a single track, gauges at a fixed height, and every page scrolls. A phone in landscape (≤ 500 px high) gets the same
   treatment: three gauges per row, every page scrolls.
 - **Touch screens**: hover styles only apply with a mouse or a pen (`@media (hover: hover)`), so a tap leaves no
   highlighted button behind. On tracks and Measures curves, a horizontal drag selects and a vertical swipe scrolls the
