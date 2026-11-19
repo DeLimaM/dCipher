@@ -1,7 +1,8 @@
 """The board's settings that may change without flashing, served by the NAS (`GET /api/config?format=text`).
 
 Source: a `KEY=VALUE` file in the same format as the laptop's `board.env` (`firmware/tools/provision.py`), kept with
-the NAS secrets, outside git. The board adds these settings to its provisioned bootstrap at the next boot:
+the NAS secrets, outside git. The board adds these settings to its provisioned bootstrap at boot, and restarts to apply
+new ones as soon as it gets them over a known Wi-Fi:
 - `WIFI_SSID` / `WIFI_PASS`, `WIFI_SSID_1` to `_3` / `WIFI_PASS_n`: known networks, after the provisioned ones (a
   provisioned name is never replaced, four networks in all);
 - `HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL`: phone hotspot and Tailscale, all four or none;

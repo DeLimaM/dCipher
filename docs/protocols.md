@@ -476,8 +476,9 @@ end 2
 **Board settings** (`GET /api/config`, `core/boardconfig.py`): what may change without flashing, beyond the polling
 list. Source: the file given by `dcipher ingest --board-config` (on the NAS, `config/board.env`), in the format of the
 laptop's `board.env` (`firmware/tools/provision.py`), read again when its date or size changes. The board keeps the
-text in NVS and applies it **at the next boot** (fetched during a trip, used from the following one), on top of its
-provisioned bootstrap. `etag`: hash of the content keyed with the ingest token (it shows on the dashboard):
+text in NVS and applies it at boot, on top of its provisioned bootstrap: received over a known Wi-Fi, the board restarts
+right away to apply it (a capture in progress is closed, the NAS joins the trip back); over the hotspot, at the next
+boot. `etag`: hash of the content keyed with the ingest token (it shows on the dashboard):
 
 | Key in the file | Board side |
 |---|---|
@@ -527,9 +528,12 @@ sequenceDiagram
     C->>N: GET /api/config?format=text (If-None-Match)
     alt Settings changed
         N-->>C: 200, text settings
-        C->>C: check, keep in NVS for the next boot
+        C->>C: check, keep in NVS
     else Unchanged or no settings
         N-->>C: 304 or 404
+    end
+    opt Settings kept but not in use, over a known Wi-Fi
+        C->>C: restart to apply them (no upload in this connection)
     end
     loop While the link holds and sectors or a capture in progress remain
         C->>N: POST /api/device every 30 s (state uploading or live, upload_done, upload_total)

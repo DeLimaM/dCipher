@@ -92,14 +92,18 @@ Two layers, so that the firmware does not change when a network, the hotspot or 
 - **NAS settings** (`GET /api/config?format=text`, `main/nas_config.c`, format and keys: `../docs/protocols.md`):
   extra known networks (after the provisioned ones, four in all, a provisioned name never replaced), hotspot and
   Tailscale (replace the provisioned ones), `poll 0` (turns polling off). Read on every connection (`If-None-Match`),
-  checked by `tcfg_parse`, kept in NVS (`config` key) and **applied at the next boot**: the board never switches
-  networks in the middle of an upload. It restarts on every wake-up from sleep, but reads its settings before its
-  first connection: settings changed while the car sleeps are fetched during the next trip and used from the one
-  after.
+  checked by `tcfg_parse`, kept in NVS (`config` key) and applied at boot, before the first connection. Received
+  over a **known Wi-Fi**, new settings restart the board right away (`settings_restart_due`, `restart_for_settings`):
+  the upload is skipped, a capture in progress is closed like for a computer (last sector written, CAN closed), and
+  both resume after the restart; the NAS joins the two halves of the trip. Received over the hotspot, they wait for
+  the next boot (every wake-up from sleep is one), so as not to cut a trip on the road. Never two restarts in a row for
+  the same settings: the etag goes into RTC memory (`reset_info_mark_settings`), and settings still not applied after
+  their restart are reported (`last_error`) instead of restarting again.
 - **Polling**: the provisioned `POLL` is a ceiling. The NAS can turn it off, never on: transmitting on the bus stays a
   decision made at provisioning, with the board in hand.
 - Status (`POST /api/device`): `config.applied` is the etag in use since this boot (empty: provisioning only),
-  `config.stored` the one waiting for the next boot. The dashboard shows it under "Board settings".
+  `config.stored` the one waiting for the next boot; `reset` is `settings` after a restart that applied them. The
+  dashboard shows it under "Board settings" and "Last restart".
 - Never served by the NAS, compiled into the firmware: the whitelist, the bit rate, the polling bounds (`tripcore.h`),
   the sleep thresholds.
 - A NAS without settings (404), or refusing them, leaves the board on what it has.
@@ -131,7 +135,7 @@ where the data stands): `led.md`.
 The bootstrap (previous section). From `~/.config/voiture-ecu/board.env`: Wi-Fi (`WIFI_SSID`, extra networks `WIFI_SSID_1` to `_3`), NAS (`INGEST_URL`,
 `INGEST_TOKEN`), hotspot (`HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL`), `POLL`, `BENCH`. `--flash` writes the
 image to the NVS partition (0x9000) only: archive kept, NAS polling list and settings erased (fetched again on the next
-connection, the settings applied at the boot after),
+connection, then applied by a restart if it is a known Wi-Fi),
 MicroLink identity erased (the board registers again, hence a reusable, pre-approved Tailscale key). Without
 provisioning, the board records but sends nothing and does not poll.
 

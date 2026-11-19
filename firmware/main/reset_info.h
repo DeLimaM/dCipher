@@ -3,7 +3,11 @@
 
 #include <stddef.h>
 
-/* At the very start of app_main: reads back and clears the crash kept in RTC memory. */
+/* At the very start of app_main: reads back and clears the crash and the settings mark kept in RTC memory. */
 void reset_info_start(void);
+/* Just before esp_restart(): the restart applies the NAS settings with this etag. */
+void reset_info_mark_settings(const char *etag);
+/* Etag the previous boot restarted for (reset_info_mark_settings), empty otherwise. */
+const char *reset_info_settings_etag(void);
 /* JSON fields `,"reset":…[,"crash":{…}]` (tn_reset_json); 0 if `size` is not enough. */
 size_t reset_info_json(char *out, size_t size);

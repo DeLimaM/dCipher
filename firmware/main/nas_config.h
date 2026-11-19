@@ -1,6 +1,7 @@
 /*
  * Board settings received from the NAS (GET /api/config?format=text, format: tripconf.h), kept in NVS ("voiture"
- * namespace, "config" key) and applied at the next boot on top of the provisioned bootstrap (auto_config_load).
+ * namespace, "config" key) and applied at the next boot on top of the provisioned bootstrap (auto_config_load). Over a
+ * known Wi-Fi, the board restarts as soon as it has kept them (auto_mode.c).
  */
 #pragma once
 

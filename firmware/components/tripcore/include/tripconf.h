@@ -12,7 +12,8 @@
  *   tailnet <NAS url on the tailnet hex> <auth key hex>
  *   poll <0 or 1>
  *   end <number of wifi lines>
- * Unknown directives are ignored (added by a newer NAS). The settings are kept in NVS and take effect at the next boot.
+ * Unknown directives are ignored (added by a newer NAS). The settings are kept in NVS and take effect at the next boot:
+ * received over a known Wi-Fi, the board restarts right away to apply them (tcfg_restart_check).
  */
 #pragma once
 
@@ -55,3 +56,15 @@ size_t tcfg_merge_networks(tcfg_network_t *dst, size_t count, const tcfg_network
 
 /* Polling in effect: the provisioned value is a ceiling, the NAS can only turn it off. */
 bool tcfg_poll_allowed(bool provisioned, tcfg_poll_t nas);
+
+typedef enum {
+    TCFG_RESTART_NONE,  /* nothing waiting, or waiting for the next boot (connection over the hotspot) */
+    TCFG_RESTART_NOW,   /* restart to apply the settings kept in NVS */
+    TCFG_RESTART_STUCK, /* the previous boot already restarted for these settings and they are still not applied */
+} tcfg_restart_t;
+
+/* After reading the NAS settings, on each connection. `applied`: etag in use since this boot (empty: provisioning
+ * only); `stored`: etag kept in NVS; `retried`: etag the previous boot restarted for (empty if it did not);
+ * `known_wifi`: connection over a known Wi-Fi rather than the hotspot. Never twice in a row for the same etag, so that
+ * settings that cannot be read back from NVS do not restart the board on every connection. */
+tcfg_restart_t tcfg_restart_check(const char *applied, const char *stored, const char *retried, bool known_wifi);
