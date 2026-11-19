@@ -521,8 +521,9 @@ def test_chaque_mesure_a_un_type_connu_et_une_echelle_valide():
 def test_statuts_apres_les_trajets_du_07_11(defs):
     statuts = defs.statuses()
     assert statuts["soot_g"] == "unverified" and statuts["regen_ok"] == "unverified" and statuts["oil_pid"] == "refuted"
-    assert statuts["oil_temp"] == "refuted" and statuts["brake_pressure"] == "unverified"
-    for valide in ("fuel_qty_mg", "fuel_inj_lh", "torque_nm", "boost_mbar", "fuel_counter", "speed", "lat_g", "long_g"):
+    assert statuts["oil_temp"] == "refuted"
+    valides = ("fuel_qty_mg", "fuel_inj_lh", "torque_nm", "boost_mbar", "fuel_counter", "speed", "lat_g", "long_g")
+    for valide in (*valides, "brake_pressure"):  # brake pressure: follows the pedal, labelled test at standstill
         assert valide not in statuts
 
 

@@ -297,17 +297,23 @@ def test_signaux_de_la_table_renault_a_verifier():
     assert all(b.nbytes <= longueurs.get(b.can_id, 8) for b in nouveaux)
 
 
-# Checked against an independent reading on the car (OBD speed, battery voltage, DIDs, physics).
+# Checked against an independent reading on the car (OBD speed, battery voltage, DIDs, physics, labelled actions at
+# standstill: key, pedals, handbrake, lights).
 RENAULT_CHECKED = frozenset(
     [
         "alternator_setpoint",
         "battery_bcm",
         "clutch_full",
+        "clutch_touch",
+        "handbrake",
+        "low_beam",
         "neutral",
         "oil_drain_km",
+        "position_lights",
         "reverse_gear",
         "speed_displayed",
         "steering_angle",
+        "vehicle_state",
         "wheel_fl",
         "wheel_fr",
         "wheel_rl",
