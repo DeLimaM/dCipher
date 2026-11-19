@@ -193,3 +193,14 @@ bool tcfg_poll_allowed(bool provisioned, tcfg_poll_t nas)
 {
     return provisioned && nas != TCFG_POLL_OFF;
 }
+
+tcfg_restart_t tcfg_restart_check(const char *applied, const char *stored, const char *retried, bool known_wifi)
+{
+    if (stored[0] == '\0' || strcmp(stored, applied) == 0) {
+        return TCFG_RESTART_NONE;
+    }
+    if (strcmp(stored, retried) == 0) {
+        return TCFG_RESTART_STUCK;
+    }
+    return known_wifi ? TCFG_RESTART_NOW : TCFG_RESTART_NONE;
+}

@@ -30,11 +30,13 @@ ALERTS = (
     ((None, "rx_dropped"), "frames dropped", "Dropped frames"),
 )
 
-# Reason for the current boot (`reset`: esp_reset_reason name, "sleep" on wake-up): label, fault or not.
+# Reason for the current boot (`reset`: esp_reset_reason name, "sleep" on wake-up, "settings" for the restart that
+# applies the NAS settings): label, fault or not.
 RESETS = {
     "sleep": ("woke from sleep", False),
     "poweron": ("power on", False),
     "sw": ("software restart", False),
+    "settings": ("restart to apply the NAS settings", False),
     "brownout": ("supply voltage drop (brownout)", True),
     "pwr_glitch": ("power glitch", True),
     "panic": ("crash", True),

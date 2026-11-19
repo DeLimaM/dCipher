@@ -76,6 +76,9 @@ static bool s_host_armed;
 static RTC_NOINIT_ATTR uint32_t s_host_restart;
 /* Sleep (auto_mode_park): each task stops by itself at a safe point, outside the archive lock. */
 static atomic_bool s_park, s_logger_parked, s_net_parked;
+/* New NAS settings to apply: raised by the network task, the recorder restarts the board (restart_for_settings). */
+static atomic_bool s_settings_restart;
+static char s_settings_restart_etag[TCFG_ETAG_SIZE]; /* written before s_settings_restart is raised */
 static uint32_t s_boot_id;
 static volatile bool s_capturing;
 static atomic_bool s_capture_closed;
@@ -305,6 +308,21 @@ static void restart_for_host(logger_t *l)
     esp_restart();
 }
 
+/* NAS settings received over a known Wi-Fi: same tidy stop as for a computer, capture included (the NAS joins the two
+ * halves of a trip cut by a restart), then the next boot reads them from NVS. */
+static void restart_for_settings(logger_t *l)
+{
+    if (s_capturing) {
+        capture_end(l);
+    }
+    archive_park(PARK_ARCHIVE_TIMEOUT_MS);
+    if (!s_cfg.bench) {
+        can_close();
+    }
+    reset_info_mark_settings(s_settings_restart_etag);
+    esp_restart();
+}
+
 bool auto_host_restart_marked(void)
 {
     bool marked = s_host_restart == HOST_RESTART_MAGIC;
@@ -467,6 +485,9 @@ static void logger_task(void *arg)
         housekeeping(&l, t);
         if (tn_host_switch_due(&host, usb_serial_jtag_is_connected(), t)) {
             restart_for_host(&l);
+        }
+        if (atomic_load(&s_settings_restart) && !atomic_load(&s_park)) {
+            restart_for_settings(&l); /* going to sleep instead: the wake-up restarts the board anyway */
         }
         if (atomic_load(&s_park)) {
             if (s_capturing) {
@@ -746,8 +767,8 @@ static void fetch_plan(void)
 static char s_config_text[TCFG_MAX_TEXT + 1]; /* network task only */
 static char s_config_stored[TCFG_ETAG_SIZE];  /* settings kept in NVS, applied at the next boot */
 
-/* NAS settings, if they changed: kept in NVS for the next boot (the network in use is never switched mid-upload). A NAS
- * without settings (404) or with refused ones leaves the board as it is. */
+/* NAS settings, if they changed: kept in NVS for the next boot (settings_restart_due decides whether it comes right
+ * away). A NAS without settings (404) or with refused ones leaves the board as it is. */
 static void fetch_config(void)
 {
     esp_http_client_handle_t c = client_for("/api/config?format=text", HTTP_METHOD_GET);
@@ -788,6 +809,24 @@ static void fetch_config(void)
         return;
     }
     snprintf(s_config_stored, sizeof(s_config_stored), "%s", cfg.etag);
+}
+
+/* Settings kept in NVS but not in use: over a known Wi-Fi, the board restarts to apply them, without waiting for the
+ * end of the capture or of the upload (both resume after the restart). Over the hotspot, they wait for the next boot.
+ * True if the restart is requested. */
+static bool settings_restart_due(bool via_tailnet)
+{
+    switch (tcfg_restart_check(s_cfg.config_etag, s_config_stored, reset_info_settings_etag(), !via_tailnet)) {
+    case TCFG_RESTART_NOW:
+        snprintf(s_settings_restart_etag, sizeof(s_settings_restart_etag), "%s", s_config_stored);
+        atomic_store(&s_settings_restart, true);
+        return true;
+    case TCFG_RESTART_STUCK:
+        note_error("réglages du NAS non appliqués");
+        return false;
+    default:
+        return false;
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- status ---- */
@@ -911,7 +950,9 @@ static bool link_session(const auto_network_t *net, bool via_tailnet)
     if (ok) {
         fetch_plan();
         fetch_config();
-        ok = drain(via_tailnet);
+        if (!settings_restart_due(via_tailnet)) {
+            ok = drain(via_tailnet);
+        }
     }
     if (via_tailnet) {
         tailnet_stop();
@@ -945,6 +986,9 @@ static void net_task(void *arg)
             esp_wifi_stop();
             atomic_store(&s_net_parked, true);
             vTaskSuspend(NULL);
+        }
+        if (atomic_load(&s_settings_restart)) {
+            continue; /* the recorder restarts the board */
         }
         uint64_t t = now_ms();
         if (atomic_exchange(&s_capture_closed, false)) {

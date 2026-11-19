@@ -70,9 +70,9 @@ typedef struct {
     uint8_t depth;
 } tn_crash_t;
 
-/* Short name of an esp_reset_reason() reason (index in esp_reset_reason_t); "sleep" for the wake-up from sleep,
- * which goes through esp_restart(). */
-const char *tn_reset_name(int reason, bool woke_from_sleep);
+/* Short name of an esp_reset_reason() reason (index in esp_reset_reason_t); "sleep" for the wake-up from sleep and
+ * "settings" for the restart that applies the NAS settings, both going through esp_restart(). */
+const char *tn_reset_name(int reason, bool woke_from_sleep, bool for_settings);
 /* JSON status fields about the current boot: `,"reset":"<name>"`, then `,"crash":{…}` if a crash caused it
  * (`crash` not null). Quotes and control characters in the cause are replaced. 0 if `size` is not enough. */
 size_t tn_reset_json(char *out, size_t size, const char *reset, const tn_crash_t *crash);

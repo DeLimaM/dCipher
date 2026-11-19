@@ -116,11 +116,14 @@ static bool parse_number(const char *json, const char *key, uint64_t *out)
     return true;
 }
 
-const char *tn_reset_name(int reason, bool woke_from_sleep)
+const char *tn_reset_name(int reason, bool woke_from_sleep, bool for_settings)
 {
     static const char *const NAMES[] = {"unknown",  "poweron",   "ext",      "sw",   "panic", "int_wdt",
                                         "task_wdt", "wdt",       "deepsleep", "brownout", "sdio",  "usb",
                                         "jtag",     "efuse",     "pwr_glitch", "cpu_lockup"};
+    if (reason == 3 && for_settings) {
+        return "settings";
+    }
     if (reason == 3 && woke_from_sleep) {
         return "sleep";
     }

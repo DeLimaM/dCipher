@@ -213,13 +213,16 @@ static void test_hotspot_decisions(void)
 }
 static void test_reset_reason(void)
 {
-    CHECK(strcmp(tn_reset_name(1, false), "poweron") == 0);
-    CHECK(strcmp(tn_reset_name(3, false), "sw") == 0);
-    CHECK(strcmp(tn_reset_name(3, true), "sleep") == 0); /* wake-up from sleep: esp_restart() */
-    CHECK(strcmp(tn_reset_name(4, true), "panic") == 0); /* the wake-up only counts for a software restart */
-    CHECK(strcmp(tn_reset_name(9, false), "brownout") == 0);
-    CHECK(strcmp(tn_reset_name(15, false), "cpu_lockup") == 0);
-    CHECK(strcmp(tn_reset_name(16, false), "unknown") == 0 && strcmp(tn_reset_name(-1, false), "unknown") == 0);
+    CHECK(strcmp(tn_reset_name(1, false, false), "poweron") == 0);
+    CHECK(strcmp(tn_reset_name(3, false, false), "sw") == 0);
+    CHECK(strcmp(tn_reset_name(3, true, false), "sleep") == 0); /* wake-up from sleep: esp_restart() */
+    CHECK(strcmp(tn_reset_name(4, true, false), "panic") == 0); /* the wake-up only counts for a software restart */
+    CHECK(strcmp(tn_reset_name(3, false, true), "settings") == 0); /* restart that applies the NAS settings */
+    CHECK(strcmp(tn_reset_name(3, true, true), "settings") == 0);  /* awake again since the wake-up */
+    CHECK(strcmp(tn_reset_name(4, false, true), "panic") == 0);    /* stale mark: a crash stays a crash */
+    CHECK(strcmp(tn_reset_name(9, false, false), "brownout") == 0);
+    CHECK(strcmp(tn_reset_name(15, false, false), "cpu_lockup") == 0);
+    CHECK(strcmp(tn_reset_name(16, false, false), "unknown") == 0 && strcmp(tn_reset_name(-1, false, false), "unknown") == 0);
 
     char out[256];
     CHECK(tn_reset_json(out, sizeof(out), "sleep", NULL) == strlen(",\"reset\":\"sleep\""));

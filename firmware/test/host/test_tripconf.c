@@ -164,6 +164,19 @@ static void test_poll_ceiling(void)
     CHECK(!tcfg_poll_allowed(false, TCFG_POLL_OFF));
 }
 
+static void test_restart(void)
+{
+    CHECK(tcfg_restart_check("", "", "", true) == TCFG_RESTART_NONE); /* nothing received */
+    CHECK(tcfg_restart_check("aaaa", "aaaa", "", true) == TCFG_RESTART_NONE); /* already in use */
+    CHECK(tcfg_restart_check("aaaa", "aaaa", "aaaa", true) == TCFG_RESTART_NONE); /* applied after the restart */
+    CHECK(tcfg_restart_check("", "bbbb", "", true) == TCFG_RESTART_NOW); /* first settings */
+    CHECK(tcfg_restart_check("aaaa", "bbbb", "", true) == TCFG_RESTART_NOW);
+    CHECK(tcfg_restart_check("aaaa", "bbbb", "aaaa", true) == TCFG_RESTART_NOW); /* changed again since the restart */
+    CHECK(tcfg_restart_check("aaaa", "bbbb", "", false) == TCFG_RESTART_NONE); /* hotspot: at the next boot */
+    CHECK(tcfg_restart_check("aaaa", "bbbb", "bbbb", true) == TCFG_RESTART_STUCK); /* never a restart loop */
+    CHECK(tcfg_restart_check("", "bbbb", "bbbb", false) == TCFG_RESTART_STUCK);
+}
+
 int main(void)
 {
     test_parse();
@@ -171,6 +184,7 @@ int main(void)
     test_nas_text();
     test_merge();
     test_poll_ceiling();
+    test_restart();
     printf("%d vérifications, %d échec(s)\n", checks, failures);
     return failures ? 1 : 0;
 }

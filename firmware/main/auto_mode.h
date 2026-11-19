@@ -9,7 +9,7 @@
 #include "tripnet.h"
 
 /* No spaces (XI line of the USB service). The suffix identifies the board in trip headers. */
-#define FW_VERSION "auto-24" BOARD_FW_SUFFIX
+#define FW_VERSION "auto-25" BOARD_FW_SUFFIX
 
 typedef tcfg_network_t auto_network_t;
 

@@ -6,17 +6,23 @@
  * memory, which survives a software restart, then the original handler carries on.
  * Addresses to decode with the ELF of the same build (idf.sh build folder):
  * `xtensa-esp32s3-elf-addr2line -pfiaC -e slcan_bridge.elf <pc>…`
+ *
+ * A restart that applies the NAS settings (auto_mode.c) leaves its etag in RTC memory as well: the boot after it is
+ * named "settings", and the board does not restart a second time for the same settings.
  */
 #include "reset_info.h"
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
 #include "esp_attr.h"
 #include "esp_private/panic_internal.h"
 #include "esp_system.h"
 #include "sdkconfig.h"
 #include "sleep_mode.h"
+#include "tripconf.h"
 #include "tripnet.h"
 #if CONFIG_IDF_TARGET_ARCH_XTENSA
 #include "esp_cpu_utils.h"
@@ -24,7 +30,8 @@
 #include "xtensa_context.h"
 #endif
 
-#define CRASH_MAGIC 0x43525348u /* "CRSH"; arbitrary content on a cold boot */
+#define CRASH_MAGIC 0x43525348u    /* "CRSH"; arbitrary content on a cold boot */
+#define SETTINGS_MAGIC 0x53455453u /* "SETS" */
 
 _Static_assert(ESP_RST_SW == 3 && ESP_RST_PANIC == 4 && ESP_RST_BROWNOUT == 9 && ESP_RST_CPU_LOCKUP == 15,
                "tn_reset_name suit l'ordre de esp_reset_reason_t");
@@ -34,7 +41,14 @@ typedef struct {
     tn_crash_t crash;
 } crash_record_t;
 
+typedef struct {
+    uint32_t magic;
+    char etag[TCFG_ETAG_SIZE];
+} settings_record_t;
+
 static RTC_NOINIT_ATTR crash_record_t s_record;
+static RTC_NOINIT_ATTR settings_record_t s_settings_record;
+static char s_settings_etag[TCFG_ETAG_SIZE];
 static tn_crash_t s_crash;
 static bool s_has_crash;
 static const char *s_reset = "unknown";
@@ -69,13 +83,30 @@ void IRAM_ATTR __wrap_esp_panic_handler(panic_info_t *info)
 
 void reset_info_start(void)
 {
-    s_reset = tn_reset_name((int)esp_reset_reason(), sleep_mode_woke());
+    bool for_settings = s_settings_record.magic == SETTINGS_MAGIC;
+    if (for_settings) {
+        memcpy(s_settings_etag, s_settings_record.etag, sizeof(s_settings_etag));
+        s_settings_etag[TCFG_ETAG_SIZE - 1] = '\0';
+    }
+    s_settings_record.magic = 0;
+    s_reset = tn_reset_name((int)esp_reset_reason(), sleep_mode_woke(), for_settings);
     s_has_crash = s_record.magic == CRASH_MAGIC;
     if (s_has_crash) {
         s_crash = s_record.crash;
         s_crash.reason[TN_CRASH_REASON_SIZE - 1] = '\0';
     }
     s_record.magic = 0;
+}
+
+void reset_info_mark_settings(const char *etag)
+{
+    snprintf(s_settings_record.etag, sizeof(s_settings_record.etag), "%s", etag);
+    s_settings_record.magic = SETTINGS_MAGIC;
+}
+
+const char *reset_info_settings_etag(void)
+{
+    return s_settings_etag;
 }
 
 size_t reset_info_json(char *out, size_t size)

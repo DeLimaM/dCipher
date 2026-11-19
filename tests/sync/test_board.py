@@ -159,6 +159,7 @@ def test_archive_en_panne_ou_pas_encore_prete():
     [
         ({"reset": "sleep"}, "woke from sleep", False),
         ({"reset": "poweron"}, "power on", False),
+        ({"reset": "settings"}, "restart to apply the NAS settings", False),
         ({"reset": "brownout"}, "supply voltage drop (brownout)", True),
         ({"reset": "panic", "crash": {"reason": "LoadProhibited"}}, "crash: LoadProhibited", True),
         ({"reset": "task_wdt", "crash": {"reason": ""}}, "crash (task watchdog)", True),
