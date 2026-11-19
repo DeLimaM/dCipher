@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from dcipher import cli
+from dcipher.core.boardconfig import BoardConfigFile
 from dcipher.core.captures import SETTLE_SECONDS
 from dcipher.core.definitions import load
 from dcipher.core.tripfile import HEADER, MAGIC, TripFormatError, TripFrame, TripStream, encode_trip, parse_trip
@@ -817,3 +818,90 @@ def test_liste_d_interrogation_invalide_non_servie(magasin, capsys):
         server.server_close()
     assert code == 503 and "min_interval" in reponse["error"]
     assert "la carte garde la sienne" in capsys.readouterr().out
+
+
+def lire_reglages(server, etag=None, token=TOKEN, fmt="text"):
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+    headers = {"Authorization": f"Bearer {token}"}
+    if etag is not None:
+        headers["If-None-Match"] = etag
+    conn.request("GET", "/api/config" + (f"?format={fmt}" if fmt else ""), headers=headers)
+    reponse = conn.getresponse()
+    corps = reponse.read().decode()
+    conn.close()
+    return reponse.status, reponse.getheader("ETag"), corps
+
+
+@pytest.fixture
+def serveur_reglages(magasin, tmp_path):
+    chemin = tmp_path / "config" / "board.env"
+    server = make_ingest_server(magasin, TOKEN, "127.0.0.1", 0, BoardConfigFile(chemin, TOKEN.encode()))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server, chemin
+    server.shutdown()
+    server.server_close()
+
+
+def test_reglages_de_la_carte(serveur_reglages, capsys):
+    server, chemin = serveur_reglages
+    assert lire_reglages(server)[0] == 404  # no file: the board keeps what it has
+    chemin.parent.mkdir()
+    chemin.write_text("WIFI_SSID=Home\nWIFI_PASS=secret-password\nPOLL=0\n")
+    code, etag, texte = lire_reglages(server)
+    assert code == 200 and texte.startswith("dcipher-config 1\n") and etag == f'"{texte.splitlines()[1][5:]}"'
+    assert b"secret-password".hex() in texte and texte.endswith("poll 0\nend 1\n")
+    assert lire_reglages(server, etag) == (304, etag, "")
+    assert lire_reglages(server, token="x" * 40)[0] == 401
+    code, _, corps = lire_reglages(server, fmt="json")  # no JSON form: secrets only in the board's format
+    assert code == 400 and "text" in corps
+    assert lire_reglages(server, fmt=None)[0] == 400
+    chemin.write_text("WIFI_SSID=Home\nWIFI_PASS=short\n")
+    code, _, corps = lire_reglages(server)
+    assert code == 503 and "WIFI_PASS" in corps and "short" not in corps
+    sortie = capsys.readouterr().out
+    assert "elle garde les siens" in sortie and "secret" not in sortie and "short" not in sortie
+
+
+def test_reglages_sans_fichier_configure(serveur):
+    assert lire_reglages(serveur)[0] == 404
+
+
+def test_option_board_config(monkeypatch, tmp_path):
+    vus = {}
+
+    class Faux:
+        server_address = ("127.0.0.1", 1)
+
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+        def server_close(self):
+            pass
+
+    def faux_serveur(store, token, host, port, config):
+        vus["config"] = config
+        return Faux()
+
+    monkeypatch.setattr(server_commands, "make_ingest_server", faux_serveur)
+    jeton = tmp_path / "token"
+    jeton.write_text(TOKEN)
+    chemin = tmp_path / "board.env"
+    racine = tmp_path / "root"
+    assert (
+        cli.main(
+            [
+                "ingest",
+                "--root",
+                str(racine),
+                "--token-file",
+                str(jeton),
+                "--defs",
+                str(REELLES),
+                "--board-config",
+                str(chemin),
+            ]
+        )
+        == 0
+    )
+    assert vus["config"].path == chemin and vus["config"]._secret == TOKEN.encode()

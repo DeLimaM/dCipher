@@ -80,6 +80,17 @@ def test_liste_d_interrogation_de_secours():
     assert faits(summarize(etat(), NOW))["Poll list"]["value"] == "–"
 
 
+def test_reglages_du_nas():
+    def valeur(config):
+        return faits(summarize(etat(config=config), NOW)).get("Board settings", {}).get("value")
+
+    assert valeur({"applied": "", "stored": ""}) == "provisioning only"
+    assert valeur({"applied": "", "stored": "aaaa"}) == "provisioning only, aaaa at next restart"
+    assert valeur({"applied": "aaaa", "stored": "aaaa"}) == "from the NAS (aaaa)"
+    assert valeur({"applied": "aaaa", "stored": "bbbb"}) == "from the NAS (aaaa), bbbb at next restart"
+    assert valeur(None) is None  # older firmware: no line
+
+
 def test_donnees_en_attente():
     resume = summarize(etat(archive=archive(unsent=2560)), NOW)
     assert resume["state"] == "waiting" and resume["label"] == "Board: 10.0 MB waiting"

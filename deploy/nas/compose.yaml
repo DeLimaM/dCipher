@@ -37,9 +37,11 @@ services:
     # All interfaces, like dash: LAN for the board, Tailscale for the laptop sync. Token required.
     # Trips drawn from the whole-bus archive; filtered captures are kept without producing trips.
     command: ["python", "-m", "dcipher.cli", "ingest", "--defs", "/src/definitions.yaml", "--root", "/data",
-              "--token-file", "/run/secrets/ingest-token", "--host", "0.0.0.0", "--port", "30131",
+              "--token-file", "/run/config/ingest-token", "--board-config", "/run/config/board.env",
+              "--host", "0.0.0.0", "--port", "30131",
               "--trips-from", "archive"]
     volumes:
       - /mnt/apps/dCipher/data:/data
-      - /mnt/apps/dCipher/config/ingest-token:/run/secrets/ingest-token:ro
+      # The folder rather than each file: board.env may be missing (the board then keeps its own settings).
+      - /mnt/apps/dCipher/config:/run/config:ro
       - /mnt/apps/dCipher/src:/src:ro

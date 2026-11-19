@@ -115,7 +115,7 @@ flowchart TB
         SESSIONS[("data/sessions/")]
         STATUS[("data/status/")]
         OTHER[("data/archive/, data/bus/, data/captures/,<br/>data/rejected/, data/index/")]
-        TOKEN[("config/ingest-token")]
+        TOKEN[("config/ingest-token,<br/>config/board.env")]
     end
 
     HETZNER[("Hetzner<br/>cloudsync task 3, 00:00<br/>encrypted, data/ only")]
@@ -190,7 +190,7 @@ flowchart TB
     SERVER["<b>server</b>: NAS<br/>commands, ingest"]
     SYNC["<b>sync</b>: laptop<br/>commands, sync, board"]
     VIEWER["<b>viewer</b>: laptop and NAS<br/>webserver, sessions, analysis, measures,<br/>boardstatus, web/"]
-    CORE["<b>core</b>: bus-free base<br/>whitelist, definitions, formula, decoder, identification,<br/>isotp_passive, frames, storage, tripfile, tripstore, cli_support"]
+    CORE["<b>core</b>: bus-free base<br/>whitelist, definitions, formula, decoder, identification,<br/>isotp_passive, frames, storage, tripfile, tripstore, cli_support,<br/>pollplan, boardconfig"]
     DEFS[("definitions.yaml")]
     FW["firmware/<br/>generated tables"]
 
@@ -406,6 +406,7 @@ One database per session, written in WAL mode. The `sample_signal_ts (signal, ts
 /mnt/apps/dCipher/
 ├── src/                 the code that runs
 ├── config/ingest-token  shared with the board, 32 characters at least
+├── config/board.env     board settings served at /api/config (optional)
 └── data/                only what cannot be replaced: backed up
     ├── sessions/
     ├── archive/         whole bus sent by the board

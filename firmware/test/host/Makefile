@@ -6,12 +6,13 @@ TRIP := ../../components/tripcore/tripcore.c
 NET := ../../components/tripcore/tripnet.c
 SLEEP := ../../components/tripcore/tripsleep.c
 ARCHIVE := ../../components/tripcore/tcarchive.c
+CONF := ../../components/tripcore/tripconf.c
 CFLAGS := -std=c11 -Wall -Wextra -Werror -Wconversion -Wno-sign-conversion -O0 -g --coverage \
           -fsanitize=address,undefined -I$(abspath ../../components/slcan/include) \
           -I$(abspath ../../components/tripcore/include)
 
 .PHONY: test clean
-test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive
+test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive $(BUILD)/test_tripconf
 	cd $(BUILD) && ./test_slcan
 	cd $(BUILD) && gcov -b test_slcan-slcan.gcda | grep -A4 "File .*slcan.c'"
 	cd $(BUILD) && ./test_tripcore
@@ -20,6 +21,14 @@ test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive
 	cd $(BUILD) && gcov -b test_tripcore-tripsleep.gcda | grep -A4 "File .*tripsleep.c'"
 	cd $(BUILD) && ./test_tcarchive
 	cd $(BUILD) && gcov -b test_tcarchive-tcarchive.gcda | grep -A4 "File .*tcarchive.c'"
+	cd $(BUILD) && ./test_tripconf
+	cd $(BUILD) && gcov -b test_tripconf-tripconf.gcda | grep -A4 "File .*tripconf.c'"
+
+$(BUILD)/test_tripconf: test_tripconf.c $(CONF) ../../components/tripcore/include/tripconf.h \
+                        ../../components/tripcore/include/tripnet.h
+	mkdir -p $(BUILD)
+	rm -f $(BUILD)/test_tripconf-*.gcda
+	cd $(BUILD) && $(CC) $(CFLAGS) $(abspath $(CONF)) $(abspath test_tripconf.c) -o test_tripconf
 
 $(BUILD)/test_tcarchive: test_tcarchive.c $(ARCHIVE) ../../components/tripcore/include/tcarchive.h
 	mkdir -p $(BUILD)

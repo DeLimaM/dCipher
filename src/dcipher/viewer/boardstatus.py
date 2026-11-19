@@ -3,7 +3,8 @@
 Source: `device.json`, written by `ingest` on each `POST /api/device`. The board only sends the whole bus, kept in its
 archive (microSD, or internal memory without a card): the archive status is in `archive`, `unsent` in sectors.
 During an upload, it adds `state` set to "uploading" (archive behind), `upload_done` and `upload_total` in sectors;
-during a capture followed live, `state` set to "live". `plan` says where the poll list comes from.
+during a capture followed live, `state` set to "live". `plan` says where the poll list comes from; `config`, which NAS
+settings (`/api/config`) are `applied` at this boot and which are `stored` for the next one (etags, never the values).
 `reset` says why the current boot happened, `crash` the cause and call stack of the crash that caused it.
 The content comes from the network: any field can be missing or wrong.
 """
@@ -134,6 +135,17 @@ def _plan_fact(status: dict[str, Any]) -> dict[str, Any]:
     return {"label": "Poll list", "value": value}
 
 
+def _config_fact(status: dict[str, Any]) -> dict[str, Any] | None:
+    config = _block(status, "config")
+    if not config:
+        return None  # firmware without NAS settings
+    applied, stored = config.get("applied"), config.get("stored")
+    value = f"from the NAS ({applied})" if applied else "provisioning only"
+    if stored and stored != applied:
+        value += f", {stored} at next restart"
+    return {"label": "Board settings", "value": value}
+
+
 def _reset_facts(status: dict[str, Any]) -> list[dict[str, Any]]:
     reset = status.get("reset")
     if not isinstance(reset, str):
@@ -167,6 +179,7 @@ def _facts(status: dict[str, Any], age: float | None) -> list[dict[str, Any]]:
         {"label": "Wi-Fi signal", "value": f"{status['rssi']} dBm" if _count(status, "rssi") else "–"},
         {"label": "Mode", "value": str(status.get("mode", "–"))},
         _plan_fact(status),
+        *([fact] if (fact := _config_fact(status)) else []),
         {
             "label": "Poll answers",
             "value": f"{_count(poll, 'answers')} of {_count(poll, 'requests')}, {_count(poll, 'timeouts')} timeouts",
