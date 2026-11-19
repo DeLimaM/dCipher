@@ -106,11 +106,14 @@ function groupCard(id) {
   const measure = S.measures[id];
   const status = statusOf((resolve(id) || {}).s);
   const tag = status ? el("span", { class: "tag", text: STATUS_LABEL[status] || status }) : null;
-  const name = el("span", { class: "nm", "data-tip": titleOf(id) }, MEASURE_ICON[id] ? el("span", { class: "mi" }, icon(MEASURE_ICON[id])) : null, measure.title);
+  const mark = MEASURE_ICON[id] ? el("span", { class: "mi" }, icon(MEASURE_ICON[id])) : null;
   if (measure.state) {
-    return el("div", { class: `card stc${resolve(id) ? "" : " nodata"}` }, name, tag,
+    // A state: its telltale large on the left, over both lines.
+    return el("div", { class: `card stc${resolve(id) ? "" : " nodata"}`, "data-tip": titleOf(id) }, mark || el("span", { class: "mi" }),
+      el("span", { class: "nm", text: measure.title }), tag,
       el("span", { class: "num", "data-state": id, text: "–" }));
   }
+  const name = el("span", { class: "nm", "data-tip": titleOf(id) }, mark, measure.title);
   return el("div", { class: `card mc grp${resolve(id) ? "" : " nodata"}`, "data-g": typeOf(id) },
     el("div", { class: "hd" }, name, tag),
     el("div", { class: "hd" }, value(id), unit(id),
