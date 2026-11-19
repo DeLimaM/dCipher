@@ -52,4 +52,6 @@ firmware stops responding.
 - **WiCAN asleep (LED off)**: plugging in the laptop does not wake it, no `/dev/ttyACM0` (the kernel sees a device that
   does not answer: `device descriptor read/64, error -71`). Unplug it and plug it back into the OBD port with the
   laptop already connected: cold boot, bridge, no sleep while the laptop is there.
+- **Laptop unplugged**: the bridge restarts into the recorder within 3 s (`standalone.md`, "Bridge or recorder"); no
+  need to unplug the WiCAN from the OBD port.
 - ModemManager probes every new `ttyACM` for several seconds: transient `EBUSY`.

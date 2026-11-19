@@ -8,7 +8,8 @@
  * `xtensa-esp32s3-elf-addr2line -pfiaC -e slcan_bridge.elf <pc>…`
  *
  * A restart that applies the NAS settings (auto_mode.c) leaves its etag in RTC memory as well: the boot after it is
- * named "settings", and the board does not restart a second time for the same settings.
+ * named "settings", and the board does not restart a second time for the same settings. The bridge left by the
+ * computer (main.c) leaves a mark too: the boot after it is named "host_left".
  */
 #include "reset_info.h"
 
@@ -32,6 +33,7 @@
 
 #define CRASH_MAGIC 0x43525348u    /* "CRSH"; arbitrary content on a cold boot */
 #define SETTINGS_MAGIC 0x53455453u /* "SETS" */
+#define HOST_LEFT_MAGIC 0x4C454654u /* "LEFT" */
 
 _Static_assert(ESP_RST_SW == 3 && ESP_RST_PANIC == 4 && ESP_RST_BROWNOUT == 9 && ESP_RST_CPU_LOCKUP == 15,
                "tn_reset_name suit l'ordre de esp_reset_reason_t");
@@ -48,6 +50,7 @@ typedef struct {
 
 static RTC_NOINIT_ATTR crash_record_t s_record;
 static RTC_NOINIT_ATTR settings_record_t s_settings_record;
+static RTC_NOINIT_ATTR uint32_t s_host_left;
 static char s_settings_etag[TCFG_ETAG_SIZE];
 static tn_crash_t s_crash;
 static bool s_has_crash;
@@ -89,7 +92,11 @@ void reset_info_start(void)
         s_settings_etag[TCFG_ETAG_SIZE - 1] = '\0';
     }
     s_settings_record.magic = 0;
-    s_reset = tn_reset_name((int)esp_reset_reason(), sleep_mode_woke(), for_settings);
+    tn_mark_t mark = for_settings                  ? TN_MARK_SETTINGS
+                     : s_host_left == HOST_LEFT_MAGIC ? TN_MARK_HOST_LEFT
+                                                      : TN_MARK_NONE;
+    s_host_left = 0;
+    s_reset = tn_reset_name((int)esp_reset_reason(), sleep_mode_woke(), mark);
     s_has_crash = s_record.magic == CRASH_MAGIC;
     if (s_has_crash) {
         s_crash = s_record.crash;
@@ -102,6 +109,11 @@ void reset_info_mark_settings(const char *etag)
 {
     snprintf(s_settings_record.etag, sizeof(s_settings_record.etag), "%s", etag);
     s_settings_record.magic = SETTINGS_MAGIC;
+}
+
+void reset_info_mark_host_left(void)
+{
+    s_host_left = HOST_LEFT_MAGIC;
 }
 
 const char *reset_info_settings_etag(void)

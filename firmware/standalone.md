@@ -18,8 +18,13 @@ back to standalone and only switches again after being unplugged for at least 5 
 new plug-in: never a restart loop. A USB charger sends no SOF: no effect. Asleep, USB does not wake the board
 (`sleep.md`).
 
-The bridge does not go back to recording when the computer leaves: the board stays a bridge until the next boot (power
-cut, or sleep then wake-up on the WiCAN).
+The computer gone from the bridge (no SOF for 3 s without interruption, `tn_host_gone_due`): the bridge closes CAN,
+even with `slcand` still holding the channel open, and restarts the board, which then finds no computer and picks the
+recorder. The boot after it is named `host_left` (`reset` sent to the NAS). Checked between two slcan commands, so a
+service command in progress (`XT erase`) finishes first. A computer that stops its SOFs without being unplugged
+(system sleep, USB autosuspend of the port) counts as gone: the recorder switches back to the bridge as soon as they
+return, since this restart leaves no mark that would disarm `tn_host_switch_due`. The two directions need a change of
+state of the cable (3 s absent, then 1 s present): no restart loop.
 
 ## Captures and archive
 

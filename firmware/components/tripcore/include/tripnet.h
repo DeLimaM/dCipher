@@ -70,9 +70,16 @@ typedef struct {
     uint8_t depth;
 } tn_crash_t;
 
-/* Short name of an esp_reset_reason() reason (index in esp_reset_reason_t); "sleep" for the wake-up from sleep and
- * "settings" for the restart that applies the NAS settings, both going through esp_restart(). */
-const char *tn_reset_name(int reason, bool woke_from_sleep, bool for_settings);
+/* Why the previous boot restarted on purpose, kept in RTC memory (reset_info.c). */
+typedef enum {
+    TN_MARK_NONE,
+    TN_MARK_SETTINGS,  /* restart that applies the NAS settings */
+    TN_MARK_HOST_LEFT, /* bridge left by the computer (tn_host_gone_due) */
+} tn_mark_t;
+
+/* Short name of an esp_reset_reason() reason (index in esp_reset_reason_t); "sleep" for the wake-up from sleep,
+ * "settings" and "host_left" for the marked restarts, all going through esp_restart(). */
+const char *tn_reset_name(int reason, bool woke_from_sleep, tn_mark_t mark);
 /* JSON status fields about the current boot: `,"reset":"<name>"`, then `,"crash":{…}` if a crash caused it
  * (`crash` not null). Quotes and control characters in the cause are replaced. 0 if `size` is not enough. */
 size_t tn_reset_json(char *out, size_t size, const char *reset, const tn_crash_t *crash);
@@ -132,3 +139,17 @@ typedef struct {
  * computer the bridge did not find (TN_HOST_REARM_MS). */
 void tn_host_init(tn_host_t *h, bool enabled, bool armed);
 bool tn_host_switch_due(tn_host_t *h, bool connected, uint64_t now_ms);
+
+/* slcan bridge: computer absent (no USB SOF) without interruption for TN_HOST_GONE_MS, the board closes CAN and
+ * restarts; app_main then finds no computer and picks the recorder. Covers an unplugged cable, and also a host that
+ * stops its SOFs (sleep, USB autosuspend): the recorder switches back to the bridge once they return
+ * (tn_host_switch_due, armed after this restart). */
+#define TN_HOST_GONE_MS 3000u
+
+typedef struct {
+    bool absent;
+    uint64_t since_ms;
+} tn_gone_t;
+
+void tn_gone_init(tn_gone_t *g);
+bool tn_host_gone_due(tn_gone_t *g, bool connected, uint64_t now_ms);

@@ -116,13 +116,16 @@ static bool parse_number(const char *json, const char *key, uint64_t *out)
     return true;
 }
 
-const char *tn_reset_name(int reason, bool woke_from_sleep, bool for_settings)
+const char *tn_reset_name(int reason, bool woke_from_sleep, tn_mark_t mark)
 {
     static const char *const NAMES[] = {"unknown",  "poweron",   "ext",      "sw",   "panic", "int_wdt",
                                         "task_wdt", "wdt",       "deepsleep", "brownout", "sdio",  "usb",
                                         "jtag",     "efuse",     "pwr_glitch", "cpu_lockup"};
-    if (reason == 3 && for_settings) {
+    if (reason == 3 && mark == TN_MARK_SETTINGS) {
         return "settings";
+    }
+    if (reason == 3 && mark == TN_MARK_HOST_LEFT) {
+        return "host_left";
     }
     if (reason == 3 && woke_from_sleep) {
         return "sleep";
@@ -238,4 +241,22 @@ bool tn_host_switch_due(tn_host_t *h, bool connected, uint64_t now_ms)
         h->since_ms = now_ms;
     }
     return now_ms - h->since_ms >= TN_HOST_CONFIRM_MS;
+}
+
+void tn_gone_init(tn_gone_t *g)
+{
+    memset(g, 0, sizeof(*g));
+}
+
+bool tn_host_gone_due(tn_gone_t *g, bool connected, uint64_t now_ms)
+{
+    if (connected) {
+        g->absent = false; /* a single SOF and the delay starts over */
+        return false;
+    }
+    if (!g->absent) {
+        g->absent = true;
+        g->since_ms = now_ms;
+    }
+    return now_ms - g->since_ms >= TN_HOST_GONE_MS;
 }
