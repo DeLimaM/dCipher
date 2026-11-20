@@ -14,8 +14,8 @@ repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 remote() { ssh -o BatchMode=yes "$ssh_host" "$@"; }
 
 own_and_redeploy() {
-    remote "midclt call -j filesystem.chown '{\"path\": \"$root/src\", \"uid\": 568, \"gid\": 568, \"options\": {\"recursive\": true}}' >/dev/null &&
-            midclt call -j app.redeploy dcipher >/dev/null"
+    remote "midclt call -j filesystem.chown '{\"path\": \"$root/src\", \"uid\": 568, \"gid\": 568, \"options\": {\"recursive\": true}}' >/dev/null 2>&1 &&
+            midclt call -j app.redeploy dcipher >/dev/null 2>&1"
 }
 
 # Prints the build reported by a service, empty if it does not answer.
