@@ -1,8 +1,8 @@
 # Sync, board over USB, reception on the NAS
 
 Exchange diagrams: [`protocols.md`](protocols.md), sections 11 to 15. Code: `sync/` (sync, board over USB),
-`viewer/boardstatus.py`, `server/ingest.py`, `core/archive.py`, `core/captures.py`, `core/tripcut.py`,
-`core/tripstore.py`, `core/boardconfig.py`.
+`viewer/boardstatus.py`, `server/ingest.py`, `core/archive.py`, `core/captures.py`, `core/tripbuild.py`,
+`core/tripcut.py`, `core/tripstore.py`, `core/boardconfig.py`.
 
 ## Receiving the board's archive (`dcipher ingest`)
 
@@ -66,9 +66,9 @@ The NAS time is taken at the start of the request, like `uptime_ms` on the board
 the phone hotspot, does not delay `same_boot` dating.
 
 A capture's first chunk often does not have its time anchor yet (written when the board gets the time from the NAS).
-Splitting keeps the first chunk's dating; the published trip (`CaptureStore._write_trip`) redates each capture on its
-anchor if it is within 90 s of that dating (`REDATE_MAX_S`), and a `chained` capture without an anchor follows the
-previous one's offset. A capture that would then overlap the previous one is pushed right after it. Metadata and
+Splitting keeps the first chunk's dating; the published trip (`core/tripbuild.py`, `write_trip`) redates each capture
+on its anchor if it is within 90 s of that dating (`REDATE_MAX_S`), and a `chained` capture without an anchor follows
+the previous one's offset. A capture that would then overlap the previous one is pushed right after it. Metadata and
 manifests in `data/bus/` keep the splitting time: a replay lands on the same trips and the same session identifier,
 only the published file (start, source, frame times) changes.
 
