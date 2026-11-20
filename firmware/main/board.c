@@ -80,7 +80,7 @@ void board_can_tx_recessive(void)
  * disconnection and keeps talking to the CH342, which no longer answers (EPROTO). */
 #define USB_SWITCH_DISCONNECT_MS 250
 /* Cold boot: USB-C stays on the CH342F for this delay, so that esptool can always regain control
- * (tools/wican_secours.py), whatever the rest of the firmware does. */
+ * (tools/wican_rescue.py), whatever the rest of the firmware does. */
 #define USB_RESCUE_WINDOW_MS 3000
 #define I2C_SDA_GPIO GPIO_NUM_5
 #define I2C_SCL_GPIO GPIO_NUM_6

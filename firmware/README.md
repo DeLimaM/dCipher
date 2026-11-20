@@ -63,7 +63,7 @@ make -C test/host                       # host tests (without ESP-IDF)
 ./flash.sh                              # build and flash over USB (wican.md)
 ```
 
-Flashing, and regaining control when USB is unreachable (`tools/wican_secours.py`): `wican.md`.
+Flashing, and regaining control when USB is unreachable (`tools/wican_rescue.py`): `wican.md`.
 
 ## Lossless USB reception
 

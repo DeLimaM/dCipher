@@ -8,7 +8,7 @@ in the firmware (USB_RESCUE_WINDOW_MS, main/board.c), it is a race against its b
 lost.
 
 Usage, WiCAN unplugged from the OBD port, USB-C plugged into the laptop:
-    ~/.espressif/python_env/idf6.0_py3.12_env/bin/python tools/wican_secours.py
+    ~/.espressif/python_env/idf6.0_py3.12_env/bin/python tools/wican_rescue.py
 then plug the WiCAN into the OBD port. --no-flash stops in download mode (port left to the CH342F).
 """
 

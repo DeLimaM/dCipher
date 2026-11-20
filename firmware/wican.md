@@ -34,7 +34,7 @@ firmware stops responding.
 ## Regaining control
 
 - **Firmware responding**: normal flash above.
-- **Native USB missing**: `tools/wican_secours.py`. WiCAN unplugged from the OBD port, USB-C to the laptop, run the
+- **Native USB missing**: `tools/wican_rescue.py`. WiCAN unplugged from the OBD port, USB-C to the laptop, run the
   script, plug into the OBD port. It grabs Serial-A before ModemManager (TIOCEXCL), holds the ESP32 in reset through
   RTS, puts it in download mode and flashes the WiCAN build during the 3 s window.
 - **Last resort**: GPIO0 to ground at power-up, on the internal 6-pin header (EN, TX0, RX0, GPIO0, GND, 3V3): the case
