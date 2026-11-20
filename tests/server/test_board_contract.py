@@ -1,7 +1,7 @@
 """HTTP contract of the reception service, as the flashed firmware and the laptop use it.
 
 The firmware cannot be changed without a flash: these routes, codes and fields stay as they are whatever the server
-code becomes. Callers: `firmware/main/auto_mode.c` (board), `src/dcipher/sync/sync.py` (laptop).
+code becomes. Callers: `firmware/main/auto_net.c` (board), `src/dcipher/sync/nas.py` (laptop).
 """
 
 import hashlib
