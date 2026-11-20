@@ -46,6 +46,7 @@ class Formula:
         names: set[str] = set()
         self._check(self._body, names)
         self.names = frozenset(names)
+        self._fn = self._compile(self._body)
 
     def _check(self, node: ast.AST, names: set[str]) -> None:
         if isinstance(node, ast.Constant):
@@ -70,24 +71,34 @@ class Formula:
             raise FormulaError(f"forbidden element ({type(node).__name__}) in {self.text!r}")
 
     def __call__(self, variables: Mapping[str, float]) -> float:
-        missing = self.names - variables.keys()
-        if missing:
-            raise FormulaError(f"missing variables {sorted(missing)} for {self.text!r}")
-        return float(self._eval(self._body, variables))
+        try:
+            return float(self._fn(variables))
+        except KeyError:
+            missing = sorted(self.names - variables.keys())
+            raise FormulaError(f"missing variables {missing} for {self.text!r}") from None
 
-    def _eval(self, node: ast.AST, v: Mapping[str, float]) -> float:
+    @staticmethod
+    def _compile(node: ast.AST) -> Callable[[Mapping[str, float]], float]:
+        """The checked tree turned into nested closures: no tree walk on each answer."""
         if isinstance(node, ast.Constant):
-            return node.value  # type: ignore[no-any-return]
+            value = node.value
+            return lambda v: value  # type: ignore[no-any-return]
         if isinstance(node, ast.Name):
-            return v[node.id]
+            return operator.itemgetter(node.id)
         if isinstance(node, ast.BinOp):
-            return _BINOPS[type(node.op)](self._eval(node.left, v), self._eval(node.right, v))
+            op, left, right = _BINOPS[type(node.op)], Formula._compile(node.left), Formula._compile(node.right)
+            return lambda v: op(left(v), right(v))
         if isinstance(node, ast.UnaryOp):
-            return _UNARY[type(node.op)](self._eval(node.operand, v))
+            unary, operand = _UNARY[type(node.op)], Formula._compile(node.operand)
+            return lambda v: unary(operand(v))
         assert isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-        return _FUNCS[node.func.id](*(self._eval(a, v) for a in node.args))
+        func, args = _FUNCS[node.func.id], [Formula._compile(a) for a in node.args]
+        return lambda v: func(*[a(v) for a in args])
+
+
+_LETTERS = tuple(chr(ord("A") + i) for i in range(26))
 
 
 def byte_variables(data: bytes) -> dict[str, float]:
     """Data bytes → variables A, B, C… (SAE J1979 convention)."""
-    return {chr(ord("A") + i): b for i, b in enumerate(data[:26])}
+    return dict(zip(_LETTERS, data, strict=False))

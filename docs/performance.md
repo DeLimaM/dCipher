@@ -26,7 +26,10 @@ Design choices that keep playback smooth and NAS responses fast.
   + current statuses, so never served after a `redecode --overwrite` nor after an `unseen` status is lifted. The last 4 trips keep their measurements in memory for range
   statistics. None of this applies to a live trip.
 - **gzip and ETag** on everything (`no-cache`: always revalidated, never stale, including after a deployment).
-- Looking up a trip walks the list (`find`): linear, to revisit if trips number in the thousands.
+- **Trip descriptions and All trips** kept on disk in `<sessions>/.cache/` (`viewer/tripcache.py`, `docs/all-trips.md`):
+  a restarted dashboard reads small JSON files instead of querying every database (list of 47 trips: ~550 ms to compute,
+  ~10 ms from disk; All trips: ~5 s, 2 ms). A live trip is never stored.
+- Looking up a trip walks the list (`find`, ~1 ms for 60 trips): linear, to revisit if trips number in the thousands.
 
 ## Measuring
 

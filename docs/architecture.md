@@ -404,7 +404,8 @@ One database per session, written in WAL mode. The `sample_signal_ts (signal, ts
 ├── 20261108T132228Z.sqlite              decoded layer at recording time
 ├── 20261108T132228Z.redecode.sqlite     recomputed with newer definitions, preferred for display
 ├── 20261108T132228Z.bin                 trip received from the board, as is
-└── 20261107T160217Z.dids.json           identifier inventory
+├── 20261107T160217Z.dids.json           identifier inventory
+└── .cache/                              trip descriptions and All trips summaries, rebuilt if deleted (tripcache.py)
 
 /mnt/apps/dCipher/
 ├── src/                 the code that runs

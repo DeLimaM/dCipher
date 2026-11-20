@@ -25,10 +25,15 @@ Tests: `tests/viewer/test_dash.py`, "tous trajets confondus" section.
 
 ## Computation and cache
 
-- Each trip is summarised once per file version (`SessionStore._totals`, key file + `stamp`, a few KB); a summary is
-  dropped as soon as its file changes or disappears. Summaries are then added up without rereading measurements.
-- The whole response also goes through `ResponseCache`, key = versions of every trip included: one more trip only
-  recomputes its own summary.
+- Each trip is summarised once per file version (`SessionStore.trip_totals`, key file + `stamp`); summaries are then
+  added up without rereading measurements. The merged response is kept too, key = versions of every trip included +
+  statuses: one more trip only recomputes its own summary, then the merge (~100 ms for 50 trips).
+- Both are kept in memory and on disk, in `<sessions>/.cache/` (`viewer/tripcache.py`), so a restart or a deployment
+  recomputes nothing: an entry also carries a fingerprint of the code that computed it (`CODE_FILES`) and goes stale
+  when that code changes. On the NAS the dashboard reads the sessions folder read-only: the reception service fills
+  the cache (`prepare`, every minute, in its own thread) and removes the entries of deleted trips. On the laptop the
+  dashboard writes it itself. The sync ignores this folder.
+- The whole response then goes through `ResponseCache` (gzip, ETag).
 - Measurements read for these totals bypass the cache of the 4 open trips (the scan would evict them otherwise); they
   are taken from that cache if the trip was just opened.
 - Engine map: the vertical scale is only known at the end. Each trip counts its time in fine bins (5 Nm, 2 %,
@@ -37,5 +42,5 @@ Tests: `tests/viewer/test_dash.py`, "tous trajets confondus" section.
 - Extreme instants **rounded to the millisecond, like those of `session_data`**: otherwise the tile would show the
   previous sample.
 - The page redraws when the trip list changes (a trip arrives or ends).
-- Limit: summaries live in memory only; after a restart, the first call rereads every trip. To revisit beyond a few
-  hundred trips (summaries on disk, for instance in `cache/`).
+- Until the reception service has prepared a new trip (a minute at most), the NAS dashboard computes it in memory on
+  the first call.

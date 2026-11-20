@@ -245,6 +245,30 @@ def trip_totals(
     }
 
 
+def totals_to_json(totals: dict[str, Any]) -> dict[str, Any]:
+    """`trip_totals` in a JSON-safe shape: map cells and value bins as lists (their keys are not strings)."""
+    return {
+        **totals,
+        "heat": [[x, y, n] for (x, y), n in totals["heat"].items()],
+        "measures": {
+            ident: {**m, "bins": [[key, seconds] for key, seconds in m["bins"].items()]}
+            for ident, m in totals["measures"].items()
+        },
+    }
+
+
+def totals_from_json(stored: dict[str, Any]) -> dict[str, Any]:
+    """Inverse of totals_to_json."""
+    return {
+        **stored,
+        "heat": {(x, y): n for x, y, n in stored["heat"]},
+        "measures": {
+            ident: {**m, "bins": {key: seconds for key, seconds in m["bins"]}}
+            for ident, m in stored["measures"].items()
+        },
+    }
+
+
 def _merge_moments(table: dict[str, dict[str, Any]], trip_id: str, t0: float, moments: dict[str, Any]) -> None:
     for measure_id, m in moments.items():
         acc = table.setdefault(

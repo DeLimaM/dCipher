@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import shutil
+import threading
 import time
 from collections.abc import Callable
 from http import HTTPStatus
@@ -25,6 +26,7 @@ from ..core.boardconfig import BoardConfigFile
 from ..core.pollplan import PollPlanError, poll_plan, poll_plan_text
 from ..core.tripstore import BAD_HASH, CONFLICT, CUT, READ_CHUNK, SESSION_FILE, SHA256_HEX, TripStore
 from ..core.web import TEXT_TYPE, Access, HttpError, Network, Request, Response, Route, json_response, make_handler
+from ..viewer.sessions import SessionStore
 
 BOARD, LAPTOP = "board", "laptop"
 
@@ -39,6 +41,9 @@ MAX_SESSION_FILE_BYTES = 8 * 1024**3  # whole bus: ~205 MB/h, far more than a da
 
 
 SETTLE_TICK_SECONDS = 15.0
+
+
+PREPARE_SECONDS = 60.0  # new or changed trips get their dashboard cache within this delay
 
 
 SESSION_FILE_PATH = r"/api/session-file/([^/]+)"
@@ -200,6 +205,23 @@ class Ingest:
         if outcome == CONFLICT:
             raise HttpError(HTTPStatus.CONFLICT, "a different file is already there")
         return json_response({"sha256": sha, "outcome": outcome})
+
+
+def prepare_forever(
+    sessions: SessionStore, stop: threading.Event, every: float = PREPARE_SECONDS, log: Callable[[str], None] = _log
+) -> None:
+    """Keeps the dashboard's per-trip cache filled until `stop` is set (sessions.py, `prepare`).
+
+    Runs in its own thread: computing a long trip never holds up reception. The NAS dashboard reads the sessions folder
+    read-only and cannot fill this cache itself.
+    """
+    while True:
+        try:
+            sessions.prepare()
+        except Exception as exc:
+            log(f"ingest: cannot prepare the dashboard cache: {exc}")
+        if stop.wait(every):
+            return
 
 
 def token_access(board_token: str, laptop_token: str, allow_from: tuple[Network, ...] = ()) -> Access:
