@@ -103,6 +103,7 @@ make check-fast     # while coding: lint and Python tests without coverage, stop
 ```
 
 `tests/server/test_board_contract.py` pins the HTTP routes the flashed firmware uses: they only change with a flash.
+`tests/js/` runs the dashboard's pure functions in Node (`node --test`), the scripts loaded as the browser loads them.
 `tools/screenshots.sh` captures every dashboard page (compare before and after an interface change),
 `tools/bench.sh` measures redecoding and the dashboard endpoints.
 

@@ -1,0 +1,84 @@
+// Pure functions of the dashboard's base.js, run in Node: the script is loaded as the browser does (classic script,
+// shared globals) into a context with a minimal document.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import vm from "node:vm";
+
+const source = readFileSync(new URL("../../src/dcipher/viewer/web/base.js", import.meta.url), "utf8");
+
+function load() {
+  const listeners = { addEventListener() {} };
+  const context = vm.createContext({ document: { ...listeners, getElementById: () => null }, ...listeners, Intl, Date });
+  vm.runInContext(source, context, { filename: "base.js" });
+  return (expression) => vm.runInContext(expression, context);
+}
+
+const run = load();
+const S = run("S");
+
+test("num: fixed digits, English separators, dash for missing values, no negative zero", () => {
+  const num = run("num");
+  assert.equal(num(1234.567), "1,234.6");
+  assert.equal(num(2, 0), "2");
+  assert.equal(num(-0.04), "0.0");
+  for (const missing of [null, undefined, NaN]) assert.equal(num(missing), "–");
+});
+
+test("elapsed and duration", () => {
+  const elapsed = run("elapsed"), duration = run("duration");
+  assert.equal(elapsed(3725), "1:02:05");
+  assert.equal(elapsed(65.9), "01:05");
+  assert.equal(elapsed(-5), "00:00");
+  assert.equal(duration(59.4), "59 s");
+  assert.equal(duration(125), "2 min 05");
+  assert.equal(duration(1800), "30 min");
+  assert.equal(duration(3599), "1 h 00");
+  assert.equal(duration(null), "–");
+});
+
+test("indexAt: last sample at or before t", () => {
+  const indexAt = run("indexAt");
+  assert.equal(indexAt([0, 1, 2, 3], 2.5), 2);
+  assert.equal(indexAt([0, 1, 2, 3], 3), 3);
+  assert.equal(indexAt([0, 1, 2, 3], -1), -1);
+  assert.equal(indexAt([], 1), -1);
+});
+
+test("niceTicks: round steps covering the range", () => {
+  const niceTicks = run("niceTicks");
+  assert.deepEqual([...niceTicks(0, 10)], [0, 2.5, 5, 7.5, 10]);
+  assert.deepEqual([...niceTicks(-1, 1)], [-1, -0.5, 0, 0.5, 1]);
+});
+
+test("valueAt: a value is held 30 s at most, without limit for frames seen on change", () => {
+  const valueAt = run("valueAt");
+  S.data = { rpm: { t: [0, 10, 100], v: [800, 900, 1000] } };
+  S.catalog = {};
+  assert.equal(valueAt("rpm", 20), 900);
+  assert.equal(valueAt("rpm", 50), null);
+  assert.equal(valueAt("rpm", -1), null);
+  assert.equal(valueAt("absent", 5), null);
+  S.catalog = { rpm: { source: "can:186" } };
+  assert.equal(valueAt("rpm", 50), 900);
+});
+
+test("scaledOf: factor, offset, cap and valid states", () => {
+  const scaledOf = run("scaledOf");
+  const line = { measure: { cap: 100 }, k: 2, b: 1, valid: null };
+  assert.equal(scaledOf(line, 30), 61);
+  assert.equal(scaledOf(line, 60), 100);
+  assert.equal(scaledOf(line, null), null);
+  assert.equal(scaledOf({ ...line, valid: [0, 1] }, 2), null);
+});
+
+test("rangeStats: min, median, mean and max over the range, first source present", () => {
+  const rangeStats = run("rangeStats");
+  S.measures = { speed: { sources: [{ s: "absent" }, { s: "spd" }] } };
+  S.data = { spd: { t: [0, 1, 2, 3], v: [10, 30, 20, 40] } };
+  S.catalog = {};
+  S.version += 1;
+  assert.deepEqual({ ...rangeStats("speed", 0, 3) }, { min: 10, max: 40, mean: 25, med: 30, minT: 0, maxT: 3 });
+  assert.equal(rangeStats("speed", 3, 3), null);
+  assert.equal(rangeStats("unknown", 0, 3), null);
+});
