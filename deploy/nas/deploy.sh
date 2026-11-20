@@ -83,8 +83,9 @@ build="$(git describe --always --dirty)"
 start=$SECONDS
 
 remote "rm -rf $root/src.prev && cp -a $root/src $root/src.prev"
-# Exit code 23: the dataset root's date belongs to root, nothing else is affected.
-rsync -a --delete --chmod=D770,F660 --no-owner --no-group \
+# Folder dates are not copied: the folders belong to 568 after the chown. Exit code 23: the dataset root's date
+# belongs to root, nothing else is affected.
+rsync -a --omit-dir-times --delete --chmod=D770,F660 --no-owner --no-group \
     --exclude .git --exclude .venv --exclude __pycache__ --exclude '*.egg-info' --exclude BUILD \
     ./ "$ssh_host:$root/src/" || [[ $? -eq 23 ]]
 echo "$build" | remote "cat > $root/src/BUILD"
