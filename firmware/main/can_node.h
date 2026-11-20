@@ -1,4 +1,4 @@
-/* Access to the CAN controller shared by the slcan bridge (main.c) and the standalone recorder (auto_mode.c).
+/* The CAN controller (can_node.c), shared by the slcan bridge (main.c) and the standalone recorder (auto_mode.c).
  * Only one of them uses it, chosen at boot: never both at once. */
 #pragma once
 
@@ -14,6 +14,8 @@ typedef struct {
     uint16_t ts_ms;
 } rx_item_t;
 
+/* Once at boot, before anything else: the reception queue. */
+void can_init(void);
 bool can_open(slcan_mode_t mode);
 void can_close(void);
 /* Every transmission goes through slcan_tx_allowed (read-only), whoever the caller is. */
@@ -23,3 +25,7 @@ QueueHandle_t can_rx_queue(void);
 bool can_error_active(void);
 bool can_bus_off(void);
 uint32_t can_rx_dropped(void);
+/* slcan F flags: latched since the last call (then cleared), plus the current error state. */
+uint8_t can_status_flags(void);
+/* Latches an slcan flag for the next can_status_flags (callable from an interrupt). */
+void can_latch_flag(uint8_t flag);

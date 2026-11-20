@@ -15,7 +15,8 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 |---|---|
 | `components/slcan/` | slcan protocol + read-only guard, plain C without ESP-IDF |
 | `components/tripcore/` | Captures and polling list (`tripcore`), network and LED decisions (`tripnet`), sleep (`tripsleep`), ring archive (`tcarchive`), settings from the NAS (`tripconf`), plain C |
-| `main/main.c` | TWAI, USB, FreeRTOS tasks |
+| `main/main.c` | Boot choice (bridge or recorder), USB, the two bridge tasks |
+| `main/can_node.{h,c}` | TWAI controller: open and close, transmission pool, interrupts, error state |
 | `main/board.{h,c}` | Pins, transceiver standby, LED, OBD chip, battery voltage, USB switch |
 | `main/auto_mode.c`, `auto_net.c`, `auto_config.c` | Standalone recorder (recording task), its network task, its settings (NVS and NAS); shared state in `auto_mode_internal.h`: `standalone.md` |
 | `main/status_led.c`, `tn_led_rgb` in `tripnet.c` | Status LED, colours and patterns: `led.md` |
@@ -86,7 +87,7 @@ priority on the bus. The firmware therefore asks the hardware for a single shot 
 
 The driver's calculation gives 20 time quanta of 100 ns, sample point at 85 %, but **SJW = 1 quantum** (`esp_twai.c`:
 `phase_seg2 >> 1`): too short to follow the car's bus, the controller loses sync (error, burst of form errors, deaf for
-a few ms) and loses frames, even in listen-only. `main.c` sets the same bit with **SJW = 3** (`CAN_TIMING`,
+a few ms) and loses frames, even in listen-only. `can_node.c` sets the same bit with **SJW = 3** (`CAN_TIMING`,
 `twai_node_reconfig_timing`). In normal mode (`POLL=1`, `O`), an *error active* node that loses sync
 would send active error frames on the bus: that is the other reason for this setting.
 `F24` in listen-only is normal: the HAL sets REC to 128 (S3 erratum `TWAI_LL_HAS_LOM_DOM_ISSUE`).
