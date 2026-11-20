@@ -60,6 +60,7 @@ def on_change_names(catalog: dict[str, dict[str, Any]]) -> frozenset[str]:
 
 
 def cap_for(name: str, on_change: frozenset[str]) -> float:
+    """How long a value of `name` may be held: without limit for signals seen on change."""
     return math.inf if name in on_change else HOLD_CAP_SECONDS
 
 
@@ -76,6 +77,7 @@ class CounterRate:
         self._last_emit = float("-inf")
 
     def feed(self, ts: float, value: float) -> list[tuple[float, float]]:
+        """Points of the rate completed by one counter reading."""
         out: list[tuple[float, float]] = []
         if self._previous is None:
             self._previous = (ts, value)
@@ -97,6 +99,7 @@ class CounterRate:
 
 
 def counter_total(values: list[float]) -> float:
+    """Total count over the readings, wraps included, jumps too large left out."""
     return sum(step for step in ((b - a) % COUNTER_MODULO for a, b in pairwise(values)) if step <= COUNTER_MAX_STEP)
 
 

@@ -14,10 +14,14 @@ DEFAULT_OUT = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")
 
 
 class CliError(Exception):
+    """Error reported to the user by a command, without a traceback."""
+
     pass
 
 
 def stop_on_signals(stop: threading.Event) -> None:
+    """SIGINT and SIGTERM set `stop` instead of interrupting."""
+
     def handler(_signum: int, _frame: object) -> None:
         stop.set()
 

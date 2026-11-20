@@ -22,6 +22,7 @@ OPTIONAL_DEPENDENCIES = {"can"}
 
 
 def cmd_redecode(args: argparse.Namespace) -> int:
+    """`dcipher redecode`: a session decoded again from its raw log with the current definitions."""
     defs = load(args.defs)
     frames = list(read_raw(args.raw))
     if not frames:
@@ -51,6 +52,7 @@ def cmd_redecode(args: argparse.Namespace) -> int:
 
 
 def cmd_dash(args: argparse.Namespace) -> int:
+    """`dcipher dash`: the dashboard web server."""
     if not (STATIC_DIR / "index.html").is_file():
         raise CliError(f"interface files missing from {STATIC_DIR}")
     server = make_server(
@@ -98,6 +100,7 @@ def _add_viewing_commands(sub: argparse._SubParsersAction) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The command line, every command module included."""
     p = argparse.ArgumentParser(prog="dcipher", description=__doc__)
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -114,6 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Entry point: runs the command, an expected error becomes a message and exit code."""
     args = build_parser().parse_args(argv)
     try:
         return int(args.func(args))

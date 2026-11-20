@@ -10,7 +10,10 @@ from ..core.storage import RawFrame
 
 
 class Recorder(FrameRecorder, can.Listener):
+    """FrameRecorder fed by python-can."""
+
     def on_message_received(self, msg: can.Message) -> None:
+        """Records one frame received by python-can; an error frame becomes an event."""
         if msg.is_error_frame:
             self.error_frames += 1
             self.db.add((), [Event(msg.timestamp, "error_frame", f"{msg.arbitration_id:08X}")])

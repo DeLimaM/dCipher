@@ -17,6 +17,8 @@ from .definitions import Definitions
 
 @dataclass(frozen=True)
 class RawFrame:
+    """One CAN frame of a raw log."""
+
     ts: float
     iface: str
     can_id: int
@@ -51,6 +53,7 @@ def parse_raw(line: str) -> RawFrame | None:
 
 
 def read_raw(path: Path) -> Iterator[RawFrame]:
+    """Frames of a raw log; unreadable lines skipped."""
     with path.open(encoding="ascii", errors="replace") as fh:
         for line in fh:
             frame = parse_raw(line)
@@ -59,6 +62,8 @@ def read_raw(path: Path) -> Iterator[RawFrame]:
 
 
 class RawLog:
+    """Raw log written as frames arrive (candump format), shared by threads."""
+
     def __init__(self, path: Path) -> None:
         self.path = path
         self._fh: TextIO = path.open("w", encoding="ascii")
@@ -66,15 +71,18 @@ class RawLog:
         self.count = 0
 
     def write(self, frame: RawFrame) -> None:
+        """Appends one frame."""
         with self._lock:
             self._fh.write(format_raw(frame))
             self.count += 1
 
     def flush(self) -> None:
+        """Pushes what is buffered to the file."""
         with self._lock:
             self._fh.flush()
 
     def close(self) -> None:
+        """Closes the file."""
         with self._lock:
             self._fh.close()
 
@@ -102,6 +110,7 @@ CREATE TABLE event (ts REAL NOT NULL, kind TEXT NOT NULL, detail TEXT);
 
 
 def utc_iso(ts: float | None = None) -> str:
+    """ISO 8601 UTC time to the millisecond, of `ts` or now."""
     moment = datetime.now(UTC) if ts is None else datetime.fromtimestamp(ts, UTC)
     return moment.isoformat(timespec="milliseconds")
 
@@ -147,6 +156,7 @@ class SessionDb:
         self.events = 0
 
     def add(self, samples: Iterable[Sample], events: Iterable[Event]) -> None:
+        """Adds samples and events (committed by `commit`)."""
         sample_rows = [(s.ts, s.signal, s.value) for s in samples]
         event_rows = [(e.ts, e.kind, e.detail) for e in events]
         if not sample_rows and not event_rows:
@@ -161,6 +171,7 @@ class SessionDb:
             self.events += len(event_rows)
 
     def commit(self) -> None:
+        """Writes what was added since the last commit."""
         with self._lock:
             self._db.commit()
 
@@ -171,6 +182,7 @@ class SessionDb:
             self._db.close()
 
     def close(self, ended_utc: str | None = None) -> None:
+        """Marks the end of the session and folds the WAL into the database."""
         with self._lock:
             self._db.execute("UPDATE session SET ended_utc = ? WHERE id = 1", (ended_utc or utc_iso(),))
             self._db.commit()

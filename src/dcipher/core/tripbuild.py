@@ -40,6 +40,7 @@ class Capture:
 
 
 def anchored_start(path: Path) -> float | None:
+    """Real start time of a trip file, from its first valid anchor, if any."""
     return next((s for record in TripReader(path) if (s := anchor_start(record)) is not None), None)
 
 

@@ -18,12 +18,16 @@ BACKWARDS_S = 1.0  # time going back more than this: badly dated captures, not s
 
 
 class Cut(NamedTuple):
+    """Start or end of a trip at time `ts`."""
+
     started: bool  # otherwise: end
     ts: float
 
 
 @dataclass
 class TripCutter:
+    """Cuts a stream of frames in absolute time into trips."""
+
     in_trip: bool = False
     last_engine: float = 0.0
     last_ts: float = 0.0
@@ -36,6 +40,7 @@ class TripCutter:
         return Cut(False, self.last_engine)
 
     def feed(self, ts: float, can_id: int, data: bytes) -> list[Cut]:
+        """Trip starts and ends caused by one frame."""
         cuts = []
         if self.in_trip and (ts - self.last_engine >= CUT_AFTER_S or ts < self.last_ts - BACKWARDS_S):
             ended = self.stop()

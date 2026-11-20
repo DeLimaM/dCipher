@@ -14,6 +14,7 @@ lint:
 	$(RUFF) check src tests bench firmware/tools
 	$(RUFF) format --check src tests bench firmware/tools
 	.venv/bin/vulture
+	$(PY) -m mypy
 
 test:
 	$(PY) -m pytest -q

@@ -97,11 +97,13 @@ Extras: `logger` (python-can, to talk to the bus), `bench` (pyserial), `dev` (te
 ## Tests and quality
 
 ```sh
-make check          # lint, Python tests (coverage floor in pyproject.toml), firmware host tests, JavaScript tests
+make check          # lint (ruff with public docstrings, vulture, mypy), Python tests (98 % floor, lines and branches),
+                    # firmware host tests (every line of the plain C components executed), JavaScript tests
 make check-fast     # while coding: lint and Python tests without coverage, stops at the first failure
 ```
 
 `tests/server/test_board_contract.py` pins the HTTP routes the flashed firmware uses: they only change with a flash.
+`tests/js/` runs the dashboard's pure functions in Node (`node --test`), the scripts loaded as the browser loads them.
 `tools/screenshots.sh` captures every dashboard page (compare before and after an interface change),
 `tools/bench.sh` measures redecoding and the dashboard endpoints.
 

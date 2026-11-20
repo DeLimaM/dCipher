@@ -154,9 +154,10 @@ def compute_kpis(
         r = rpm[k]
         if r is None or r < CUT_MIN_RPM:
             return False
-        if qty[k] is not None:
-            return qty[k] <= 0
-        return load[k] is not None and load[k] <= 1
+        q, lo = qty[k], load[k]
+        if q is not None:
+            return q <= 0
+        return lo is not None and lo <= 1
 
     cut = sum(1 for k in range(n) if in_cut(k))
     stops, longest_idle = _stops(speed, rpm)

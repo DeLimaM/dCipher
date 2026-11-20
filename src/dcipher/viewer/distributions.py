@@ -53,6 +53,7 @@ def _edge(value: float) -> str:
 
 
 def band_counts(column: list[float | None], edges: tuple[float, ...]) -> list[int]:
+    """Number of values in each band between `edges`."""
     counts = [0] * (len(edges) - 1)
     for value in column:
         if value is not None:
@@ -63,6 +64,7 @@ def band_counts(column: list[float | None], edges: tuple[float, ...]) -> list[in
 
 
 def band_list(counts: list[int], edges: tuple[float, ...]) -> list[dict[str, Any]]:
+    """Bands with their label and share of the total."""
     total = sum(counts) or 1
     return [
         {
@@ -87,11 +89,13 @@ def heat_measure(series: dict[str, tuple[list[float], list[float]]]) -> str | No
 
 
 def heat_label(measure_id: str) -> str:
+    """Axis label of a measure: title and unit."""
     measure = MEASURE_BY_ID[measure_id]
     return f"{measure['title']} ({measure['unit']})"
 
 
 def heatmap(x: list[float | None], y: list[float | None], y_label: str) -> dict[str, Any] | None:
+    """Engine map: `y` against engine speed, engine running only; None without any pair."""
     pairs = [(a, b) for a, b in zip(x, y, strict=False) if a is not None and b is not None and a >= ENGINE_RUNNING_RPM]
     if not pairs:
         return None

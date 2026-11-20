@@ -51,6 +51,7 @@ RESETS = {
 
 
 def read_status(path: Path) -> dict[str, Any] | None:
+    """Last status sent by the board, None if missing or unreadable."""
     try:
         status = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -82,6 +83,7 @@ def _age_seconds(status: dict[str, Any], now: float) -> float | None:
 
 
 def age_text(seconds: float | None) -> str:
+    """Age in words: just now, minutes, hours, days."""
     if seconds is None:
         return "unknown"
     if seconds < MINUTE:
@@ -217,6 +219,7 @@ def _facts(status: dict[str, Any], age: float | None) -> list[dict[str, Any]]:
 
 
 def summarize(status: dict[str, Any] | None, now: float) -> dict[str, Any]:
+    """The board's state, label and facts for the dashboard."""
     if status is None:
         return {"state": NEVER, "label": "Board: no contact yet", "age": "", "facts": []}
     age = _age_seconds(status, now)

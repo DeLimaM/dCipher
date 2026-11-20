@@ -20,6 +20,8 @@ SUPPORTED_PID_MASKS = frozenset(range(0x00, 0x100, 0x20))
 
 @dataclass(frozen=True)
 class Sample:
+    """One decoded value of a signal at time `ts`."""
+
     ts: float
     signal: str
     value: float
@@ -27,6 +29,8 @@ class Sample:
 
 @dataclass(frozen=True)
 class Event:
+    """Something other than a value: fault codes, identification, negative or unknown answers, formula errors."""
+
     ts: float
     kind: str
     detail: str
@@ -39,10 +43,13 @@ def supported_pids(base: int, mask: bytes) -> list[int]:
 
 
 def format_dtc(a: int, b: int) -> str:
+    """OBD fault code (P0123 form) from its two bytes."""
     return f"{'PCBU'[a >> 6]}{(a >> 4) & 0x3}{a & 0xF:X}{b:02X}"
 
 
 class Decoder:
+    """Diagnostic answers and broadcast frames turned into samples and events."""
+
     def __init__(self, defs: Definitions) -> None:
         self.defs = defs
         self.latest: dict[str, float] = {}
@@ -71,6 +78,7 @@ class Decoder:
         return samples, events
 
     def decode(self, ts: float, payload: bytes) -> tuple[list[Sample], list[Event]]:
+        """Samples and events of one diagnostic answer (`payload`, service byte first)."""
         samples: list[Sample] = []
         events: list[Event] = []
         if not payload:

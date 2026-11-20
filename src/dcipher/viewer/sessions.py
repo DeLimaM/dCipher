@@ -80,6 +80,7 @@ def open_readonly(path: Path) -> sqlite3.Connection:
 
 
 def parse_iso(text: str | None) -> float | None:
+    """Timestamp of an ISO 8601 text, None if empty."""
     return datetime.fromisoformat(text).timestamp() if text else None
 
 
@@ -114,6 +115,8 @@ def _trip_summary(db: sqlite3.Connection) -> dict[str, Any]:
 
 @dataclass
 class SessionStore:
+    """Trips of a folder: descriptions, series, totals, with memory and disk caches."""
+
     root: Path
     defs: Definitions | None = None
     _cache: dict[Path, tuple[tuple[float, int], dict[str, Any]]] = field(default_factory=dict)
@@ -221,6 +224,7 @@ class SessionStore:
         return {name: status for name, status in self.defs.statuses().items() if status != UNSEEN or name not in seen}
 
     def list_sessions(self) -> list[dict[str, Any]]:
+        """Every trip of the folder, newest first, one version per id: live, else recomputed, else original."""
         by_id: dict[str, list[dict[str, Any]]] = {}
         if not self.root.is_dir():
             return []
@@ -236,16 +240,19 @@ class SessionStore:
         return sorted(chosen, key=lambda s: s["started"] or "", reverse=True)
 
     def find(self, session_id: str) -> dict[str, Any] | None:
+        """The trip with this id, if any."""
         return next((s for s in self.list_sessions() if s["id"] == session_id), None)
 
     def path_of(self, info: dict[str, Any]) -> Path:
+        """Path of a trip's file."""
         return self.root / info["file"]
 
     def signal_catalog(
         self, db: sqlite3.Connection, statuses: dict[str, str] | None = None
     ) -> dict[str, dict[str, Any]]:
+        """Label, unit, source and status of each signal of a trip."""
         # Label and unit from the current definitions: old sessions keep those from their recording.
-        known = {x.name: x for x in (*self.defs.signals, *self.defs.derived, *self.defs.broadcast)} if self.defs else {}
+        known = {x.name: x for x in self.defs.all_entries()} if self.defs else {}
         catalog = {
             name: {
                 "name": name,
@@ -300,6 +307,7 @@ class SessionStore:
         return series
 
     def session_data(self, info: dict[str, Any], limit: int = MAX_POINTS_PER_SIGNAL) -> dict[str, Any]:
+        """Series of a trip for the dashboard, at most `limit` points per signal."""
         series = self.load_series(info)
         with open_readonly(self.path_of(info)) as db:
             catalog = self.signal_catalog(db)
@@ -312,12 +320,14 @@ class SessionStore:
         return {"session": info, "t0": t0, "signals": payload, "catalog": catalog, "last_rowid": last_rowid}
 
     def range_of(self, info: dict[str, Any], query: dict[str, list[str]]) -> tuple[float, float]:
+        """Time range asked in `query` (`from`, `to` in s from the start), kept inside the trip."""
         t0, t1 = info["t0"] or 0.0, info["t1"] or 0.0
         start = t0 + query_number(query, "from", 0.0)
         end = t0 + query_number(query, "to", t1 - t0)
         return max(start, t0), min(max(end, start), t1)
 
     def session_stats(self, info: dict[str, Any], start: float, end: float) -> dict[str, Any]:
+        """Indicators of a trip between `start` and `end`."""
         series = self.load_series(info)
         with open_readonly(self.path_of(info)) as db:
             catalog = self.signal_catalog(db)
@@ -351,6 +361,7 @@ class SessionStore:
             return dict(db.execute("SELECT kind, COUNT(*) FROM event GROUP BY kind").fetchall())
 
     def session_events(self, info: dict[str, Any]) -> dict[str, Any]:
+        """Events of a trip, with the poller's misses and refusals."""
         t0 = info["t0"] or 0.0
         # Misses and refusals come from the poller: they are only in the original session, not in a recomputation.
         original = self.root / f"{info['id']}.sqlite"
@@ -420,8 +431,8 @@ class SessionStore:
         self._disk.put(ALL_TRIPS, "overall", key, merged)
         wanted = {(info["file"], info["stamp"]) for info in infos}
         with self._totals_lock:
-            for key in [k for k in self._totals if k not in wanted]:  # trip recomputed or deleted
-                del self._totals[key]
+            for stale in [k for k in self._totals if k not in wanted]:  # trip recomputed or deleted
+                del self._totals[stale]
         return merged
 
     def prepare(self) -> int:
@@ -446,6 +457,7 @@ class SessionStore:
     def tail(
         self, info: dict[str, Any], after: int, limit: int = 5000
     ) -> tuple[list[tuple[int, float, str, float]], bool]:
+        """Samples written after rowid `after`, and whether the trip has ended."""
         with open_readonly(self.path_of(info)) as db:
             rows = db.execute(
                 "SELECT rowid, ts, signal, value FROM sample WHERE rowid > ? ORDER BY rowid LIMIT ?", (after, limit)
@@ -455,6 +467,7 @@ class SessionStore:
 
 
 def query_number(query: dict[str, list[str]], key: str, default: float) -> float:
+    """Number `key` of a query string, `default` if missing or invalid."""
     try:
         value = float(query[key][0])
     except (KeyError, IndexError, ValueError):

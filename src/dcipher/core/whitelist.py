@@ -65,6 +65,7 @@ class ForbiddenRequest(Exception):
 
 
 def check_tx_id(can_id: int) -> None:
+    """ForbiddenRequest unless `can_id` is a diagnostic request identifier."""
     if can_id != FUNCTIONAL_REQUEST_ID and can_id not in PHYSICAL_REQUEST_IDS:
         raise ForbiddenRequest(f"identifier 0x{can_id:X} outside diagnostics (0x7DF, 0x7E0–0x7E7)")
 

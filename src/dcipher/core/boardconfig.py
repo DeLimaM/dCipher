@@ -43,11 +43,14 @@ class BoardConfigError(ValueError):
 
 @dataclass(frozen=True)
 class BoardConfig:
+    """Settings text served to the board and its etag."""
+
     etag: str
     text: str
 
 
 def parse_env(text: str) -> dict[str, str]:
+    """KEY=value lines of a board.env file; comments and blank lines skipped, BoardConfigError otherwise."""
     values: dict[str, str] = {}
     for number, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()

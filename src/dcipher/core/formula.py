@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import operator
 from collections.abc import Callable, Mapping
+from typing import cast
 
 _BINOPS: dict[type, Callable[[float, float], float]] = {
     ast.Add: operator.add,
@@ -71,6 +72,7 @@ class Formula:
             raise FormulaError(f"forbidden element ({type(node).__name__}) in {self.text!r}")
 
     def __call__(self, variables: Mapping[str, float]) -> float:
+        """The formula's value for these variables; FormulaError if one is missing."""
         try:
             return float(self._fn(variables))
         except KeyError:
@@ -81,8 +83,8 @@ class Formula:
     def _compile(node: ast.AST) -> Callable[[Mapping[str, float]], float]:
         """The checked tree turned into nested closures: no tree walk on each answer."""
         if isinstance(node, ast.Constant):
-            value = node.value
-            return lambda v: value  # type: ignore[no-any-return]
+            value = cast(float, node.value)  # int or float, checked by _check
+            return lambda v: value
         if isinstance(node, ast.Name):
             return operator.itemgetter(node.id)
         if isinstance(node, ast.BinOp):

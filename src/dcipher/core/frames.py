@@ -11,6 +11,8 @@ from .storage import RawFrame, RawLog, SessionDb
 
 
 class FrameRecorder:
+    """Frames of a recording: raw log, broadcast decoding, counters."""
+
     def __init__(self, defs: Definitions, raw: RawLog | None, db: SessionDb, iface: str) -> None:
         self.raw = raw
         self.db = db
@@ -21,6 +23,7 @@ class FrameRecorder:
         self.error_frames = 0
 
     def handle(self, frame: RawFrame) -> None:
+        """Logs one received frame and stores what it decodes into."""
         self.frames += 1
         if self.raw is not None:
             self.raw.write(frame)
@@ -32,10 +35,12 @@ class FrameRecorder:
         self.db.add(*self.decoder.decode_broadcast(frame.ts, frame.can_id, frame.data))
 
     def add_events(self, events: Iterable[Event]) -> None:
+        """Stores events that do not come from a frame."""
         self.db.add((), events)
 
 
 def print_frame_counts(recorder: FrameRecorder, db: SessionDb) -> None:
+    """Prints the counters at the end of a recording."""
     print(f"frames: {recorder.frames}  samples: {db.samples}  events: {db.events}")
     if recorder.error_frames:
         print(f"error frames: {recorder.error_frames}")

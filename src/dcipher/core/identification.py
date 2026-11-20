@@ -74,6 +74,8 @@ def render(data: bytes) -> str:
 
 @dataclass
 class Identification:
+    """What the calculator says about itself: VIN, calibration, name, supported PIDs."""
+
     vin: str | None = None
     calid: str | None = None
     ecu_name: str | None = None
