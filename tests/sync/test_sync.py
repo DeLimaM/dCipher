@@ -11,7 +11,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from test_ingest import TOKEN, TRAJET, trip_bytes
+from tripdata import LAPTOP_TOKEN, TRAJET, capture, ingest_server, publish
 
 from dcipher import cli
 from dcipher.core import tripstore
@@ -19,7 +19,6 @@ from dcipher.core.definitions import load
 from dcipher.core.storage import SessionDb
 from dcipher.core.tripstore import TripStore
 from dcipher.server import ingest
-from dcipher.server.ingest import make_ingest_server
 from dcipher.sync import commands as sync_commands
 from dcipher.sync import sync
 from dcipher.sync.sync import BOTH, PULL, PUSH, FileInfo, SyncConfig, make_plan, run_sync
@@ -31,14 +30,14 @@ A = "20270101T100000Z"
 B = "20270102T100000Z"
 
 
+TOKEN = LAPTOP_TOKEN
+
+
 @pytest.fixture
 def nas(tmp_path):
     store = TripStore(tmp_path / "nas", load(REELLES))
-    server = make_ingest_server(store, TOKEN, "127.0.0.1", 0)
-    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-    yield store, SyncConfig(f"http://127.0.0.1:{server.server_address[1]}", TOKEN), server
-    server.shutdown()
-    server.server_close()
+    with ingest_server(store) as server:
+        yield store, SyncConfig(f"http://127.0.0.1:{server.server_address[1]}", TOKEN), server
 
 
 @pytest.fixture
@@ -101,11 +100,11 @@ def test_rien_a_refaire_au_second_passage(nas, laptop):
 
 def test_un_trajet_de_la_carte_arrive_sur_le_laptop(nas, laptop):
     store, config, _ = nas
-    resultat = store.store(trip_bytes(TRAJET), 7, 61000, now=NOW)
+    (session_id,), _ = publish(store, capture(TRAJET), now=NOW)
     rapport = run_sync(config, laptop, now=NOW)
     assert rapport.ok and rapport.pulled == 3
-    base = laptop / resultat.session_id
-    assert base.with_suffix(".bin").read_bytes() == trip_bytes(TRAJET)
+    base = laptop / session_id
+    assert base.with_suffix(".bin").read_bytes() == (store.sessions / f"{session_id}.bin").read_bytes()
     assert (
         base.with_suffix(".sqlite").stat().st_mtime_ns
         == (store.sessions / base.with_suffix(".sqlite").name).stat().st_mtime_ns
@@ -304,7 +303,7 @@ def test_coupure_pendant_un_transfert(nas, laptop, monkeypatch):
 
 def test_coupure_pendant_un_telechargement_rien_ne_traine(nas, laptop, monkeypatch):
     store, config, _ = nas
-    store.store(trip_bytes(TRAJET), 7, 61000, now=NOW)
+    publish(store, capture(TRAJET), now=NOW)
     vrai = http.client.HTTPResponse.read
 
     def coupe(self, *args):
@@ -357,7 +356,7 @@ def test_telechargement_refuse(nas, laptop):
 def trajet_tire(nas, laptop):
     """A board trip published by the NAS, already pulled by the laptop."""
     store, config, _ = nas
-    session_id = store.store(trip_bytes(TRAJET), 7, 61000, now=NOW).session_id
+    (session_id,), _ = publish(store, capture(TRAJET), now=NOW)
     assert run_sync(config, laptop, now=NOW).pulled == 3
     return session_id
 
@@ -479,7 +478,7 @@ def test_prolongement_verifie_par_le_nas(nas):
     assert tete(b"abc", nom=f"{B}.log")[0] == 404
     assert tete(b"abc", nom="pas-une-session.txt")[0] == 400
     assert tete(b"abc", token="faux")[0] == 401
-    assert appel(server, "HEAD", "/api/sessions")[0] == 404
+    assert appel(server, "HEAD", "/api/sessions")[0] == 405  # exists, but not for HEAD
     zeros = "0" * 64
     for requete in (f"prefix_size=x&prefix_sha256={zeros}", f"prefix_size=-1&prefix_sha256={zeros}", "prefix_size=1"):
         assert appel(server, "HEAD", f"/api/session-file/{A}.log?{requete}")[0] == 400
@@ -608,19 +607,20 @@ def env(tmp_path, texte, droits=0o600):
 
 
 def test_reglages(tmp_path):
-    chemin = env(tmp_path, f"# note\nINGEST_URL=http://lan:1\nSYNC_URL=http://ts:2/\nINGEST_TOKEN={TOKEN}\n")
+    chemin = env(tmp_path, f"# note\nINGEST_URL=http://lan:1\nSYNC_URL=http://ts:2/\nSYNC_TOKEN={TOKEN}\n")
     assert sync.load_sync_config(chemin) == SyncConfig("http://ts:2", TOKEN)
-    chemin = env(tmp_path, f"INGEST_URL=http://lan:1\nINGEST_TOKEN={TOKEN}\n")
+    chemin = env(tmp_path, f"INGEST_URL=http://lan:1\nSYNC_TOKEN={TOKEN}\n")
     assert sync.load_sync_config(chemin).url == "http://lan:1"
 
 
 @pytest.mark.parametrize(
     ("texte", "droits", "message"),
     [
-        ("INGEST_TOKEN=x\n", 0o600, "required"),
-        ("SYNC_URL=ftp://x\nINGEST_TOKEN=x\n", 0o600, "required"),
+        ("SYNC_TOKEN=x\n", 0o600, "required"),
+        ("SYNC_URL=ftp://x\nSYNC_TOKEN=x\n", 0o600, "required"),
         ("SYNC_URL=http://x\n", 0o600, "required"),
-        ("SYNC_URL=http://x\nINGEST_TOKEN=x\n", 0o644, "chmod 600"),
+        ("SYNC_URL=http://x\nINGEST_TOKEN=x\n", 0o600, "SYNC_TOKEN"),  # the board's token is not enough
+        ("SYNC_URL=http://x\nSYNC_TOKEN=x\n", 0o644, "chmod 600"),
     ],
 )
 def test_reglages_refuses(tmp_path, texte, droits, message):
@@ -635,7 +635,7 @@ def test_reglages_absents(tmp_path):
 
 def test_commande_codes_de_sortie(nas, laptop, tmp_path, capsys, monkeypatch):
     store, config, _ = nas
-    chemin = env(tmp_path, f"SYNC_URL={config.url}\nINGEST_TOKEN={TOKEN}\n")
+    chemin = env(tmp_path, f"SYNC_URL={config.url}\nSYNC_TOKEN={TOKEN}\n")
     args = ["--out", str(laptop), "--env", str(chemin)]
     session(laptop)
     assert cli.main(["sync", "--dry-run", *args]) == 0
@@ -650,7 +650,7 @@ def test_commande_codes_de_sortie(nas, laptop, tmp_path, capsys, monkeypatch):
     with sync._exclusive(laptop):
         assert cli.main(["sync", *args]) == 0
     assert "already running" in capsys.readouterr().out
-    hors_ligne = env(tmp_path, f"SYNC_URL=http://127.0.0.1:9\nINGEST_TOKEN={TOKEN}\n")
+    hors_ligne = env(tmp_path, f"SYNC_URL=http://127.0.0.1:9\nSYNC_TOKEN={TOKEN}\n")
     assert cli.main(["sync", "--out", str(laptop), "--env", str(hors_ligne)]) == sync_commands.EXIT_SYNC_OFFLINE
     assert "unreachable" in capsys.readouterr().err
     assert cli.main(["sync", "--out", str(laptop), "--env", str(tmp_path / "absent")]) == 2

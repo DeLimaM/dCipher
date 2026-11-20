@@ -4,11 +4,11 @@ import hashlib
 import http.client
 import json
 import struct
-import threading
 import zlib
 from pathlib import Path
 
 import pytest
+from tripdata import BOARD_TOKEN, ingest_server
 
 from dcipher.core.archive import (
     FLAG_FIRST,
@@ -23,10 +23,9 @@ from dcipher.core.archive import (
 from dcipher.core.definitions import load
 from dcipher.core.tripfile import HEADER, MAGIC, parse_trip
 from dcipher.core.tripstore import TripStore
-from dcipher.server.ingest import make_ingest_server
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
-TOKEN = "t" * 40
+TOKEN = BOARD_TOKEN
 CARD = "0a0b0c0d"
 CARD_ID = 0x0A0B0C0D
 
@@ -167,11 +166,8 @@ def test_morceaux_refuses(tmp_path, card, first, body, message):
 @pytest.fixture
 def serveur(tmp_path):
     store = TripStore(tmp_path / "data", load(REELLES))
-    server = make_ingest_server(store, TOKEN, "127.0.0.1", 0)
-    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-    yield server, store
-    server.shutdown()
-    server.server_close()
+    with ingest_server(store) as server:
+        yield server, store
 
 
 def put(server, query, body, token=TOKEN):

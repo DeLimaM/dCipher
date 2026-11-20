@@ -17,6 +17,7 @@ from dcipher import cli
 from dcipher.core.decoder import Event, Sample
 from dcipher.core.definitions import load
 from dcipher.core.storage import SessionDb
+from dcipher.core.web import Access, cacheable, make_handler, networks
 from dcipher.viewer import measures, sessions, webserver
 from dcipher.viewer.analysis import (
     HOLD_CAP_SECONDS,
@@ -41,7 +42,7 @@ from dcipher.viewer.analysis import (
 )
 from dcipher.viewer.measures import RATE_SIGNAL
 from dcipher.viewer.sessions import SessionStore
-from dcipher.viewer.webserver import ResponseCache, make_payload, make_server
+from dcipher.viewer.webserver import Dashboard, ResponseCache, make_server
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
 T0 = 1_000_000.0
@@ -869,7 +870,7 @@ def test_serveur_en_lecture_seule(serveur, methode):
     conn = http.client.HTTPConnection("127.0.0.1", serveur.server_address[1], timeout=5)
     conn.request(methode, "/api/sessions", body=b"{}")
     response = conn.getresponse()
-    assert response.status == 405 and json.loads(response.read()) == {"error": "read-only"}
+    assert response.status == 405 and json.loads(response.read()) == {"error": "method not allowed"}
     conn.close()
 
 
@@ -955,7 +956,9 @@ def test_direct_envoie_les_nouvelles_lignes_puis_la_fin(tmp_path, defs):
         tmp_path / "20261107T120000Z.sqlite", defs, [(0.0, "rpm", 800.0), (0.0, "fuel_counter", 10.0)], ended=False
     )
     magasin = SessionStore(tmp_path, defs)
-    server = webserver.ThreadingHTTPServer(("127.0.0.1", 0), webserver.make_handler(magasin, set(), poll=0.05))
+    server = webserver.ThreadingHTTPServer(
+        ("127.0.0.1", 0), make_handler("dash", Dashboard(magasin, poll=0.05).routes(), Access())
+    )
     server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
@@ -989,7 +992,9 @@ def test_direct_entretient_la_connexion_et_supporte_la_deconnexion(tmp_path, def
     magasin = SessionStore(tmp_path, defs)
     horloge = iter(range(0, 10000, 10))
     monkeypatch.setattr(sessions.time, "monotonic", lambda: float(next(horloge)))
-    server = webserver.ThreadingHTTPServer(("127.0.0.1", 0), webserver.make_handler(magasin, set(), poll=0.01))
+    server = webserver.ThreadingHTTPServer(
+        ("127.0.0.1", 0), make_handler("dash", Dashboard(magasin, poll=0.01).routes(), Access())
+    )
     server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
@@ -1131,7 +1136,8 @@ def test_empreinte_perimee_renvoie_le_contenu(serveur):
 
 def test_erreur_jamais_en_304(serveur):
     premiere, _ = demande(serveur, "/api/session/inconnue/data")
-    reponse, _ = demande(serveur, "/api/session/inconnue/data", If_None_Match=premiere.getheader("ETag"))
+    assert premiere.status == 404 and premiere.getheader("ETag") is None  # nothing to revalidate
+    reponse, _ = demande(serveur, "/api/session/inconnue/data", If_None_Match='"x"')
     assert reponse.status == 404
 
 
@@ -1254,11 +1260,12 @@ def test_fichier_statique_relu_s_il_change(serveur, tmp_path, monkeypatch):
 
 
 def test_gros_fichier_compresse_une_fois():
-    charge = make_payload(b"a" * 5000, 6)
-    assert charge.gz is not None and len(charge.gz) < 5000 and charge.size == 5000 + len(charge.gz)
-    assert make_payload(b"a" * 5000, None).gz is None
-    assert make_payload(b"a" * 10, 6).gz is None
-    assert make_payload(b"a", 6).etag == make_payload(b"a", None).etag != make_payload(b"b", 6).etag
+    charge = cacheable(b"a" * 5000, "text/plain", 6)
+    assert charge.gz is not None and len(charge.gz) < 5000
+    assert webserver.response_size(charge) == 5000 + len(charge.gz)
+    assert cacheable(b"a" * 5000, "text/plain", None).gz is None
+    assert cacheable(b"a" * 10, "text/plain", 6).gz is None
+    assert cacheable(b"a", "x", 6).etag == cacheable(b"a", "x", None).etag != cacheable(b"b", "x", 6).etag
 
 
 def test_pistes_sans_bibliotheque_et_dessinees_par_couches():
@@ -1399,3 +1406,15 @@ def test_actions_du_conducteur_sur_la_page_d_un_trajet_seulement():
 
 def test_health_reports_the_build(serveur):
     assert get_json(serveur, "/api/health") == {"ok": True, "build": "dev"}
+
+
+def test_client_hors_des_reseaux_permis_refuse_et_journalise(store, capsys):
+    server = make_server(store, "0.0.0.0", 0, allow_from=networks(["100.64.0.0/10"]))
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+    thread.start()
+    try:
+        assert get(server, "/api/sessions")[0] == 403
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert "dash: client 127.0.0.1 refused" in capsys.readouterr().out

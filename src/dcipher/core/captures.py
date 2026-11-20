@@ -1,13 +1,10 @@
-"""Captures received from the board, and the trips drawn from them.
+"""Trips drawn from the board's captures.
 
-A capture is what the board recorded without interruption; it arrives in chunks (`append`) or whole, or both
-(`finish` only adds what is missing). The received file is the only reference: its size is the offset confirmed to the
-board, and it is never deleted. `TripCutter` decides trips as data comes in. An open trip fills up live; at its end,
-it is rebuilt from the captures, without the minutes spent with the engine off.
-
-The whole-bus archive (`archive.py`) writes its captures itself: `received` only cuts and decodes them, from
-`data_dir`. Captures are read in blocks: memory use does not depend on their size.
-No path to the bus.
+A capture is what the board recorded without interruption. The whole-bus archive (`archive.py`) writes it into
+`data_dir` as its sectors arrive, and is the only reference: never deleted. `received` cuts and decodes each new chunk:
+`TripCutter` decides trips as data comes in, an open trip fills up live, and at its end it is rebuilt from the
+captures, without the minutes spent with the engine off. Captures are read in blocks: memory use does not depend on
+their size. No path to the bus.
 """
 
 from __future__ import annotations
@@ -20,7 +17,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, BinaryIO, NamedTuple
+from typing import Any, BinaryIO
 
 from .. import __version__
 from .decoder import Event
@@ -44,14 +41,10 @@ from .tripfile import (
     TripTime,
     TripWriter,
     anchor_start,
-    parse_header,
     parse_trip,
 )
 
 IFACE = "esp32"
-
-
-MAX_CAPTURE_BYTES = 32 * 1024 * 1024  # more than the board's log
 
 
 SETTLE_SECONDS = 150.0  # nothing received for this long: the engine has been off for more than 2 min, trip finished
@@ -73,16 +66,10 @@ CHAIN_TOLERANCE_S = 90.0
 REDATE_MAX_S = 90.0
 
 
-class LiveResult(NamedTuple):
-    offset: int
-    session_id: str | None
-    accepted: bool
-
-
 Date = Callable[[Trip, int, int, float], TripTime]
 Allocate = Callable[[float], str]
 # Trip rebuilt in a temporary file of `sessions`: identifier, file, last capture cut, time.
-Publish = Callable[[str, Path, bool, TripTime], bool]
+Publish = Callable[[str, Path, bool, TripTime], None]
 
 
 @dataclass
@@ -117,14 +104,11 @@ class CaptureStore:
         date: Date,
         allocate: Allocate,
         publish: Publish,
-        *,
-        data_dir: Path | None = None,
-        cut: bool = True,
+        data_dir: Path,
     ):
-        """`data_dir`: where the captures are, if someone else writes them. `cut` false: captures kept, no trip."""
+        """`folder`: the cutting state (metadata, manifests); `data_dir`: the captures, written by the archive."""
         self.folder = folder
-        self.data_dir = data_dir or folder
-        self.cut = cut
+        self.data_dir = data_dir
         self.trips = folder / "trips"
         self.sessions = sessions
         self.defs = defs
@@ -143,8 +127,6 @@ class CaptureStore:
         self._open: _OpenTrip | None = None
         self._settled: _Settled | None = None
         self._broken: set[str] = set()
-        self._touched: list[str] = []
-        self._decoded = True
         self._last_received = time.time()
         self.trips.mkdir(parents=True, exist_ok=True)
 
@@ -173,9 +155,6 @@ class CaptureStore:
         except OSError:
             return 0
 
-    def _read(self, stem: str) -> bytes:
-        return self._data(stem).read_bytes() if self._size(stem) else b""
-
     def _adopt(self, stem: str, meta: dict[str, Any]) -> None:
         self._stem, self._stream = stem, TripStream()
         self._start, self._source, self._approximate = (
@@ -198,7 +177,7 @@ class CaptureStore:
             iface=IFACE,
             mode=self._mode,
             raw_file=f"{trip.session_id}.log",
-            tool_version=f"{__version__} carte {self._firmware}",
+            tool_version=f"{__version__} board {self._firmware}",
             started_utc=utc_iso(trip.t0),
             rollback_journal=True,
         )
@@ -226,7 +205,6 @@ class CaptureStore:
         self._open = _OpenTrip(session_id, t0, self._source, self._approximate, [self._stem], done)
         if not done:
             self._new_writer(self._open)
-        self._touched.append(session_id)
 
     def _anchored_start(self, stem: str) -> float | None:
         return next((s for record in TripReader(self._data(stem)) if (s := anchor_start(record)) is not None), None)
@@ -314,11 +292,10 @@ class CaptureStore:
             truncated, when = self._write_trip(trip, last_engine, out)
             out.flush()
             os.fsync(out.fileno())
-        ok = self.publish(trip.session_id, built, truncated, when)
+        self.publish(trip.session_id, built, truncated, when)
         self._manifest(trip.captures[0], trip.t0).write_text(
             json.dumps({"session": trip.session_id, "done": True}), encoding="utf-8"
         )
-        self._decoded = self._decoded and ok
 
     def _stop_open_trip(self) -> None:
         cut = self._cutter.stop()
@@ -326,8 +303,6 @@ class CaptureStore:
             self._end_trip(cut.ts)
 
     def _ingest(self, data: bytes) -> None:
-        if not self.cut:
-            return
         for record in self._stream.feed(data):
             ts = self._start + record.ms / 1000
             if isinstance(record, TripFrame):
@@ -363,7 +338,6 @@ class CaptureStore:
             "approximate": when.approximate,
             "mode": header.mode,
             "firmware": header.firmware,
-            "complete": False,
             "prior": prior,
         }
         self._meta_path(stem).write_text(json.dumps(meta), encoding="utf-8")
@@ -420,8 +394,8 @@ class CaptureStore:
                         self._replay(earlier, trip)
                 trip.captures.append(stem)
             self._ingest_file(stem)
-            if self._open is not None and self._open.done and not meta.get("complete"):
-                # Published by settle() before the restart, capture not finished: the rest must be able to attach to it.
+            if self._open is not None and self._open.done:
+                # Published by settle() before the restart: the rest of the capture must be able to attach to it.
                 trip, cutter = self._open, self._cutter
                 self._stop_open_trip()
                 self._settled = _Settled(trip, stem, cutter.last_engine, cutter.last_ts)
@@ -448,42 +422,6 @@ class CaptureStore:
         trip = self._open
         return {trip.session_id} if trip is not None and not trip.done else set()
 
-    def _session(self) -> str | None:
-        return self._open.session_id if self._open is not None else None
-
-    def append(
-        self, boot: int, session: int, offset: int, chunk: bytes, uptime_ms: int, now: float | None = None
-    ) -> LiveResult:
-        """Adds a chunk. Refused if the board is not at the NAS offset: the answer tells it where to resume."""
-        now = time.time() if now is None else now
-        stem = f"{boot}-{session}"
-        with self._lock:
-            if stem in self._broken:
-                raise TripFormatError("capture déjà refusée")
-            current = self._size(stem)
-            if offset != current:
-                return LiveResult(current, self._session(), False)
-            if current + len(chunk) > MAX_CAPTURE_BYTES:
-                raise TripFormatError("capture trop longue")
-            if self._meta(stem) is None:
-                header = parse_header(chunk)
-                if header.boot_id != boot or header.session != session:
-                    raise TripFormatError("en-tête d'une autre capture")
-                self._begin(stem, header, self.date(header, boot, uptime_ms, now))
-            # On disk first: a trip that ends in this chunk is rebuilt from the capture.
-            with self._data(stem).open("ab") as fh:
-                fh.write(chunk)
-            if stem == self._stem:
-                try:
-                    self._continue_settled(chunk, current)
-                    self._ingest(chunk)
-                except TripFormatError:
-                    os.truncate(self._data(stem), current)  # the capture only contains valid data: recovery rereads it
-                    self._broken.add(stem)
-                    raise
-            self._last_received = now
-            return LiveResult(current + len(chunk), self._session(), True)
-
     def received(
         self, stem: str, offset: int, chunk: bytes, boot: int, uptime_ms: int, now: float | None = None
     ) -> None:
@@ -498,7 +436,7 @@ class CaptureStore:
             try:
                 if self._meta(stem) is None:
                     if offset:
-                        raise TripFormatError("capture sans son début")
+                        raise TripFormatError("capture without its start")
                     first = parse_trip(chunk)  # the whole chunk: a time anchor may already be in it
                     self._begin(stem, first, self._chained(first, self.date(first, boot, uptime_ms, now)))
                 if stem == self._stem:
@@ -506,32 +444,8 @@ class CaptureStore:
                     self._ingest(chunk)
             except TripFormatError as exc:
                 self._broken.add(stem)
-                print(f"ingest: capture {stem} écartée du découpage : {exc}", flush=True)
+                print(f"ingest: capture {stem} left out of the cutting: {exc}", flush=True)
             self._last_received = now
-
-    def finish(self, trip: Trip, body: bytes, when: TripTime, now: float) -> tuple[list[str], bool]:
-        """The whole capture, hash checked: only adds the end that did not arrive live."""
-        stem = f"{trip.boot_id}-{trip.session}"
-        with self._lock:
-            self._touched = [self._open.session_id] if self._open is not None and not self._open.done else []
-            self._decoded = True
-            known = self._read(stem)
-            if known and not body.startswith(known):
-                raise TripFormatError("capture différente de ce qui a été reçu")
-            if self._meta(stem) is None:
-                self._begin(stem, trip, when)
-            tail = body[len(known) :]
-            if tail:
-                with self._data(stem).open("ab") as fh:
-                    fh.write(tail)
-            if stem == self._stem and tail:
-                self._continue_settled(tail, len(known))
-                self._ingest(tail)
-            meta = self._meta(stem)
-            assert meta is not None
-            self._meta_path(stem).write_text(json.dumps({**meta, "complete": True}), encoding="utf-8")
-            self._last_received = now
-            return list(dict.fromkeys(self._touched)), self._decoded
 
     def settle(self, now: float | None = None) -> None:
         """To call regularly: the board may have lost power without saying anything."""
@@ -571,11 +485,3 @@ class CaptureStore:
         for earlier in trip.captures[:-1]:
             self._replay(earlier, trip)
         self._replay(settled.stem, trip, known)
-        self._touched.append(trip.session_id)
-
-    def flush(self) -> tuple[list[str], bool]:
-        """Nothing else will arrive: the open trip ends right away."""
-        with self._lock:
-            self._settled = None
-            self._stop_open_trip()
-            return list(dict.fromkeys(self._touched)), self._decoded

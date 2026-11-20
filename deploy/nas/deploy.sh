@@ -1,21 +1,38 @@
 #!/usr/bin/env bash
 # Deploys the working tree to the NAS in one command, without sudo:
-#   checks (make check), copy of the previous code, rsync, owner 568, app.redeploy, health check of both services
-#   (the build they report must be the one just copied). On failure, the previous code is put back and redeployed.
+#   checks (make check), copy of the previous code, rsync, owner 568, then app.update if compose.yaml differs from
+#   the running app (app.redeploy otherwise), health check of both services (the build they report must be the one
+#   just copied, also through the reverse proxy). On failure, the previous code and compose are put back.
 # Usage: deploy/nas/deploy.sh [--skip-checks]   |   deploy/nas/deploy.sh --rollback
-# Environment: DCIPHER_SSH (ssh host, default nas), DCIPHER_NAS_IP (address for the health checks).
+# Environment: DCIPHER_SSH (ssh host, default nas), DCIPHER_NAS_IP (address for the health checks),
+#   DCIPHER_PUBLIC_URL (dashboard behind the reverse proxy; empty: not checked).
 set -euo pipefail
 
 ssh_host="${DCIPHER_SSH:-nas}"
 nas_ip="${DCIPHER_NAS_IP:-100.99.89.56}"
+public_url="${DCIPHER_PUBLIC_URL-https://dcipher.mdelima.fr}"
 root=/mnt/apps/dCipher
 repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 
 remote() { ssh -o BatchMode=yes "$ssh_host" "$@"; }
 
+# Owner 568, then the app restarted on the code in src: app.update with src's compose.yaml if it differs from the
+# running one (the update recreates the containers), app.redeploy otherwise.
 own_and_redeploy() {
-    remote "midclt call -j filesystem.chown '{\"path\": \"$root/src\", \"uid\": 568, \"gid\": 568, \"options\": {\"recursive\": true}}' >/dev/null 2>&1 &&
-            midclt call -j app.redeploy dcipher >/dev/null 2>&1"
+    remote "midclt call -j filesystem.chown '{\"path\": \"$root/src\", \"uid\": 568, \"gid\": 568, \"options\": {\"recursive\": true}}' >/dev/null 2>&1"
+    remote "python3 - $root/src/deploy/nas/compose.yaml" <<'PY'
+import json, subprocess, sys, yaml
+
+def midclt(*args):
+    return subprocess.run(["midclt", "call", *args], check=True, capture_output=True, text=True).stdout
+
+text = open(sys.argv[1], encoding="utf-8").read()
+if yaml.safe_load(text) == json.loads(midclt("app.config", "dcipher")):
+    midclt("-j", "app.redeploy", "dcipher")
+else:
+    print("deploy: compose.yaml changed, app.update", file=sys.stderr)
+    midclt("-j", "app.update", "dcipher", json.dumps({"custom_compose_config_string": text}))
+PY
 }
 
 # Prints the build reported by a service, empty if it does not answer.
@@ -24,10 +41,20 @@ build_of() {
         python3 -c 'import json, sys; print(json.load(sys.stdin).get("build", ""))' 2>/dev/null || true
 }
 
-# Waits until both services report `$1` (60 s at most).
+# Build reported by the dashboard behind the reverse proxy; `$1` itself when not checked.
+public_build_of() {
+    if [[ -z "$public_url" ]]; then
+        echo "$1"
+        return
+    fi
+    curl -fsS --max-time 3 "$public_url/api/health" 2>/dev/null |
+        python3 -c 'import json, sys; print(json.load(sys.stdin).get("build", ""))' 2>/dev/null || true
+}
+
+# Waits until both services, and the dashboard through the proxy, report `$1` (90 s at most).
 wait_for() {
-    for _ in $(seq 60); do
-        if [[ "$(build_of 30131)" == "$1" && "$(build_of 30130)" == "$1" ]]; then
+    for _ in $(seq 90); do
+        if [[ "$(build_of 30131)" == "$1" && "$(build_of 30130)" == "$1" && "$(public_build_of "$1")" == "$1" ]]; then
             return 0
         fi
         sleep 1
@@ -61,9 +88,8 @@ rsync -a --delete --chmod=D770,F660 --no-owner --no-group \
     --exclude .git --exclude .venv --exclude __pycache__ --exclude '*.egg-info' --exclude BUILD \
     ./ "$ssh_host:$root/src/" || [[ $? -eq 23 ]]
 echo "$build" | remote "cat > $root/src/BUILD"
-own_and_redeploy
 
-if wait_for "$build"; then
+if own_and_redeploy && wait_for "$build"; then
     echo "deploy: $build running on the NAS ($((SECONDS - start)) s)"
 else
     echo "deploy: $build did not come up" >&2

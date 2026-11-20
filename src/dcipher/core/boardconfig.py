@@ -7,7 +7,7 @@ new ones as soon as it gets them over a known Wi-Fi:
   provisioned name is never replaced, four networks in all);
 - `HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL`: phone hotspot and Tailscale, all four or none;
 - `POLL`: 0 turns polling off; 1 only keeps it on if the provisioning allowed it (the NAS never turns transmission on).
-`INGEST_URL`, `INGEST_TOKEN` and `BENCH` (provisioning only) and `SYNC_URL` (laptop only) are ignored, so
+`INGEST_URL`, `INGEST_TOKEN` and `BENCH` (provisioning only), `SYNC_URL` and `SYNC_TOKEN` (laptop only) are ignored, so
 `board.env` can be copied as is. Any other key is refused: a typo does not go unnoticed. The limits match the
 firmware's (`tripconf.h`): a text the board would refuse is never served.
 
@@ -33,7 +33,7 @@ URL_MAX = 95
 KEY_MAX = 127
 NETWORK_KEYS = [("WIFI_SSID", "WIFI_PASS")] + [(f"WIFI_SSID_{n}", f"WIFI_PASS_{n}") for n in range(1, MAX_NETWORKS)]
 HOTSPOT_KEYS = ("HOTSPOT_SSID", "HOTSPOT_PASS", "TS_AUTHKEY", "TS_URL")
-IGNORED_KEYS = ("INGEST_URL", "INGEST_TOKEN", "BENCH", "SYNC_URL")
+IGNORED_KEYS = ("INGEST_URL", "INGEST_TOKEN", "BENCH", "SYNC_URL", "SYNC_TOKEN")
 KNOWN_KEYS = {k for pair in NETWORK_KEYS for k in pair} | set(HOTSPOT_KEYS) | set(IGNORED_KEYS) | {"POLL"}
 
 
@@ -153,5 +153,5 @@ class BoardConfigFile:
                 self._config, self._error = board_config(parse_env(path.read_text(encoding="utf-8")), self._secret), ""
             except (BoardConfigError, OSError, UnicodeDecodeError) as exc:
                 self._config, self._error = None, str(exc) if isinstance(exc, BoardConfigError) else type(exc).__name__
-                print(f"ingest: réglages de la carte refusés, elle garde les siens : {self._error}", flush=True)
+                print(f"ingest: board settings refused, the board keeps its own: {self._error}", flush=True)
         return self._config, self._error

@@ -18,11 +18,11 @@ from dcipher.core.archive import FLAG_FIRST, SECTOR_SIZE
 from dcipher.core.boardconfig import BoardConfigFile
 from dcipher.core.definitions import load
 from dcipher.core.tripfile import HEADER, MAGIC
-from dcipher.core.tripstore import TRIPS_FROM_ARCHIVE, TripStore
-from dcipher.server.ingest import make_ingest_server
+from dcipher.core.tripstore import TripStore
+from dcipher.server.ingest import make_ingest_server, token_access
 
 DEFS = Path(__file__).resolve().parents[2] / "definitions.yaml"
-TOKEN = "c" * 40
+BOARD_TOKEN, LAPTOP_TOKEN = "c" * 40, "d" * 40
 CARD, CARD_ID = "0a0b0c0d", 0x0A0B0C0D
 SESSION = "20270101T100000Z.log"
 
@@ -45,15 +45,19 @@ def server(tmp_path):
     config = tmp_path / "config" / "board.env"
     config.parent.mkdir()
     config.write_text("WIFI_SSID=Home\nWIFI_PASS=secret-password\n")
-    store = TripStore(tmp_path / "data", load(DEFS), trips_from=TRIPS_FROM_ARCHIVE)
-    srv = make_ingest_server(store, TOKEN, "127.0.0.1", 0, BoardConfigFile(config))
+    store = TripStore(tmp_path / "data", load(DEFS))
+    access = token_access(BOARD_TOKEN, LAPTOP_TOKEN)
+    srv = make_ingest_server(store, access, "127.0.0.1", 0, BoardConfigFile(config), None)
     threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     yield srv
     srv.shutdown()
     srv.server_close()
 
 
-def call(srv, method, path, body=None, token=TOKEN, headers=None):
+def call(srv, method, path, body=None, token="", headers=None):
+    """`token` empty: the client's own, the laptop's for session files, the board's otherwise; None: no token."""
+    if token == "":
+        token = LAPTOP_TOKEN if path.startswith(("/api/session", "/api/sessions")) else BOARD_TOKEN
     conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
     sent = {"Authorization": f"Bearer {token}"} if token else {}
     conn.request(method, path, body=body, headers={**sent, **(headers or {})})

@@ -1,28 +1,37 @@
 """Trips drawn from the whole-bus archive: block reading and writing, cutting, live, recovery, dating."""
 
 import hashlib
-import http.client
 import io
 import itertools
 import json
 import sqlite3
-import struct
-import threading
-import zlib
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
+from tripdata import (
+    BOARD_TOKEN,
+    CARD,
+    NOW,
+    ROULAGE,
+    autre,
+    bins,
+    bus_store,
+    call,
+    capture,
+    frame,
+    ingest_server,
+    moteur,
+    sector,
+    sectors,
+    varint,
+)
 
-from dcipher import cli
 from dcipher.core import captures as captures_module
 from dcipher.core import tripfile
 from dcipher.core.archive import FLAG_FIRST, PAYLOAD_MAX, SECTOR_SIZE
 from dcipher.core.captures import SETTLE_SECONDS
-from dcipher.core.definitions import load
 from dcipher.core.tripfile import (
     HEADER,
-    MAGIC,
     Trip,
     TripEvent,
     TripFormatError,
@@ -31,67 +40,6 @@ from dcipher.core.tripfile import (
     TripWriter,
     parse_trip,
 )
-from dcipher.core.tripstore import TRIPS_FROM_ARCHIVE, TripStore
-from dcipher.server import commands as server_commands
-from dcipher.server.ingest import make_ingest_server
-
-REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
-TOKEN = "t" * 40
-CARD = "0a0b0c0d"
-CARD_ID = 0x0A0B0C0D
-NOW = 1_800_000_000.0
-
-
-def varint(value):
-    out = bytearray()
-    while True:
-        byte = value & 0x7F
-        value >>= 7
-        out.append(byte | (0x80 if value else 0))
-        if not value:
-            return bytes(out)
-
-
-def frame(delay, can_id, data):
-    return varint(delay) + (len(data) << 11 | can_id).to_bytes(2, "little") + data
-
-
-def moteur(delai, regime=1600):
-    return frame(delai, 0x186, (regime * 8).to_bytes(2, "big") + bytes(6))
-
-
-def autre(delai, can_id=0x123):
-    """Frame missing from definitions.yaml: a filter would have dropped it."""
-    return frame(delai, can_id, bytes(range(8)))
-
-
-def capture(records, session=1, boot=7, start=1000):
-    return HEADER.pack(MAGIC, 1, 0, 0, boot, session, start, b"auto-20-wican") + records
-
-
-def sector(seq, payload, session=1, flags=0):
-    head = struct.pack("<IIIIHBB", 0x52414344, CARD_ID, seq, session, len(payload), flags, 0)
-    raw = head + struct.pack("<I", zlib.crc32(payload, zlib.crc32(head))) + b"\xff" * 8 + payload
-    return raw + bytes(SECTOR_SIZE - len(raw))
-
-
-def sectors(body, first, session=1):
-    """A capture split into sectors, the first one flagged: (sectors, number of the next one)."""
-    parts = [body[i : i + PAYLOAD_MAX] for i in range(0, len(body), PAYLOAD_MAX)]
-    raw = b"".join(sector(first + k, p, session, FLAG_FIRST if k == 0 else 0) for k, p in enumerate(parts))
-    return raw, first + len(parts)
-
-
-# One minute of whole bus: engine speed every 100 ms, other frames in between.
-ROULAGE = b"".join(moteur(50) + autre(25) + autre(25, 0x7FF) for _ in range(600))
-
-
-def bus_store(tmp_path):
-    return TripStore(tmp_path / "data", load(REELLES), trips_from=TRIPS_FROM_ARCHIVE)
-
-
-def bins(store):
-    return sorted(store.sessions.glob("*.bin"))
 
 
 def rows(store, session_id):
@@ -291,7 +239,7 @@ def test_capture_illisible_ecartee_sans_bloquer_l_archive(tmp_path, capsys):
     abimee = capture(moteur(0) + varint(0) + (15 << 11 | 0x100).to_bytes(2, "little"))  # dlc 15 impossible
     raw, suivant = sectors(abimee, 1)
     resultat = store.receive_archive(CARD, 1, raw, now=NOW)
-    assert resultat.stored == 1 and "écartée du découpage" in capsys.readouterr().out
+    assert resultat.stored == 1 and "left out of the cutting" in capsys.readouterr().out
     store.receive_archive(CARD, 1, raw, now=NOW)  # resend: nothing more
     bonne, _ = sectors(capture(moteur(0) + moteur(100), session=2), suivant, session=2)
     store.receive_archive(CARD, suivant, bonne, now=NOW + 1)
@@ -301,32 +249,9 @@ def test_capture_illisible_ecartee_sans_bloquer_l_archive(tmp_path, capsys):
 def test_capture_sans_son_debut_ecartee(tmp_path, capsys):
     bus = bus_store(tmp_path)._bus_store(CARD)
     bus.received("0000000009", 4064, autre(0), 0, 0, NOW)
-    assert "sans son début" in capsys.readouterr().out
+    assert "without its start" in capsys.readouterr().out
     bus.received("0000000009", 4064, autre(0), 0, 0, NOW)  # already set aside: silent
     assert capsys.readouterr().out == ""
-
-
-def test_captures_filtrees_gardees_sans_trajet_quand_l_archive_decide(tmp_path):
-    store = bus_store(tmp_path)
-    filtree = capture(moteur(0) + moteur(1000), session=3)
-    gardee = store.store(filtree, 7, 61000, now=NOW)
-    assert gardee.session_id == "capture-7-3" and bins(store) == []
-    assert (store.root / "captures" / "7-3.bin").read_bytes() == filtree
-    direct = store.captures.append(7, 4, 0, capture(moteur(0), session=4), 1500, NOW)
-    assert direct.accepted and direct.session_id is None
-
-
-def test_archive_seulement_gardee_quand_les_captures_decident(tmp_path):
-    store = TripStore(tmp_path / "data", load(REELLES))
-    store.receive_archive(CARD, 1, sectors(capture(ROULAGE), 1)[0], now=NOW)
-    store.settle(NOW + SETTLE_SECONDS)
-    assert bins(store) == [] and not (store.root / "bus").exists()
-    assert (store.root / "archive" / CARD / "0000000001.bin").exists()
-
-
-def test_source_de_trajets_inconnue(tmp_path):
-    with pytest.raises(ValueError, match="inconnue"):
-        TripStore(tmp_path / "data", load(REELLES), trips_from="laptop")
 
 
 def test_reprise_ignore_ce_qui_n_est_pas_un_dossier_de_carte(tmp_path):
@@ -340,21 +265,12 @@ def test_reprise_ignore_ce_qui_n_est_pas_un_dossier_de_carte(tmp_path):
 
 @pytest.fixture
 def serveur(tmp_path):
-    store = bus_store(tmp_path)
-    server = make_ingest_server(store, TOKEN, "127.0.0.1", 0)
-    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-    yield server
-    server.shutdown()
-    server.server_close()
+    with ingest_server(bus_store(tmp_path)) as server:
+        yield server
 
 
 def put(server, query, body):
-    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
-    conn.request("PUT", f"/api/archive?{query}", body=body, headers={"Authorization": f"Bearer {TOKEN}"})
-    response = conn.getresponse()
-    status, payload = response.status, json.loads(response.read() or b"{}")
-    conn.close()
-    return status, payload
+    return call(server, "PUT", f"/api/archive?{query}", body, token=BOARD_TOKEN)
 
 
 def test_http_heure_de_la_carte_facultative(serveur):
@@ -366,30 +282,6 @@ def test_http_heure_de_la_carte_facultative(serveur):
     status, reponse = put(serveur, f"card={CARD}&first=1&count={count}&sha256={sha}&boot=7&uptime_ms=61000", raw)
     assert status == 200 and reponse["stored"] == count
     assert len(serveur.store.session_ids()) == 1
-
-
-def test_commande_ingest_source_des_trajets(monkeypatch, tmp_path):
-    jeton = tmp_path / "jeton"
-    jeton.write_text(TOKEN)
-    vus = []
-
-    class FauxServeur:
-        server_address = ("127.0.0.1", 8766)
-
-        def serve_forever(self):
-            raise KeyboardInterrupt
-
-        def server_close(self):
-            pass
-
-    def faux(store, *args):
-        vus.append(store.trips_from)
-        return FauxServeur()
-
-    monkeypatch.setattr(server_commands, "make_ingest_server", faux)
-    racine = str(tmp_path / "d")
-    assert cli.main(["ingest", "--root", racine, "--token-file", str(jeton), "--trips-from", "archive"]) == 0
-    assert vus == ["archive"]
 
 
 def test_reprise_quand_la_derniere_capture_a_disparu(tmp_path):
@@ -520,7 +412,7 @@ def test_http_heure_de_reception_prise_avant_le_corps(serveur, monkeypatch):
 
         monotonic = staticmethod(lambda: 0.0)
 
-    monkeypatch.setattr("dcipher.server.ingest.time", Horloge)
+    monkeypatch.setattr("dcipher.core.web.time", Horloge)
     raw, _ = sectors(capture(moteur(0) + moteur(100), start=1000), 1)
     sha = hashlib.sha256(raw).hexdigest()
     count = len(raw) // SECTOR_SIZE
@@ -528,3 +420,124 @@ def test_http_heure_de_reception_prise_avant_le_corps(serveur, monkeypatch):
     assert status == 200
     (ouvert,) = serveur.store.session_ids()
     assert ouvert == datetime.fromtimestamp(NOW + 7.0 - 60, UTC).strftime("%Y%m%dT%H%M%SZ")
+
+
+# ------------------------------------------------- reattach, restart, captures straddled ----
+
+
+def envoi(store, body, first, session, now=NOW, uptime_ms=61000):
+    """Sends a capture without letting the trip close; returns the number of the next sector."""
+    raw, following = sectors(body, first, session)
+    store.receive_archive(CARD, first, raw, 7, uptime_ms, now)
+    return following
+
+
+def morceaux(first, session, *payloads):
+    """A capture in sectors of chosen payloads (the board writes partial sectors when it syncs)."""
+    return [sector(first + k, p, session, FLAG_FIRST if k == 0 else 0) for k, p in enumerate(payloads)]
+
+
+def frames_publiees(store):
+    return [[f.ms for f in parse_trip(b.read_bytes()).frames] for b in bins(store)]
+
+
+def test_trajet_a_cheval_sur_deux_captures_survit_a_un_redemarrage_du_service(tmp_path):
+    store = bus_store(tmp_path)
+    suivant = envoi(store, capture(moteur(0) + moteur(1000), session=1, start=1000), 1, 1)
+    envoi(store, capture(moteur(0) + moteur(1000), session=2, start=5000), suivant, 2)
+    (ouvert,) = store.session_ids()
+    relance = bus_store(tmp_path)  # same folder, nothing left in memory: replayed from both captures
+    assert relance.session_ids() == {ouvert}
+    relance.settle(NOW + SETTLE_SECONDS)
+    assert [b.stem for b in bins(relance)] == [ouvert]
+    assert frames_publiees(relance) == [[0, 1000, 4000, 5000]]
+    avant = bins(relance)[0].stat().st_mtime_ns
+    encore = bus_store(tmp_path)  # published since: replayed without being written again
+    assert encore.session_ids() == set() and bins(encore)[0].stat().st_mtime_ns == avant
+
+
+def test_reprise_ne_republie_pas_un_trajet_fini(tmp_path):
+    store = bus_store(tmp_path)
+    envoi(store, capture(moteur(0) + autre(130000)), 1, 1, uptime_ms=200_000)
+    (publie,) = bins(store)  # engine off for more than CUT_AFTER_S inside the capture: published on reception
+    avant = publie.stat().st_mtime_ns
+    relance = bus_store(tmp_path)
+    relance.settle(NOW + SETTLE_SECONDS)
+    assert bins(relance) == [publie] and publie.stat().st_mtime_ns == avant
+
+
+def test_redemarrage_du_service_pendant_la_pause_recolle_aussi(tmp_path):
+    raw, _ = sectors(capture(ROULAGE), 1)
+    store = bus_store(tmp_path)
+    store.receive_archive(CARD, 1, raw[:SECTOR_SIZE], now=NOW)
+    store.settle(NOW + SETTLE_SECONDS)
+    (premier,) = bins(store)
+    relance = bus_store(tmp_path)  # restarted before the rest arrived
+    assert relance.session_ids() == set()
+    relance.receive_archive(CARD, 2, raw[SECTOR_SIZE:], now=NOW + 2 * SETTLE_SECONDS)
+    assert relance.session_ids() == {premier.stem}
+    relance.settle(NOW + 4 * SETTLE_SECONDS)
+    assert [b.stem for b in bins(relance)] == [premier.stem]
+    assert len(parse_trip(premier.read_bytes()).frames) == 3 * 600
+
+
+def test_morceau_sans_trame_entiere_attend_le_suivant_pour_recoller(tmp_path):
+    store = bus_store(tmp_path)
+    suite = moteur(30000)
+    a, b, c = morceaux(1, 1, capture(autre(0) + moteur(1000)), suite[:2], suite[2:])
+    store.receive_archive(CARD, 1, a, now=NOW)
+    store.settle(NOW + SETTLE_SECONDS)
+    store.receive_archive(CARD, 2, b, now=NOW + SETTLE_SECONDS + 1)
+    assert store.session_ids() == set()  # nothing whole yet: no decision
+    store.receive_archive(CARD, 3, c, now=NOW + SETTLE_SECONDS + 2)
+    store.settle(NOW + 3 * SETTLE_SECONDS)
+    assert frames_publiees(store) == [[0, 30000]]  # what preceded the engine stays out, even when replayed
+
+
+def test_suite_en_retard_apres_l_arret_du_moteur_ouvre_un_autre_trajet(tmp_path):
+    store = bus_store(tmp_path)
+    a, b = morceaux(1, 1, capture(moteur(0)), moteur(130000))
+    store.receive_archive(CARD, 1, a, now=NOW)
+    store.settle(NOW + SETTLE_SECONDS)
+    avant = bins(store)[0].stat().st_mtime_ns
+    store.receive_archive(CARD, 2, b, now=NOW + SETTLE_SECONDS + 1)
+    store.settle(NOW + 3 * SETTLE_SECONDS)
+    assert frames_publiees(store) == [[0], [0]]
+    assert bins(store)[0].stat().st_mtime_ns == avant  # the first one is not published again
+
+
+def test_recollage_d_un_trajet_a_cheval_sur_deux_captures(tmp_path):
+    store = bus_store(tmp_path)
+    suivant = envoi(store, capture(moteur(0), session=1, start=1000), 1, 1)
+    a, b = morceaux(suivant, 2, capture(moteur(0), session=2, start=5000), moteur(20000))
+    store.receive_archive(CARD, suivant, a, 7, 61000, NOW)
+    store.settle(NOW + SETTLE_SECONDS)
+    store.receive_archive(CARD, suivant + 1, b, 7, 61000, NOW + SETTLE_SECONDS + 1)
+    store.settle(NOW + 3 * SETTLE_SECONDS)
+    assert frames_publiees(store) == [[0, 4000, 24000]]
+
+
+def test_reprise_sans_capture_lisible(tmp_path):
+    store = bus_store(tmp_path)
+    abimee = capture(moteur(0) + varint(0) + (15 << 11 | 0x100).to_bytes(2, "little"))
+    store.receive_archive(CARD, 1, sectors(abimee, 1)[0], now=NOW)  # set aside: no state written
+    assert bus_store(tmp_path).session_ids() == set()
+
+
+@pytest.mark.parametrize("contenu", ["{not json", "[1]"])
+def test_etat_abime_ignore_au_demarrage(tmp_path, contenu):
+    store = bus_store(tmp_path)
+    envoi(store, capture(ROULAGE[:600]), 1, 1)
+    dossier = store.root / "bus" / CARD
+    (dossier / "0000000001.json").write_text(contenu, encoding="utf-8")
+    assert bus_store(tmp_path).session_ids() == set()
+
+
+def test_morceau_d_une_capture_precedente_ignore(tmp_path):
+    store = bus_store(tmp_path)
+    suivant = envoi(store, capture(moteur(0), session=1, start=1000), 1, 1)
+    envoi(store, capture(moteur(0), session=2, start=5000), suivant, 2)
+    bus = store._bus_store(CARD)
+    bus.received("0000000001", 4000, moteur(10), 7, 61000, NOW)  # the archive never writes behind: ignored
+    store.settle(NOW + SETTLE_SECONDS)
+    assert frames_publiees(store) == [[0, 4000]]

@@ -87,7 +87,10 @@ class SyncReport:
 
 
 def load_sync_config(path: Path) -> SyncConfig:
-    """Reads `SYNC_URL` (fallback: `INGEST_URL`) and the token from the secrets file, which stays outside Nextcloud."""
+    """Reads `SYNC_URL` (fallback: `INGEST_URL`) and `SYNC_TOKEN` from the secrets file, which stays outside Nextcloud.
+
+    `SYNC_TOKEN` is the laptop's own token: the board's (`INGEST_TOKEN`) does not open the session files.
+    """
     try:
         if path.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
             raise SyncError(f"{path} is readable by others: chmod 600 {path}")
@@ -96,9 +99,9 @@ def load_sync_config(path: Path) -> SyncConfig:
         raise SyncError(f"{path} not found") from exc
     values = dict(line.strip().split("=", 1) for line in lines if "=" in line and not line.strip().startswith("#"))
     url = values.get("SYNC_URL") or values.get("INGEST_URL", "")
-    token = values.get("INGEST_TOKEN", "")
+    token = values.get("SYNC_TOKEN", "")
     if not url.startswith("http://") or not token:
-        raise SyncError(f"{path}: SYNC_URL (http://…) and INGEST_TOKEN are required")
+        raise SyncError(f"{path}: SYNC_URL (http://…) and SYNC_TOKEN are required")
     return SyncConfig(url.rstrip("/"), token)
 
 

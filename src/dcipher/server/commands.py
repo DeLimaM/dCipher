@@ -1,4 +1,4 @@
-"""Trip reception command (NAS)."""
+"""Reception service command (NAS)."""
 
 from __future__ import annotations
 
@@ -8,16 +8,30 @@ from pathlib import Path
 from ..core.boardconfig import BoardConfigFile
 from ..core.cli_support import DEFAULT_DEFS, CliError
 from ..core.definitions import load
-from ..core.tripstore import TRIPS_FROM, TRIPS_FROM_CAPTURES, TripStore
-from .ingest import make_ingest_server
+from ..core.tripstore import TripStore
+from ..core.web import networks
+from .ingest import make_ingest_server, token_access
+
+MIN_TOKEN_LENGTH = 32
+
+
+def read_token(path: Path) -> str:
+    """The token held in `path`, refused if shorter than MIN_TOKEN_LENGTH characters."""
+    token = path.read_text(encoding="utf-8").strip()
+    if len(token) < MIN_TOKEN_LENGTH:
+        raise CliError(f"token in {path} too short ({MIN_TOKEN_LENGTH} characters at least)")
+    return token
 
 
 def cmd_ingest(args: argparse.Namespace) -> int:
-    token = args.token_file.read_text(encoding="utf-8").strip()
-    if len(token) < 32:
-        raise CliError(f"token in {args.token_file} too short (32 characters at least)")
-    store = TripStore(args.root, load(args.defs), trips_from=args.trips_from)
-    server = make_ingest_server(store, token, args.host, args.port, BoardConfigFile(args.board_config, token.encode()))
+    board_token, laptop_token = read_token(args.token_file), read_token(args.laptop_token_file)
+    try:
+        access = token_access(board_token, laptop_token, networks(args.allow_from))
+    except ValueError as exc:
+        raise CliError(str(exc)) from None
+    store = TripStore(args.root, load(args.defs))
+    config = BoardConfigFile(args.board_config, board_token.encode())
+    server = make_ingest_server(store, access, args.host, args.port, config)
     print(f"trip reception on http://{args.host}:{server.server_address[1]}/ → {args.root}", flush=True)
     try:
         server.serve_forever()
@@ -29,9 +43,17 @@ def cmd_ingest(args: argparse.Namespace) -> int:
 
 
 def add_commands(sub: argparse._SubParsersAction) -> None:
-    g = sub.add_parser("ingest", help="receive trips uploaded by the board (no path to the bus)")
-    g.add_argument("--root", type=Path, required=True, help="folder holding sessions/, rejected/, index/, status/")
-    g.add_argument("--token-file", type=Path, required=True)
+    """Adds `ingest` to the `dcipher` command."""
+    g = sub.add_parser("ingest", help="receive the board's archive and the laptop's trips (no path to the bus)")
+    g.add_argument("--root", type=Path, required=True, help="folder holding archive/, bus/, sessions/, status/")
+    g.add_argument("--token-file", type=Path, required=True, help="the board's token")
+    g.add_argument("--laptop-token-file", type=Path, required=True, help="the laptop's token (sync)")
+    g.add_argument(
+        "--allow-from",
+        action="append",
+        default=[],
+        help="client network or address accepted (repeatable; none: every client)",
+    )
     g.add_argument("--host", default="127.0.0.1")
     g.add_argument("--port", type=int, default=8766)
     g.add_argument("--defs", type=Path, default=DEFAULT_DEFS)
@@ -39,11 +61,5 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
         "--board-config",
         type=Path,
         help="board settings served at /api/config (board.env format, read again when it changes); none: 404",
-    )
-    g.add_argument(
-        "--trips-from",
-        choices=TRIPS_FROM,
-        default=TRIPS_FROM_CAPTURES,
-        help="cut trips from the board's filtered captures or from the whole-bus archive (the other is only kept)",
     )
     g.set_defaults(func=cmd_ingest)

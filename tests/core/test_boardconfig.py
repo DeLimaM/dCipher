@@ -23,6 +23,7 @@ WIFI_PASS_1=pass word 2
 INGEST_URL=http://192.168.1.161:30131
 INGEST_TOKEN=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 SYNC_URL=http://100.99.89.56:30131
+SYNC_TOKEN=llllllllllllllllllllllllllllllllllllllll
 BENCH=0
 HOTSPOT_SSID=iPhone de M
 HOTSPOT_PASS=hotspot-pass
@@ -47,6 +48,7 @@ def test_texte_complet_au_format_de_la_carte():
     assert texte[6:] == ["poll 1", "end 2"]
     # Provisioning-only keys never go to the board.
     assert b"192.168".hex() not in config.text and b"xxxx".hex() not in config.text
+    assert b"llll".hex() not in config.text and "llll" not in config.text  # the laptop token never reaches the board
 
 
 def test_minimal_et_stable():
@@ -152,7 +154,7 @@ def test_fichier_relu_quand_il_change(tmp_path, capsys):
     assert second is not None and second.etag != premier.etag
     chemin.write_text("WIFI_SSID=Home\n")
     assert source.current() == (None, "WIFI_SSID and WIFI_PASS go together")
-    assert "elle garde les siens" in capsys.readouterr().out
+    assert "the board keeps its own" in capsys.readouterr().out
     chemin.unlink()
     assert source.current() == (None, "")
     assert BoardConfigFile(None).current() == (None, "")
