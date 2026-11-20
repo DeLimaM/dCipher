@@ -8,6 +8,9 @@ services:
     restart: unless-stopped
     user: "568:568"
     read_only: true
+    # Unprivileged ports, no file owned by another user: no capability needed, none can be gained.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     tmpfs:
       - /tmp
     environment:
@@ -35,6 +38,9 @@ services:
     restart: unless-stopped
     user: "568:568"
     read_only: true
+    # Unprivileged ports, no file owned by another user: no capability needed, none can be gained.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     environment:
       PYTHONPATH: /src/src
     # All interfaces, like dash: LAN and tailnet for the board, tailnet for the laptop sync. One token per

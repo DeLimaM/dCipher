@@ -5,4 +5,7 @@ if(EXISTS "${tailnet_dir}/microlink/CMakeLists.txt")
     set(EXTRA_COMPONENT_DIRS "${tailnet_dir}")
 endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+# The only version number: in the image's esp_app_desc_t (FW_VERSION, status, trip headers, update manifest).
+# No spaces (XI line of the USB service).
+set(PROJECT_VER "auto-27-wican")
 project(slcan_bridge)

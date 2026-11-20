@@ -2,10 +2,12 @@
 
 Every request sent by the logger goes through `check_request`. Whatever is not
 explicitly allowed here is refused. The bridge firmware applies the same
-rule (slcan_tx_allowed) as defence in depth.
+rule (slcan_tx_allowed, from the header generated out of this module) as defence in depth.
 """
 
 from __future__ import annotations
+
+from typing import NamedTuple
 
 # CAN identifiers allowed for transmission: functional and physical OBD
 # requests (ISO 15765-4). Answers (0x7E8–0x7EF) are never transmitted.
@@ -18,6 +20,25 @@ ALLOWED_SERVICES: dict[int, str] = {
     0x09: "OBD mode 09 — vehicle identification",
     0x19: "UDS ReadDTCInformation",
     0x22: "UDS ReadDataByIdentifier",
+}
+
+
+class LengthRule(NamedTuple):
+    """Allowed request lengths for one service, service byte included."""
+
+    min_len: int
+    max_len: int
+    odd_only: bool  # 0x22: service byte + whole 2-byte identifiers
+    message: str
+
+
+# The same table drives the bridge firmware (generated `slcan_whitelist.h`, firmware/tools/gen_tables.py).
+LENGTH_RULES: dict[int, LengthRule] = {
+    0x01: LengthRule(2, 7, False, "mode 01: 1 to 6 PIDs expected"),
+    0x03: LengthRule(1, 1, False, "mode 03: no parameter expected"),
+    0x09: LengthRule(2, 2, False, "mode 09: a single InfoType expected"),
+    0x19: LengthRule(2, 7, False, "UDS 0x19: sub-function expected"),
+    0x22: LengthRule(3, 7, True, "UDS 0x22: 2-byte identifiers expected"),
 }
 
 # For an explicit error message; any service missing from ALLOWED_SERVICES
@@ -58,14 +79,7 @@ def check_request(payload: bytes) -> None:
     if sid not in ALLOWED_SERVICES:
         name = KNOWN_FORBIDDEN.get(sid, "service not allowed")
         raise ForbiddenRequest(f"service 0x{sid:02X} refused ({name})")
+    rule = LENGTH_RULES[sid]
     n = len(payload)
-    if sid == 0x01 and not 2 <= n <= 7:
-        raise ForbiddenRequest("mode 01: 1 to 6 PIDs expected")
-    if sid == 0x03 and n != 1:
-        raise ForbiddenRequest("mode 03: no parameter expected")
-    if sid == 0x09 and n != 2:
-        raise ForbiddenRequest("mode 09: a single InfoType expected")
-    if sid == 0x22 and (n < 3 or n % 2 == 0):
-        raise ForbiddenRequest("UDS 0x22: 2-byte identifiers expected")
-    if sid == 0x19 and n < 2:
-        raise ForbiddenRequest("UDS 0x19: sub-function expected")
+    if not rule.min_len <= n <= rule.max_len or (rule.odd_only and n % 2 == 0):
+        raise ForbiddenRequest(rule.message)

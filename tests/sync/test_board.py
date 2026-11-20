@@ -160,6 +160,7 @@ def test_archive_en_panne_ou_pas_encore_prete():
         ({"reset": "poweron"}, "power on", False),
         ({"reset": "settings"}, "restart to apply the NAS settings", False),
         ({"reset": "host_left"}, "restart after the computer left the bridge", False),
+        ({"reset": "update"}, "restart on a firmware update", False),
         ({"reset": "brownout"}, "supply voltage drop (brownout)", True),
         ({"reset": "panic", "crash": {"reason": "LoadProhibited"}}, "crash: LoadProhibited", True),
         ({"reset": "task_wdt", "crash": {"reason": ""}}, "crash (task watchdog)", True),
@@ -178,6 +179,28 @@ def test_pile_d_appels_du_plantage():
     assert "Crash backtrace" not in faits(summarize(etat(reset="panic", crash={"backtrace": []}), NOW))
     sans = faits(summarize(etat(reset=3), NOW))
     assert sans["Last restart"]["value"] == "–" and "Crash backtrace" not in sans
+
+
+@pytest.mark.parametrize(
+    ("ota", "valeur", "alerte"),
+    [
+        ({"pending": False, "rejected": "", "last": "current"}, "current", False),
+        ({"pending": True, "rejected": "", "last": "not checked"}, "not checked, this image not confirmed yet", False),
+        (
+            {"pending": False, "rejected": "auto-28-wican", "last": "rejected"},
+            "rejected, auto-28-wican rolled back",
+            True,
+        ),
+        ({"rejected": 3}, "–", False),
+    ],
+)
+def test_mise_a_jour_du_firmware(ota, valeur, alerte):
+    fait = faits(summarize(etat(ota=ota), NOW))["Firmware update"]
+    assert (fait["value"], fait["alert"]) == (valeur, alerte)
+
+
+def test_firmware_sans_mise_a_jour_a_distance():
+    assert "Firmware update" not in faits(summarize(etat(), NOW))
 
 
 def test_champs_absents_ou_faux():

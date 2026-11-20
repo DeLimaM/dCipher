@@ -369,7 +369,7 @@ A power cut can truncate the last record. What precedes it stays readable and th
 
 Code: `firmware/components/tripcore/tcarchive.c` (board), `core/archive.py` (NAS). Ring of 4,096-byte sectors written
 one after another, no file system: WiCAN microSD from block 2048, otherwise the internal memory's `trips` partition
-(14.6 MB) from its third sector. Each capture is stored there in the section 10 format, cut into sectors.
+(12.5 MB) from its third sector. Each capture is stored there in the section 10 format, cut into sectors.
 
 Sector header, 32 bytes:
 
@@ -430,6 +430,8 @@ source address (`--allow-from`, 403), method (405 with `Allow`), route (404), to
 | `GET /api/sessions` | laptop | | `files`: name, size, date |
 | `GET /api/poll` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the list held | polling list, `ETag` header; 304: unchanged; 400: unknown format; 503: list refused by the NAS |
 | `GET /api/config` | board | `format=text` (required); `If-None-Match` (optional): `etag` of the settings held | board settings, `ETag` header; 304: unchanged; 400: other format; 404: no settings file; 503: settings refused by the NAS |
+| `GET /api/firmware` | board | `format=text` (required) | manifest of the published firmware image; 400: other format; 404: nothing published; 503: file that is not an ESP32 application image |
+| `GET /api/firmware/image` | board | | the image itself (`application/octet-stream`); 404, 503: as above |
 | `PUT /api/session-file/name` | laptop | `sha256`, `mtime_ns`, 8 GiB at most | `sha256`, `outcome` |
 | `GET /api/session-file/name` | laptop | | file, `X-Content-SHA256`, `X-Mtime-Ns` |
 | `HEAD /api/session-file/name` | laptop | `prefix_size`, `prefix_sha256`: start of the laptop's copy | 200: the file starts with these bytes; 409: no; never a body |
@@ -471,6 +473,25 @@ req 01 0C 500
 req 22 2401 1000
 end 2
 ```
+
+**Firmware update over the air** (`GET /api/firmware`, `core/firmware.py`; board: `firmware/main/ota.c`). Source:
+`<root>/firmware/dcipher.bin`, put there by `firmware/publish.sh`, read again when its date or size changes. Manifest
+(`tripota.h`), version taken from the image's `esp_app_desc_t`:
+
+```text
+dcipher-firmware 1
+version auto-27-wican
+size 1249280
+sha256 <64 lowercase hex>
+end
+```
+
+The board asks only over a known Wi-Fi, with nothing left to send and no capture, and installs when the version differs
+from the running one and from the one the bootloader rolled back, and the image fits a slot. It checks size and SHA-256
+as the image arrives, then the RSA-3072 signature (`esp_ota_end`): the NAS can offer an image, never make the board run
+one that is not signed with the key of the running firmware. The new image restarts the board (`reset`: `update`) and
+confirms itself on the first answer of the NAS that accepts its token (`POST /api/device` or `GET /api/config`
+200 or 304, or an archive acknowledgement); any restart before that rolls it back. Status fields: `ota.pending`, `ota.rejected`, `ota.last`.
 
 **Board settings** (`GET /api/config`, `core/boardconfig.py`): what may change without flashing, beyond the polling
 list. Source: the file given by `dcipher ingest --board-config` (on the NAS, `config/board.env`), in the format of the

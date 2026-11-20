@@ -39,6 +39,7 @@ RESETS = {
     "sw": ("software restart", False),
     "settings": ("restart to apply the NAS settings", False),
     "host_left": ("restart after the computer left the bridge", False),
+    "update": ("restart on a firmware update", False),
     "brownout": ("supply voltage drop (brownout)", True),
     "pwr_glitch": ("power glitch", True),
     "panic": ("crash", True),
@@ -166,6 +167,21 @@ def _reset_facts(status: dict[str, Any]) -> list[dict[str, Any]]:
     return facts
 
 
+def _update_fact(status: dict[str, Any]) -> dict[str, Any] | None:
+    """Firmware update over the air (firmware/main/ota.c): a rolled-back image is an alert."""
+    ota = _block(status, "ota")
+    if not ota:
+        return None  # firmware without updates over the air
+    parts = [str(ota.get("last") or "–")]
+    if ota.get("pending") is True:
+        parts.append("this image not confirmed yet")
+    rejected = ota.get("rejected")
+    rolled_back = isinstance(rejected, str) and bool(rejected)
+    if rolled_back:
+        parts.append(f"{rejected} rolled back")
+    return {"label": "Firmware update", "value": ", ".join(parts), "alert": rolled_back}
+
+
 def _facts(status: dict[str, Any], age: float | None) -> list[dict[str, Any]]:
     archive = _block(status, "archive")
     poll = _block(status, "poll")
@@ -195,6 +211,8 @@ def _facts(status: dict[str, Any], age: float | None) -> list[dict[str, Any]]:
     facts.append({"label": "Last error", "value": str(status.get("last_error") or "none")})
     facts += _reset_facts(status)
     facts.append({"label": "Firmware", "value": str(status.get("firmware", "–"))})
+    if fact := _update_fact(status):
+        facts.append(fact)
     return facts
 
 

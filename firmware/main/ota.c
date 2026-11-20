@@ -1,0 +1,175 @@
+/*
+ * Firmware updates over the air, from the NAS (GET /api/firmware, docs/protocols.md).
+ *
+ * - the image goes into the slot not running; esp_ota_end checks it, signature included
+ *   (CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT): only an image signed with the key of the running one is accepted;
+ * - the NAS manifest gives its size and SHA-256, checked as it arrives: a cut download is never installed;
+ * - the new image boots in "pending verify" state: it confirms itself (ota_confirm) once the NAS has accepted its
+ *   token. Any restart before that, wake-up from sleep included, makes the bootloader go back to the previous image;
+ * - the image the bootloader rolled back is never installed again, whatever the NAS keeps serving;
+ * - a crash while installing (a mark in RTC memory survives it) puts that version aside until the next power-on.
+ */
+#include "ota.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "esp_app_desc.h"
+#include "esp_attr.h"
+#include "esp_ota_ops.h"
+#include "esp_partition.h"
+#include "psa/crypto.h"
+#include "tripota.h"
+
+#define OTA_HTTP_TIMEOUT_MS 30000
+#define OTA_READ_SIZE 4096
+#define ATTEMPT_MAGIC 0x4F544121u /* "OTA!" */
+
+static bool s_pending;                       /* running image not confirmed yet */
+static char s_rejected[TOTA_VERSION_SIZE];   /* image rolled back by the bootloader */
+static char s_failed[TOTA_VERSION_SIZE];     /* image whose download or check failed: not tried again before a boot */
+static const char *s_last = "not checked";   /* last check, for the status */
+static uint8_t s_buf[OTA_READ_SIZE];         /* network task only */
+/* Version being installed, kept across a crash; cleared once the attempt ends either way. */
+static RTC_NOINIT_ATTR uint32_t s_attempt_magic;
+static RTC_NOINIT_ATTR char s_attempt[TOTA_VERSION_SIZE];
+
+void ota_start(void)
+{
+    if (s_attempt_magic == ATTEMPT_MAGIC) {
+        s_attempt[sizeof(s_attempt) - 1] = '\0';
+        snprintf(s_failed, sizeof(s_failed), "%s", s_attempt);
+        s_last = "crashed while installing";
+    }
+    s_attempt_magic = 0;
+    esp_ota_img_states_t state;
+    s_pending = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
+                state == ESP_OTA_IMG_PENDING_VERIFY;
+    const esp_partition_t *bad = esp_ota_get_last_invalid_partition();
+    esp_app_desc_t desc;
+    if (bad != NULL && esp_ota_get_partition_description(bad, &desc) == ESP_OK) {
+        snprintf(s_rejected, sizeof(s_rejected), "%s", desc.version);
+    }
+}
+
+void ota_confirm(void)
+{
+    if (s_pending && esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
+        s_pending = false;
+    }
+}
+
+/* The NAS manifest; false if absent (404: nothing published) or unreadable. */
+static bool fetch_manifest(ota_client_fn client_for, tota_manifest_t *m)
+{
+    esp_http_client_handle_t c = client_for("/api/firmware?format=text", HTTP_METHOD_GET);
+    if (c == NULL) {
+        return false;
+    }
+    char text[TOTA_MAX_TEXT];
+    int len = 0;
+    bool ok = esp_http_client_open(c, 0) == ESP_OK;
+    int64_t length = ok ? esp_http_client_fetch_headers(c) : -1;
+    int status = ok ? esp_http_client_get_status_code(c) : -1;
+    if (status == 200 && length > 0 && length <= (int64_t)sizeof(text)) {
+        while (len < length) {
+            int got = esp_http_client_read(c, text + len, (int)length - len);
+            if (got <= 0) {
+                break;
+            }
+            len += got;
+        }
+    }
+    esp_http_client_close(c);
+    esp_http_client_cleanup(c);
+    if (status != 200) {
+        s_last = status == 404 ? "nothing published" : "manifest unreachable";
+        return false;
+    }
+    if (len != length || !tota_parse(text, (size_t)len, m)) {
+        s_last = "manifest refused";
+        return false;
+    }
+    return true;
+}
+
+/* Downloads the image into `part`; true if complete, with the manifest's size and hash, and accepted by esp_ota_end. */
+static bool download(ota_client_fn client_for, const tota_manifest_t *m, const esp_partition_t *part)
+{
+    esp_http_client_handle_t c = client_for("/api/firmware/image", HTTP_METHOD_GET);
+    if (c == NULL) {
+        return false;
+    }
+    esp_http_client_set_timeout_ms(c, OTA_HTTP_TIMEOUT_MS);
+    esp_ota_handle_t ota = 0;
+    psa_hash_operation_t hash = PSA_HASH_OPERATION_INIT;
+    uint32_t received = 0;
+    /* The slot is erased (seconds) before the request: nothing waits on an open connection meanwhile. */
+    bool ok = esp_ota_begin(part, m->size, &ota) == ESP_OK && psa_hash_setup(&hash, PSA_ALG_SHA_256) == PSA_SUCCESS &&
+              esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) == (int64_t)m->size &&
+              esp_http_client_get_status_code(c) == 200;
+    while (ok && received < m->size) {
+        int got = esp_http_client_read(c, (char *)s_buf, sizeof(s_buf));
+        ok = got > 0 && received + (uint32_t)got <= m->size &&
+             psa_hash_update(&hash, s_buf, (size_t)got) == PSA_SUCCESS && esp_ota_write(ota, s_buf, (size_t)got) == ESP_OK;
+        received += ok ? (uint32_t)got : 0;
+    }
+    esp_http_client_close(c);
+    esp_http_client_cleanup(c);
+    uint8_t digest[32];
+    size_t digest_len = 0;
+    ok = ok && psa_hash_finish(&hash, digest, sizeof(digest), &digest_len) == PSA_SUCCESS &&
+         memcmp(digest, m->sha256, sizeof(digest)) == 0;
+    psa_hash_abort(&hash);
+    if (!ok) {
+        s_last = "download failed";
+        if (ota != 0) {
+            esp_ota_abort(ota);
+        }
+        return false;
+    }
+    if (esp_ota_end(ota) != ESP_OK) { /* malformed image or bad signature */
+        s_last = "image refused";
+        return false;
+    }
+    return true;
+}
+
+bool ota_check(ota_client_fn client_for)
+{
+    tota_manifest_t m;
+    if (s_pending || !fetch_manifest(client_for, &m)) {
+        return false; /* an image not yet confirmed never installs another one */
+    }
+    const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
+    if (part == NULL) {
+        s_last = "no update slot";
+        return false;
+    }
+    tota_decision_t d = tota_decide(&m, esp_app_get_description()->version, s_rejected, part->size);
+    if (d == TOTA_INSTALL && strcmp(m.version, s_failed) == 0) {
+        return false;
+    }
+    s_last = tota_decision_name(d);
+    if (d != TOTA_INSTALL) {
+        return false;
+    }
+    snprintf(s_attempt, sizeof(s_attempt), "%s", m.version);
+    s_attempt_magic = ATTEMPT_MAGIC;
+    bool installed = download(client_for, &m, part) && esp_ota_set_boot_partition(part) == ESP_OK;
+    s_attempt_magic = 0;
+    if (!installed) {
+        snprintf(s_failed, sizeof(s_failed), "%s", m.version);
+        return false;
+    }
+    s_last = "installed";
+    return true;
+}
+
+size_t ota_status_json(char *out, size_t size)
+{
+    int n = snprintf(out, size, ",\"ota\":{\"pending\":%s,\"rejected\":\"%s\",\"last\":\"%s\"}",
+                     s_pending ? "true" : "false", s_rejected, s_last);
+    return n > 0 && (size_t)n < size ? (size_t)n : 0;
+}

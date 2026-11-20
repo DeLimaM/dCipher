@@ -127,6 +127,9 @@ const char *tn_reset_name(int reason, bool woke_from_sleep, tn_mark_t mark)
     if (reason == 3 && mark == TN_MARK_HOST_LEFT) {
         return "host_left";
     }
+    if (reason == 3 && mark == TN_MARK_UPDATE) {
+        return "update";
+    }
     if (reason == 3 && woke_from_sleep) {
         return "sleep";
     }

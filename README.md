@@ -1,7 +1,7 @@
 # dCipher
 
 Reads, records and visualises engine data from a Dacia Sandero 1.5 dCi through the OBD port.
-**Read-only**: allowed services are hard-coded in a whitelist, `src/dcipher/core/whitelist.py` and `firmware/components/slcan/slcan.c`.
+**Read-only**: allowed services are hard-coded in a whitelist, `src/dcipher/core/whitelist.py`, from which the firmware guard (`firmware/components/slcan/slcan.c`) takes its rules.
 
 ## Overview
 
@@ -73,7 +73,7 @@ CAN, ISO-TP, OBD-II, UDS on the bus; slcan, USB service commands and HTTP betwee
 | To change | Where | Also |
 |---|---|---|
 | A signal (formula, PID, DID, broadcast frame) | `definitions.yaml` | `firmware/tools/gen_tables.py` regenerates the firmware's fallback poll list (a test fails if it is stale); the board gets the NAS list without a flash |
-| An allowed diagnostic service | `ALLOWED_SERVICES` in `src/dcipher/core/whitelist.py` **and** `firmware/components/slcan/slcan.c` | flash; read-only rule first |
+| An allowed diagnostic service | `ALLOWED_SERVICES` and `LENGTH_RULES` in `src/dcipher/core/whitelist.py` | `firmware/tools/gen_tables.py` regenerates the firmware rules and test corpus, then a new firmware; read-only rule first |
 | A dashboard measurement (title, unit, group, sources) | `MEASURES` in `src/dcipher/viewer/measures.py` | its type needs a colour in `style.css` and `TYPES` (`plot.js`) |
 | A trip page | `PAGE_VIEWS` in `viewer/web/view.js`, its renderer (`dash.js`, `stats.js`, `diagnostics.js`), button in `index.html` | a new script goes into `SCRIPTS` (`viewer/webserver.py`) and `index.html` |
 | Canvas drawing | `viewer/web/plot.js` (tracks), `gauges.js` (gauges, overview, engine map) | |
@@ -82,7 +82,7 @@ CAN, ISO-TP, OBD-II, UDS on the bus; slcan, USB service commands and HTTP betwee
 | Splitting into trips, dating | `core/tripcut.py`; `core/tripstore.py`, `core/tripbuild.py` | `docs/sync.md` |
 | Board settings without a flash (networks, hotspot, polling off) | the NAS's `--board-config` file (`core/boardconfig.py`) | `firmware/standalone.md` |
 | Laptop and NAS sync | `sync/sync.py` (plan), `sync/nas.py` (client) | |
-| Firmware: CAN controller, recorder, upload, LED | `firmware/main/can_node.c`, `auto_mode.c`, `auto_net.c`, `tn_led_rgb` in `components/tripcore/tripnet.c` | flash; `firmware/README.md` lists every file |
+| Firmware: CAN controller, recorder, upload, LED | `firmware/main/can_node.c`, `auto_mode.c`, `auto_net.c`, `tn_led_rgb` in `components/tripcore/tripnet.c` | raise `PROJECT_VER` (`firmware/CMakeLists.txt`), then `firmware/publish.sh` (over the air) or `flash.sh`; `firmware/README.md` lists every file |
 | Deployment | `deploy/nas/`, `make deploy` | `deploy/nas/README.md` |
 
 ## Installation

@@ -115,7 +115,14 @@ def test_refus_journalise_sans_le_jeton(serve):
     assert request(server, "GET", "/echo/a")[0].status == 403
     server = serve(log=lines.append)
     request(server, "PUT", "/upload", b"abc", {"Authorization": "Bearer secret-value"})
-    assert lines == ["test: client 127.0.0.1 refused", "test: token refused from 127.0.0.1 on PUT /upload"]
+    server = serve(Access(hosts=frozenset({"nas.example"})), lines.append)
+    assert request(server, "GET", "/echo/a", headers={"Host": "evil'" + "x" * 100})[0].status == 403
+    assert lines == [
+        "test: client 127.0.0.1 refused",
+        "test: token refused from 127.0.0.1 on PUT /upload",
+        "test: host " + repr(("evil'" + "x" * 100)[:64]) + " refused from 127.0.0.1",
+    ]
+    assert not any("secret-value" in line for line in lines)
 
 
 def test_filtre_par_adresse_source():

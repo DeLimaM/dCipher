@@ -74,6 +74,8 @@ def call(srv, method, path, body=None, token="", headers=None):
         ("GET", "/api/config?format=text"),
         ("PUT", "/api/archive"),
         ("POST", "/api/device"),
+        ("GET", "/api/firmware?format=text"),
+        ("GET", "/api/firmware/image"),
         ("GET", "/api/sessions"),
         ("GET", f"/api/session-file/{SESSION}"),
         ("PUT", f"/api/session-file/{SESSION}"),
@@ -130,3 +132,37 @@ def test_laptop_session_file_round_trip(server):
     assert (
         call(server, "HEAD", f"{path}?prefix_size=5&prefix_sha256={hashlib.sha256(content[:5]).hexdigest()}")[0] == 200
     )
+
+
+def firmware_image(version=b"auto-27-wican"):
+    data = bytearray(4096)
+    data[0] = 0xE9
+    struct.pack_into("<I", data, 32, 0xABCD5432)
+    data[48 : 48 + len(version)] = version
+    return bytes(data)
+
+
+def test_firmware_absent_then_published(server, tmp_path):
+    assert call(server, "GET", "/api/firmware?format=text")[0] == 404
+    assert call(server, "GET", "/api/firmware/image")[0] == 404
+    data = firmware_image()
+    (tmp_path / "data" / "firmware").mkdir()
+    (tmp_path / "data" / "firmware" / "dcipher.bin").write_bytes(data)
+    status, headers, body = call(server, "GET", "/api/firmware?format=text")
+    sha = hashlib.sha256(data).hexdigest()
+    assert (
+        status == 200 and body == f"dcipher-firmware 1\nversion auto-27-wican\nsize 4096\nsha256 {sha}\nend\n".encode()
+    )
+    assert headers["Cache-Control"] == "no-store"
+    status, headers, body = call(server, "GET", "/api/firmware/image")
+    assert status == 200 and body == data and headers["Content-Length"] == "4096"
+    assert headers["Content-Type"] == "application/octet-stream"
+    assert call(server, "GET", "/api/firmware")[0] == 400  # text only, the board's form
+
+
+def test_firmware_refused(server, tmp_path):
+    (tmp_path / "data" / "firmware").mkdir()
+    (tmp_path / "data" / "firmware" / "dcipher.bin").write_bytes(b"not an image" * 10)
+    status, _, body = call(server, "GET", "/api/firmware?format=text")
+    assert status == 503 and b"not an ESP32" in body
+    assert call(server, "GET", "/api/firmware/image", token=LAPTOP_TOKEN)[0] == 401  # board scope only

@@ -56,6 +56,7 @@ static RTC_NOINIT_ATTR uint32_t s_host_restart;
 atomic_bool am_park, am_net_parked;
 static atomic_bool s_logger_parked;
 atomic_bool am_settings_restart;
+atomic_bool am_update_restart;
 char am_settings_restart_etag[TCFG_ETAG_SIZE];
 uint32_t am_boot_id;
 volatile bool am_capturing;
@@ -202,9 +203,10 @@ static void restart_for_host(logger_t *l)
     esp_restart();
 }
 
-/* NAS settings received over a known Wi-Fi: same tidy stop as for a computer, capture included (the NAS joins the two
- * halves of a trip cut by a restart), then the next boot reads them from NVS. */
-static void restart_for_settings(logger_t *l)
+/* NAS settings or a firmware image received over a known Wi-Fi: same tidy stop as for a computer, capture included
+ * (the NAS joins the two halves of a trip cut by a restart), then the next boot reads the settings from NVS or runs
+ * the new image. */
+static void restart_for_nas(logger_t *l)
 {
     if (am_capturing) {
         capture_end(l);
@@ -213,7 +215,11 @@ static void restart_for_settings(logger_t *l)
     if (!am_cfg.bench) {
         can_close();
     }
-    reset_info_mark_settings(am_settings_restart_etag);
+    if (atomic_load(&am_update_restart)) {
+        reset_info_mark_update();
+    } else {
+        reset_info_mark_settings(am_settings_restart_etag);
+    }
     esp_restart();
 }
 
@@ -380,8 +386,8 @@ static void logger_task(void *arg)
         if (tn_host_switch_due(&host, usb_serial_jtag_is_connected(), t)) {
             restart_for_host(&l);
         }
-        if (atomic_load(&am_settings_restart) && !atomic_load(&am_park)) {
-            restart_for_settings(&l); /* going to sleep instead: the wake-up restarts the board anyway */
+        if ((atomic_load(&am_settings_restart) || atomic_load(&am_update_restart)) && !atomic_load(&am_park)) {
+            restart_for_nas(&l); /* going to sleep instead: the wake-up restarts the board anyway */
         }
         if (atomic_load(&am_park)) {
             if (am_capturing) {

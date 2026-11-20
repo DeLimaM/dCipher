@@ -19,6 +19,7 @@
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
 #include "nas_config.h"
+#include "ota.h"
 #include "poll_plan.h"
 #include "psa/crypto.h"
 #include "reset_info.h"
@@ -235,6 +236,7 @@ static tn_ack_t archive_step(uint32_t max_sectors, uint32_t *sent)
         am_note_error("archive refused by the NAS");
         return TN_ACK_REFUSED;
     }
+    ota_confirm(); /* the NAS accepted the token and the sectors: this image works */
     if (!archive_mark_sent(card, first + n)) {
         am_note_error("archive: upload not recorded"); /* sent again later, the NAS will recognise what it already has */
     }
@@ -343,6 +345,9 @@ static void fetch_config(void)
     }
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
+    if (status == 200 || status == 304) {
+        ota_confirm(); /* the NAS accepted the token: this image works */
+    }
     if (status != 200) {
         return; /* 304: unchanged; 404: no settings on the NAS; otherwise, try again on the next connection */
     }
@@ -384,10 +389,13 @@ static bool settings_restart_due(bool via_tailnet)
 /* `progress`: JSON fields of the upload in progress (see boardstatus.py), empty otherwise. Network task only. */
 static void post_status(const char *progress)
 {
-    static char body[2048], archive[640], reset[256];
+    static char body[2048], archive[640], reset[256], ota[160];
     archive_status_json(archive, sizeof(archive));
     if (reset_info_json(reset, sizeof(reset)) == 0) {
         reset[0] = '\0';
+    }
+    if (ota_status_json(ota, sizeof(ota)) == 0) {
+        ota[0] = '\0';
     }
     int rssi = 0;
     esp_wifi_sta_get_rssi(&rssi);
@@ -399,20 +407,22 @@ static void post_status(const char *progress)
                      ",\"answers\":%" PRIu32 ",\"timeouts\":%" PRIu32 ",\"refused\":%" PRIu32
                      "},\"archive_lost\":%" PRIu32 ",\"archive_uploads_ok\":%" PRIu32
                      ",\"archive_uploads_failed\":%" PRIu32
-                     "%s%s,\"rssi\":%d,\"time_known\":%s,\"last_error\":\"%s\"%s}",
+                     "%s%s%s,\"rssi\":%d,\"time_known\":%s,\"last_error\":\"%s\"%s}",
                      FW_VERSION, s_plan_version, s_plan_etag, s_plan_from_nas ? "nas" : "firmware", am_cfg.config_etag,
                      s_config_stored, am_boot_id,
                      am_now_ms(), am_cfg.bench ? "bench" : am_cfg.poll ? "poll" : "listen", am_stats.frames,
                      am_stats.captures, am_stats.rx_dropped, am_stats.bus_off, am_poll.requests, am_poll.answers,
                      am_poll.timeouts, am_poll.refused, am_stats.archive_lost, am_stats.archive_ok, am_stats.archive_fail,
-                     archive, reset, rssi, atomic_load(&am_time_known) ? "true" : "false", am_stats.last_error, progress);
+                     archive, reset, ota, rssi, atomic_load(&am_time_known) ? "true" : "false", am_stats.last_error, progress);
     esp_http_client_handle_t c = client_for("/api/device", HTTP_METHOD_POST);
     if (c == NULL) {
         return;
     }
     esp_http_client_set_header(c, "Content-Type", "application/json");
     esp_http_client_set_post_field(c, body, n < (int)sizeof(body) ? n : (int)sizeof(body) - 1);
-    esp_http_client_perform(c);
+    if (esp_http_client_perform(c) == ESP_OK && esp_http_client_get_status_code(c) == 200) {
+        ota_confirm(); /* the NAS accepted the token: this image works */
+    }
     esp_http_client_cleanup(c);
 }
 
@@ -461,6 +471,10 @@ static bool drain(bool via_tailnet)
         } else {
             status_led_net(TN_LED_SYNCED); /* without waiting for the end of the connection */
             post_status("");
+            /* Nothing to send, no capture: a firmware image, over a known Wi-Fi only (the hotspot is metered). */
+            if (!via_tailnet && ota_check(client_for)) {
+                atomic_store(&am_update_restart, true);
+            }
             return true;
         }
         fails = ok ? 0 : fails + 1;
@@ -537,7 +551,7 @@ static void net_task(void *arg)
             atomic_store(&am_net_parked, true);
             vTaskSuspend(NULL);
         }
-        if (atomic_load(&am_settings_restart)) {
+        if (atomic_load(&am_settings_restart) || atomic_load(&am_update_restart)) {
             continue; /* the recorder restarts the board */
         }
         uint64_t t = am_now_ms();

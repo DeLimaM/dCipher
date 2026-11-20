@@ -9,6 +9,8 @@ void reset_info_start(void);
 void reset_info_mark_settings(const char *etag);
 /* Just before esp_restart(): the computer left the slcan bridge. */
 void reset_info_mark_host_left(void);
+/* Just before esp_restart(): the next boot runs the image received over the air. */
+void reset_info_mark_update(void);
 /* Etag the previous boot restarted for (reset_info_mark_settings), empty otherwise. */
 const char *reset_info_settings_etag(void);
 /* JSON fields `,"reset":…[,"crash":{…}]` (tn_reset_json); 0 if `size` is not enough. */

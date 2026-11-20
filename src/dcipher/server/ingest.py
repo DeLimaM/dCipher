@@ -23,9 +23,21 @@ from typing import Any, BinaryIO
 from .. import build_id
 from ..core.archive import CARD_ID, SECTOR_SIZE, ArchiveFormatError
 from ..core.boardconfig import BoardConfigFile
+from ..core.firmware import IMAGE_NAME, FirmwareFile, FirmwareImage
 from ..core.pollplan import PollPlanError, poll_plan, poll_plan_text
 from ..core.tripstore import BAD_HASH, CONFLICT, CUT, READ_CHUNK, SESSION_FILE, SHA256_HEX, TripStore
-from ..core.web import TEXT_TYPE, Access, HttpError, Network, Request, Response, Route, json_response, make_handler
+from ..core.web import (
+    BINARY_TYPE,
+    TEXT_TYPE,
+    Access,
+    HttpError,
+    Network,
+    Request,
+    Response,
+    Route,
+    json_response,
+    make_handler,
+)
 from ..viewer.sessions import SessionStore
 
 BOARD, LAPTOP = "board", "laptop"
@@ -77,6 +89,7 @@ class Ingest:
     def __init__(self, store: TripStore, config: BoardConfigFile) -> None:
         self.store = store
         self.config = config
+        self.firmware = FirmwareFile(store.root / "firmware" / IMAGE_NAME)
         try:
             self.plan: dict[str, Any] | None = poll_plan(store.defs)
             self.plan_error = ""
@@ -92,6 +105,8 @@ class Ingest:
             Route("GET", "/api/config", self.board_config, BOARD),
             Route("PUT", "/api/archive", self.archive, BOARD),
             Route("POST", "/api/device", self.device, BOARD),
+            Route("GET", "/api/firmware", self.firmware_manifest, BOARD),
+            Route("GET", "/api/firmware/image", self.firmware_image, BOARD),
             Route("GET", "/api/sessions", self.sessions, LAPTOP),
             Route("GET", SESSION_FILE_PATH, self.get_session_file, LAPTOP),
             Route("HEAD", SESSION_FILE_PATH, self.head_session_file, LAPTOP),
@@ -125,6 +140,25 @@ class Ingest:
         if current is None:
             raise HttpError(HTTPStatus.NOT_FOUND, "no settings for the board")
         return _text(current.text, current.etag, {"Cache-Control": "no-store"})
+
+    def _firmware(self) -> FirmwareImage:
+        image, error = self.firmware.current()
+        if error:
+            raise HttpError(HTTPStatus.SERVICE_UNAVAILABLE, error)
+        if image is None:
+            raise HttpError(HTTPStatus.NOT_FOUND, "no firmware image published")
+        return image
+
+    def firmware_manifest(self, request: Request) -> Response:
+        # Text only, the board's form (tripota.h).
+        if request.arg("format", "") != "text":
+            raise HttpError(HTTPStatus.BAD_REQUEST, "format: text")
+        image = self._firmware()
+        return _text(image.manifest, image.etag, {"Cache-Control": "no-store"})
+
+    def firmware_image(self, _: Request) -> Response:
+        image = self._firmware()
+        return Response(image.data, content_type=BINARY_TYPE, etag=image.etag, headers={"Cache-Control": "no-store"})
 
     def archive(self, request: Request) -> Response:
         card, sha = request.arg("card"), _sha256_arg(request)
@@ -175,7 +209,7 @@ class Ingest:
                 shutil.copyfileobj(fh, out, READ_CHUNK)
 
         headers = {"Content-Length": str(info.st_size), "X-Content-SHA256": digest, "X-Mtime-Ns": str(info.st_mtime_ns)}
-        return Response(content_type="application/octet-stream", headers=headers, stream=send)
+        return Response(content_type=BINARY_TYPE, headers=headers, stream=send)
 
     def head_session_file(self, request: Request) -> Response:
         # The laptop asks whether a session file extends its copy (trip completed after it pulled it):

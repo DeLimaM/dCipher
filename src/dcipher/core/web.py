@@ -27,6 +27,7 @@ JSON_TYPE = "application/json; charset=utf-8"
 
 
 TEXT_TYPE = "text/plain; charset=utf-8"
+BINARY_TYPE = "application/octet-stream"
 
 
 GZIP_MIN_BYTES = 1024
@@ -268,7 +269,9 @@ def make_handler(
                 note(f"client {client} refused")
                 self._refuse(None, HTTPStatus.FORBIDDEN, "client refused")
                 return
-            if not access.host_allowed(self.headers.get("Host", "")):
+            host = self.headers.get("Host", "")
+            if not access.host_allowed(host):
+                note(f"host {host[:64]!r} refused from {client}")  # sent by the client: quoted and cut
                 self._refuse(None, HTTPStatus.FORBIDDEN, "host refused")
                 return
             if self.command not in methods:

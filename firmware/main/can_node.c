@@ -215,8 +215,13 @@ static int claim_slot(void)
     return slot;
 }
 
+/* The only first transmission to the TWAI (retries resend a frame that went through here): the read-only guard sits
+ * here, whoever the caller is. */
 static bool node_transmit(const slcan_frame_t *f)
 {
+    if (!slcan_tx_allowed(f)) {
+        return false;
+    }
     /* Pool full: wait instead of refusing. The kernel slcan driver
      * ignores BELL, a refusal would be a frame silently lost; while
      * waiting, the USB FIFO is not read and the host is throttled (NAK). */
@@ -325,7 +330,7 @@ void can_close(void)
 
 bool can_transmit(const slcan_frame_t *f)
 {
-    return slcan_tx_allowed(f) && node_transmit(f);
+    return node_transmit(f);
 }
 
 void can_retry_pending(void)

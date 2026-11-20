@@ -75,6 +75,7 @@ typedef enum {
     TN_MARK_NONE,
     TN_MARK_SETTINGS,  /* restart that applies the NAS settings */
     TN_MARK_HOST_LEFT, /* bridge left by the computer (tn_host_gone_due) */
+    TN_MARK_UPDATE,    /* restart on a firmware image received over the air (ota.c) */
 } tn_mark_t;
 
 /* Short name of an esp_reset_reason() reason (index in esp_reset_reason_t); "sleep" for the wake-up from sleep,
