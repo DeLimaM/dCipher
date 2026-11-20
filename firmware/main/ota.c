@@ -6,7 +6,8 @@
  * - the NAS manifest gives its size and SHA-256, checked as it arrives: a cut download is never installed;
  * - the new image boots in "pending verify" state: it confirms itself (ota_confirm) once the NAS has accepted its
  *   token. Any restart before that, wake-up from sleep included, makes the bootloader go back to the previous image;
- * - the image the bootloader rolled back is never installed again, whatever the NAS keeps serving.
+ * - the image the bootloader rolled back is never installed again, whatever the NAS keeps serving;
+ * - a crash while installing (a mark in RTC memory survives it) puts that version aside until the next power-on.
  */
 #include "ota.h"
 
@@ -15,6 +16,7 @@
 #include <string.h>
 
 #include "esp_app_desc.h"
+#include "esp_attr.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "psa/crypto.h"
@@ -22,15 +24,25 @@
 
 #define OTA_HTTP_TIMEOUT_MS 30000
 #define OTA_READ_SIZE 4096
+#define ATTEMPT_MAGIC 0x4F544121u /* "OTA!" */
 
 static bool s_pending;                       /* running image not confirmed yet */
 static char s_rejected[TOTA_VERSION_SIZE];   /* image rolled back by the bootloader */
 static char s_failed[TOTA_VERSION_SIZE];     /* image whose download or check failed: not tried again before a boot */
 static const char *s_last = "not checked";   /* last check, for the status */
 static uint8_t s_buf[OTA_READ_SIZE];         /* network task only */
+/* Version being installed, kept across a crash; cleared once the attempt ends either way. */
+static RTC_NOINIT_ATTR uint32_t s_attempt_magic;
+static RTC_NOINIT_ATTR char s_attempt[TOTA_VERSION_SIZE];
 
 void ota_start(void)
 {
+    if (s_attempt_magic == ATTEMPT_MAGIC) {
+        s_attempt[sizeof(s_attempt) - 1] = '\0';
+        snprintf(s_failed, sizeof(s_failed), "%s", s_attempt);
+        s_last = "crashed while installing";
+    }
+    s_attempt_magic = 0;
     esp_ota_img_states_t state;
     s_pending = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
                 state == ESP_OTA_IMG_PENDING_VERIFY;
@@ -93,9 +105,10 @@ static bool download(ota_client_fn client_for, const tota_manifest_t *m, const e
     esp_ota_handle_t ota = 0;
     psa_hash_operation_t hash = PSA_HASH_OPERATION_INIT;
     uint32_t received = 0;
-    bool ok = esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) == (int64_t)m->size &&
-              esp_http_client_get_status_code(c) == 200 && psa_hash_setup(&hash, PSA_ALG_SHA_256) == PSA_SUCCESS &&
-              esp_ota_begin(part, m->size, &ota) == ESP_OK;
+    /* The slot is erased (seconds) before the request: nothing waits on an open connection meanwhile. */
+    bool ok = esp_ota_begin(part, m->size, &ota) == ESP_OK && psa_hash_setup(&hash, PSA_ALG_SHA_256) == PSA_SUCCESS &&
+              esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) == (int64_t)m->size &&
+              esp_http_client_get_status_code(c) == 200;
     while (ok && received < m->size) {
         int got = esp_http_client_read(c, (char *)s_buf, sizeof(s_buf));
         ok = got > 0 && received + (uint32_t)got <= m->size &&
@@ -142,7 +155,11 @@ bool ota_check(ota_client_fn client_for)
     if (d != TOTA_INSTALL) {
         return false;
     }
-    if (!download(client_for, &m, part) || esp_ota_set_boot_partition(part) != ESP_OK) {
+    snprintf(s_attempt, sizeof(s_attempt), "%s", m.version);
+    s_attempt_magic = ATTEMPT_MAGIC;
+    bool installed = download(client_for, &m, part) && esp_ota_set_boot_partition(part) == ESP_OK;
+    s_attempt_magic = 0;
+    if (!installed) {
         snprintf(s_failed, sizeof(s_failed), "%s", m.version);
         return false;
     }

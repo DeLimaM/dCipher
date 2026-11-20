@@ -369,7 +369,7 @@ A power cut can truncate the last record. What precedes it stays readable and th
 
 Code: `firmware/components/tripcore/tcarchive.c` (board), `core/archive.py` (NAS). Ring of 4,096-byte sectors written
 one after another, no file system: WiCAN microSD from block 2048, otherwise the internal memory's `trips` partition
-(11.9 MB) from its third sector. Each capture is stored there in the section 10 format, cut into sectors.
+(12.5 MB) from its third sector. Each capture is stored there in the section 10 format, cut into sectors.
 
 Sector header, 32 bytes:
 

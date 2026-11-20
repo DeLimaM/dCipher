@@ -550,7 +550,7 @@ flowchart TB
     subgraph WRITER["archive: core 1, priority 7"]
         BUF["4 KB buffers<br/>pool of 256 in PSRAM"] --> STOREC{"microSD?"}
         STOREC -->|yes| SD[("microSD<br/>sector ring")]
-        STOREC -->|"no, or 3 failures"| FLASH[("trips partition<br/>11.9 MB")]
+        STOREC -->|"no, or 3 failures"| FLASH[("trips partition<br/>12.5 MB")]
     end
 
     subgraph NET["net_task: core 0, priority 4"]

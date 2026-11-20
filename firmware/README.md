@@ -73,7 +73,8 @@ make -C test/host                       # host tests (without ESP-IDF)
 ```
 
 **Version**: `PROJECT_VER` in `CMakeLists.txt`, the only one (status, trip headers, update manifest): raise it before
-`publish.sh`, the board installs any version other than the running one.
+`publish.sh`. The board installs any version other than the running one, older included: after a flash over USB,
+withdraw or republish the image left on the NAS, or the board goes back to it.
 
 **Signed images.** The build signs the application with an RSA-3072 key kept outside the repository
 (`~/.config/voiture-ecu/firmware-signing.pem`, or `DCIPHER_SIGNING_KEY`). Signed apps without hardware secure boot
