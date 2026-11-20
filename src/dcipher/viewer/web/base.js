@@ -10,7 +10,6 @@ const TRIPS_PAGE = 100;
 const STATUS_LABEL = {
   unseen: "not seen yet", unverified: "unverified", reduced_scale: "reduced scale", refuted: "refuted",
 };
-const PAGES = ["dash", "meas", "stats", "diag"];
 const COUNTS_POLL_MS = 5000; // live link counters
 const RATE_SPAN = 10; // s: live sample rate, over the last seconds
 const ECO_LABEL = { eco: "Eco", normal: "Normal", mixed: "Mixed" };

@@ -534,13 +534,14 @@ def test_api_stats_globales(serveur, monkeypatch):
 
 def test_chaque_page_est_connue_et_rendue():
     page = (webserver.STATIC_DIR / "index.html").read_text(encoding="utf-8")
-    base = (webserver.STATIC_DIR / "base.js").read_text(encoding="utf-8")
     vue = (webserver.STATIC_DIR / "view.js").read_text(encoding="utf-8")
+    scripts = "".join((webserver.STATIC_DIR / f"{nom}.js").read_text(encoding="utf-8") for nom in webserver.SCRIPTS)
     boutons = re.findall(r'data-page="([a-z]+)"', page)
-    connues = re.findall(r'"([a-z]+)"', re.search(r"const PAGES = \[([^\]]+)\]", base).group(1))
-    assert boutons == ["dash", "meas", "stats"] and connues == [*boutons, "diag"]  # diagnostics: through the link icon
-    for nom in connues[:-1]:  # the last one is the "else" branch
-        assert f'S.page === "{nom}"' in vue
+    registre = re.search(r"const PAGE_VIEWS = \{\n(.*?)\n\};", vue, re.S).group(1)
+    pages = re.findall(r"^  (\w+): \{ (draw|load): (\w+),", registre, re.M)
+    assert boutons == ["dash", "meas", "stats"] and [p[0] for p in pages] == [*boutons, "diag"]  # diag: link icon
+    for _, _, fonction in pages:
+        assert re.search(rf"^(async )?function {fonction}\(view\)", scripts, re.M), fonction
     assert re.findall(r'data-scope="([a-z]+)"', page) == ["live", "trip", "all"]
     # Old shared links: their tabs lead to the page that replaces them.
     assert 'OLD_TABS = { dashboard: "dash", charts: "meas", stats: "stats", diagnostics: "diag" }' in vue
@@ -803,7 +804,7 @@ def test_interface_sans_ressource_externe():
     """No network in the car: everything must be served locally."""
     page = (webserver.STATIC_DIR / "index.html").read_text(encoding="utf-8")
     scripts = [p.read_text(encoding="utf-8") for p in webserver.STATIC_DIR.glob("*.js")]
-    assert len(scripts) == len(webserver.SCRIPTS) == 10
+    assert len(scripts) == len(webserver.SCRIPTS) == 12
     for texte in (page, *scripts):
         assert "http://" not in texte and "https://" not in texte
 
