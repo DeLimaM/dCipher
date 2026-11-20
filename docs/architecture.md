@@ -448,7 +448,7 @@ flowchart TB
     MATCH -->|no| R200["200, gzip if accepted"]
 ```
 
-A trip's version (`stamp`: file date and size) is part of the key. A `redecode --overwrite` is therefore never served from the old response. The last 4 trips also keep their measurements in memory for range statistics.
+A trip's version (`stamp`: file date and size) is part of the key, and so are the current statuses. A `redecode --overwrite` is therefore never served from the old response, nor is a badge that another session has since lifted (`unseen`). The last 4 trips also keep their measurements in memory for range statistics.
 
 How the files fit together:
 

@@ -7,7 +7,9 @@ const HOLD_CAP = 30; // s: a value is not extended beyond this, except for on-ch
 const HASH_DELAY = 250;
 const TIP_DELAY = 300; // ms of hover before showing help: simply moving the mouse over does not show it
 const TRIPS_PAGE = 100;
-const STATUS_LABEL = { unverified: "unverified", reduced_scale: "reduced scale", refuted: "refuted" };
+const STATUS_LABEL = {
+  unseen: "not seen yet", unverified: "unverified", reduced_scale: "reduced scale", refuted: "refuted",
+};
 const PAGES = ["dash", "meas", "stats", "diag"];
 const COUNTS_POLL_MS = 5000; // live link counters
 const RATE_SPAN = 10; // s: live sample rate, over the last seconds

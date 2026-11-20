@@ -285,22 +285,45 @@ def test_trames_de_la_table_renault(can_id, trame, attendu):
     assert lu == pytest.approx(attendu)
 
 
-def test_signaux_de_la_table_renault_a_verifier():
+def test_statuts_des_signaux_de_la_table_renault():
     defs = load(REELLES)
     statuts = defs.statuses()
     nouveaux = [b for b in defs.broadcast if b.name in RENAULT_LIST]
     assert len(nouveaux) == len(RENAULT_LIST) == 62
-    assert {b.name for b in nouveaux if b.name not in statuts} == RENAULT_CHECKED
-    assert all(statuts[b.name] == "unverified" for b in nouveaux if b.name not in RENAULT_CHECKED)
+    assert {b.name for b in nouveaux if b.name not in statuts} == RENAULT_TRUSTED
+    assert {b.name for b in nouveaux if statuts.get(b.name) == "unseen"} == RENAULT_UNSEEN
+    assert {b.name for b in nouveaux if statuts.get(b.name) == "unverified"} == RENAULT_DOUBTFUL
+    assert len(RENAULT_TRUSTED) + len(RENAULT_UNSEEN) + len(RENAULT_DOUBTFUL) == 62
     # A field past the frame length seen on the car would never decode (only a "truncated" event).
     longueurs = {0x090: 5, 0x186: 7, 0x18A: 6, 0x1B0: 4, 0x41D: 3, 0x4AC: 5, 0x653: 4, 0x65C: 3}
     assert all(b.nbytes <= longueurs.get(b.can_id, 8) for b in nouveaux)
 
 
-# Checked against an independent reading on the car (OBD speed, battery voltage, DIDs, physics, labelled actions at
-# standstill: key, pedals, handbrake, lights).
-RENAULT_CHECKED = frozenset(
+# Trusted: the car fills the field with values that fit the list.
+RENAULT_TRUSTED = frozenset(
     [
+        "abs_active",
+        "ac_pressure",
+        "alternator_current",
+        "alternator_load",
+        "aux_power_w",
+        "battery_current",
+        "battery_soc",
+        "belt_driver",
+        "belt_passenger",
+        "blinker_command",
+        "brake_vacuum_kpa",
+        "driver_door",
+        "engine_air_temp",
+        "engine_status",
+        "friction_torque",
+        "idle_target",
+        "kickdown",
+        "powertrain_setpoint",
+        "requested_torque",
+        "shift_indicator",
+        "steering_rate",
+        "trip_avg_speed",
         "alternator_setpoint",
         "battery_bcm",
         "clutch_full",
@@ -319,6 +342,33 @@ RENAULT_CHECKED = frozenset(
         "wheel_rl",
         "wheel_rr",
     ]
+)
+
+# Never seen taking two valid values: the dashboard lifts the status once a session shows it.
+RENAULT_UNSEEN = frozenset(
+    [
+        "ac_compressor",
+        "ac_request",
+        "driver_door_locked",
+        "engine_fan",
+        "front_defrost",
+        "front_fog",
+        "hood",
+        "high_beam",
+        "locked_outside",
+        "passenger_door",
+        "rear_defrost",
+        "rear_fog",
+        "rear_left_door",
+        "rear_right_door",
+        "tailgate",
+        "washer",
+    ]
+)
+
+# Label or value range in doubt: checked by hand.
+RENAULT_DOUBTFUL = frozenset(
+    ["eco_accel", "eco_fluency", "eco_gear", "eco_meter", "fuel_level_l", "fuel_low", "rear_wiper"]
 )
 
 RENAULT_LIST = frozenset(
