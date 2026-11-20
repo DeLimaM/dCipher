@@ -1,5 +1,5 @@
 /*
- * USB ↔ CAN slcan bridge for the Waveshare ESP32-S3-RS485-CAN and the WiCAN Pro (board.h).
+ * USB ↔ CAN slcan bridge for the WiCAN Pro (board.h).
  *
  * - USB: native USB-Serial-JTAG peripheral of the S3 (/dev/ttyACM* on Linux),
  *   used exclusively by slcan (console sent to UART0).
@@ -47,7 +47,7 @@
  * follow the Sandero's bus: the TWAI loses sync and drops frames. SJW of 3 here (README.md, "Bit timing"). */
 #define CAN_SAMPLE_POINT_PERMILL 850 /* base config required by the driver, replaced by CAN_TIMING afterwards */
 static const twai_timing_advanced_config_t CAN_TIMING = {.brp = 8, .prop_seg = 0, .tseg_1 = 16, .tseg_2 = 3, .sjw = 3};
-_Static_assert(SLCAN_BITRATE == 80000000u / (8u * (1u + 16u + 3u)), "CAN_TIMING suppose 500 kbit/s sur l'APB à 80 MHz");
+_Static_assert(SLCAN_BITRATE == 80000000u / (8u * (1u + 16u + 3u)), "CAN_TIMING assumes 500 kbit/s on the 80 MHz APB");
 /* On the S3 (twai_hal_v1.c, v6.0.3), any value ≠ -1 means single shot: a lost
  * arbitration drops the frame. Attempts are therefore counted here
  * (SLCAN_TX_MAX_ATTEMPTS): -1 would repeat forever. */

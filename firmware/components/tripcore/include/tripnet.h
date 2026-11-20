@@ -103,7 +103,7 @@ typedef enum {
  *   magenta   data is waiting for the NAS
  *   red       archive unavailable (neither microSD nor internal flash): nothing is recorded; always solid
  * Rhythm: solid = capture in progress; flash every 2 s = awake without capture; fast blink (5 Hz) = sending the
- * backlog. Off: sleep, or boot. On a single-colour LED (Waveshare, rgb = false): the rhythm only, never in bridge
+ * backlog. Off: sleep, or boot. On a single-colour LED (rgb = false): the rhythm only, never in bridge
  * mode. */
 typedef struct {
     uint8_t r, g, b;

@@ -20,7 +20,6 @@ flowchart TB
     subgraph ADAPTER["Adapter"]
         direction LR
         WICAN["WiCAN Pro, dCipher firmware<br/>slcan bridge or standalone recorder<br/>whole-bus archive on microSD"]
-        WS["Waveshare ESP32-S3<br/>bench and fallback<br/>archive in 14.6 MB internal memory"]
     end
 
     subgraph LAPTOP["Laptop t14sg4"]
@@ -45,12 +44,10 @@ flowchart TB
     BROWSER["Browser"]
 
     OBD <--> WICAN
-    OBD -.->|"OBD cable"| WS
     WICAN <-->|"USB: slcan"| CAN0
-    WS -.->|"USB: slcan"| CAN0
     WICAN -->|"USB: X commands, status"| USBC
     WICAN -->|"Wi-Fi or iPhone hotspot: PUT /api/archive"| INGEST
-    TIMER <-->|"HTTP + token"| INGEST
+    TIMER <-->|"HTTP + laptop token"| INGEST
     DATA -->|"nightly"| HETZNER
     DASHN --> BROWSER
     DASHL --> BROWSER
@@ -265,13 +262,13 @@ flowchart LR
 
 ## 7. Recording on the laptop
 
-`banc/enregistrer.sh` (the `dcipher` alias without arguments) chains bringing up the bridge, the dashboard, recording and sync.
+`bench/record.sh` (the `dcipher` alias without arguments) chains bringing up the bridge, the dashboard, recording and sync.
 
 ```mermaid
 sequenceDiagram
     actor U as Driver
-    participant S as enregistrer.sh
-    participant P as pont.sh
+    participant S as record.sh
+    participant P as bridge.sh
     participant D as dcipher dash
     participant R as dcipher record
     participant N as NAS
@@ -279,7 +276,7 @@ sequenceDiagram
     U->>S: dcipher
     S->>S: looks for the board (Espressif VID 303a)
     S->>U: engine running, Enter to start
-    S->>P: sudo pont.sh up --normal
+    S->>P: sudo bridge.sh up --normal
     P->>P: slcan, can-isotp, slcand, can0 up
     S->>D: starts on 127.0.0.1:8765 if not running
     S->>U: opens the browser
@@ -288,7 +285,7 @@ sequenceDiagram
     U->>S: Ctrl-C once parked
     R-->>S: end, summary
     S->>D: stop
-    S->>P: sudo pont.sh down
+    S->>P: sudo bridge.sh down
     S->>N: dcipher sync
 ```
 
@@ -593,7 +590,7 @@ stateDiagram-v2
 ```
 
 Recorder LED colour (WiCAN Pro) according to where the data stands; the rhythm follows the board (solid = capture,
-flash every 2 s = awake, 5 Hz = uploading). Details and Waveshare: `firmware/led.md`.
+flash every 2 s = awake, 5 Hz = uploading). Details: `firmware/led.md`.
 
 ```mermaid
 stateDiagram-v2

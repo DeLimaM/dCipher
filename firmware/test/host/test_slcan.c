@@ -13,7 +13,7 @@ static int checks;
         checks++;                                                                                                      \
         if (!(cond)) {                                                                                                 \
             failures++;                                                                                                \
-            fprintf(stderr, "%s:%d: échec : %s\n", __FILE__, __LINE__, #cond);                                         \
+            fprintf(stderr, "%s:%d: failed: %s\n", __FILE__, __LINE__, #cond);                                         \
         }                                                                                                              \
     } while (0)
 
@@ -380,6 +380,6 @@ int main(void)
     test_line_splitting();
     test_service_commands();
     test_format();
-    printf("%d vérifications, %d échec(s)\n", checks, failures);
+    printf("%d checks, %d failure(s)\n", checks, failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

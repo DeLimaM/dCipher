@@ -118,7 +118,7 @@ more than 4 data bytes is timed out and dropped.
 
 ## Time
 
-No set clock (the Waveshare's PCF85063 is not used). At every boot, `GET /api/health` gives the time and a
+No set clock. At every boot, `GET /api/health` gives the time and a
 `TC_EV_TIME_ANCHOR` marker is written into each capture chunk: the time stays correct after a power cut. A capture made
 entirely off-network: dated by the NAS from the vehicle's minute counter (frame `350`), see `../docs/sync.md`.
 
@@ -131,9 +131,7 @@ network. On the laptop: `dcipher board` (`../docs/sync.md`).
 
 ## LED
 
-Waveshare, green "RS485" LED (GPIO17, 0 = on; GPIO21 held at 0): solid = capture (or archive unavailable), flash every
-2 s = awake, 5 Hz = sending the backlog. Recorder only, off in bridge mode. WiCAN Pro, RGB LED (the colour also says
-where the data stands): `led.md`.
+RGB LED, the colour also says where the data stands: `led.md`.
 
 ## Provisioning (`tools/provision.py`)
 
@@ -148,17 +146,13 @@ provisioning, the board records but sends nothing and does not poll.
 PATH=$HOME/.espressif/python_env/idf6.0_py3.12_env/bin:$PATH python firmware/tools/provision.py --flash   # from the repository root
 ```
 
-`python` must be the ESP-IDF environment's (`esptool` is there). Board **unplugged from the OBD port** for the
-Waveshare; the WiCAN, which is not powered through USB-C, is provisioned on the OBD port, ignition off.
+`python` must be the ESP-IDF environment's (`esptool` is there). The WiCAN, which is not powered through USB-C, is
+provisioned on the OBD port, ignition off.
 
 Hotspot components: `.venv/bin/python firmware/tools/fetch_tailnet.py` (pinned versions, hashes checked, in
 `~/.cache/voiture-ecu/third_party/`). Without them, the firmware still builds, uploading over known Wi-Fi only. After
-changing `sdkconfig.defaults`: `rm ~/.cache/voiture-ecu/firmware-build/sdkconfig`, otherwise it is ignored. Flashing
+changing `sdkconfig.defaults`: `rm ~/.cache/voiture-ecu/firmware-build-wican/sdkconfig`, otherwise it is ignored. Flashing
 only writes 0x0, 0x8000 and 0x10000: neither NVS nor archive.
 
 **Test without the car**: `BENCH=1`, board on a USB charger, 90 s of simulated bus, archived then sent to the NAS. Its
 simulated `350` counter recalibrates the NAS clock (`status/clock.json`): reset it afterwards.
-
-Wiring the Waveshare standalone: 7–36 V terminal block on pin 16 (+12 V) and pin 4 (ground), **USB unplugged**.
-Power (Waveshare schematic): XL1509, isolated B0505LS, TJA1051 and π163E31 isolator are always powered, without GPIO
-control; the ESP32's deep sleep does not cut them.

@@ -19,7 +19,6 @@ void board_can_tx_recessive(void)
     output(BOARD_CAN_TX, GPIO_MODE_OUTPUT, 1);
 }
 
-#if CONFIG_DCIPHER_BOARD_WICAN_PRO
 
 #include <string.h>
 
@@ -121,7 +120,7 @@ void board_early_init(void)
     usb_serial_jtag_ll_phy_enable_pull_override(&detached);
     output(USB_SEL_GPIO, GPIO_MODE_OUTPUT, USB_SEL_ESP);
     /* Held across software resets and the one esptool triggers through USB-Serial-JTAG: download mode stays on the
-     * same port, as on the Waveshare. A power cut (or EN) gives USB-C back to the CH342F. */
+     * same port. A power cut (or EN) gives USB-C back to the CH342F. */
     gpio_hold_en(USB_SEL_GPIO);
     vTaskDelay(pdMS_TO_TICKS(USB_SWITCH_DISCONNECT_MS));
     /* D+ pulled up to 3V3 and forcing left active: the host sees a new device. Releasing only the forcing would leave
@@ -428,62 +427,3 @@ size_t board_obd_chip_probe(char *out, size_t size)
     return n;
 }
 
-#else /* Waveshare ESP32-S3-RS485-CAN */
-
-/* Green "RS485" LED: anode to 3V3, cathode on TXD1 (schematic). 0 turns it on. The RS485 port is not used:
- * RS485_EN stays at 0, the transceiver never transmits. */
-#define LED_GPIO GPIO_NUM_17
-#define RS485_EN_GPIO GPIO_NUM_21
-
-void board_early_init(void)
-{
-    board_can_tx_recessive();
-}
-
-void board_transceiver(bool active)
-{
-    (void)active; /* TJA1051T/3 without a wired standby pin */
-}
-
-void board_led_init(void)
-{
-    output(RS485_EN_GPIO, GPIO_MODE_OUTPUT, 0);
-    output(LED_GPIO, GPIO_MODE_OUTPUT, 1);
-}
-
-void board_led_rgb(uint8_t r, uint8_t g, uint8_t b)
-{
-    gpio_set_level(LED_GPIO, (r | g | b) != 0 ? 0 : 1);
-}
-
-bool board_battery_mv(uint32_t *mv)
-{
-    (void)mv;
-    return false; /* no voltage measurement: no sleep (BOARD_HAS_SLEEP) */
-}
-
-int board_obd_chip_sleep(void)
-{
-    return -1;
-}
-
-bool board_obd_chip_asleep(void)
-{
-    return false;
-}
-
-size_t board_obd_chip_probe(char *out, size_t size)
-{
-    return (size_t)snprintf(out, size, "XO none\r");
-}
-
-void board_obd_chip_last(char *rsp, size_t size)
-{
-    snprintf(rsp, size, "none");
-}
-
-void board_obd_chip_reset(void)
-{
-}
-
-#endif

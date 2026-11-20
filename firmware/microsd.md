@@ -2,8 +2,7 @@
 
 The board archives **every** 11-bit frame on the bus, then sends them to the NAS over whatever link is available
 (known network or phone hotspot). On the WiCAN Pro, the archive goes on the microSD; without a card (or with a failed
-card), into internal memory, only ~20 min of bus (`standalone.md`). The Waveshare has no reader (`XD none`): always
-internal memory.
+card), into internal memory, only ~20 min of bus (`standalone.md`).
 
 ## Commissioning
 
@@ -12,7 +11,7 @@ internal memory.
 2. Card inserted **before** plugging in the WiCAN: it is only looked for at boot. The slot is on the front face, no need
    to open the case.
 3. Flash, WiCAN on the OBD port with ignition off, USB-C to the laptop (NVS kept):
-   `cd firmware && BOARD=wican ./idf.sh -p /dev/ttyACM0 flash`.
+   `firmware/flash.sh`.
 4. `dcipher board status`: `archive on SD card`. `dcipher board sd`: `SD card: ready, 29.x GB, archive xxxxxxxx
    (new)`. Then `dcipher board sd-check --erase`: `SD card OK: 80 blocks written and read back…`. `FAILED`: return the
    card. `absent`: card not seen (badly inserted).
@@ -64,7 +63,7 @@ internal memory.
 
 | Command | Response |
 |---|---|
-| `XD` | `XD ready detect MB card sectors next first_unsent overwritten reread new`; `XD absent`, `XD failed`, `XD none` (Waveshare) |
+| `XD` | `XD ready detect MB card sectors next first_unsent overwritten reread new`; `XD absent`, `XD failed` |
 | `XT erase` | **Destructive** capacity check: 80 blocks (32 GB card) stamped with their address (positions that overlap on a fake card of 2^k blocks, regular sweep, last block), read back; checkpoints erased, new archive. `XT ok 80 0 MB` or `XT bad 80 n MB` |
 
 `XI` gives the storage in use (`sd`, `flash`). On the laptop: `dcipher board status`, `dcipher board sd`,

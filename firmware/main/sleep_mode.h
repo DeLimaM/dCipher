@@ -8,7 +8,7 @@
  * bridge: tasks stopped, CAN closed). Called once, from the sleep task. */
 typedef void (*sleep_prepare_t)(void);
 
-/* Voltage monitoring and sleep, WiCAN Pro only (BOARD_HAS_SLEEP); no effect on the Waveshare. */
+/* Voltage monitoring and sleep. */
 void sleep_mode_start(sleep_prepare_t prepare);
 /* XS: sleep requested right away, computer plugged in or not (tests). No effect with the engine running. */
 void sleep_mode_force(void);

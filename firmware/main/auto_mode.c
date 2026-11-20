@@ -384,7 +384,7 @@ static void poll_step(logger_t *l, uint64_t t)
         slcan_frame_t f = {.id = req.id, .dlc = req.dlc};
         memcpy(f.data, req.data, sizeof(f.data));
         if (!can_transmit(&f)) {
-            note_error("requête non émise");
+            note_error("request not sent");
         }
     }
     if (dropped >= 0) {
@@ -456,11 +456,11 @@ static void logger_task(void *arg)
     tc_capture_set_engine(&l.capture, &s_poll.plan.engine);
     l.arc_on = archive_stream_init(&l.arc);
     if (!l.arc_on) {
-        note_error("archive indisponible");
+        note_error("archive unavailable");
     }
     uint64_t bench_start = now_ms() + 1000; /* before Wi-Fi, like an engine already running */
     if (!s_cfg.bench && !can_open(s_cfg.poll ? SLCAN_MODE_NORMAL : SLCAN_MODE_LISTEN_ONLY)) {
-        note_error("ouverture du CAN impossible");
+        note_error("cannot open the CAN");
     }
     rx_item_t item;
     for (;;) {
@@ -677,16 +677,16 @@ static tn_ack_t archive_step(uint32_t max_sectors, uint32_t *sent)
     esp_http_client_cleanup(c);
     if (status < 0) {
         s_stats.archive_fail++;
-        note_error("archive : envoi coupé");
+        note_error("archive: upload cut");
         return TN_ACK_ERROR;
     }
     if (!tn_parse_archive_ack(status, reply, hex, first + n)) {
         s_stats.archive_fail++;
-        note_error("archive refusée par le NAS");
+        note_error("archive refused by the NAS");
         return TN_ACK_REFUSED;
     }
     if (!archive_mark_sent(card, first + n)) {
-        note_error("archive : envoi non noté"); /* sent again later, the NAS will recognise what it already has */
+        note_error("archive: upload not recorded"); /* sent again later, the NAS will recognise what it already has */
     }
     s_stats.archive_ok++;
     *sent = n;
@@ -745,7 +745,7 @@ static void fetch_plan(void)
     }
     tc_poll_plan_t plan;
     if (status != 200 || len != length || !tc_poll_plan_parse(s_plan_text, (size_t)len, &plan)) {
-        note_error("liste d'interrogation refusée");
+        note_error("polling list refused");
         return;
     }
     if (strcmp(plan.etag, s_plan_etag) == 0) {
@@ -753,7 +753,7 @@ static void fetch_plan(void)
         return;
     }
     if (!poll_plan_save(s_plan_text, (size_t)len)) {
-        note_error("liste d'interrogation non gardée"); /* served anyway until the next boot */
+        note_error("polling list not stored"); /* served anyway until the next boot */
     }
     snprintf(s_plan_etag, sizeof(s_plan_etag), "%s", plan.etag);
     snprintf(s_plan_version, sizeof(s_plan_version), "%s", plan.version);
@@ -798,14 +798,14 @@ static void fetch_config(void)
     }
     static tcfg_t cfg;
     if (len != length || !tcfg_parse(s_config_text, (size_t)len, &cfg)) {
-        note_error("réglages du NAS refusés");
+        note_error("NAS settings refused");
         return;
     }
     if (strcmp(cfg.etag, s_config_stored) == 0) {
         return;
     }
     if (!nas_config_save(s_config_text, (size_t)len)) {
-        note_error("réglages du NAS non gardés");
+        note_error("NAS settings not stored");
         return;
     }
     snprintf(s_config_stored, sizeof(s_config_stored), "%s", cfg.etag);
@@ -822,7 +822,7 @@ static bool settings_restart_due(bool via_tailnet)
         atomic_store(&s_settings_restart, true);
         return true;
     case TCFG_RESTART_STUCK:
-        note_error("réglages du NAS non appliqués");
+        note_error("NAS settings not applied");
         return false;
     default:
         return false;
@@ -922,7 +922,7 @@ static bool drain(bool via_tailnet)
         }
     }
     if (fails >= LINK_MAX_FAILS) {
-        note_error("envoi interrompu");
+        note_error("upload interrupted");
         return false;
     }
     return true; /* link lost: normal when driving away, the archive waits for the next one */
@@ -934,7 +934,7 @@ static bool link_session(const auto_network_t *net, bool via_tailnet)
 {
     bool ok = wifi_connect(net);
     if (!ok) {
-        note_error(via_tailnet ? "partage de connexion injoignable" : "Wi-Fi injoignable");
+        note_error(via_tailnet ? "hotspot unreachable" : "Wi-Fi unreachable");
     }
     if (ok && via_tailnet) {
         ok = tailnet_start(s_cfg.ts_key, s_cfg.ts_url, TAILNET_TIMEOUT_MS);
@@ -945,7 +945,7 @@ static bool link_session(const auto_network_t *net, bool via_tailnet)
         }
     }
     if (ok && !(ok = sync_time())) {
-        note_error("NAS injoignable");
+        note_error("NAS unreachable");
     }
     if (ok) {
         fetch_plan();
@@ -978,7 +978,7 @@ static void net_task(void *arg)
     s_base_url = s_cfg.url;
     s_arc_chunk = heap_caps_malloc((size_t)ARCHIVE_CHUNK_SECTORS * TA_SECTOR_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (s_arc_chunk == NULL) {
-        note_error("pas de mémoire pour l'envoi");
+        note_error("no memory for the upload");
     }
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(NET_TICK_MS));

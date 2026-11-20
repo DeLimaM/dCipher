@@ -26,11 +26,6 @@ retries at the next scan): `last_error` in the status received by the NAS. Brigh
 No yellow, cyan or white: pairs easily confused with green behind the diffuser. Blue and magenta look a little alike,
 but blue only appears with a computer plugged in.
 
-## Waveshare (one green LED)
-
-Same rhythm, without the colour: solid = capture, flash every 2 s = awake, 5 Hz = sending the backlog, also solid for
-an unavailable archive. Off in bridge mode (`standalone.md`).
-
 ## Code
 
 - Rule in plain C, tested on the host: `tn_led_rgb` (`components/tripcore/tripnet.c`, table in `tripnet.h`).

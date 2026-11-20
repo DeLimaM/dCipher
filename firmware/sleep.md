@@ -3,7 +3,7 @@
 Port of the wican-fw **v4.52p** sleep mode (`main/sleep_mode.c` and `main/elm327.c`, © 2022 Meatpi Electronics,
 **GPL-3.0**: `main/sleep_mode.c` and `components/tripcore/tripsleep.c` derive from it). Reference copy of the wican-fw
 code: `~/.cache/voiture-ecu/references/` (**not** in `third_party/`, which the build takes whole as ESP-IDF
-components). The Waveshare has no sleep mode (`BOARD_HAS_SLEEP 0`).
+components).
 
 ## What the board does
 
