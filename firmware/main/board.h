@@ -15,7 +15,6 @@
 
 #define BOARD_LED_RGB true /* RGB LED: tn_led_rgb colours */
 #define BOARD_NAME "wican-pro"
-#define BOARD_FW_SUFFIX "-wican"
 #define BOARD_CAN_TX GPIO_NUM_2
 #define BOARD_CAN_RX GPIO_NUM_1
 /* 4-bit SDMMC microSD reader (wican-fw v4.52p hw_config.h): whole-bus archive (archive.c). */

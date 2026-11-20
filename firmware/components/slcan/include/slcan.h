@@ -97,7 +97,9 @@ size_t slcan_format_frame(const slcan_frame_t *f, bool with_ts, uint16_t ts_ms, 
  * Read-only guard (defence in depth, on top of the Python client's
  * whitelist). Only allows:
  *  - 11-bit identifiers 0x7DF (functional) and 0x7E0–0x7E7 (physical);
- *  - ISO-TP single frame whose service is 0x01, 0x03, 0x09, 0x19 or 0x22;
+ *  - ISO-TP single frame whose service is 0x01, 0x03, 0x09, 0x19 or 0x22,
+ *    with the request lengths of the Python whitelist (slcan_whitelist.h,
+ *    generated from src/dcipher/core/whitelist.py);
  *  - ISO-TP flow control frame (needed for long answers: VIN).
  * Everything else (extended frames, RTR, other IDs, other services, first
  * frame / consecutive frame) is refused.

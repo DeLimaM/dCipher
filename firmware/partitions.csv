@@ -1,6 +1,11 @@
-# Name,    Type, SubType, Offset,  Size
-nvs,       data, nvs,       0x9000,   0x6000
-phy_init,  data, phy,       0xf000,   0x1000
-factory,   app,  factory,   0x10000,  0x200000
-# Whole-bus archive in internal memory, without microSD (archive.c, tcarchive.c): the rest of the 16 MB, 14.6 MB
-trips,     data, 0x40,      0x210000, 0xDF0000
+# Name,    Type, SubType, Offset,   Size
+# nvs and phy_init keep their place: a flash over USB with this table leaves the provisioned settings in NVS.
+nvs,       data, nvs,     0x9000,   0x6000
+phy_init,  data, phy,     0xf000,   0x1000
+# Two application slots: an update over the air (ota.c) goes into the one not running, the bootloader rolls back to the
+# other if the new image does not confirm itself.
+ota_0,     app,  ota_0,   0x10000,  0x200000
+ota_1,     app,  ota_1,   0x210000, 0x200000
+otadata,   data, ota,     0x410000, 0x2000
+# Whole-bus archive in internal memory, without microSD (archive.c, tcarchive.c): the rest of the 16 MB, 11.9 MB
+trips,     data, 0x40,    0x420000, 0xBE0000

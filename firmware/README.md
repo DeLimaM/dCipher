@@ -25,8 +25,12 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 | `main/poll_plan.c` | Polling list received from the NAS, kept in NVS (`standalone.md`) |
 | `main/nas_config.c` | Settings received from the NAS (networks, hotspot, Tailscale, polling off), kept in NVS (`standalone.md`) |
 | `main/board_service.c` | USB service commands `X…` (`standalone.md`) |
+| `main/ota.c`, `components/tripcore/tripota.c` | Firmware update over the air from the NAS: manifest, decision, download, rollback |
+| `partitions.csv` | Two application slots (`ota_0`, `ota_1`), `otadata`, NVS, `trips` archive |
 | `sdkconfig.defaults` | The only versioned config (console on UART0, USB reserved for slcan) |
-| `idf.sh` | `idf.py` wrapper: build and sdkconfig in `~/.cache/voiture-ecu/` |
+| `idf.sh` | `idf.py` wrapper: build and sdkconfig in `~/.cache/voiture-ecu/`, signing key, sdkconfig rebuilt when the defaults change |
+| `publish.sh` | Build, signature check, image copied to the NAS for the update over the air |
+| `tools/gen_tables.py` | Generated headers: fallback polling list, whitelist rules, whitelist test corpus |
 | `test/host/` | Host tests of the plain C components (`make`), gcc + gcov + ASan/UBSan |
 
 ## Protocol
@@ -43,9 +47,12 @@ Standard Lawicel (`S6 O L C t T r R V N F Z M m`), with these differences:
 ## Safety built into the firmware
 
 - **Read-only guard** (`slcan_tx_allowed`): only transmits 11-bit frames to 0x7DF / 0x7E0–0x7E7, an ISO-TP single
-  frame for service 0x01, 0x03, 0x09, 0x19 or 0x22, or flow control. Everything else → BELL, nothing on the bus.
-  Adding a service (e.g. 0x10, 0x3E if a DID requires it) is a deliberate decision: change `ALLOWED_SERVICES` here
-  **and** in `src/dcipher/core/whitelist.py`.
+  frame for service 0x01, 0x03, 0x09, 0x19 or 0x22 with the lengths `core/whitelist.py` allows, or flow control.
+  Everything else → BELL, nothing on the bus. Every frame of the firmware, bridge and recorder alike, goes through it
+  in `node_transmit` (`main/can_node.c`). The rules are generated from `src/dcipher/core/whitelist.py`
+  (`components/slcan/include/slcan_whitelist.h`, `tools/gen_tables.py`), and the host tests replay a corpus of
+  requests with the Python verdict (`test/host/whitelist_corpus.h`): the two cannot drift apart. Adding a service
+  (e.g. 0x10, 0x3E if a DID requires it) is a deliberate decision, made in `whitelist.py` only.
 - **Listen-only**: the TWAI is created without a TX pin (`tx = GPIO_NUM_NC`); the TX pin stays a plain GPIO driven high
   (recessive), at boot as after every close. The level is set before enabling the output (`output`, `main/board.c`): no
   dominant pulse in between.
@@ -62,7 +69,26 @@ make -C test/host                       # host tests (without ESP-IDF)
 ./idf.sh set-target esp32s3             # once
 ./idf.sh build
 ./flash.sh                              # build and flash over USB (wican.md)
+./publish.sh                            # build and offer the image to the board over the air
 ```
+
+**Version**: `PROJECT_VER` in `CMakeLists.txt`, the only one (status, trip headers, update manifest): raise it before
+`publish.sh`, the board installs any version other than the running one.
+
+**Signed images.** The build signs the application with an RSA-3072 key kept outside the repository
+(`~/.config/voiture-ecu/firmware-signing.pem`, or `DCIPHER_SIGNING_KEY`). Signed apps without hardware secure boot
+(`CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT`): no eFuse is written, a flash over USB still accepts any image, but an
+update over the air is only installed if signed with the key of the running image. A firmware running unsigned refuses
+every update: the image flashed over USB must come from this build. Losing the key stops updates over the air until
+the next flash over USB with a new key; keep a copy.
+
+**Rollback.** A new image boots once in "pending verify" state and confirms itself on the first authenticated answer of
+the NAS. Any restart before that, wake-up from sleep included, makes the bootloader run the previous image again, and
+that version is never installed again.
+
+**Flash over USB after a partition change**: `flash.sh` writes bootloader, partition table, `otadata` and the
+application. NVS keeps its place (settings and tokens stay); an archive partition that moved is reformatted on the first
+mount, losing what had not been sent.
 
 Flashing, and regaining control when USB is unreachable (`tools/wican_rescue.py`): `wican.md`.
 

@@ -50,7 +50,7 @@ static bool find_nas(uint32_t ip, microlink_peer_info_t *info)
 static void describe_failure(uint32_t ip)
 {
     microlink_peer_info_t info;
-    const char *nas = !find_nas(ip, &info) ? "absent" : !info.online ? "hors ligne" : info.direct_path ? "direct" : "relais";
+    const char *nas = !find_nas(ip, &info) ? "absent" : !info.online ? "offline" : info.direct_path ? "direct" : "relayed";
     snprintf(s_detail, sizeof(s_detail), "Tailscale: no tunnel (%d peers, NAS %s)", microlink_get_peer_count(s_ml), nas);
     s_error = s_detail;
 }

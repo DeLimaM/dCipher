@@ -28,6 +28,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "hal/usb_serial_jtag_ll.h"
+#include "ota.h"
 #include "reset_info.h"
 #include "sleep_mode.h"
 #include "slcan.h"
@@ -184,6 +185,7 @@ static void bus_task(void *arg)
 void app_main(void)
 {
     reset_info_start();
+    ota_start();
     board_early_init();
 
     can_init();

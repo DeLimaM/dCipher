@@ -1,12 +1,11 @@
 #include "slcan.h"
+#include "slcan_whitelist.h"
 
 #include <stdio.h>
 #include <string.h>
 
 static const char OK_REPLY[] = "\r";
 static const char ERR_REPLY[] = "\a";
-
-static const uint8_t ALLOWED_SERVICES[] = {0x01, 0x03, 0x09, 0x19, 0x22};
 
 static void reply(slcan_t *s, const char *txt)
 {
@@ -86,7 +85,7 @@ bool slcan_tx_allowed(const slcan_frame_t *f)
     if (f->ext || f->rtr || f->dlc < 1) {
         return false;
     }
-    if (!(f->id == 0x7DF || (f->id >= 0x7E0 && f->id <= 0x7E7))) {
+    if (!(f->id == SLCAN_WL_FUNCTIONAL_ID || (f->id >= SLCAN_WL_PHYSICAL_FIRST && f->id <= SLCAN_WL_PHYSICAL_LAST))) {
         return false;
     }
     uint8_t pci_type = f->data[0] >> 4;
@@ -97,12 +96,13 @@ bool slcan_tx_allowed(const slcan_frame_t *f)
         return false; /* first frame / consecutive frame: never transmitted */
     }
     uint8_t sf_len = f->data[0] & 0x0F;
-    if (sf_len < 1 || sf_len > 7 || sf_len + 1u > f->dlc) {
+    if (sf_len < 1 || sf_len > SLCAN_WL_MAX_REQUEST_LEN || sf_len + 1u > f->dlc) {
         return false;
     }
-    for (size_t i = 0; i < sizeof(ALLOWED_SERVICES); i++) {
-        if (f->data[1] == ALLOWED_SERVICES[i]) {
-            return true;
+    for (size_t i = 0; i < sizeof(SLCAN_WL_RULES) / sizeof(SLCAN_WL_RULES[0]); i++) {
+        const slcan_wl_rule_t *rule = &SLCAN_WL_RULES[i];
+        if (f->data[1] == rule->service) {
+            return sf_len >= rule->min_len && sf_len <= rule->max_len && !(rule->odd_only && sf_len % 2 == 0);
         }
     }
     return false;

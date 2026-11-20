@@ -16,6 +16,7 @@ extern auto_config_t am_cfg;
 extern atomic_bool am_park, am_net_parked;
 /* New NAS settings to apply: raised by the network task, the recorder restarts the board (restart_for_settings). */
 extern atomic_bool am_settings_restart;
+extern atomic_bool am_update_restart; /* an image received over the air waits for the restart */
 extern char am_settings_restart_etag[TCFG_ETAG_SIZE]; /* written before am_settings_restart is raised */
 extern uint32_t am_boot_id;
 extern volatile bool am_capturing;

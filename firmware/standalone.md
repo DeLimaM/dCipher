@@ -34,7 +34,7 @@ state of the cable (3 s absent, then 1 s present): no restart loop.
   overflow, bus-off, signal dropped, time anchor, loss for lack of buffer).
 - Archive (`main/archive.c`, `components/tripcore/tcarchive.c`): ring of 4 KB sectors with CRC, no file system.
   **microSD** when the WiCAN has one (`microsd.md`); otherwise, or after 3 failed writes on the card, **internal
-  memory**: 14.6 MB `trips` partition (`partitions.csv`), ~20 min of whole bus. Power cut: at most the current sector
+  memory**: 11.9 MB `trips` partition (`partitions.csv`), ~16 min of whole bus. Power cut: at most the current sector
   is lost. Archive full of unsent sectors: the oldest are overwritten and counted (`overwritten`).
 - CAN reception in IRAM (`CONFIG_TWAI_ISR_CACHE_SAFE`): it keeps running during writes. On internal memory, an erase
   freezes the caches; the receive queue (256 frames) absorbs ~150 ms of bus, beyond that lost frames are counted

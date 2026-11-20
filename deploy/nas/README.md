@@ -22,13 +22,15 @@ trips or trips derived from the board's archive): ~230 to 320 MB (mostly the `.l
     ├── sessions/      <id>.bin (received from the board), <id>.log, <id>.sqlite; also the laptop's trips
     ├── archive/       whole bus sent by the board, created on the first upload (`firmware/microsd.md`)
     ├── bus/           splitting of the archive into trips (`docs/sync.md`)
+    ├── firmware/      dcipher.bin: signed image offered to the board over the air (`firmware/publish.sh`), optional
     └── status/        device.json (last status sent by the board), boots.jsonl (one line per board boot, reason
                        included), clock.json (minute counter calibration)
 ```
 
 Permissions: owner `apps` (568) 770, named ACL entry `truenas_admin` rwx, inherited. The dashboard mounts
 `data/sessions` and `data/status` **read-only**; only `ingest` writes to `data/`, `dash` writes nowhere (read-only file
-system, `/tmp` in memory).
+system, `/tmp` in memory). Both run as 568 without any Linux capability (`cap_drop: [ALL]`) and with
+`no-new-privileges`.
 
 ## Network
 

@@ -5,11 +5,12 @@
 #include <stdint.h>
 
 #include "board.h"
+#include "esp_app_desc.h"
 #include "tripconf.h"
 #include "tripnet.h"
 
-/* No spaces (XI line of the USB service). The suffix identifies the board in trip headers. */
-#define FW_VERSION "auto-26" BOARD_FW_SUFFIX
+/* PROJECT_VER of firmware/CMakeLists.txt, read from the running image. */
+#define FW_VERSION (esp_app_get_description()->version)
 
 typedef tcfg_network_t auto_network_t;
 

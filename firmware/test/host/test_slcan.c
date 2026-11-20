@@ -1,5 +1,6 @@
 /* Host tests of the slcan core: gcc, without ESP-IDF. Run "make" here. */
 #include "slcan.h"
+#include "whitelist_corpus.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -194,6 +195,26 @@ static void test_frame_parsing_errors(void)
     CHECK(fake.transmits == 0);
 }
 
+/* Every request of the generated corpus gets the verdict of the Python whitelist, with an exact or a padded DLC. */
+static void test_python_parity(void)
+{
+    for (size_t i = 0; i < sizeof(WL_CORPUS) / sizeof(WL_CORPUS[0]); i++) {
+        const wl_case_t *c = &WL_CORPUS[i];
+        size_t copied = c->len < 7 ? c->len : 7;
+        for (int padded = 0; padded < 2; padded++) {
+            slcan_frame_t f = {.id = c->id, .dlc = padded ? 8 : (uint8_t)(copied + 1)};
+            f.data[0] = c->len;
+            memcpy(f.data + 1, c->payload, copied);
+            if (slcan_tx_allowed(&f) != c->allowed) {
+                failures++;
+                fprintf(stderr, "parity: id 0x%03X service 0x%02X length %u padded %d: Python says %s\n", c->id,
+                        c->payload[0], c->len, padded, c->allowed ? "allowed" : "refused");
+            }
+            checks++;
+        }
+    }
+}
+
 static void test_guard(void)
 {
     const uint8_t sf_01[] = {0x02, 0x01, 0x0C};
@@ -375,6 +396,7 @@ int main(void)
     test_transmit_paths();
     test_frame_parsing_errors();
     test_guard();
+    test_python_parity();
     test_tx_retry_bound();
     test_misc_commands();
     test_line_splitting();

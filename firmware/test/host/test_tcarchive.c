@@ -288,6 +288,33 @@ static void test_stale_and_geometry(void)
     free(c.mem);
 }
 
+/* New partition table: the archive partition now starts further into the flash, on what was the middle of the old
+ * archive (sectors with a valid signature and CRC, but no checkpoint of this partition). Whatever the shift, the
+ * mount formats a new archive and never takes an old sector as its own. */
+static void test_partition_moved(void)
+{
+    card_t old = card_new(60);
+    ta_dev_t dold = dev_of(&old);
+    ta_t a;
+    CHECK(ta_mount(&a, &dold, io, 0x01d0u));
+    CHECK(write_n(&a, 50, 1));
+    const uint64_t shifts[] = {TA_DATA_LBA + 3u * TA_SECTOR_BLOCKS, TA_DATA_LBA + 3u * TA_SECTOR_BLOCKS + 1u, 1u};
+    for (size_t i = 0; i < sizeof(shifts) / sizeof(shifts[0]); i++) {
+        card_t moved = card_new(40);
+        uint64_t blocks = old.blocks - shifts[i] < moved.blocks ? old.blocks - shifts[i] : moved.blocks;
+        memcpy(moved.mem, old.mem + shifts[i] * TA_BLOCK, (size_t)blocks * TA_BLOCK);
+        ta_dev_t d = dev_of(&moved);
+        ta_t b;
+        CHECK(ta_mount(&b, &d, io, 0x2e3u));
+        CHECK(b.formatted && b.card_id == 0x2e3u && b.next_seq == 1 && b.rolled == 0 && ta_unsent(&b) == 0);
+        ta_t again;
+        CHECK(ta_mount(&again, &d, io, 0) && !again.formatted && again.next_seq == 1 && ta_unsent(&again) == 0);
+        CHECK(write_n(&again, 3, 2) && ta_unsent(&again) == 3 && sector_is(&again, 1, 2));
+        free(moved.mem);
+    }
+    free(old.mem);
+}
+
 static void test_write_failure(void)
 {
     card_t c = card_new(400);
@@ -644,6 +671,7 @@ int main(void)
     test_lazy_sent();
     test_flash();
     test_stale_and_geometry();
+    test_partition_moved();
     test_write_failure();
     test_stream();
     test_stream_loss();

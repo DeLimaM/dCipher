@@ -223,6 +223,8 @@ static void test_reset_reason(void)
     CHECK(strcmp(tn_reset_name(3, false, TN_MARK_HOST_LEFT), "host_left") == 0); /* computer gone from the bridge */
     CHECK(strcmp(tn_reset_name(3, true, TN_MARK_HOST_LEFT), "host_left") == 0);
     CHECK(strcmp(tn_reset_name(15, false, TN_MARK_HOST_LEFT), "cpu_lockup") == 0); /* stale mark */
+    CHECK(strcmp(tn_reset_name(3, false, TN_MARK_UPDATE), "update") == 0); /* image received over the air */
+    CHECK(strcmp(tn_reset_name(9, false, TN_MARK_UPDATE), "brownout") == 0);
     CHECK(strcmp(tn_reset_name(9, false, TN_MARK_NONE), "brownout") == 0);
     CHECK(strcmp(tn_reset_name(15, false, TN_MARK_NONE), "cpu_lockup") == 0);
     CHECK(strcmp(tn_reset_name(16, false, TN_MARK_NONE), "unknown") == 0 && strcmp(tn_reset_name(-1, false, TN_MARK_NONE), "unknown") == 0);
