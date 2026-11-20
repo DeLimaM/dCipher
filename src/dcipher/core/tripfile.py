@@ -110,18 +110,18 @@ def _varint(body: bytes, pos: int) -> tuple[int, int]:
             return value, pos
         shift += 7
         if shift > 35:
-            raise TripFormatError("délai illisible")
+            raise TripFormatError("unreadable delay")
 
 
 def parse_header(body: bytes | bytearray) -> Trip:
     """The header only: a trip without its records."""
     if len(body) < HEADER.size:
-        raise TripFormatError("fichier plus court que l'en-tête")
+        raise TripFormatError("file shorter than its header")
     magic, version, mode, _, boot_id, session, start_uptime_ms, firmware = HEADER.unpack_from(body)
     if magic != MAGIC:
         raise TripFormatError("signature absente")
     if version != VERSION:
-        raise TripFormatError(f"version {version} inconnue")
+        raise TripFormatError(f"version {version} unknown")
     return Trip(
         MODES.get(mode, "unknown"),
         boot_id,

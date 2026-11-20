@@ -45,7 +45,7 @@ def open_isotp_socket(iface: str, tx_id: int, rx_id: int, padding: int | None) -
 
 
 def iface_kind(iface: str) -> str:
-    """Link type according to `ip -d -j link`: "vcan", "slcan"… or "inconnu"."""
+    """Link type according to `ip -d -j link`: "vcan", "slcan"… or "unknown"."""
     try:
         out = subprocess.run(
             ["ip", "-details", "-json", "link", "show", "dev", iface],

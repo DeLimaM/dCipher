@@ -2,9 +2,9 @@
 # Brings up / tears down the CAN bridge as the SocketCAN interface can0 (slcand).
 # LISTEN-ONLY by default (rule: first connection to an unknown bus).
 #
-#   sudo banc/pont.sh up [--normal] [/dev/ttyACM0]           # Waveshare, USB
-#   sudo banc/pont.sh up [--normal] --wican[=IP:PORT]        # WiCAN Pro, Wi-Fi
-#   sudo banc/pont.sh down
+#   sudo bench/bridge.sh up [--normal] [/dev/ttyACM0]           # board over USB (dCipher firmware)
+#   sudo bench/bridge.sh up [--normal] --wican[=IP:PORT]        # WiCAN Pro, Wi-Fi
+#   sudo bench/bridge.sh down
 #
 # --normal allows transmission. WiCAN: default 192.168.80.1:35000, firmware 4.52
 # set to the slcan protocol.
@@ -13,7 +13,7 @@ action="${1:-}"; shift || true
 mode="-l"   # slcand -l: sends "L" (listen-only) instead of "O"
 tty="/dev/ttyACM0"
 wican=""
-lien="${PONT_LIEN:-/dev/netcan0}"   # slcand only accepts a path under /dev/
+link="${BRIDGE_LINK:-/dev/netcan0}"   # slcand only accepts a path under /dev/
 for arg in "$@"; do
     case "$arg" in
         --normal) mode="-o" ;;
@@ -24,14 +24,14 @@ for arg in "$@"; do
     esac
 done
 
-ouvrir_tcp() {
+open_tcp() {
     command -v socat >/dev/null || { echo "socat missing: sudo apt install socat" >&2; exit 1; }
-    rm -f "$lien"
+    rm -f "$link"
     # TCP first: the link only exists once the device is joined.
-    socat "tcp:$wican,connect-timeout=5" "pty,link=$lien,raw,echo=0" >/dev/null 2>&1 &
+    socat "tcp:$wican,connect-timeout=5" "pty,link=$link,raw,echo=0" >/dev/null 2>&1 &
     local pid=$!
     for _ in $(seq 1 30); do
-        [ -e "$lien" ] && return 0
+        [ -e "$link" ] && return 0
         kill -0 "$pid" 2>/dev/null || break
         sleep 0.2
     done
@@ -45,8 +45,8 @@ case "$action" in
         modprobe slcan
         modprobe can-isotp
         if [ -n "$wican" ]; then
-            ouvrir_tcp
-            tty="$lien"
+            open_tcp
+            tty="$link"
         fi
         # -s6: 500 kbit/s (the only speed our firmware accepts); -c: "C" on stop;
         # no -t hw: neither the native USB nor TCP has hardware flow control.
@@ -60,8 +60,8 @@ case "$action" in
         ip link set can0 down 2>/dev/null || true
         pkill -f "slcand .* can0" || true
         sleep 0.3   # lets slcand send "C" before closing TCP
-        pkill -f "socat .*$lien" || true
-        rm -f "$lien"
+        pkill -f "socat .*$link" || true
+        rm -f "$link"
         echo "can0 down"
         ;;
     *) sed -n '2,10p' "$0"; exit 2 ;;

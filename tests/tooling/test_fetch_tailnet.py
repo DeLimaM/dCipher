@@ -35,7 +35,7 @@ def test_installe_si_l_empreinte_est_bonne(tmp_path):
 
 
 def test_refuse_une_empreinte_fausse(tmp_path):
-    with pytest.raises(SystemExit, match="empreinte"):
+    with pytest.raises(SystemExit, match="unexpected hash"):
         fetch_tailnet.install("c", archive(), "0" * 64, tmp_path)
     assert not (tmp_path / "c").exists()
 
@@ -46,7 +46,7 @@ def test_main_pose_chaque_composant(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(fetch_tailnet, "fetch", lambda _url: donnees)
     monkeypatch.setattr(fetch_tailnet, "COMPONENTS", (("a", "u", hashlib.sha256(donnees).hexdigest()),))
     assert fetch_tailnet.main() == 0
-    assert (tmp_path / "a" / "CMakeLists.txt").exists() and "a :" in capsys.readouterr().out
+    assert (tmp_path / "a" / "CMakeLists.txt").exists() and "a:" in capsys.readouterr().out
 
 
 def archive_avec(contenu):
@@ -65,7 +65,7 @@ def test_relais_du_nas_impose_a_microlink(tmp_path):
 
 def test_correctif_introuvable_refuse(tmp_path):
     donnees = archive_avec("rien ici\n")
-    with pytest.raises(SystemExit, match="correctif"):
+    with pytest.raises(SystemExit, match="patch"):
         fetch_tailnet.install("microlink", donnees, hashlib.sha256(donnees).hexdigest(), tmp_path)
 
 
@@ -106,5 +106,5 @@ def test_wireguard_refuse_un_nombre_d_occurrences_inattendu(tmp_path):
     une_de_moins = WIREGUARDIF.replace(
         "\t\tdevice->netif->state = NULL; netif_set_link_up(device->netif); device->netif->state = device;\n", "", 1
     )
-    with pytest.raises(SystemExit, match=r"1 au lieu de 2"):
+    with pytest.raises(SystemExit, match=r"1 instead of 2"):
         installe_wireguard(tmp_path, une_de_moins)

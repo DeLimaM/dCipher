@@ -61,11 +61,11 @@ def test_coupure_d_alimentation_garde_ce_qui_precede(coupe):
 @pytest.mark.parametrize(
     ("corps", "message"),
     [
-        (b"court", "plus court"),
+        (b"court", "shorter"),
         (HEADER.pack(b"XXXX", 1, 0, 0, 1, 1, 1, b""), "signature"),
         (HEADER.pack(MAGIC, 9, 0, 0, 1, 1, 1, b""), "version"),
         (trip_bytes((9 << 11 | 1).to_bytes(2, "little").rjust(3, b"\0")), "dlc"),
-        (trip_bytes(b"\xff" * 9), "délai"),
+        (trip_bytes(b"\xff" * 9), "unreadable delay"),
     ],
 )
 def test_fichiers_illisibles(corps, message):

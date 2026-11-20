@@ -1,4 +1,4 @@
-"""banc/pont.sh: listen-only by default, WiCAN mode, without touching the system.
+"""bench/bridge.sh: listen-only by default, WiCAN mode, without touching the system.
 
 System commands are replaced by stubs that record their arguments.
 """
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-PONT = Path(__file__).resolve().parents[2] / "banc" / "pont.sh"
+PONT = Path(__file__).resolve().parents[2] / "bench" / "bridge.sh"
 BASH = shutil.which("bash")
 BOUCHONS = ("modprobe", "slcand", "ip", "pkill")
 
@@ -31,7 +31,7 @@ def banc(tmp_path):
     for nom in BOUCHONS:
         _bouchon(bin_dir, nom, journal)
     lien = tmp_path / "netcan0"
-    env = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin", "PONT_LIEN": str(lien)}
+    env = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin", "BRIDGE_LINK": str(lien)}
 
     def lancer(*args, path=None):
         env_appel = {**env, "PATH": path} if path else env

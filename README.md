@@ -78,7 +78,7 @@ Details: [`docs/architecture.md`](docs/architecture.md) for how it fits together
 | `src/dcipher/sync`   | laptop: sync with the NAS, board status over USB                                                              | `core`             |
 | `src/dcipher/cli.py` | the `dcipher` command: wires the modules together                                                             | all                |
 | `firmware/`          | ESP32-S3 (ESP-IDF): slcan bridge and standalone recording                                                     | `definitions.yaml` |
-| `banc/`              | system scripts: `vcan0`, `can0`, recording, transmission probe (`sonde_emission.py`)                          | `logger`           |
+| `bench/`             | system scripts: `vcan0`, `can0`, recording, transmission probe (`tx_probe.py`)                               | `logger`           |
 | `deploy/`            | NAS (Docker, TrueNAS), laptop (systemd)                                                                       |                    |
 
 ```mermaid
@@ -148,10 +148,10 @@ Exact formats, sequences and state machines: [`docs/protocols.md`](docs/protocol
 
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install -e '.[dev,banc,logger]'
+.venv/bin/pip install -e '.[dev,bench,logger]'
 ```
 
-Extras: `logger` (python-can, to talk to the bus), `banc` (pyserial), `dev` (tests). Without `logger`, the bus commands are missing.
+Extras: `logger` (python-can, to talk to the bus), `bench` (pyserial), `dev` (tests). Without `logger`, the bus commands are missing.
 
 ## Tests and quality
 

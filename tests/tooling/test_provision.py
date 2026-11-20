@@ -33,13 +33,13 @@ def test_reseaux_supplementaires():
     [
         ({"WIFI_SSID_1": "b"}, "vont ensemble"),
         ({"WIFI_PASS_2": "p"}, "vont ensemble"),
-        ({"WIFI_SSID_1": "x" * 33, "WIFI_PASS_1": "p"}, "trop long"),
-        ({"WIFI_SSID_1": "b", "WIFI_PASS_1": "p" * 65}, "trop long"),
-        ({"INGEST_TOKEN": "court"}, "trop court"),
+        ({"WIFI_SSID_1": "x" * 33, "WIFI_PASS_1": "p"}, "too long"),
+        ({"WIFI_SSID_1": "b", "WIFI_PASS_1": "p" * 65}, "too long"),
+        ({"INGEST_TOKEN": "court"}, "too short"),
         ({"INGEST_URL": "https://x"}, "INGEST_URL"),
         ({"POLL": "2"}, "POLL"),
-        ({"WIFI_SSID": ""}, "manquant"),
-        ({"WIFI_PASS": "p" * 65}, "trop long"),
+        ({"WIFI_SSID": ""}, "missing"),
+        ({"WIFI_PASS": "p" * 65}, "too long"),
     ],
 )
 def test_reglages_refuses(ajout, message):
@@ -81,8 +81,8 @@ def test_sans_partage_aucune_cle():
     [
         ({"HOTSPOT_SSID": "iPhone"}, "vont ensemble"),
         ({**DIRECT, "TS_AUTHKEY": ""}, "vont ensemble"),
-        ({**DIRECT, "HOTSPOT_SSID": "x" * 33}, "trop long"),
-        ({**DIRECT, "TS_AUTHKEY": "k" * 128}, "trop long"),
+        ({**DIRECT, "HOTSPOT_SSID": "x" * 33}, "too long"),
+        ({**DIRECT, "TS_AUTHKEY": "k" * 128}, "too long"),
         ({**DIRECT, "TS_URL": "https://100.1.2.3"}, "TS_URL"),
     ],
 )

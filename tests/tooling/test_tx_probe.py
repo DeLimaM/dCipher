@@ -1,4 +1,4 @@
-"""banc/sonde_emission.py, against a simulated bridge: no hardware, no bus."""
+"""bench/tx_probe.py, against a simulated bridge: no hardware, no bus."""
 
 from __future__ import annotations
 
@@ -10,27 +10,27 @@ import pytest
 
 from dcipher.core.whitelist import ForbiddenRequest
 
-CHEMIN = Path(__file__).resolve().parents[2] / "banc" / "sonde_emission.py"
-spec = importlib.util.spec_from_file_location("sonde_emission", CHEMIN)
-sonde = importlib.util.module_from_spec(spec)
-sys.modules["sonde_emission"] = sonde
-spec.loader.exec_module(sonde)
+CHEMIN = Path(__file__).resolve().parents[2] / "bench" / "tx_probe.py"
+spec = importlib.util.spec_from_file_location("tx_probe", CHEMIN)
+probe_mod = importlib.util.module_from_spec(spec)
+sys.modules["tx_probe"] = probe_mod
+spec.loader.exec_module(probe_mod)
 
 
 class PontSimule:
     """Answers slcan commands according to the given scenario."""
 
-    def __init__(self, *, flags=0, reponses=None, refuse_ouverture=False, refuse_emission=False, muet_f=False):
+    def __init__(self, *, flags=0, responses=None, refuse_ouverture=False, refuse_emission=False, muet_f=False):
         self.flags = flags
-        self.reponses = reponses or {}
+        self.responses = responses or {}
         self.refuse_ouverture = refuse_ouverture
         self.refuse_emission = refuse_emission
         self.muet_f = muet_f
         self.ecrit = []
         self.sortie = b""
 
-    def write(self, donnees):
-        for ligne in donnees.split(b"\r"):
+    def write(self, data):
+        for ligne in data.split(b"\r"):
             if ligne:
                 self.ecrit.append(ligne)
                 self._traiter(ligne)
@@ -45,7 +45,7 @@ class PontSimule:
             if self.refuse_emission:
                 self.sortie += b"\a"
             else:
-                self.sortie += b"z\r" + self.reponses.get(ligne[1:4], b"")
+                self.sortie += b"z\r" + self.responses.get(ligne[1:4], b"")
         else:
             self.sortie += b"\r"
 
@@ -55,21 +55,21 @@ class PontSimule:
 
 
 def lancer(pont):
-    return sonde.sonder(pont, attente_reponse=0.005, attente_commande=0.005)
+    return probe_mod.probe(pont, response_wait=0.005, command_wait=0.005)
 
 
 def test_trame_requete_format_et_bourrage():
-    assert sonde.trame_requete(0x7DF, bytes([0x01, 0x00])) == b"t7DF80201005555555555\r"
+    assert probe_mod.request_frame(0x7DF, bytes([0x01, 0x00])) == b"t7DF80201005555555555\r"
 
 
 def test_trame_requete_refuse_service_interdit():
     with pytest.raises(ForbiddenRequest):
-        sonde.trame_requete(0x7E0, bytes([0x04]))
+        probe_mod.request_frame(0x7E0, bytes([0x04]))
 
 
 def test_trame_requete_refuse_identifiant_interdit():
     with pytest.raises(ForbiddenRequest):
-        sonde.trame_requete(0x123, bytes([0x01, 0x00]))
+        probe_mod.request_frame(0x123, bytes([0x01, 0x00]))
 
 
 def test_seules_requetes_prevues_emises():
@@ -81,56 +81,56 @@ def test_seules_requetes_prevues_emises():
 
 
 def test_reponse_detectee():
-    pont = PontSimule(reponses={b"7DF": b"t7E87064100BE3EB811\r"})
+    pont = PontSimule(responses={b"7DF": b"t7E87064100BE3EB811\r"})
     premier, second = lancer(pont)
-    assert premier.reponses == [(0x7E8, "064100BE3EB811")]
-    assert "response received" in sonde.verdict(premier)
-    assert second.reponses == []
+    assert premier.responses == [(0x7E8, "064100BE3EB811")]
+    assert "response received" in probe_mod.verdict(premier)
+    assert second.responses == []
 
 
 def test_trames_diffusees_comptees_sans_etre_des_reponses():
-    pont = PontSimule(reponses={b"7DF": b"t12E8CA80077FE0FFFF00\r"})
+    pont = PontSimule(responses={b"7DF": b"t12E8CA80077FE0FFFF00\r"})
     premier, _ = lancer(pont)
-    assert premier.reponses == []
-    assert premier.trames_vues == 1
+    assert premier.responses == []
+    assert premier.frames_seen == 1
 
 
 def test_emission_sans_erreur_et_sans_reponse():
-    resultats = lancer(PontSimule())
-    assert all("nothing answers" in sonde.verdict(r) for r in resultats)
+    results = lancer(PontSimule())
+    assert all("nothing answers" in probe_mod.verdict(r) for r in results)
 
 
-@pytest.mark.parametrize("flags", [sonde.FLAG_ERREUR_BUS, sonde.FLAG_PASSIF, sonde.FLAG_AVERTISSEMENT])
+@pytest.mark.parametrize("flags", [probe_mod.FLAG_BUS_ERROR, probe_mod.FLAG_PASSIVE, probe_mod.FLAG_WARNING])
 def test_erreur_de_bus_signalee(flags):
-    resultats = lancer(PontSimule(flags=flags))
-    assert all("not confirmed" in sonde.verdict(r) for r in resultats)
+    results = lancer(PontSimule(flags=flags))
+    assert all("not confirmed" in probe_mod.verdict(r) for r in results)
 
 
 def test_reponse_prime_sur_les_indicateurs():
-    pont = PontSimule(flags=0xC0, reponses={b"7E0": b"t7E88064100883BA017AA\r"})
+    pont = PontSimule(flags=0xC0, responses={b"7E0": b"t7E88064100883BA017AA\r"})
     _, second = lancer(pont)
     assert second.flags == 0xC0
-    assert "response received" in sonde.verdict(second)
+    assert "response received" in probe_mod.verdict(second)
 
 
 def test_arbitrage_perdu_n_est_pas_une_erreur():
-    resultats = lancer(PontSimule(flags=0x40))
-    assert all("nothing answers" in sonde.verdict(r) for r in resultats)
+    results = lancer(PontSimule(flags=0x40))
+    assert all("nothing answers" in probe_mod.verdict(r) for r in results)
 
 
 def test_debordement_usb_non_confondu_avec_un_echec_d_emission():
-    resultats = lancer(PontSimule(flags=sonde.FLAG_DEBORDEMENT))
-    assert all("nothing answers" in sonde.verdict(r) for r in resultats)
+    results = lancer(PontSimule(flags=probe_mod.FLAG_OVERRUN))
+    assert all("nothing answers" in probe_mod.verdict(r) for r in results)
 
 
 def test_refus_du_pont():
-    resultats = lancer(PontSimule(refuse_emission=True))
-    assert all(not r.acceptee and "refused" in sonde.verdict(r) for r in resultats)
+    results = lancer(PontSimule(refuse_emission=True))
+    assert all(not r.accepted and "refused" in probe_mod.verdict(r) for r in results)
 
 
 def test_etat_illisible():
-    resultats = lancer(PontSimule(muet_f=True))
-    assert all(r.flags is None and "unreadable" in sonde.verdict(r) for r in resultats)
+    results = lancer(PontSimule(muet_f=True))
+    assert all(r.flags is None and "unreadable" in probe_mod.verdict(r) for r in results)
 
 
 def test_ouverture_refusee_n_emet_rien():
@@ -141,18 +141,18 @@ def test_ouverture_refusee_n_emet_rien():
 
 
 def test_ligne_coupee_entre_deux_lectures():
-    lecture = sonde.Lecture()
-    lecture.absorber(b"t7E8")
-    lecture.absorber(b"20641\rz\r")
-    assert lecture.trames == [(0x7E8, "0641")]
-    assert lecture.acceptes == 1
+    reading = probe_mod.Reading()
+    reading.absorb(b"t7E8")
+    reading.absorb(b"20641\rz\r")
+    assert reading.frames == [(0x7E8, "0641")]
+    assert reading.accepted == 1
 
 
 def test_afficher(capsys):
-    sonde.afficher(
+    probe_mod.show(
         [
-            sonde.Resultat(0x7DF, True, 0, [(0x7E8, "0641")], 3),
-            sonde.Resultat(0x7E0, False, None, [], 0),
+            probe_mod.Result(0x7DF, True, 0, [(0x7E8, "0641")], 3),
+            probe_mod.Result(0x7E0, False, None, [], 0),
         ]
     )
     sortie = capsys.readouterr().out
@@ -160,6 +160,6 @@ def test_afficher(capsys):
 
 
 def test_can0_monte(tmp_path):
-    assert not sonde.can0_monte(tmp_path)
+    assert not probe_mod.can0_up(tmp_path)
     (tmp_path / "can0").mkdir()
-    assert sonde.can0_monte(tmp_path)
+    assert probe_mod.can0_up(tmp_path)

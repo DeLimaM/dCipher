@@ -45,7 +45,7 @@ HOTSPOT_NVS = {"HOTSPOT_SSID": "hs_ssid", "HOTSPOT_PASS": "hs_pass", "TS_AUTHKEY
 def read_env(path: Path) -> dict[str, str]:
     mode = path.stat().st_mode
     if mode & (stat.S_IRWXG | stat.S_IRWXO):
-        raise SystemExit(f"{path} lisible par d'autres : chmod 600 {path}")
+        raise SystemExit(f"{path} lisible par d'autres: chmod 600 {path}")
     values = {}
     for raw in path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
@@ -58,30 +58,30 @@ def read_env(path: Path) -> dict[str, str]:
 def check(values: dict[str, str]) -> None:
     for key, limit in LIMITS.items():
         if not values.get(key):
-            raise SystemExit(f"{key} manquant dans {ENV}")
+            raise SystemExit(f"{key} missing from {ENV}")
         if len(values[key]) > limit:
-            raise SystemExit(f"{key} trop long ({limit} caractères au plus)")
+            raise SystemExit(f"{key} too long ({limit} characters at most)")
     for n in EXTRA_NETWORKS:
         ssid, password = values.get(f"WIFI_SSID_{n}", ""), values.get(f"WIFI_PASS_{n}", "")
         if bool(ssid) != bool(password):
             raise SystemExit(f"WIFI_SSID_{n} et WIFI_PASS_{n} vont ensemble")
         if len(ssid) > LIMITS["WIFI_SSID"] or len(password) > LIMITS["WIFI_PASS"]:
-            raise SystemExit(f"réseau {n} : nom ou mot de passe trop long")
+            raise SystemExit(f"network {n}: name or password too long")
     if len(values["INGEST_TOKEN"]) < 32:
-        raise SystemExit("INGEST_TOKEN trop court : 32 caractères au moins")
+        raise SystemExit("INGEST_TOKEN too short: 32 characters at least")
     if not values["INGEST_URL"].startswith("http://"):
-        raise SystemExit("INGEST_URL : http://<ip du NAS>:30131")
+        raise SystemExit("INGEST_URL: http://<NAS address>:30131")
     given = [key for key in HOTSPOT_LIMITS if values.get(key)]
     if given and len(given) != len(HOTSPOT_LIMITS):
         raise SystemExit("HOTSPOT_SSID, HOTSPOT_PASS, TS_AUTHKEY et TS_URL vont ensemble")
     for key in given:
         if len(values[key]) > HOTSPOT_LIMITS[key]:
-            raise SystemExit(f"{key} trop long ({HOTSPOT_LIMITS[key]} caractères au plus)")
+            raise SystemExit(f"{key} too long ({HOTSPOT_LIMITS[key]} characters at most)")
     if given and not values["TS_URL"].startswith("http://"):
-        raise SystemExit("TS_URL : http://<ip Tailscale du NAS>:30131")
+        raise SystemExit("TS_URL: http://<NAS Tailscale address>:30131")
     for key in ("POLL", "BENCH"):
         if values.get(key, "0") not in ("0", "1"):
-            raise SystemExit(f"{key} vaut 0 ou 1")
+            raise SystemExit(f"{key} is 0 or 1")
 
 
 def nvs_rows(values: dict[str, str]) -> list[tuple[str, str, str, str]]:
@@ -128,7 +128,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--env", type=Path, default=ENV)
     parser.add_argument("--port", default="/dev/ttyACM0")
-    parser.add_argument("--flash", action="store_true", help="écrire la partition NVS sur la carte")
+    parser.add_argument("--flash", action="store_true", help="write the NVS partition to the board")
     args = parser.parse_args()
     values = read_env(args.env)
     check(values)
@@ -146,10 +146,10 @@ def main() -> int:
         NVS_OFFSET,
         str(out),
     ]
-    mode = "interrogation" if values.get("POLL") == "1" else "écoute seule"
-    print(f"image NVS : {out} ({mode}{', banc' if values.get('BENCH') == '1' else ''})")
+    mode = "polling" if values.get("POLL") == "1" else "listen-only"
+    print(f"image NVS: {out} ({mode}{', bench' if values.get('BENCH') == '1' else ''})")
     if not args.flash:
-        print("à écrire, carte en USB et sans bus :", " ".join(command))
+        print("to write, board on USB and off the bus:", " ".join(command))
         return 0
     return subprocess.run(command, check=False).returncode
 

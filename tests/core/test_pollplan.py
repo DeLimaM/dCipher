@@ -103,7 +103,7 @@ def test_requete_refusee_par_la_liste_blanche(monkeypatch):
         raise pollplan.ForbiddenRequest(f"service 0x{payload[0]:02X} refused")
 
     monkeypatch.setattr(pollplan, "check_request", refus)
-    with pytest.raises(PollPlanError, match="rpm : service 0x01 refused"):
+    with pytest.raises(PollPlanError, match="rpm: service 0x01 refused"):
         poll_plan(parse(BASE + SIGNALS))
 
 

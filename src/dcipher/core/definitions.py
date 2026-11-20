@@ -106,14 +106,14 @@ class Definitions:
 def _int(entry: dict[str, Any], key: str, lo: int, hi: int, where: str) -> int:
     value = entry.get(key)
     if not isinstance(value, int) or isinstance(value, bool) or not lo <= value <= hi:
-        raise DefinitionError(f"{where} : « {key} » must be an integer between {lo:#x} and {hi:#x}")
+        raise DefinitionError(f"{where}: '{key}' must be an integer between {lo:#x} and {hi:#x}")
     return value
 
 
 def _positive(entry: dict[str, Any], key: str, default: float, where: str) -> float:
     value = entry.get(key, default)
     if not isinstance(value, int | float) or isinstance(value, bool) or value <= 0:
-        raise DefinitionError(f"{where} : « {key} » must be a number > 0")
+        raise DefinitionError(f"{where}: '{key}' must be a number > 0")
     return float(value)
 
 
@@ -122,7 +122,7 @@ def _engine_gate(poll: dict[str, Any]) -> EngineGate | None:
     if entry is None:
         return None
     if not isinstance(entry, dict):
-        raise DefinitionError("poll.engine : must be a mapping")
+        raise DefinitionError("poll.engine: must be a mapping")
     where = "poll.engine"
     first_byte = _int(entry, "first_byte", 0, 7, where)
     nbytes = _int(entry, "bytes", 1, min(4, 8 - first_byte), where)  # the board reads 32 bits at most
@@ -132,32 +132,32 @@ def _engine_gate(poll: dict[str, Any]) -> EngineGate | None:
 
 def _formula(text: Any, where: str) -> Formula:
     if not isinstance(text, str):
-        raise DefinitionError(f"{where} : missing formula")
+        raise DefinitionError(f"{where}: missing formula")
     try:
         return Formula(text)
     except FormulaError as exc:
-        raise DefinitionError(f"{where} : {exc}") from exc
+        raise DefinitionError(f"{where}: {exc}") from exc
 
 
 def _signal(entry: dict[str, Any], index: int) -> Signal:
     where = f"signal #{index + 1}"
     name = entry.get("name")
     if not isinstance(name, str) or not name.isidentifier():
-        raise DefinitionError(f"{where} : « name » must be an identifier (letters, digits, _)")
+        raise DefinitionError(f"{where}: 'name' must be an identifier (letters, digits, _)")
     where = f"signal {name}"
     if ("obd_pid" in entry) == ("uds_did" in entry):
-        raise DefinitionError(f"{where} : give obd_pid OR uds_did")
+        raise DefinitionError(f"{where}: give obd_pid OR uds_did")
     if "obd_pid" in entry:
         service, ident = OBD_CURRENT_DATA, _int(entry, "obd_pid", 0x01, 0xFF, where)
         if ident % 0x20 == 0:
-            raise DefinitionError(f"{where} : PID 0x{ident:02X} is a supported-PIDs mask")
+            raise DefinitionError(f"{where}: PID 0x{ident:02X} is a supported-PIDs mask")
     else:
         service, ident = UDS_READ_DID, _int(entry, "uds_did", 0x0000, 0xFFFF, where)
     nbytes = _int(entry, "bytes", 1, 8, where)
     formula = _formula(entry.get("formula"), where)
     allowed = {chr(ord("A") + i) for i in range(nbytes)}
     if not formula.names <= allowed:
-        raise DefinitionError(f"{where} : variables {sorted(formula.names - allowed)} outside the {nbytes} bytes")
+        raise DefinitionError(f"{where}: variables {sorted(formula.names - allowed)} outside the {nbytes} bytes")
     signal = Signal(
         name=name,
         label=str(entry.get("label", name)),
@@ -172,14 +172,14 @@ def _signal(entry: dict[str, Any], index: int) -> Signal:
     try:
         check_request(signal.request)
     except ForbiddenRequest as exc:  # pragma: no cover - services fixed above
-        raise DefinitionError(f"{where} : {exc}") from exc
+        raise DefinitionError(f"{where}: {exc}") from exc
     return signal
 
 
 def _broadcast_period(entry: dict[str, Any], where: str) -> float:
     period = entry.get("min_period", 0.0)
     if isinstance(period, bool) or not isinstance(period, int | float) or period < 0:
-        raise DefinitionError(f"{where} : « min_period » must be a number >= 0")
+        raise DefinitionError(f"{where}: 'min_period' must be a number >= 0")
     return float(period)
 
 
@@ -187,16 +187,16 @@ def _broadcast(entry: dict[str, Any], index: int) -> Broadcast:
     where = f"broadcast frame #{index + 1}"
     name = entry.get("name")
     if not isinstance(name, str) or not name.isidentifier():
-        raise DefinitionError(f"{where} : « name » invalid")
+        raise DefinitionError(f"{where}: 'name' invalid")
     where = f"broadcast frame {name}"
     can_id = _int(entry, "can_id", 0, 0x7FF, where)
     if can_id in RESPONSE_IDS:
-        raise DefinitionError(f"{where} : 0x{can_id:03X} is reserved for diagnostic responses")
+        raise DefinitionError(f"{where}: 0x{can_id:03X} is reserved for diagnostic responses")
     nbytes = _int(entry, "bytes", 1, 8, where)
     formula = _formula(entry.get("formula"), where)
     allowed = {chr(ord("A") + i) for i in range(nbytes)}
     if not formula.names <= allowed:
-        raise DefinitionError(f"{where} : variables {sorted(formula.names - allowed)} outside the {nbytes} bytes")
+        raise DefinitionError(f"{where}: variables {sorted(formula.names - allowed)} outside the {nbytes} bytes")
     return Broadcast(
         name,
         str(entry.get("label", name)),
@@ -218,13 +218,13 @@ def parse(text: str) -> Definitions:
         raise DefinitionError("the file must be a YAML mapping")
     version = doc.get("version")
     if not isinstance(version, str | int):
-        raise DefinitionError("« version » missing")
+        raise DefinitionError("'version' missing")
     ecu = doc.get("ecu") or {}
     tx_id = _int(ecu, "tx_id", 0, 0x7FF, "ecu")
     try:
         check_tx_id(tx_id)
     except ForbiddenRequest as exc:
-        raise DefinitionError(f"ecu : {exc}") from exc
+        raise DefinitionError(f"ecu: {exc}") from exc
     rx_id = _int(ecu, "rx_id", RESPONSE_IDS.start, RESPONSE_IDS.stop - 1, "ecu")
     padding = ecu.get("padding")
     if padding is not None:
@@ -236,7 +236,7 @@ def parse(text: str) -> Definitions:
     by_key: dict[tuple[int, int], Signal] = {}
     for s in signals:
         if (s.service, s.ident) in by_key:
-            raise DefinitionError(f"signal {s.name} : source already used by {by_key[(s.service, s.ident)].name}")
+            raise DefinitionError(f"signal {s.name}: source already used by {by_key[(s.service, s.ident)].name}")
         by_key[(s.service, s.ident)] = s
 
     # Before derived signals: a derived signal can read a broadcast frame.
@@ -247,11 +247,11 @@ def parse(text: str) -> Definitions:
     for i, e in enumerate(doc.get("derived") or []):
         name = e.get("name")
         if not isinstance(name, str) or not name.isidentifier():
-            raise DefinitionError(f"derived #{i + 1} : « name » invalid")
+            raise DefinitionError(f"derived #{i + 1}: 'name' invalid")
         formula = _formula(e.get("formula"), f"derived {name}")
         unknown = formula.names - set(names)
         if unknown:
-            raise DefinitionError(f"derived {name} : unknown signals {sorted(unknown)}")
+            raise DefinitionError(f"derived {name}: unknown signals {sorted(unknown)}")
         derived.append(
             Derived(name, str(e.get("label", name)), str(e.get("unit", "")), formula, str(e.get("status", "")))
         )

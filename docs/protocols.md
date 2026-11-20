@@ -271,7 +271,7 @@ Received frame, without timestamp: `t7E8804410C1AF8AAAAAA\r` means id `7E8`, len
 
 ```mermaid
 sequenceDiagram
-    participant L as pont.sh + slcand
+    participant L as bridge.sh + slcand
     participant F as Firmware
     participant B as CAN bus
 

@@ -11,8 +11,8 @@ check-fast: lint
 	$(PY) -m pytest -q --no-cov -x
 
 lint:
-	$(RUFF) check src tests banc firmware/tools
-	$(RUFF) format --check src tests banc firmware/tools
+	$(RUFF) check src tests bench firmware/tools
+	$(RUFF) format --check src tests bench firmware/tools
 	.venv/bin/vulture
 
 test:

@@ -76,7 +76,7 @@ def test_lecture_limitee_et_fin_coupee(tmp_path):
     entier = TripReader(chemin, len(corps))
     assert len(list(entier)) == 2 and not entier.truncated
     chemin.write_bytes(corps[:10])
-    with pytest.raises(TripFormatError, match="plus court"):
+    with pytest.raises(TripFormatError, match="shorter"):
         TripReader(chemin)
 
 

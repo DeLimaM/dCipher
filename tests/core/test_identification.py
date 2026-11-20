@@ -31,9 +31,9 @@ def test_report_full():
     assert "VIN (09 02)            : VF1TEST" in text
     assert "2 — 05 0C" in text
     assert "F187 VehicleManufacturerSparePartNumber" in text and "BOSCH" in text
-    assert "refused NRC 31 (identifier out of range) : F180 F181" in text
-    assert "NRC 33 (security access required) : F18C" in text
-    assert "NRC 99 (refused) : F199" in text
+    assert "refused NRC 31 (identifier out of range): F180 F181" in text
+    assert "NRC 33 (security access required): F18C" in text
+    assert "NRC 99 (refused): F199" in text
     assert "no response: F19E" in text and "scan stopped: raison" in text
     assert ident.summary() == "read=F187,F18A refused=F180:31,F181:31,F18C:33,F199:99 silent=F19E stopped=raison"
 

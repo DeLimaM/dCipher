@@ -1,4 +1,4 @@
-"""banc/enregistrer.sh: order of the steps and shutdown, with stubs, without board or bus."""
+"""bench/record.sh: order of the steps and shutdown, with stubs, without board or bus."""
 
 import os
 import shutil
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[2] / "banc" / "enregistrer.sh"
+SCRIPT = Path(__file__).resolve().parents[2] / "bench" / "record.sh"
 BASH = shutil.which("bash")
 
 
@@ -43,12 +43,12 @@ def banc(tmp_path):
     env = {
         **os.environ,
         "PATH": f"{bin_dir}:/usr/bin:/bin",
-        "ENREG_PONT": str(pont),
-        "ENREG_LOGGER": str(logger),
-        "ENREG_TTY_SYS": str(tty_sys),
-        "ENREG_ESSAIS": "2",
-        "ENREG_ATTENTE": "0",
-        "ENREG_PORT": "1",  # port closed: the dashboard is started
+        "RECORD_BRIDGE": str(pont),
+        "RECORD_LOGGER": str(logger),
+        "RECORD_TTY_SYS": str(tty_sys),
+        "RECORD_ATTEMPTS": "2",
+        "RECORD_WAIT": "0",
+        "RECORD_PORT": "1",  # port closed: the dashboard is started
     }
 
     def lancer(entree="\n\n"):
@@ -123,10 +123,10 @@ def test_ctrl_c_arrete_l_enregistrement_et_ferme_le_pont(banc, tmp_path):
     env = {
         **os.environ,
         "PATH": f"{bin_dir}:/usr/bin:/bin",
-        "ENREG_PONT": str(bin_dir / "pont"),
-        "ENREG_LOGGER": str(bin_dir / "logger"),
-        "ENREG_TTY_SYS": str(tty_sys),
-        "ENREG_PORT": "1",
+        "RECORD_BRIDGE": str(bin_dir / "pont"),
+        "RECORD_LOGGER": str(bin_dir / "logger"),
+        "RECORD_TTY_SYS": str(tty_sys),
+        "RECORD_PORT": "1",
     }
     processus = subprocess.Popen(
         [BASH, str(SCRIPT)],

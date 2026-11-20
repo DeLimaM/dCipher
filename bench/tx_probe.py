@@ -8,8 +8,8 @@ firmware flags (F command), which can0 does not report.
 
 To be run by me, never by Claude, with can0 down:
 
-    sudo banc/pont.sh down
-    .venv/bin/python banc/sonde_emission.py --transmit-on-real-bus
+    sudo bench/bridge.sh down
+    .venv/bin/python bench/tx_probe.py --transmit-on-real-bus
 
 The bridge is closed at the end in every case.
 """
@@ -27,129 +27,129 @@ import serial
 
 from dcipher.core.whitelist import check_request, check_tx_id
 
-REQUETES = ((0x7DF, bytes([0x01, 0x00])), (0x7E0, bytes([0x01, 0x00])))
+REQUESTS = ((0x7DF, bytes([0x01, 0x00])), (0x7E0, bytes([0x01, 0x00])))
 PADDING = 0x55
-FLAG_AVERTISSEMENT = 0x04
-FLAG_DEBORDEMENT = 0x08
-FLAG_PASSIF = 0x20
-FLAG_ERREUR_BUS = 0x80
-FLAGS_ERREUR = FLAG_AVERTISSEMENT | FLAG_PASSIF | FLAG_ERREUR_BUS
-ATTENTE_REPONSE = 0.3
-ATTENTE_COMMANDE = 0.1
-TRAME = re.compile(r"^t([0-9A-F]{3})([0-8])([0-9A-F]*)$")
-ETAT = re.compile(r"^F([0-9A-F]{2})$")
+FLAG_WARNING = 0x04
+FLAG_OVERRUN = 0x08
+FLAG_PASSIVE = 0x20
+FLAG_BUS_ERROR = 0x80
+ERROR_FLAGS = FLAG_WARNING | FLAG_PASSIVE | FLAG_BUS_ERROR
+RESPONSE_WAIT = 0.3
+COMMAND_WAIT = 0.1
+FRAME = re.compile(r"^t([0-9A-F]{3})([0-8])([0-9A-F]*)$")
+STATE = re.compile(r"^F([0-9A-F]{2})$")
 
 
 @dataclass
-class Lecture:
+class Reading:
     """What the bridge sent back during a listening window."""
 
-    trames: list[tuple[int, str]] = field(default_factory=list)
-    acceptes: int = 0
-    refus: int = 0
-    etats: list[int] = field(default_factory=list)
-    reste: bytes = b""
+    frames: list[tuple[int, str]] = field(default_factory=list)
+    accepted: int = 0
+    refused: int = 0
+    states: list[int] = field(default_factory=list)
+    rest: bytes = b""
 
-    def absorber(self, donnees: bytes) -> None:
-        tampon = self.reste + donnees
-        self.refus += tampon.count(b"\a")
-        morceaux = tampon.replace(b"\a", b"").split(b"\r")
-        self.reste = morceaux.pop()
-        for morceau in morceaux:
-            jeton = morceau.decode("ascii", "replace")
-            if jeton == "z":
-                self.acceptes += 1
-            elif etat := ETAT.match(jeton):
-                self.etats.append(int(etat.group(1), 16))
-            elif trame := TRAME.match(jeton):
-                octets = int(trame.group(2)) * 2
-                self.trames.append((int(trame.group(1), 16), trame.group(3)[:octets]))
+    def absorb(self, data: bytes) -> None:
+        buffer = self.rest + data
+        self.refused += buffer.count(b"\a")
+        pieces = buffer.replace(b"\a", b"").split(b"\r")
+        self.rest = pieces.pop()
+        for piece in pieces:
+            token = piece.decode("ascii", "replace")
+            if token == "z":
+                self.accepted += 1
+            elif state := STATE.match(token):
+                self.states.append(int(state.group(1), 16))
+            elif frame := FRAME.match(token):
+                nbytes = int(frame.group(2)) * 2
+                self.frames.append((int(frame.group(1), 16), frame.group(3)[:nbytes]))
 
 
 @dataclass
-class Resultat:
+class Result:
     tx_id: int
-    acceptee: bool
+    accepted: bool
     flags: int | None
-    reponses: list[tuple[int, str]]
-    trames_vues: int
+    responses: list[tuple[int, str]]
+    frames_seen: int
 
 
-def trame_requete(tx_id: int, service_pid: bytes) -> bytes:
+def request_frame(tx_id: int, service_pid: bytes) -> bytes:
     """Single-frame ISO-TP request, checked against the logger whitelist."""
     check_tx_id(tx_id)
     check_request(service_pid)
-    donnees = bytes([len(service_pid)]) + service_pid
-    donnees = donnees.ljust(8, bytes([PADDING]))
-    return f"t{tx_id:03X}8{donnees.hex().upper()}\r".encode("ascii")
+    data = bytes([len(service_pid)]) + service_pid
+    data = data.ljust(8, bytes([PADDING]))
+    return f"t{tx_id:03X}8{data.hex().upper()}\r".encode("ascii")
 
 
-def ecouter(ser, duree: float) -> Lecture:
-    lecture = Lecture()
-    fin = time.monotonic() + duree
-    while time.monotonic() < fin:
-        lecture.absorber(ser.read(4096))
-    return lecture
+def listen(ser, duration: float) -> Reading:
+    reading = Reading()
+    end = time.monotonic() + duration
+    while time.monotonic() < end:
+        reading.absorb(ser.read(4096))
+    return reading
 
 
-def ouvrir(ser, attente: float) -> None:
+def open_bridge(ser, wait: float) -> None:
     ser.write(b"C\rS6\rO\r")
-    if ecouter(ser, attente).refus:
+    if listen(ser, wait).refused:
         raise RuntimeError("the bridge refused to open in normal mode")
     ser.write(b"F\r")  # clears the flags before the first transmission
-    ecouter(ser, attente)
+    listen(ser, wait)
 
 
-def sonder(
+def probe(
     ser,
-    attente_reponse: float = ATTENTE_REPONSE,
-    attente_commande: float = ATTENTE_COMMANDE,
-) -> list[Resultat]:
-    ouvrir(ser, attente_commande)
-    resultats = []
-    for tx_id, requete in REQUETES:
-        ser.write(trame_requete(tx_id, requete))
-        lecture = ecouter(ser, attente_reponse)
+    response_wait: float = RESPONSE_WAIT,
+    command_wait: float = COMMAND_WAIT,
+) -> list[Result]:
+    open_bridge(ser, command_wait)
+    results = []
+    for tx_id, request in REQUESTS:
+        ser.write(request_frame(tx_id, request))
+        reading = listen(ser, response_wait)
         ser.write(b"F\r")
-        suite = ecouter(ser, attente_commande)
-        trames = lecture.trames + suite.trames
-        etats = lecture.etats + suite.etats
-        resultats.append(
-            Resultat(
+        after = listen(ser, command_wait)
+        frames = reading.frames + after.frames
+        states = reading.states + after.states
+        results.append(
+            Result(
                 tx_id=tx_id,
-                acceptee=lecture.acceptes > 0,
-                flags=etats[-1] if etats else None,
-                reponses=[t for t in trames if t[0] >= 0x700],
-                trames_vues=len(trames),
+                accepted=reading.accepted > 0,
+                flags=states[-1] if states else None,
+                responses=[t for t in frames if t[0] >= 0x700],
+                frames_seen=len(frames),
             )
         )
-    return resultats
+    return results
 
 
-def verdict(r: Resultat) -> str:
-    if r.reponses:
+def verdict(r: Result) -> str:
+    if r.responses:
         return "response received: the ECU talks on this address"
-    if not r.acceptee:
+    if not r.accepted:
         return "request refused by the bridge: nothing was sent"
     if r.flags is None:
         return "bridge state unreadable: no conclusion possible"
-    if r.flags & FLAGS_ERREUR:
+    if r.flags & ERROR_FLAGS:
         return "bus error reported in this window, no response: transmission not confirmed"
     return "frame sent with no reported error, but nothing answers on this address"
 
 
-def afficher(resultats: list[Resultat]) -> None:
-    for r in resultats:
+def show(results: list[Result]) -> None:
+    for r in results:
         flags = "unreadable" if r.flags is None else f"0x{r.flags:02X}"
-        acceptee = "yes" if r.acceptee else "no"
-        print(f"0x{r.tx_id:03X}: accepted={acceptee}  flags={flags}  frames seen={r.trames_vues}")
-        for ident, donnees in r.reponses:
-            print(f"    response 0x{ident:03X}: {donnees}")
+        accepted = "yes" if r.accepted else "no"
+        print(f"0x{r.tx_id:03X}: accepted={accepted}  flags={flags}  frames seen={r.frames_seen}")
+        for ident, data in r.responses:
+            print(f"    response 0x{ident:03X}: {data}")
         print(f"    → {verdict(r)}")
 
 
-def can0_monte(racine: Path = Path("/sys/class/net")) -> bool:
-    return (racine / "can0").exists()
+def can0_up(root: Path = Path("/sys/class/net")) -> bool:
+    return (root / "can0").exists()
 
 
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - hardware
@@ -163,13 +163,13 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - hardware
     args = parser.parse_args(argv)
     if not args.transmit_on_real_bus:
         parser.error("--transmit-on-real-bus is required")
-    if can0_monte():
-        print("can0 is up: run « sudo banc/pont.sh down » first", file=sys.stderr)
+    if can0_up():
+        print("can0 is up: run 'sudo bench/bridge.sh down' first", file=sys.stderr)
         return 1
 
     with serial.Serial(args.port, 115200, timeout=0.05) as ser:
         try:
-            afficher(sonder(ser))
+            show(probe(ser))
         finally:
             ser.write(b"C\r")
     return 0
