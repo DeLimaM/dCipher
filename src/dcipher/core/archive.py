@@ -48,7 +48,7 @@ class Sector:
 
 @dataclass(frozen=True)
 class ArchiveResult:
-    """Outcome of a chunk received: next expected sector, sectors kept, already there, missing before."""
+    """Outcome of a chunk received: next expected sector, sectors kept, already there, jumps in the sequence."""
 
     next_seq: int
     stored: int
