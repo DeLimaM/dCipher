@@ -342,7 +342,7 @@ def test_reprise_ignore_ce_qui_n_est_pas_un_dossier_de_carte(tmp_path):
 def serveur(tmp_path):
     store = bus_store(tmp_path)
     server = make_ingest_server(store, TOKEN, "127.0.0.1", 0)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     yield server
     server.shutdown()
     server.server_close()

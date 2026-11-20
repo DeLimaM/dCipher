@@ -156,12 +156,23 @@ Extras: `logger` (python-can, to talk to the bus), `banc` (pyserial), `dev` (tes
 ## Tests and quality
 
 ```sh
-.venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests
-.venv/bin/python -m pytest          # minimum coverage: 90 %
-make -C firmware/test/host          # firmware core, without ESP-IDF
+make check          # lint, Python tests (coverage floor in pyproject.toml), firmware host tests, JavaScript tests
+make check-fast     # while coding: lint and Python tests without coverage, stops at the first failure
 ```
 
-The JavaScript has no automated tests: check it in a browser (`docs/dashboard.md`, "Checking").
+`tests/server/test_board_contract.py` pins the HTTP routes the flashed firmware uses: they only change with a flash.
+`tools/screenshots.sh` captures every dashboard page (compare before and after an interface change),
+`tools/bench.sh` measures redecoding and the dashboard endpoints.
+
+## Deployment
+
+```sh
+make deploy             # NAS: checks, copy, restart, health check of both services, automatic rollback
+make deploy-rollback    # NAS: back to the previous code
+make flash              # WiCAN Pro over USB (firmware/wican.md)
+```
+
+The laptop runs the working tree directly (`pip install -e`): nothing to deploy. Details: `deploy/nas/README.md`.
 
 ## Documentation
 

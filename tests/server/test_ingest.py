@@ -199,7 +199,7 @@ def test_echec_du_decodage_garde_l_original(magasin, tmp_path, monkeypatch):
 @pytest.fixture
 def serveur(magasin):
     server = make_ingest_server(magasin, TOKEN, "127.0.0.1", 0)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     yield server
     server.shutdown()
@@ -726,7 +726,7 @@ class Http:
 def serveur_direct(tmp_path):
     store = trip_store(tmp_path)
     server = make_ingest_server(store, TOKEN, "127.0.0.1", 0)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     yield Http(server.server_address[1]), store
     server.shutdown()
     server.server_close()
@@ -809,7 +809,7 @@ def test_liste_d_interrogation_au_format_de_la_carte(serveur):
 def test_liste_d_interrogation_invalide_non_servie(magasin, capsys):
     magasin.defs = dataclasses.replace(magasin.defs, min_interval=0.01)
     server = make_ingest_server(magasin, TOKEN, "127.0.0.1", 0)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
         code, _, reponse = lire_liste(server)
@@ -836,7 +836,7 @@ def lire_reglages(server, etag=None, token=TOKEN, fmt="text"):
 def serveur_reglages(magasin, tmp_path):
     chemin = tmp_path / "config" / "board.env"
     server = make_ingest_server(magasin, TOKEN, "127.0.0.1", 0, BoardConfigFile(chemin, TOKEN.encode()))
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     yield server, chemin
     server.shutdown()
