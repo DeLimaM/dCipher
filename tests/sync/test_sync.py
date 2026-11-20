@@ -20,8 +20,10 @@ from dcipher.core.storage import SessionDb
 from dcipher.core.tripstore import TripStore
 from dcipher.server import ingest
 from dcipher.sync import commands as sync_commands
+from dcipher.sync import nas as nas_client
 from dcipher.sync import sync
-from dcipher.sync.sync import BOTH, PULL, PUSH, FileInfo, SyncConfig, make_plan, run_sync
+from dcipher.sync.nas import FileInfo
+from dcipher.sync.sync import BOTH, PULL, PUSH, SyncConfig, make_plan, run_sync
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
 NOW = 1_800_000_000.0
@@ -272,20 +274,20 @@ def test_verrou_deux_synchros_ne_se_croisent_pas(nas, laptop):
 
 
 def test_nas_injoignable(laptop):
-    with pytest.raises(sync.Unreachable):
+    with pytest.raises(nas_client.Unreachable):
         run_sync(SyncConfig("http://127.0.0.1:9", TOKEN), laptop, now=NOW)
 
 
 def test_jeton_refuse(nas, laptop):
     _, config, _ = nas
-    with pytest.raises(sync.SyncError, match="401"):
+    with pytest.raises(nas_client.SyncError, match="401"):
         run_sync(SyncConfig(config.url, "mauvais"), laptop, now=NOW)
 
 
 def test_inventaire_illisible(nas, laptop, monkeypatch):
     store, config, _ = nas
     monkeypatch.setattr(store, "list_files", lambda: [{"name": "x"}])
-    with pytest.raises(sync.SyncError, match="invalid inventory"):
+    with pytest.raises(nas_client.SyncError, match="invalid inventory"):
         run_sync(config, laptop, now=NOW)
 
 
@@ -296,8 +298,8 @@ def test_coupure_pendant_un_transfert(nas, laptop, monkeypatch):
     def coupe(*_):
         raise ConnectionResetError("coupé")
 
-    monkeypatch.setattr(sync.Nas, "upload", coupe)
-    with pytest.raises(sync.Unreachable, match="coupé"):
+    monkeypatch.setattr(nas_client.Nas, "upload", coupe)
+    with pytest.raises(nas_client.Unreachable, match="coupé"):
         run_sync(config, laptop, now=NOW)
 
 
@@ -312,7 +314,7 @@ def test_coupure_pendant_un_telechargement_rien_ne_traine(nas, laptop, monkeypat
         return vrai(self, *args)
 
     monkeypatch.setattr(http.client.HTTPResponse, "read", coupe)
-    with pytest.raises(sync.Unreachable, match="coupé"):
+    with pytest.raises(nas_client.Unreachable, match="coupé"):
         run_sync(config, laptop, PULL, now=NOW)
     assert list(laptop.iterdir()) == [laptop / ".sync.lock"]
 
@@ -346,7 +348,7 @@ def test_telechargement_corrompu_rien_n_apparait(nas, laptop, monkeypatch):
 
 def test_telechargement_refuse(nas, laptop):
     _, config, _ = nas
-    assert sync.Nas(config).download(laptop / f"{A}.log") == "HTTP 404"
+    assert nas_client.Nas(config.url, config.token).download(laptop / f"{A}.log") == "HTTP 404"
     assert noms(laptop) == []
 
 
@@ -401,7 +403,7 @@ def test_trajet_reecrit_sur_le_nas_reste_en_conflit(nas, laptop, monkeypatch, re
     session_id = trajet_tire(nas, laptop)
     avant = contenus(laptop, session_id)
     complete_sur_le_nas(store, session_id, reecrits=(reecrit,))
-    monkeypatch.setattr(sync.Nas, "fetch", lambda *_: pytest.fail("rien ne doit être téléchargé"))
+    monkeypatch.setattr(nas_client.Nas, "fetch", lambda *_: pytest.fail("rien ne doit être téléchargé"))
     rapport = run_sync(config, laptop, now=NOW)
     assert rapport.conflicts == [f"{session_id}.{kind}" for kind in ("bin", "log", "sqlite")]
     assert rapport.pulled == 0 and contenus(laptop, session_id) == avant
@@ -412,12 +414,12 @@ def test_trajet_complete_coupe_en_route_rien_de_remplace(nas, laptop, monkeypatc
     session_id = trajet_tire(nas, laptop)
     avant = contenus(laptop, session_id)
     complete_sur_le_nas(store, session_id)
-    vrai = sync.Nas.fetch
+    vrai = nas_client.Nas.fetch
 
     def fetch(self, target):
         return (None, "HTTP 500") if target.suffix == ".log" else vrai(self, target)
 
-    monkeypatch.setattr(sync.Nas, "fetch", fetch)
+    monkeypatch.setattr(nas_client.Nas, "fetch", fetch)
     rapport = run_sync(config, laptop, now=NOW)
     assert rapport.errors == [f"{session_id}.log: HTTP 500"] and rapport.pulled == 0
     assert contenus(laptop, session_id) == avant
@@ -624,12 +626,12 @@ def test_reglages(tmp_path):
     ],
 )
 def test_reglages_refuses(tmp_path, texte, droits, message):
-    with pytest.raises(sync.SyncError, match=message):
+    with pytest.raises(nas_client.SyncError, match=message):
         sync.load_sync_config(env(tmp_path, texte, droits))
 
 
 def test_reglages_absents(tmp_path):
-    with pytest.raises(sync.SyncError, match="not found"):
+    with pytest.raises(nas_client.SyncError, match="not found"):
         sync.load_sync_config(tmp_path / "absent")
 
 

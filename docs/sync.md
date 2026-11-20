@@ -85,8 +85,8 @@ over USB: they go to the NAS over the network.
 
 ## Sync with the NAS (`dcipher sync`, `push`, `pull`)
 
-`sync.py`: each side receives what it is missing, through `ingest` (`GET /api/sessions`, `PUT`, `GET` and
-`HEAD /api/session-file/<name>`). Nothing to run by hand: `bench/record.sh` syncs at the end, and the
+`sync.py` (plan and transfers) and `nas.py` (HTTP client): each side receives what it is missing, through `ingest`
+(`GET /api/sessions`, `PUT`, `GET` and `HEAD /api/session-file/<name>`). Nothing to run by hand: `bench/record.sh` syncs at the end, and the
 `dcipher-sync.timer` timer (`deploy/laptop/`, copied into `~/.config/systemd/user/`) runs every 15 min. Exit code 3 =
 NAS unreachable, normal when off the network. Settings in `board.env`: `SYNC_URL` (NAS address on the tailnet, falls
 back to `INGEST_URL`) and `SYNC_TOKEN` (the NAS's `config/laptop-token`, distinct from the board's token).
