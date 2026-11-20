@@ -7,7 +7,8 @@
  * - the new image boots in "pending verify" state: it confirms itself (ota_confirm) once the NAS has accepted its
  *   token. Any restart before that, wake-up from sleep included, makes the bootloader go back to the previous image;
  * - the image the bootloader rolled back is never installed again, whatever the NAS keeps serving;
- * - a crash while installing (a mark in RTC memory survives it) puts that version aside until the next power-on.
+ * - a crash while installing puts that version aside until the next power-on: the mark is in RTC memory, kept
+ *   across restarts and sleep, lost when power goes.
  */
 #include "ota.h"
 
@@ -24,25 +25,27 @@
 
 #define OTA_HTTP_TIMEOUT_MS 30000
 #define OTA_READ_SIZE 4096
-#define ATTEMPT_MAGIC 0x4F544121u /* "OTA!" */
+#define ATTEMPT_MAGIC 0x4F544121u /* "OTA!": installation under way */
+#define CRASHED_MAGIC 0x4F54412Du /* "OTA-": that installation crashed */
 
 static bool s_pending;                       /* running image not confirmed yet */
 static char s_rejected[TOTA_VERSION_SIZE];   /* image rolled back by the bootloader */
 static char s_failed[TOTA_VERSION_SIZE];     /* image whose download or check failed: not tried again before a boot */
 static const char *s_last = "not checked";   /* last check, for the status */
 static uint8_t s_buf[OTA_READ_SIZE];         /* network task only */
-/* Version being installed, kept across a crash; cleared once the attempt ends either way. */
+/* Version being installed, or whose installation crashed; arbitrary content on a power-on (hence the magic). */
 static RTC_NOINIT_ATTR uint32_t s_attempt_magic;
 static RTC_NOINIT_ATTR char s_attempt[TOTA_VERSION_SIZE];
 
 void ota_start(void)
 {
-    if (s_attempt_magic == ATTEMPT_MAGIC) {
+    if (s_attempt_magic == ATTEMPT_MAGIC || s_attempt_magic == CRASHED_MAGIC) {
         s_attempt[sizeof(s_attempt) - 1] = '\0';
-        snprintf(s_failed, sizeof(s_failed), "%s", s_attempt);
         s_last = "crashed while installing";
+        s_attempt_magic = CRASHED_MAGIC;
+    } else {
+        s_attempt_magic = 0;
     }
-    s_attempt_magic = 0;
     esp_ota_img_states_t state;
     s_pending = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
                 state == ESP_OTA_IMG_PENDING_VERIFY;
@@ -148,8 +151,9 @@ bool ota_check(ota_client_fn client_for)
         return false;
     }
     tota_decision_t d = tota_decide(&m, esp_app_get_description()->version, s_rejected, part->size);
-    if (d == TOTA_INSTALL && strcmp(m.version, s_failed) == 0) {
-        return false;
+    bool crashed = s_attempt_magic == CRASHED_MAGIC && strcmp(m.version, s_attempt) == 0;
+    if (d == TOTA_INSTALL && (crashed || strcmp(m.version, s_failed) == 0)) {
+        return false; /* s_last keeps the reason given when that version failed */
     }
     s_last = tota_decision_name(d);
     if (d != TOTA_INSTALL) {

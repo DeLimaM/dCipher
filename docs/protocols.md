@@ -491,7 +491,9 @@ from the running one and from the one the bootloader rolled back, and the image 
 as the image arrives, then the RSA-3072 signature (`esp_ota_end`): the NAS can offer an image, never make the board run
 one that is not signed with the key of the running firmware. The new image restarts the board (`reset`: `update`) and
 confirms itself on the first answer of the NAS that accepts its token (`POST /api/device` or `GET /api/config`
-200 or 304, or an archive acknowledgement); any restart before that rolls it back. Status fields: `ota.pending`, `ota.rejected`, `ota.last`.
+200 or 304, or an archive acknowledgement); any restart before that rolls it back, the bridge mode included (it never
+talks to the NAS). A status follows each check, so `ota.last` gives its outcome. Status fields: `ota.pending`,
+`ota.rejected`, `ota.last`.
 
 **Board settings** (`GET /api/config`, `core/boardconfig.py`): what may change without flashing, beyond the polling
 list. Source: the file given by `dcipher ingest --board-config` (on the NAS, `config/board.env`), in the format of the
