@@ -103,33 +103,35 @@ broadcast:
   - {name: vehicle_minutes, label: Vehicle minute counter, can_id: 0x350, bytes: 4, formula: "(B<<16)|(C<<8)|D", unit: min, min_period: 30}
   # From here on: positions, scales and state codes from Renault's CAN-V message list for the T4 env A architecture
   # (DDT database, file canv_t4enva09), field name in the trailing comment. Units list the state codes.
+  # The list is the reference: no status once the car fills the field. `unseen`: never seen taking two valid values,
+  # the badge goes as soon as a session shows it (viewer/sessions.py). `unverified`: label or value range in doubt.
   - {name: steering_angle, label: Steering wheel angle, can_id: 0x0C6, bytes: 2, formula: "(((A<<8)|B)-32767)*0.1", unit: "°", min_period: 0.2}  # SteeringWheelAngle, positive to the left
-  - {name: steering_rate, label: Steering wheel speed, can_id: 0x0C6, bytes: 4, formula: "(((C<<8)|D)-32767)*0.1", unit: "°/s", min_period: 0.2, status: unverified}  # SteeringWheelRotationSpeed
-  - {name: brake_vacuum_kpa, label: Brake servo vacuum, can_id: 0x090, bytes: 5, formula: "(E>>4)*5", unit: kPa, min_period: 0.1, status: unverified}  # MastervacPressure
-  - {name: requested_torque, label: Requested torque, can_id: 0x186, bytes: 5, formula: "((((D<<8)|E)&0xfff)-800)*0.5", unit: Nm, min_period: 0.5, status: unverified}  # RequestedTorqueAfterProc
-  - {name: friction_torque, label: Engine friction torque, can_id: 0x18A, bytes: 5, formula: "(((((D<<8)|E)>>1)&0xfff)-800)*0.5", unit: Nm, min_period: 1, status: unverified}  # FrictionTorque
+  - {name: steering_rate, label: Steering wheel speed, can_id: 0x0C6, bytes: 4, formula: "(((C<<8)|D)-32767)*0.1", unit: "°/s", min_period: 0.2}  # SteeringWheelRotationSpeed
+  - {name: brake_vacuum_kpa, label: Brake servo vacuum, can_id: 0x090, bytes: 5, formula: "(E>>4)*5", unit: kPa, min_period: 0.1}  # MastervacPressure
+  - {name: requested_torque, label: Requested torque, can_id: 0x186, bytes: 5, formula: "((((D<<8)|E)&0xfff)-800)*0.5", unit: Nm, min_period: 0.5}  # RequestedTorqueAfterProc
+  - {name: friction_torque, label: Engine friction torque, can_id: 0x18A, bytes: 5, formula: "(((((D<<8)|E)>>1)&0xfff)-800)*0.5", unit: Nm, min_period: 1}  # FrictionTorque
   # Same coding as the 186 pedal (RawSensor, 125 % fully pressed), but capped at 100 %.
-  - {name: powertrain_setpoint, label: Powertrain setpoint (pedal), can_id: 0x18A, bytes: 4, formula: "(((C<<8)|D)>>6)*0.125", unit: "%", min_period: 0.2, status: unverified}  # PowerTrainSetPoint
-  - {name: kickdown, label: Kick-down, can_id: 0x18A, bytes: 4, formula: "(D>>5)&1", unit: "1=active", status: unverified}  # KickDownActivated
-  - {name: aux_power_w, label: Accessory electrical power, can_id: 0x1B0, bytes: 1, formula: "A*40", unit: W, min_period: 1, status: unverified}  # ElecPowerConsumedByAux_BCM
+  - {name: powertrain_setpoint, label: Powertrain setpoint (pedal), can_id: 0x18A, bytes: 4, formula: "(((C<<8)|D)>>6)*0.125", unit: "%", min_period: 0.2}  # PowerTrainSetPoint
+  - {name: kickdown, label: Kick-down, can_id: 0x18A, bytes: 4, formula: "(D>>5)&1", unit: "1=active"}  # KickDownActivated
+  - {name: aux_power_w, label: Accessory electrical power, can_id: 0x1B0, bytes: 1, formula: "A*40", unit: W, min_period: 1}  # ElecPowerConsumedByAux_BCM
   - {name: alternator_setpoint, label: Alternator voltage request, can_id: 0x1B0, bytes: 2, formula: "(B+424)*0.025", unit: V, min_period: 1}  # AlternatorVoltageRequest
   # Negative while the battery discharges.
-  - {name: battery_current, label: Battery current, can_id: 0x1B0, bytes: 4, formula: "(((C<<8)|D)>>6)-320", unit: A, min_period: 0.5, status: unverified}  # BatteryCurrentSensorValue
-  - {name: ac_pressure, label: A/C high pressure, can_id: 0x1F6, bytes: 4, formula: "(((C<<8)|D)&0x1ff)*0.1", unit: bar, min_period: 1, status: unverified}  # ACHighPressureSensor
-  - {name: engine_status, label: Engine status, can_id: 0x1F6, bytes: 2, formula: "(B>>4)&3", unit: "0=stopped 2=running on its own 3=running driven", status: unverified}  # EngineStatus_R
+  - {name: battery_current, label: Battery current, can_id: 0x1B0, bytes: 4, formula: "(((C<<8)|D)>>6)-320", unit: A, min_period: 0.5}  # BatteryCurrentSensorValue
+  - {name: ac_pressure, label: A/C high pressure, can_id: 0x1F6, bytes: 4, formula: "(((C<<8)|D)&0x1ff)*0.1", unit: bar, min_period: 1}  # ACHighPressureSensor
+  - {name: engine_status, label: Engine status, can_id: 0x1F6, bytes: 2, formula: "(B>>4)&3", unit: "0=stopped 2=running on its own 3=running driven"}  # EngineStatus_R
   # Speed shown on the instrument cluster, above the wheel speed.
   - {name: speed_displayed, label: Displayed speed, can_id: 0x217, bytes: 5, formula: "(((D<<8)|E)>>4)*0.1", unit: km/h, min_period: 0.5}  # VehicleSpeedDisplayedinkmh
-  - {name: abs_active, label: ABS regulating, can_id: 0x242, bytes: 1, formula: "A>>7", unit: "1=active", status: unverified}  # ABSinRegulation
+  - {name: abs_active, label: ABS regulating, can_id: 0x242, bytes: 1, formula: "A>>7", unit: "1=active"}  # ABSinRegulation
   - {name: wheel_fl, label: Wheel speed front left, can_id: 0x29A, bytes: 4, formula: "((C<<8)|D)*0.0417", unit: rpm, min_period: 0.5}  # WheelSpeed_F_L
   - {name: wheel_fr, label: Wheel speed front right, can_id: 0x29A, bytes: 2, formula: "((A<<8)|B)*0.0417", unit: rpm, min_period: 0.5}  # WheelSpeed_F_R
   - {name: wheel_rl, label: Wheel speed rear left, can_id: 0x29C, bytes: 2, formula: "((A<<8)|B)*0.0417", unit: rpm, min_period: 0.5}  # WheelSpeed_R_L
   - {name: wheel_rr, label: Wheel speed rear right, can_id: 0x29C, bytes: 4, formula: "((C<<8)|D)*0.0417", unit: rpm, min_period: 0.5}  # WheelSpeed_R_R
   - {name: vehicle_state, label: Vehicle state, can_id: 0x350, bytes: 1, formula: "A&0xf", unit: "3=battery 4=accessory 5=ignition 6=starting 7=engine running"}  # VehicleStateExtented
-  - {name: blinker_command, label: Indicator stalk, can_id: 0x350, bytes: 6, formula: "F&3", unit: "0=off 1=left 2=right", status: unverified}  # FlashingIndicatorCommandPosition
-  - {name: driver_door, label: Driver door, can_id: 0x350, bytes: 7, formula: "(G>>4)&3", unit: "1=closed 2=open", status: unverified}  # DriverDoorState
-  - {name: alternator_current, label: Alternator current, can_id: 0x41D, bytes: 3, formula: "C*2", unit: A, min_period: 0.5, status: unverified}  # AlternatorCurrent
+  - {name: blinker_command, label: Indicator stalk, can_id: 0x350, bytes: 6, formula: "F&3", unit: "0=off 1=left 2=right"}  # FlashingIndicatorCommandPosition
+  - {name: driver_door, label: Driver door, can_id: 0x350, bytes: 7, formula: "(G>>4)&3", unit: "1=closed 2=open"}  # DriverDoorState
+  - {name: alternator_current, label: Alternator current, can_id: 0x41D, bytes: 3, formula: "C*2", unit: A, min_period: 0.5}  # AlternatorCurrent
   - {name: battery_bcm, label: Battery voltage (BCM), can_id: 0x4AC, bytes: 2, formula: "(B+100)*0.06", unit: V, min_period: 1}  # BatteryVoltage_V2
-  - {name: battery_soc, label: Battery state of charge, can_id: 0x4AC, bytes: 3, formula: "((C&0x3f)+138)*0.5", unit: "%", min_period: 5, status: unverified}  # SOCBattery14V_BCM
+  - {name: battery_soc, label: Battery state of charge, can_id: 0x4AC, bytes: 3, formula: "((C&0x3f)+138)*0.5", unit: "%", min_period: 5}  # SOCBattery14V_BCM
   - {name: fuel_low, label: Low fuel warning, can_id: 0x4F8, bytes: 1, formula: "(A>>1)&1", unit: "1=low", status: unverified}  # FuelLow
   - {name: handbrake, label: Handbrake, can_id: 0x4F8, bytes: 1, formula: "(A>>2)&3", unit: "1=released 2=applied"}  # HandBrakeSwitch
   - {name: reverse_gear, label: Reverse gear, can_id: 0x55D, bytes: 2, formula: "(B>>4)&3", unit: "1=no 2=engaged"}  # RearGearEngaged
@@ -137,35 +139,35 @@ broadcast:
   - {name: clutch_full, label: Clutch pressed to the floor, can_id: 0x55D, bytes: 3, formula: "C>>6", unit: "1=no 2=pressed"}  # ClutchSwitchMaximumTravel
   - {name: clutch_touch, label: Clutch touched, can_id: 0x55D, bytes: 3, formula: "(C>>4)&3", unit: "1=no 2=pressed"}  # ClutchSwitchMinimumTravel
   - {name: low_beam, label: Low beam, can_id: 0x55D, bytes: 6, formula: "(F>>6)&1", unit: "1=on"}  # LowBeamState
-  - {name: idle_target, label: Idle speed target, can_id: 0x5DA, bytes: 2, formula: "B*8", unit: rpm, min_period: 1, status: unverified}  # IdleSpeedControlInternalRequest
+  - {name: idle_target, label: Idle speed target, can_id: 0x5DA, bytes: 2, formula: "B*8", unit: rpm, min_period: 1}  # IdleSpeedControlInternalRequest
   - {name: oil_drain_km, label: Distance to oil change, can_id: 0x5DA, bytes: 7, formula: "(F<<8)|G", unit: km, min_period: 30}  # ComputedOilDrainingRange
-  - {name: trip_avg_speed, label: Trip average speed, can_id: 0x646, bytes: 8, formula: "(((G<<8)|H)>>4)*0.1", unit: km/h, min_period: 5, status: unverified}  # TripAverageSpeed
+  - {name: trip_avg_speed, label: Trip average speed, can_id: 0x646, bytes: 8, formula: "(((G<<8)|H)>>4)*0.1", unit: km/h, min_period: 5}  # TripAverageSpeed
   - {name: eco_accel, label: "Eco score: acceleration", can_id: 0x648, bytes: 4, formula: "D&0x7f", unit: "%", min_period: 1, status: unverified}  # AccelerationIndicator
   - {name: eco_fluency, label: "Eco score: anticipation", can_id: 0x648, bytes: 5, formula: "E>>1", unit: "%", min_period: 1, status: unverified}  # FluentDrivingIndicator
   - {name: eco_gear, label: "Eco score: gear shifts", can_id: 0x648, bytes: 6, formula: "F&0x7f", unit: "%", min_period: 1, status: unverified}  # GSI_Respect
   - {name: eco_meter, label: Econometer, can_id: 0x648, bytes: 7, formula: "G>>1", unit: "%", min_period: 0.5, status: unverified}  # AdvisorEconometer
-  - {name: belt_driver, label: Driver seatbelt reminder, can_id: 0x653, bytes: 2, formula: "B>>6", unit: "0=off 1-2=warning", status: unverified}  # Driver_SBR
-  - {name: belt_passenger, label: Passenger seatbelt reminder, can_id: 0x653, bytes: 2, formula: "(B>>4)&3", unit: "0=off 1-2=warning", status: unverified}  # FrontPassengerSafetyBeltReminder
-  - {name: engine_air_temp, label: Engine air temperature, can_id: 0x65C, bytes: 1, formula: "(A>>1)-40", unit: "°C", min_period: 5, status: unverified}  # EngineAirTemp
-  - {name: alternator_load, label: Alternator load, can_id: 0x65C, bytes: 2, formula: "B*0.390625", unit: "%", min_period: 1, status: unverified}  # AlternatorLoad_ECM
-  - {name: shift_indicator, label: Gear shift indicator, can_id: 0x66A, bytes: 6, formula: "F>>6", unit: "1=up 2=down 3=none", status: unverified}  # FreeShift
+  - {name: belt_driver, label: Driver seatbelt reminder, can_id: 0x653, bytes: 2, formula: "B>>6", unit: "0=off 1-2=warning"}  # Driver_SBR
+  - {name: belt_passenger, label: Passenger seatbelt reminder, can_id: 0x653, bytes: 2, formula: "(B>>4)&3", unit: "0=off 1-2=warning"}  # FrontPassengerSafetyBeltReminder
+  - {name: engine_air_temp, label: Engine air temperature, can_id: 0x65C, bytes: 1, formula: "(A>>1)-40", unit: "°C", min_period: 5}  # EngineAirTemp
+  - {name: alternator_load, label: Alternator load, can_id: 0x65C, bytes: 2, formula: "B*0.390625", unit: "%", min_period: 1}  # AlternatorLoad_ECM
+  - {name: shift_indicator, label: Gear shift indicator, can_id: 0x66A, bytes: 6, formula: "F>>6", unit: "1=up 2=down 3=none"}  # FreeShift
   - {name: fuel_level_l, label: Fuel in tank (displayed), can_id: 0x6FB, bytes: 4, formula: "D>>1", unit: L, min_period: 5, status: unverified}  # FuelLevelDisplayed
   # Doors, locks, lights, defrost and A/C states, same source.
-  - {name: passenger_door, label: Passenger door, can_id: 0x350, bytes: 7, formula: "(G>>2)&3", unit: "1=closed 2=open", status: unverified}  # PassengerDoorState
-  - {name: rear_left_door, label: Rear left door, can_id: 0x350, bytes: 8, formula: "(H>>2)&3", unit: "1=closed 2=open", status: unverified}  # RearLeftDoorState
-  - {name: rear_right_door, label: Rear right door, can_id: 0x350, bytes: 8, formula: "H&3", unit: "1=closed 2=open", status: unverified}  # RearRightDoorState
-  - {name: tailgate, label: Tailgate, can_id: 0x350, bytes: 5, formula: "(E>>2)&3", unit: "1=closed 2=open", status: unverified}  # TailGateStatus
-  - {name: hood, label: Bonnet, can_id: 0x350, bytes: 7, formula: "G>>6", unit: "1=open 2=closed", status: unverified}  # EngineHoodState
-  - {name: locked_outside, label: Locked from outside, can_id: 0x350, bytes: 7, formula: "(G>>1)&1", unit: "1=locked", status: unverified}  # VehicleOutsideLockedState
-  - {name: driver_door_locked, label: Driver door lock, can_id: 0x55D, bytes: 8, formula: "H&1", unit: "1=locked", status: unverified}  # DriverDoorLockedStatus
-  - {name: high_beam, label: High beam, can_id: 0x55D, bytes: 6, formula: "(F>>5)&1", unit: "1=on", status: unverified}  # HighBeamState
-  - {name: rear_defrost, label: Rear window defrost, can_id: 0x55D, bytes: 3, formula: "(C>>3)&1", unit: "1=on", status: unverified}  # RearDefrostEngaged
-  - {name: front_defrost, label: Windscreen defrost, can_id: 0x55D, bytes: 8, formula: "(H>>5)&1", unit: "1=on", status: unverified}  # FrontDefrostEngaged
-  - {name: ac_request, label: A/C requested, can_id: 0x55D, bytes: 7, formula: "G&1", unit: "1=requested", status: unverified}  # ClimateCoolingRequest
-  - {name: washer, label: Windscreen washer, can_id: 0x55D, bytes: 2, formula: "B&3", unit: "1=no 2=washing", status: unverified}  # FrontWashingRequest
-  - {name: front_fog, label: Front fog lights, can_id: 0x5DE, bytes: 1, formula: "(A>>3)&1", unit: "1=on", status: unverified}  # FrontFogLightsDisplay
-  - {name: rear_fog, label: Rear fog light, can_id: 0x5DE, bytes: 1, formula: "(A>>4)&1", unit: "1=on", status: unverified}  # RearFogLightStateDisplay
+  - {name: passenger_door, label: Passenger door, can_id: 0x350, bytes: 7, formula: "(G>>2)&3", unit: "1=closed 2=open", status: unseen}  # PassengerDoorState
+  - {name: rear_left_door, label: Rear left door, can_id: 0x350, bytes: 8, formula: "(H>>2)&3", unit: "1=closed 2=open", status: unseen}  # RearLeftDoorState
+  - {name: rear_right_door, label: Rear right door, can_id: 0x350, bytes: 8, formula: "H&3", unit: "1=closed 2=open", status: unseen}  # RearRightDoorState
+  - {name: tailgate, label: Tailgate, can_id: 0x350, bytes: 5, formula: "(E>>2)&3", unit: "1=closed 2=open", status: unseen}  # TailGateStatus
+  - {name: hood, label: Bonnet, can_id: 0x350, bytes: 7, formula: "G>>6", unit: "1=open 2=closed", status: unseen}  # EngineHoodState
+  - {name: locked_outside, label: Locked from outside, can_id: 0x350, bytes: 7, formula: "(G>>1)&1", unit: "1=locked", status: unseen}  # VehicleOutsideLockedState
+  - {name: driver_door_locked, label: Driver door lock, can_id: 0x55D, bytes: 8, formula: "H&1", unit: "1=locked", status: unseen}  # DriverDoorLockedStatus
+  - {name: high_beam, label: High beam, can_id: 0x55D, bytes: 6, formula: "(F>>5)&1", unit: "1=on", status: unseen}  # HighBeamState
+  - {name: rear_defrost, label: Rear window defrost, can_id: 0x55D, bytes: 3, formula: "(C>>3)&1", unit: "1=on", status: unseen}  # RearDefrostEngaged
+  - {name: front_defrost, label: Windscreen defrost, can_id: 0x55D, bytes: 8, formula: "(H>>5)&1", unit: "1=on", status: unseen}  # FrontDefrostEngaged
+  - {name: ac_request, label: A/C requested, can_id: 0x55D, bytes: 7, formula: "G&1", unit: "1=requested", status: unseen}  # ClimateCoolingRequest
+  - {name: washer, label: Windscreen washer, can_id: 0x55D, bytes: 2, formula: "B&3", unit: "1=no 2=washing", status: unseen}  # FrontWashingRequest
+  - {name: front_fog, label: Front fog lights, can_id: 0x5DE, bytes: 1, formula: "(A>>3)&1", unit: "1=on", status: unseen}  # FrontFogLightsDisplay
+  - {name: rear_fog, label: Rear fog light, can_id: 0x5DE, bytes: 1, formula: "(A>>4)&1", unit: "1=on", status: unseen}  # RearFogLightStateDisplay
   - {name: position_lights, label: Position lights, can_id: 0x5DE, bytes: 1, formula: "(A>>2)&1", unit: "1=on"}  # PositionLightsDisplay
   - {name: rear_wiper, label: Rear wiper, can_id: 0x5DE, bytes: 8, formula: "H>>6", unit: "1=on requested 2=off requested", status: unverified}  # RearWiperStatus
-  - {name: ac_compressor, label: A/C compressor clutch, can_id: 0x1F6, bytes: 3, formula: "(C>>5)&1", unit: "1=engaged", status: unverified}  # ACCompClutchActivation
-  - {name: engine_fan, label: Engine fan request, can_id: 0x1F6, bytes: 1, formula: "A>>6", unit: "0=off 1=low 2=mid 3=high", status: unverified}  # EngineFanSpeedRequest
+  - {name: ac_compressor, label: A/C compressor clutch, can_id: 0x1F6, bytes: 3, formula: "(C>>5)&1", unit: "1=engaged", status: unseen}  # ACCompClutchActivation
+  - {name: engine_fan, label: Engine fan request, can_id: 0x1F6, bytes: 1, formula: "A>>6", unit: "0=off 1=low 2=mid 3=high", status: unseen}  # EngineFanSpeedRequest

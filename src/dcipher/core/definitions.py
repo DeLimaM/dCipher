@@ -15,6 +15,7 @@ from .whitelist import ForbiddenRequest, check_request, check_tx_id
 OBD_CURRENT_DATA = 0x01
 UDS_READ_DID = 0x22
 RESPONSE_IDS = range(0x7E8, 0x7F0)
+UNSEEN = "unseen"  # status of a field the car has not yet been seen filling
 # Safe loader, with libyaml when PyYAML was built with it: much faster than the pure-Python parser.
 YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
@@ -33,7 +34,7 @@ class Signal:
     nbytes: int
     formula: Formula
     period: float
-    status: str = ""  # unverified, refuted…; empty: checked against a reference
+    status: str = ""  # empty: trusted; unseen, unverified, reduced_scale, refuted: see definitions.yaml
 
     @property
     def request(self) -> bytes:

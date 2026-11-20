@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from ..core.definitions import Definitions
+from ..core.definitions import UNSEEN, Definitions
 from .analysis import (
     HISTOGRAMS,
     HOLD_CAP_SECONDS,
@@ -38,6 +38,7 @@ from .analysis import (
 from .measures import (
     RATE_LABEL,
     RATE_SIGNAL,
+    VALID_RAW,
 )
 
 LIVE_STALE_SECONDS = 20.0  # not written for this long: interrupted session, not live
@@ -138,6 +139,7 @@ class SessionStore:
                 samples, first, last = db.execute("SELECT COUNT(*), MIN(ts), MAX(ts) FROM sample").fetchone()
                 events = db.execute("SELECT COUNT(*) FROM event").fetchone()[0]
                 summary = _trip_summary(db)
+                seen = self._seen(db)
         except sqlite3.Error:
             return None
         if row is None:
@@ -162,6 +164,7 @@ class SessionStore:
             "interrupted": not ended and time.time() - written > LIVE_STALE_SECONDS,
             **summary,
             "kind": "trip" if summary["distance_km"] >= TRIP_MIN_KM else "stopped" if samples else "empty",
+            "seen": seen,
         }
         info["duration_s"] = max((info["t1"] or 0) - (info["t0"] or 0), 0)
         raw = path.with_name(f"{info['id']}.log")
@@ -169,6 +172,26 @@ class SessionStore:
         info["stale_defs"] = bool(self.defs and row[5] != self.defs.version)
         self._cache[path] = (key, info)
         return info
+
+    def _seen(self, db: sqlite3.Connection) -> list[str]:
+        """The `unseen` signals that take at least two valid values in this session: the car fills the field."""
+        names = [name for name, status in (self.defs.statuses() if self.defs else {}).items() if status == UNSEEN]
+        if not names:
+            return []
+        values: dict[str, set[float]] = {}
+        marks = ",".join("?" * len(names))
+        query = f"SELECT DISTINCT signal, value FROM sample WHERE signal IN ({marks})"
+        for name, value in db.execute(query, names):
+            if name not in VALID_RAW or value in VALID_RAW[name]:
+                values.setdefault(name, set()).add(value)
+        return sorted(name for name, found in values.items() if len(found) >= 2)
+
+    def statuses(self) -> dict[str, str]:
+        """Statuses of the definitions, without `unseen` for the signals a session shows changing."""
+        if self.defs is None:
+            return {}
+        seen = {name for info in self.list_sessions() for name in info["seen"]}
+        return {name: status for name, status in self.defs.statuses().items() if status != UNSEEN or name not in seen}
 
     def list_sessions(self) -> list[dict[str, Any]]:
         by_id: dict[str, list[dict[str, Any]]] = {}
@@ -191,7 +214,9 @@ class SessionStore:
     def path_of(self, info: dict[str, Any]) -> Path:
         return self.root / info["file"]
 
-    def signal_catalog(self, db: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    def signal_catalog(
+        self, db: sqlite3.Connection, statuses: dict[str, str] | None = None
+    ) -> dict[str, dict[str, Any]]:
         # Label and unit from the current definitions: old sessions keep those from their recording.
         known = {x.name: x for x in (*self.defs.signals, *self.defs.derived, *self.defs.broadcast)} if self.defs else {}
         catalog = {
@@ -204,7 +229,7 @@ class SessionStore:
             for name, label, unit, source in db.execute("SELECT name, label, unit, source FROM signal")
         }
         catalog[RATE_SIGNAL] = dict(RATE_LABEL)
-        statuses = self.defs.statuses() if self.defs else {}
+        statuses = self.statuses() if statuses is None else statuses
         for name, entry in catalog.items():
             entry["status"] = statuses.get(name, "")
         return catalog
@@ -343,16 +368,14 @@ class SessionStore:
         if series is None:
             series = self._read_series(info)  # not load_series: scanning the trips would evict the ones being viewed
         with open_readonly(self.path_of(info)) as db:
-            changes = on_change_names(self.signal_catalog(db))
+            changes = on_change_names(self.signal_catalog(db, {}))  # only the sources matter here
         found = trip_totals(series, changes, info["t0"] or 0.0, info["t1"] or 0.0)
         with self._totals_lock:
             self._totals[key] = found
         return found
 
     def overall(self, infos: tuple[dict[str, Any], ...]) -> dict[str, Any]:
-        merged = merge_totals(
-            [(info, self.trip_totals(info)) for info in infos], self.defs.statuses() if self.defs else {}
-        )
+        merged = merge_totals([(info, self.trip_totals(info)) for info in infos], self.statuses())
         wanted = {(info["file"], info["stamp"]) for info in infos}
         with self._totals_lock:
             for key in [k for k in self._totals if k not in wanted]:  # trip recomputed or deleted

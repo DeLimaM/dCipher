@@ -87,7 +87,8 @@ class ResponseCache:
     """Responses already computed, the least recently served removed first.
 
     A finished trip no longer changes: recomputing it on each opening cost 300 ms on the NAS. Keys contain the file
-    version, so a recomputed trip (`redecode --overwrite`) never finds its old response there.
+    version and the statuses, so a recomputed trip (`redecode --overwrite`) or a lifted badge never finds its old
+    response there.
     """
 
     def __init__(self, max_bytes: int = MAX_CACHED_RESPONSE_BYTES) -> None:
@@ -164,7 +165,11 @@ def make_handler(
                 self._json(compute())
                 return
             versions = tuple((info["file"], info["stamp"]) for info in infos)
-            payload = responses.fetch((*key, *versions), lambda: json.dumps(compute(), ensure_ascii=False).encode())
+            # A status can depend on the other sessions (`unseen` lifted): part of the key too.
+            statuses = tuple(sorted(store.statuses().items()))
+            payload = responses.fetch(
+                (*key, *versions, statuses), lambda: json.dumps(compute(), ensure_ascii=False).encode()
+            )
             self._deliver(HTTPStatus.OK, payload, JSON_TYPE)
 
         def _host_allowed(self) -> bool:

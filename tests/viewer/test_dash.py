@@ -473,6 +473,60 @@ def test_stats_globales_oublient_l_ancienne_version_d_un_trajet(garage, defs):
     assert len(magasin._totals) == 2
 
 
+# ------------------------------------------------------------------ fields not seen changing yet ----
+
+PORTE = [(0.0, "passenger_door", 1.0), (5.0, "passenger_door", 2.0), (9.0, "passenger_door", 1.0)]
+
+
+def test_champ_qui_ne_prend_qu_un_etat_valide_garde_son_statut(tmp_path, defs):
+    # Unavailable (0) and invalid (3) around a wake-up: one valid state only.
+    reveil = [(0.0, "passenger_door", 0.0), (1.0, "passenger_door", 1.0), (2.0, "passenger_door", 3.0)]
+    session(tmp_path / "20261107T100000Z.sqlite", defs, reveil)
+    magasin = SessionStore(tmp_path, defs)
+    assert magasin.find("20261107T100000Z")["seen"] == []
+    assert magasin.statuses() == defs.statuses() and defs.statuses()["passenger_door"] == "unseen"
+
+
+def test_champ_vu_changer_dans_une_session_perd_son_statut_partout(tmp_path, defs):
+    session(tmp_path / "20261107T100000Z.sqlite", defs, TRAJET)
+    session(tmp_path / "20261107T120000Z.sqlite", defs, PORTE)  # stationary test: counts as well
+    magasin = SessionStore(tmp_path, defs)
+    assert magasin.find("20261107T120000Z")["seen"] == ["passenger_door"]
+    assert magasin.statuses() == {n: s for n, s in defs.statuses().items() if n != "passenger_door"}
+    catalogue = magasin.session_data(magasin.find("20261107T100000Z"))["catalog"]
+    assert catalogue["passenger_door"]["status"] == "" and catalogue["tailgate"]["status"] == "unseen"
+    tout = magasin.overall(magasin.finished_trips())
+    assert tout["totals"]["trips"] == 1
+
+
+def test_signal_sans_valeurs_valides_connues_compte_toute_valeur(tmp_path, defs, monkeypatch):
+    monkeypatch.setattr(sessions, "VALID_RAW", {})
+    session(tmp_path / "20261107T100000Z.sqlite", defs, [(0.0, "hood", 0.0), (1.0, "hood", 3.0)])
+    assert SessionStore(tmp_path, defs).find("20261107T100000Z")["seen"] == ["hood"]
+
+
+def test_sans_definitions_ni_statut_ni_champ_vu(tmp_path, defs):
+    session(tmp_path / "20261107T100000Z.sqlite", defs, PORTE)
+    magasin = SessionStore(tmp_path, None)
+    assert magasin.find("20261107T100000Z")["seen"] == [] and magasin.statuses() == {}
+
+
+def test_reponse_en_cache_suit_un_statut_leve_par_une_autre_session(tmp_path, defs):
+    session(tmp_path / "20261107T100000Z.sqlite", defs, TRAJET)
+    server = make_server(SessionStore(tmp_path, defs), "127.0.0.1", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        chemin = f"/api/session/{SESSION_ID}/data"
+        assert get_json(server, chemin)["catalog"]["passenger_door"]["status"] == "unseen"
+        session(tmp_path / "20261107T120000Z.sqlite", defs, PORTE)
+        assert get_json(server, chemin)["catalog"]["passenger_door"]["status"] == ""
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
 def test_api_stats_globales(serveur, monkeypatch):
     data = get_json(serveur, "/api/overall")
     assert data["totals"]["trips"] == 1 and [t["id"] for t in data["trips"]] == [SESSION_ID]

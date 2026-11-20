@@ -449,6 +449,10 @@ MEASURES = tuple(sorted(MEASURES, key=lambda m: GROUPS.index(m["group"])))
 MEASURE_BY_ID = {m["id"]: m for m in MEASURES}
 
 
+# Raw values that carry a state, per signal: the others (unavailable, invalid) do not show the field is filled.
+VALID_RAW = {src["s"]: src["valid"] for m in reversed(MEASURES) for src in m["sources"] if "valid" in src}
+
+
 # Signals recorded but only visible in diagnostics: duplicates, raw values, refuted ones.
 DIAGNOSTIC_ONLY = frozenset(
     {

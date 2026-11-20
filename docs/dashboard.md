@@ -58,7 +58,9 @@ on canvas by `viewer/web/plot.js`. Databases opened with `mode=ro`, listening on
   Pressures in bar; intake and setpoint **relative** to atmosphere, 0 at idle. Duplicates serve as last sources
   (displayed speed, DDT rpm, BCM battery voltage). Raw signals and refuted ones (`DIAGNOSTIC_ONLY`) only show in
   Diagnostics; an added signal must be placed in one of the two (checked by `test_dash.py`). `status:` in
-  `definitions.yaml` shows a badge.
+  `definitions.yaml` shows a badge. `unseen` (a field of Renault's list not yet seen filled) goes by itself: as soon as
+  one session, trip or stationary test, shows the signal taking two valid raw values (`VALID_RAW`, from the `valid`
+  of its state measure), every page drops the badge. Cached responses carry the statuses in their key.
 - **Source options**: `k` factor, then `b` offset; `valid` lists the only raw values kept (Renault two-bit switches:
   0 = unavailable, 3 = invalid), the others are skipped as if not received, in the statistics (`source_series`) as on
   the page (`scaledOf` returns null). A `state` measurement shows `labels[raw value]` and stays out of the statistics.

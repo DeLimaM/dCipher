@@ -22,8 +22,8 @@ Design choices that keep playback smooth and NAS responses fast.
 
 ## Server responses
 
-- **`ResponseCache`** (`viewer/webserver.py`): finished trips, 128 MB at most, key = file + version (`stamp`),
-  so never served after a `redecode --overwrite`. The last 4 trips keep their measurements in memory for range
+- **`ResponseCache`** (`viewer/webserver.py`): finished trips, 128 MB at most, key = file + version (`stamp`)
+  + current statuses, so never served after a `redecode --overwrite` nor after an `unseen` status is lifted. The last 4 trips keep their measurements in memory for range
   statistics. None of this applies to a live trip.
 - **gzip and ETag** on everything (`no-cache`: always revalidated, never stale, including after a deployment).
 - Looking up a trip walks the list (`find`): linear, to revisit if trips number in the thousands.
