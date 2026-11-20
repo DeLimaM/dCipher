@@ -22,7 +22,8 @@ from dcipher.viewer import measures, sessions, webserver
 from dcipher.viewer.analysis import (
     HOLD_CAP_SECONDS,
     CounterRate,
-    bands,
+    band_counts,
+    band_list,
     bins_quantile,
     cap_for,
     compute_kpis,
@@ -195,11 +196,11 @@ def test_total_du_compteur_gere_le_modulo_et_la_remise_a_zero():
 
 
 def test_bandes():
-    resultat = bands([0.0, 500.0, 900.0, 900.0, None, 99999.0], (0, 800, 1200))
+    resultat = band_list(band_counts([0.0, 500.0, 900.0, 900.0, None, 99999.0], (0, 800, 1200)), (0, 800, 1200))
     assert [b["seconds"] for b in resultat] == [2, 2]
     assert resultat[0]["share"] == 0.5 and resultat[0]["label"] == "0–800"
-    assert bands([95.0], (0, 50, 101))[1]["label"] == "50–100"
-    assert bands([], (0, 1))[0]["share"] == 0
+    assert band_list(band_counts([95.0], (0, 50, 101)), (0, 50, 101))[1]["label"] == "50–100"
+    assert band_list(band_counts([], (0, 1)), (0, 1))[0]["share"] == 0
 
 
 def test_carte_de_chaleur():

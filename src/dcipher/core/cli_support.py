@@ -18,7 +18,7 @@ class CliError(Exception):
 
 
 def stop_on_signals(stop: threading.Event) -> None:
-    def handler(signum: int, frame: object) -> None:
+    def handler(_signum: int, _frame: object) -> None:
         stop.set()
 
     signal.signal(signal.SIGINT, handler)

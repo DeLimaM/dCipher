@@ -169,7 +169,6 @@ def report(scan: DidScan, known: dict[str, int] | None = None) -> str:
 @dataclass(frozen=True)
 class Candidate:
     name: str
-    projects: tuple[str, ...]
     exact: bool
     common: int
     only_ecu: tuple[int, ...]
@@ -215,7 +214,6 @@ def compare_with_base(scan: DidScan, base_zip: Path) -> list[Candidate]:
             candidates.append(
                 Candidate(
                     name=name,
-                    projects=tuple(entry.get("projects", [])),
                     exact=any(_ident_matches(a, scan.ident) for a in idents),
                     common=len(dids & announced),
                     only_ecu=tuple(sorted(announced - dids - MASK_SET)),

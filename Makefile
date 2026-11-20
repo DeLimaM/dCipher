@@ -13,6 +13,7 @@ check-fast: lint
 lint:
 	$(RUFF) check src tests banc firmware/tools
 	$(RUFF) format --check src tests banc firmware/tools
+	.venv/bin/vulture
 
 test:
 	$(PY) -m pytest -q

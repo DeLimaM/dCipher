@@ -6,7 +6,6 @@ data. Bit 15 of the word set: firmware event, `type = word & 0x7FFF`, then lengt
 
 from __future__ import annotations
 
-import io
 import struct
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -210,15 +209,6 @@ class TripWriter:
             payload = bytes.fromhex(record.detail)
             out += (EVENT_FLAG | _event_code(record.kind)).to_bytes(2, "little") + bytes([len(payload)]) + payload
         self._out.write(out)
-
-
-def encode_trip(trip: Trip) -> bytes:
-    """The board format, for a trip held in memory."""
-    out = io.BytesIO()
-    writer = TripWriter(out, trip)
-    for record in sorted([*trip.frames, *trip.events], key=lambda r: r.ms):
-        writer.add(record)
-    return out.getvalue()
 
 
 class TripStream:

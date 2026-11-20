@@ -222,7 +222,7 @@ def make_handler(
         server_version = f"dcipher-{name}"
         timeout = IDLE_TIMEOUT_S
 
-        def log_message(self, format: str, *args: Any) -> None:
+        def log_message(self, *_: Any) -> None:
             return
 
         def _send(self, request: Request | None, response: Response) -> None:
