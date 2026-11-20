@@ -19,7 +19,7 @@ BELL = b"\a"
 
 
 class BoardError(Exception):
-    """The board did not answer, or answered something unreadable."""
+    """The board cannot be opened, refused the command, or answered nothing readable."""
 
     pass
 

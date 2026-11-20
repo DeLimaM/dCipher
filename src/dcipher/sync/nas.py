@@ -19,7 +19,7 @@ NETWORK_ERRORS = (OSError, http.client.HTTPException)
 
 
 class SyncError(Exception):
-    """The NAS refused or failed a transfer."""
+    """A sync that cannot go on: the NAS refused or is unreachable, or the local settings are missing or unsafe."""
 
     pass
 

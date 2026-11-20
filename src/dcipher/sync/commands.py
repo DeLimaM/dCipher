@@ -75,7 +75,7 @@ def cmd_board_sd(board: Board, _args: argparse.Namespace) -> int:
 
 
 def cmd_board_sd_check(board: Board, args: argparse.Namespace) -> int:
-    """`dcipher board sd-check --erase`: writes and reads back the whole microSD, erasing its archive."""
+    """`dcipher board sd-check --erase`: writes and reads back blocks across the microSD, erasing its archive."""
     if not args.erase:
         raise CliError("sd-check erases the bus archive on the SD card: run it again with --erase")
     check = board.sd_check()

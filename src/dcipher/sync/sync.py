@@ -36,7 +36,7 @@ GROWING = ("bin", "log")  # what a trip completed by the NAS extends; its databa
 
 
 class SyncBusy(SyncError):
-    """Another sync is running on this folder."""
+    """Another sync holds the lock of this folder."""
 
     pass
 
