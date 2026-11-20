@@ -39,31 +39,9 @@ flowchart TB
     STORE -->|"nightly"| BACKUP
 ```
 
-Two paths bring a trip to the NAS, both decoded by the same code:
-
-```mermaid
-sequenceDiagram
-    participant B as CAN bus
-    participant C as Board
-    participant L as Laptop
-    participant N as NAS
-
-    rect rgba(127, 127, 127, 0.12)
-    Note over B,N: A. Laptop in the car, whole bus
-    B->>C: frames
-    C->>L: slcan over USB
-    L->>L: live decoding, .log + .sqlite
-    L->>N: dcipher sync, at the end and every 15 min
-    end
-
-    rect rgba(127, 127, 127, 0.12)
-    Note over B,N: B. Board alone, whole bus
-    B->>C: every frame, into the archive (microSD)
-    C->>N: PUT /api/archive, oldest first, known Wi-Fi or phone hotspot
-    N->>N: split into trips, decoding, .bin + .log + .sqlite
-    N-->>C: hash confirmed, the board frees the sectors
-    end
-```
+Two paths bring a trip to the NAS, both decoded by the same code: the laptop records through the slcan bridge and
+syncs, or the board alone archives the whole bus and uploads it
+([`docs/architecture.md`, section 2](docs/architecture.md#2-the-two-paths-of-a-trip)).
 
 Details: [`docs/architecture.md`](docs/architecture.md) for how it fits together, [`docs/protocols.md`](docs/protocols.md) for the exchanges.
 
@@ -73,7 +51,7 @@ Details: [`docs/architecture.md`](docs/architecture.md) for how it fits together
 |----------------------|---------------------------------------------------------------------------------------------------------------|--------------------|
 | `src/dcipher/core`   | signals, decoding, storage, trip format and trip folder                                                       | nothing            |
 | `src/dcipher/logger` | polling and recording on the bus, simulator. **Only module that reaches the bus**                             | `core`             |
-| `src/dcipher/viewer` | dashboard: API (`webserver`, `sessions`, `analysis`, `measures`) and UI (`web/`), identical on laptop and NAS | `core`             |
+| `src/dcipher/viewer` | dashboard: computations (`analysis`, `distributions`, `timeseries`), API, UI (`web/`); laptop and NAS         | `core`             |
 | `src/dcipher/server` | NAS only: trip reception (`ingest`)                                                                           | `core`, `viewer`   |
 | `src/dcipher/sync`   | laptop: sync with the NAS, board status over USB                                                              | `core`             |
 | `src/dcipher/cli.py` | the `dcipher` command: wires the modules together                                                             | all                |
@@ -81,68 +59,31 @@ Details: [`docs/architecture.md`](docs/architecture.md) for how it fits together
 | `bench/`             | system scripts: `vcan0`, `can0`, recording, transmission probe (`tx_probe.py`)                               | `logger`           |
 | `deploy/`            | NAS (Docker, TrueNAS), laptop (systemd)                                                                       |                    |
 
-```mermaid
-flowchart TB
-    CLI["cli.py"]
-    LOGGER["logger<br/>only one to reach the bus"]
-    SERVER["server<br/>NAS"]
-    SYNC["sync<br/>laptop"]
-    VIEWER["viewer<br/>laptop and NAS"]
-    CORE["core<br/>bus-free base"]
-    DEFS[("definitions.yaml")]
-    FW["firmware"]
-
-    CLI --> LOGGER
-    CLI --> SERVER
-    CLI --> SYNC
-    CLI --> VIEWER
-    LOGGER --> CORE
-    SERVER --> VIEWER
-    SERVER --> CORE
-    SYNC --> CORE
-    VIEWER --> CORE
-    DEFS --> CORE
-    DEFS -->|"generated tables"| FW
-```
-
 `definitions.yaml` is the source of truth for signals: read by the Python code, it also generates the firmware tables (`firmware/tools/gen_tables.py`).
-Boundaries are checked by `tests/test_architecture.py`: a forbidden import makes the tests fail.
+Boundaries are checked by `tests/test_architecture.py`: a forbidden import makes the tests fail. Module diagram and
+layering inside `core`: [`docs/architecture.md`, section 5](docs/architecture.md#5-python-modules).
 
 ## Protocols
 
-```mermaid
-flowchart TB
-    subgraph BUS["On the bus"]
-        SIG["Signals: formulas from definitions.yaml"]
-        OBD["OBD-II: modes 01, 03, 09"]
-        UDS["UDS: services 19, 22"]
-        ISO["ISO-TP"]
-        CAN["CAN 500 kbit/s, 11-bit"]
-        BC["Broadcast frames"]
-        SIG --> OBD --> ISO --> CAN
-        SIG --> UDS --> ISO
-        SIG --> BC --> CAN
-    end
-    subgraph LINKS["Between machines"]
-        SL["slcan: text over USB or TCP"]
-        XS["X commands: USB service"]
-        ING["HTTP + token: trips, sync"]
-        API["HTTP, gzip, ETag, SSE: dashboard"]
-    end
-    subgraph FILES["Files"]
-        BIN[".bin: binary trip"]
-        LOG[".log: candump format"]
-        SQL[".sqlite: measurements, WAL"]
-    end
-    CAN -.-> SL
-    SL -.-> LOG
-    XS -.-> BIN
-    ING -.-> BIN
-    LOG -.-> SQL
-    SQL -.-> API
-```
+CAN, ISO-TP, OBD-II, UDS on the bus; slcan, USB service commands and HTTP between machines; `.bin`, `.log` and
+`.sqlite` files. Layers, exact formats, sequences and state machines: [`docs/protocols.md`](docs/protocols.md).
 
-Exact formats, sequences and state machines: [`docs/protocols.md`](docs/protocols.md).
+## Where to change what
+
+| To change | Where | Also |
+|---|---|---|
+| A signal (formula, PID, DID, broadcast frame) | `definitions.yaml` | `firmware/tools/gen_tables.py` regenerates the firmware's fallback poll list (a test fails if it is stale); the board gets the NAS list without a flash |
+| An allowed diagnostic service | `ALLOWED_SERVICES` in `src/dcipher/core/whitelist.py` **and** `firmware/components/slcan/slcan.c` | flash; read-only rule first |
+| A dashboard measurement (title, unit, group, sources) | `MEASURES` in `src/dcipher/viewer/measures.py` | its type needs a colour in `style.css` and `TYPES` (`plot.js`) |
+| A trip page | `PAGE_VIEWS` in `viewer/web/view.js`, its renderer (`dash.js`, `stats.js`, `diagnostics.js`), button in `index.html` | a new script goes into `SCRIPTS` (`viewer/webserver.py`) and `index.html` |
+| Canvas drawing | `viewer/web/plot.js` (tracks), `gauges.js` (gauges, overview, engine map) | |
+| Trip indicators, All trips totals | `compute_kpis`, `trip_totals`, `merge_totals` in `viewer/analysis.py`; bands and engine map in `viewer/distributions.py` | `docs/all-trips.md` |
+| An HTTP route | route table of `viewer/webserver.py` (dashboard) or `server/ingest.py` (NAS); shared layer `core/web.py` | routes used by the firmware are pinned by `tests/server/test_board_contract.py` |
+| Splitting into trips, dating | `core/tripcut.py`; `core/tripstore.py`, `core/tripbuild.py` | `docs/sync.md` |
+| Board settings without a flash (networks, hotspot, polling off) | the NAS's `--board-config` file (`core/boardconfig.py`) | `firmware/standalone.md` |
+| Laptop and NAS sync | `sync/sync.py` (plan), `sync/nas.py` (client) | |
+| Firmware: CAN controller, recorder, upload, LED | `firmware/main/can_node.c`, `auto_mode.c`, `auto_net.c`, `tn_led_rgb` in `components/tripcore/tripnet.c` | flash; `firmware/README.md` lists every file |
+| Deployment | `deploy/nas/`, `make deploy` | `deploy/nas/README.md` |
 
 ## Installation
 

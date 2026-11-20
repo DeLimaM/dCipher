@@ -1,8 +1,8 @@
 # Sync, board over USB, reception on the NAS
 
 Exchange diagrams: [`protocols.md`](protocols.md), sections 11 to 15. Code: `sync/` (sync, board over USB),
-`viewer/boardstatus.py`, `server/ingest.py`, `core/archive.py`, `core/captures.py`, `core/tripcut.py`,
-`core/tripstore.py`, `core/boardconfig.py`.
+`viewer/boardstatus.py`, `server/ingest.py`, `core/archive.py`, `core/captures.py`, `core/tripbuild.py`,
+`core/tripcut.py`, `core/tripstore.py`, `core/boardconfig.py`.
 
 ## Receiving the board's archive (`dcipher ingest`)
 
@@ -66,9 +66,9 @@ The NAS time is taken at the start of the request, like `uptime_ms` on the board
 the phone hotspot, does not delay `same_boot` dating.
 
 A capture's first chunk often does not have its time anchor yet (written when the board gets the time from the NAS).
-Splitting keeps the first chunk's dating; the published trip (`CaptureStore._write_trip`) redates each capture on its
-anchor if it is within 90 s of that dating (`REDATE_MAX_S`), and a `chained` capture without an anchor follows the
-previous one's offset. A capture that would then overlap the previous one is pushed right after it. Metadata and
+Splitting keeps the first chunk's dating; the published trip (`core/tripbuild.py`, `write_trip`) redates each capture
+on its anchor if it is within 90 s of that dating (`REDATE_MAX_S`), and a `chained` capture without an anchor follows
+the previous one's offset. A capture that would then overlap the previous one is pushed right after it. Metadata and
 manifests in `data/bus/` keep the splitting time: a replay lands on the same trips and the same session identifier,
 only the published file (start, source, frame times) changes.
 
@@ -85,8 +85,8 @@ over USB: they go to the NAS over the network.
 
 ## Sync with the NAS (`dcipher sync`, `push`, `pull`)
 
-`sync.py`: each side receives what it is missing, through `ingest` (`GET /api/sessions`, `PUT`, `GET` and
-`HEAD /api/session-file/<name>`). Nothing to run by hand: `bench/record.sh` syncs at the end, and the
+`sync.py` (plan and transfers) and `nas.py` (HTTP client): each side receives what it is missing, through `ingest`
+(`GET /api/sessions`, `PUT`, `GET` and `HEAD /api/session-file/<name>`). Nothing to run by hand: `bench/record.sh` syncs at the end, and the
 `dcipher-sync.timer` timer (`deploy/laptop/`, copied into `~/.config/systemd/user/`) runs every 15 min. Exit code 3 =
 NAS unreachable, normal when off the network. Settings in `board.env`: `SYNC_URL` (NAS address on the tailnet, falls
 back to `INGEST_URL`) and `SYNC_TOKEN` (the NAS's `config/laptop-token`, distinct from the board's token).

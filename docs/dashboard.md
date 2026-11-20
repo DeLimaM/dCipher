@@ -4,7 +4,7 @@ Commands, recording, limits: [`application.md`](application.md). Performance: [`
 All trips: [`all-trips.md`](all-trips.md).
 
 Local server with no added dependency (standard library), UI with no library and no network: everything is drawn
-on canvas by `viewer/web/plot.js`. Databases opened with `mode=ro`, listening on `127.0.0.1`, foreign hosts refused,
+on canvas by `viewer/web/plot.js` and `gauges.js`. Databases opened with `mode=ro`, listening on `127.0.0.1`, foreign hosts refused,
 **read-only server** (POST and DELETE: 405): no path to the bus. Live view follows the database written by
 `record` (Server-Sent Events).
 

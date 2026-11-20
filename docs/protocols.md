@@ -505,7 +505,7 @@ poll 1
 end 1
 ```
 
-A board connection (`link_session`, `firmware/main/auto_mode.c`), over known Wi-Fi as over the phone hotspot (then
+A board connection (`link_session`, `firmware/main/auto_net.c`), over known Wi-Fi as over the phone hotspot (then
 through Tailscale):
 
 ```mermaid

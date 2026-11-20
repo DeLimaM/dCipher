@@ -8,14 +8,13 @@ from pathlib import Path
 
 from ..core.cli_support import DEFAULT_OUT, CliError
 from .board import SECTOR_KIB, Board, BoardError, open_port
+from .nas import SyncError, Unreachable
 from .sync import (
     BOTH,
     DEFAULT_ENV,
     PULL,
     PUSH,
     SyncBusy,
-    SyncError,
-    Unreachable,
     load_sync_config,
     run_sync,
 )

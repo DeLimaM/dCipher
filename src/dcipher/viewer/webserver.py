@@ -29,17 +29,30 @@ from ..core.web import (
     cacheable,
     make_handler,
 )
-from .analysis import CounterRate
 from .boardstatus import read_status, summarize
 from .measures import MEASURES, RATE_SIGNAL
 from .sessions import SessionStore, query_number
+from .timeseries import CounterRate
 
 STATIC_DIR = Path(__file__).resolve().parent / "web"
 
 
 # Embedded fonts (Barlow, OFL licence: Barlow.LICENSE): no network in the car.
 FONTS = ("barlow-400", "barlow-500", "barlow-600", "barlow-semi-condensed-500", "barlow-semi-condensed-600")
-SCRIPTS = ("theme", "base", "plot", "dash", "stats", "diagnostics", "trips", "view", "app", "board")
+SCRIPTS = (
+    "theme",
+    "base",
+    "plot",
+    "gauges",
+    "dash",
+    "stats",
+    "diagnostics",
+    "trips",
+    "view",
+    "pointer",
+    "app",
+    "board",
+)
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     **{f"/{name}.js": (f"{name}.js", "text/javascript; charset=utf-8") for name in SCRIPTS},

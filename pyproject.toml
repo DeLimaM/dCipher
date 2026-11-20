@@ -1,7 +1,7 @@
 [project]
 name = "dcipher"
 version = "0.1.0"
-description = "dCipher : lecture, enregistrement et visualisation des données moteur (lecture seule)"
+description = "dCipher: reading, recording and viewing engine data (read-only)"
 requires-python = ">=3.12"
 dependencies = ["pyyaml>=6"]
 

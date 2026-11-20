@@ -29,8 +29,8 @@ but blue only appears with a computer plugged in.
 ## Code
 
 - Rule in plain C, tested on the host: `tn_led_rgb` (`components/tripcore/tripnet.c`, table in `tripnet.h`).
-- `main/status_led.{h,c}`: the current state and the task (25 ms). Fed by `auto_mode.c`: capture, archive failure,
-  and where the data stands (`status_led_net`: `TN_LED_SYNCED`, `TN_LED_WAITING`, `TN_LED_SENDING`, set by the network
-  task on every round and during uploads). Turned off and stopped before sleep (`status_led_park`).
+- `main/status_led.{h,c}`: the current state and the task (25 ms). Fed by `auto_mode.c` and `auto_net.c`: capture,
+  archive failure, and where the data stands (`status_led_net`: `TN_LED_SYNCED`, `TN_LED_WAITING`, `TN_LED_SENDING`,
+  set by the network task on every round and during uploads). Turned off and stopped before sleep (`status_led_park`).
 - `board_led_rgb` (`main/board.c`): the AW2023's three PWM channels, initialised as in wican-fw, written only on
   changes.

@@ -10,7 +10,7 @@ Design choices that keep playback smooth and NAS responses fast.
   changes (`setText`, `setHidden`).
 - **Tracks in two layers** (`plot.js`): the background (grid, axes, curves) is drawn into an off-screen canvas
   (`canvas._base`), redone only when its key changes (size, theme, data, window to the pixel); each frame only copies
-  that background and then draws the cursor and selection. The overview works the same way.
+  that background and then draws the cursor and selection. The overview (`gauges.js`) works the same way.
 - **Sizes tracked by `ResizeObserver`**, never read on every frame; a new live signal rebuilds the page at most once
   per second (`S.relayout`).
 - **Bottom bar**: repainted at most every 200 ms during playback, every second otherwise (live freshness).

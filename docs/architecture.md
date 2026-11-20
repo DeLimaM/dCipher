@@ -191,9 +191,9 @@ flowchart TB
     CLI["cli.py<br/>wires everything"]
     LOGGER["<b>logger</b>: the only one to reach the bus<br/>commands, poller, recorder,<br/>transport, dids, sim"]
     SERVER["<b>server</b>: NAS<br/>commands, ingest"]
-    SYNC["<b>sync</b>: laptop<br/>commands, sync, board"]
-    VIEWER["<b>viewer</b>: laptop and NAS<br/>webserver, sessions, analysis, measures,<br/>boardstatus, web/"]
-    CORE["<b>core</b>: bus-free base<br/>whitelist, definitions, formula, decoder, identification,<br/>isotp_passive, frames, storage, tripfile, tripstore, cli_support,<br/>pollplan, boardconfig"]
+    SYNC["<b>sync</b>: laptop<br/>commands, sync, nas, board"]
+    VIEWER["<b>viewer</b>: laptop and NAS<br/>webserver, sessions, analysis, distributions,<br/>timeseries, measures, boardstatus, web/"]
+    CORE["<b>core</b>: bus-free base<br/>whitelist, definitions, formula, decoder, identification,<br/>isotp_passive, frames, storage, tripfile, tripstore, cli_support,<br/>pollplan, boardconfig, web, archive, tripcut, captures, tripbuild"]
     DEFS[("definitions.yaml")]
     FW["firmware/<br/>generated tables"]
 
@@ -457,10 +457,16 @@ How the files fit together:
 flowchart LR
     WS["webserver.py"] --> SE["sessions.py<br/>SessionStore"]
     WS --> BS["boardstatus.py"]
-    WS --> AN["analysis.py"]
-    SE --> AN
+    WS --> TS["timeseries.py<br/>hold, weighted stats, resampling"]
+    SE --> AN["analysis.py<br/>indicators, totals"]
+    SE --> DI["distributions.py<br/>bands, engine map"]
+    SE --> TS
+    AN --> DI
+    AN --> TS
     SE --> ME["measures.py"]
     AN --> ME
+    DI --> ME
+    TS --> ME
     SE --> SQ[("SQLite<br/>opened with mode=ro")]
 ```
 
@@ -471,9 +477,9 @@ Classic scripts, no library and no build step, loaded in this order and sharing 
 ```mermaid
 flowchart LR
     T["theme.js<br/>theme, before the stylesheet"] --> B["base.js<br/>state, formats, measurements, icons, tooltips"]
-    B --> P["plot.js<br/>canvas drawing: tracks, gauges,<br/>overview, engine map"]
+    B --> P["plot.js, gauges.js<br/>canvas drawing: tracks;<br/>gauges, overview, engine map"]
     P --> C["dash.js, stats.js,<br/>diagnostics.js<br/>page building"]
-    C --> V["trips.js, view.js<br/>trips, rendering, live, pointer"]
+    C --> V["trips.js, view.js, pointer.js<br/>trips, page registry, rendering,<br/>link, live; pointer, selection"]
     V --> A["app.js<br/>startup"]
     A --> X["board.js"]
 ```

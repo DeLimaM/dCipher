@@ -1,6 +1,6 @@
 # All trips: totals across every trip
 
-Code: `viewer/analysis.py` (`trip_totals`, `merge_totals`, `heat_cells`, `heat_from_cells`),
+Code: `viewer/analysis.py` (`trip_totals`, `merge_totals`), `viewer/distributions.py` (`heat_cells`, `heat_from_cells`),
 `viewer/sessions.py` (`finished_trips`, `trip_totals`, `overall`), route `GET /api/overall`, UI `viewer/web/stats.js` (`renderAll`), same layout as a single trip's Stats.
 Tests: `tests/viewer/test_dash.py`, "tous trajets confondus" section.
 
