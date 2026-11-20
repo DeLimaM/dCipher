@@ -24,22 +24,30 @@ MAX_OUT_OF_RANGE = 3  # identifier unknown to this ECU: no point insisting
 
 
 class Requester(Protocol):  # pragma: no cover - interface
-    def request(self, payload: bytes, timeout: float) -> bytes | None: ...
+    """Sends one diagnostic request and returns the answer."""
+
+    def request(self, payload: bytes, timeout: float) -> bytes | None:
+        """The answer to `payload`, or None after `timeout` seconds."""
 
 
 @dataclass
 class SignalStats:
+    """Requests and answers of one signal."""
+
     requests: int = 0
     answers: int = 0
     refused: int = 0
 
     @property
     def misses(self) -> int:
+        """Requests left without an answer."""
         return self.requests - self.answers - self.refused
 
 
 @dataclass
 class PollStats:
+    """Statistics of a polling run."""
+
     per_signal: dict[str, SignalStats] = field(default_factory=dict)
     started: float = 0.0
     ended: float = 0.0
@@ -52,6 +60,8 @@ class PollStats:
 
 
 class Poller:
+    """Polls the calculator's signals in turn, each at its own interval."""
+
     def __init__(
         self,
         defs: Definitions,
@@ -144,6 +154,7 @@ class Poller:
         return ident
 
     def active_signals(self) -> list[Signal]:
+        """Signals to poll: those the calculator does not support are left out, with an event."""
         active = []
         for s in self.defs.signals:
             if s.service == OBD_CURRENT_DATA and self.supported is not None and s.ident not in self.supported:
@@ -153,6 +164,7 @@ class Poller:
         return active
 
     def run(self, stop: threading.Event, duration: float | None = None) -> PollStats:
+        """Polls until `stop` is set or `duration` has elapsed."""
         signals = self.active_signals()
         start = self.clock()
         self.stats.started = start

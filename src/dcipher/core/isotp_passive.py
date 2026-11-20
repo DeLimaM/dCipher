@@ -19,6 +19,8 @@ class _Pending:
 
 
 class PassiveIsoTp:
+    """ISO-TP messages rebuilt from frames seen on the bus, without ever transmitting."""
+
     def __init__(self, can_ids: Iterable[int]) -> None:
         self.can_ids = frozenset(can_ids)
         self._pending: dict[int, _Pending] = {}

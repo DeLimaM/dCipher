@@ -76,6 +76,7 @@ class SimulatedEcu:
         }
 
     def supported_mask(self, base: int) -> list[int]:
+        """Bytes of the PID support mask that starts after `base`."""
         bits = 0
         for i in range(32):
             pid = base + i + 1
@@ -86,6 +87,7 @@ class SimulatedEcu:
         return list(bits.to_bytes(4, "big"))
 
     def respond(self, req: bytes, t: float) -> bytes | None:
+        """The simulated answer to `req` at time `t`, or None when the calculator would stay silent."""
         if not req:
             return None
         sid = req[0]
@@ -146,6 +148,7 @@ class SimulatorRefused(OSError):
 
 
 def open_sim_sockets(iface: str, kind: Callable[[str], str] = iface_kind) -> tuple[IsoTpSocket, IsoTpSocket]:
+    """ISO-TP sockets of the simulator (physical and functional requests), on a vcan interface only."""
     found = kind(iface)
     if found != "vcan":
         raise SimulatorRefused(f"simulator refused on {iface} (type: {found}): vcan only")

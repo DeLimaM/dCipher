@@ -26,6 +26,7 @@ EXIT_SYNC_OFFLINE = 3  # NAS unreachable: normal on a laptop, the systemd timer 
 
 
 def cmd_sync(args: argparse.Namespace) -> int:
+    """`dcipher sync`, `push`, `pull`: finished trips between this computer and the NAS."""
     try:
         config = load_sync_config(args.env)
         report = run_sync(config, args.out, args.direction, dry_run=args.dry_run)
@@ -41,6 +42,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
 
 
 def cmd_board_status(board: Board, _args: argparse.Namespace) -> int:
+    """`dcipher board status`: firmware, poll list, archive."""
     info = board.info()
     print(f"firmware {info.firmware}, poll list {info.plan}")
     if info.store == "none":
@@ -58,6 +60,7 @@ def _gb(size_mb: float) -> str:
 
 
 def cmd_board_sd(board: Board, _args: argparse.Namespace) -> int:
+    """`dcipher board sd`: microSD state."""
     sd = board.sd()
     if sd.state != "ready":
         detail = "" if sd.detect is None else f" (detect pin {sd.detect})"
@@ -72,6 +75,7 @@ def cmd_board_sd(board: Board, _args: argparse.Namespace) -> int:
 
 
 def cmd_board_sd_check(board: Board, args: argparse.Namespace) -> int:
+    """`dcipher board sd-check --erase`: writes and reads back the whole microSD, erasing its archive."""
     if not args.erase:
         raise CliError("sd-check erases the bus archive on the SD card: run it again with --erase")
     check = board.sd_check()
@@ -98,6 +102,7 @@ BOARD_ACTIONS = {
 
 
 def cmd_board(args: argparse.Namespace) -> int:
+    """`dcipher board <action>`: opens the USB port and runs the action."""
     try:
         board = Board(open_port(args.port))
         try:
@@ -109,6 +114,7 @@ def cmd_board(args: argparse.Namespace) -> int:
 
 
 def add_commands(sub: argparse._SubParsersAction) -> None:
+    """Adds the sync and board commands to the command line."""
     for name, direction, label in (
         ("sync", BOTH, "copy finished trips both ways between this computer and the NAS"),
         ("push", PUSH, "send finished trips to the NAS"),

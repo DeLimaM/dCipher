@@ -19,15 +19,21 @@ NETWORK_ERRORS = (OSError, http.client.HTTPException)
 
 
 class SyncError(Exception):
+    """The NAS refused or failed a transfer."""
+
     pass
 
 
 class Unreachable(SyncError):
+    """The NAS cannot be reached."""
+
     pass
 
 
 @dataclass(frozen=True)
 class FileInfo:
+    """Size and modification time of a session file."""
+
     size: int
     mtime_ns: int
 
@@ -44,6 +50,7 @@ class Nas:
         return http.client.HTTPConnection(self.host, self.port, timeout=timeout, blocksize=READ_CHUNK)
 
     def inventory(self) -> dict[str, FileInfo]:
+        """Session files held by the NAS."""
         conn = self._connect(INVENTORY_TIMEOUT)
         try:
             conn.request("GET", "/api/sessions", headers=self.headers)
@@ -93,6 +100,7 @@ class Nas:
         return response.status == 200
 
     def download(self, target: Path) -> str | None:
+        """Fetches one file into `target`; an error message, or None."""
         temp, error = self.fetch(target)
         if temp is not None:
             install(temp, target)
@@ -113,6 +121,7 @@ class Nas:
 
 
 def receive(response: http.client.HTTPResponse, target: Path) -> tuple[Path | None, str | None]:
+    """Writes the response body next to `target`: the temporary file, or an error message."""
     fd, temp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     temp = Path(temp_name)
     try:
@@ -134,6 +143,7 @@ def receive(response: http.client.HTTPResponse, target: Path) -> tuple[Path | No
 
 
 def install(temp: Path, target: Path) -> None:
+    """Puts the received file in place; old SQLite journals removed."""
     temp.replace(target)
     if target.suffix == ".sqlite":  # the journals of the old version are worthless now
         for suffix in ("-wal", "-shm"):

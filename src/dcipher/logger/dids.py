@@ -51,11 +51,16 @@ IDENT_DIDS = {"diagnostic": 0xF1A0, "fournisseur": 0xF18A, "logiciel": 0xF194, "
 
 
 class Requester(Protocol):  # pragma: no cover - interface
-    def request(self, payload: bytes, timeout: float) -> bytes | None: ...
+    """Sends one diagnostic request and returns the answer."""
+
+    def request(self, payload: bytes, timeout: float) -> bytes | None:
+        """The answer to `payload`, or None after `timeout` seconds."""
 
 
 @dataclass
 class DidScan:
+    """Result of an identifier scan: identity, support masks, refused and silent identifiers."""
+
     ident: dict[str, str] = field(default_factory=dict)
     masks: dict[int, str] = field(default_factory=dict)
     refused: list[int] = field(default_factory=list)
@@ -64,12 +69,14 @@ class DidScan:
 
     @property
     def announced(self) -> set[int]:
+        """Identifiers the support masks announce."""
         out: set[int] = set()
         for base, mask in self.masks.items():
             out.update(supported_pids(base, bytes.fromhex(mask)))
         return out
 
     def to_json(self) -> dict[str, Any]:
+        """JSON form, identifiers in hexadecimal."""
         return {
             "ident": self.ident,
             "masks": {f"{k:04X}": v for k, v in sorted(self.masks.items())},
@@ -80,6 +87,7 @@ class DidScan:
 
     @classmethod
     def from_json(cls, doc: dict[str, Any]) -> DidScan:
+        """Scan read back from its JSON form."""
         return cls(
             ident=dict(doc.get("ident", {})),
             masks={int(k, 16): v for k, v in doc.get("masks", {}).items()},
@@ -115,6 +123,7 @@ def scan_dids(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> DidScan:
+    """Reads the identity identifiers and the support masks; stops after MAX_SILENT silent masks in a row."""
     scan = DidScan()
     pace = _Pace(min_interval, clock, sleep)
 
@@ -149,6 +158,7 @@ def scan_dids(
 
 
 def report(scan: DidScan, known: dict[str, int] | None = None) -> str:
+    """Text report of a scan."""
     lines = ["== Identifier inventory =="]
     for name in IDENT_DIDS:
         lines.append(f"{name:<12}: {scan.ident.get(name, 'not read')}")
@@ -168,6 +178,8 @@ def report(scan: DidScan, known: dict[str, int] | None = None) -> str:
 
 @dataclass(frozen=True)
 class Candidate:
+    """A database file compared with the calculator: identifiers in common and on one side only."""
+
     name: str
     exact: bool
     common: int
@@ -176,6 +188,7 @@ class Candidate:
 
     @property
     def gap(self) -> int:
+        """Number of identifiers on one side only."""
         return len(self.only_ecu) + len(self.only_file)
 
 
@@ -224,6 +237,7 @@ def compare_with_base(scan: DidScan, base_zip: Path) -> list[Candidate]:
 
 
 def compare_report(scan: DidScan, candidates: list[Candidate], top: int = 12) -> str:
+    """Text report of the comparison, closest files first."""
     wanted = ", ".join(f"{k}={scan.ident.get(k, '?')}" for k in IDENT_DIDS)
     lines = [f"ECU: {wanted}", f"{len(candidates)} file(s) with the same software"]
     if not candidates:

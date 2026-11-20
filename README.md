@@ -97,7 +97,8 @@ Extras: `logger` (python-can, to talk to the bus), `bench` (pyserial), `dev` (te
 ## Tests and quality
 
 ```sh
-make check          # lint, Python tests (coverage floor in pyproject.toml), firmware host tests, JavaScript tests
+make check          # lint (ruff with public docstrings, vulture, mypy), Python tests (98 % floor, lines and branches),
+                    # firmware host tests (every line of the plain C components executed), JavaScript tests
 make check-fast     # while coding: lint and Python tests without coverage, stops at the first failure
 ```
 

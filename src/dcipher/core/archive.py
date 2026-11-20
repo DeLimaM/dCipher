@@ -38,6 +38,8 @@ class ArchiveFormatError(ValueError):
 
 @dataclass(frozen=True)
 class Sector:
+    """One sector of the board's archive, header checked."""
+
     seq: int
     session: int
     flags: int
@@ -46,6 +48,8 @@ class Sector:
 
 @dataclass(frozen=True)
 class ArchiveResult:
+    """Outcome of a chunk received: next expected sector, sectors kept, already there, missing before."""
+
     next_seq: int
     stored: int
     duplicate: int
@@ -55,6 +59,7 @@ class ArchiveResult:
 
 
 def parse_sector(raw: bytes, card_id: int) -> Sector:
+    """The sector of `raw` from card `card_id`; ArchiveFormatError if its signature, card, length or CRC is wrong."""
     magic, card, seq, session, length, flags, _, crc = SECTOR_HEADER.unpack_from(raw)
     if magic != SECTOR_MAGIC:
         raise ArchiveFormatError("sector signature missing")
@@ -92,6 +97,8 @@ def _atomic_json(path: Path, value: dict[str, Any]) -> None:
 
 
 class ArchiveStore:
+    """Archive sectors received from the board, one folder per card."""
+
     def __init__(self, root: Path) -> None:
         self.root = root
         self._lock = threading.Lock()
@@ -104,6 +111,7 @@ class ArchiveStore:
         return state
 
     def receive(self, card: str, first: int, body: bytes) -> ArchiveResult:
+        """Stores the sectors of `body`, numbered from `first`, for card `card`."""
         sectors = parse_chunk(card, first, body)
         with self._lock:
             folder = self.root / card

@@ -29,13 +29,23 @@ ISOTP_EXCHANGE_ERRORS = frozenset({errno.ETIMEDOUT, errno.ECOMM, errno.EILSEQ, e
 
 
 class IsoTpSocket(Protocol):  # pragma: no cover - interface
-    def send(self, data: bytes, /) -> int: ...
-    def recv(self, _bufsize: int, /) -> bytes: ...
-    def fileno(self) -> int: ...
-    def close(self) -> None: ...
+    """The part of an ISO-TP socket the client uses."""
+
+    def send(self, data: bytes, /) -> int:
+        """Sends one ISO-TP message."""
+
+    def recv(self, _bufsize: int, /) -> bytes:
+        """Receives one ISO-TP message."""
+
+    def fileno(self) -> int:
+        """File descriptor, for select."""
+
+    def close(self) -> None:
+        """Closes the socket."""
 
 
 def open_isotp_socket(iface: str, tx_id: int, rx_id: int, padding: int | None) -> socket.socket:
+    """Kernel ISO-TP socket on `iface`, sending to `tx_id` and receiving from `rx_id`."""
     sock = socket.socket(socket.AF_CAN, socket.SOCK_DGRAM, socket.CAN_ISOTP)
     flags = CAN_ISOTP_TX_PADDING if padding is not None else 0
     opts = struct.pack("=IIBBBB", flags, 0, 0, padding or 0, 0, 0)
@@ -73,6 +83,8 @@ def _is_reply(request: bytes, data: bytes) -> bool:
 
 
 class IsoTpClient:
+    """Diagnostic client over ISO-TP: only whitelisted requests are transmitted."""
+
     def __init__(self, sock: IsoTpSocket, tx_id: int, *, clock=time.monotonic) -> None:
         check_tx_id(tx_id)
         self._sock = sock
@@ -93,6 +105,7 @@ class IsoTpClient:
                     raise
 
     def request(self, payload: bytes, timeout: float) -> bytes | None:
+        """The answer to `payload`, or None after `timeout`; ForbiddenRequest before anything is sent."""
         check_request(payload)  # raises ForbiddenRequest: nothing is transmitted
         self._drain()
         try:
@@ -118,4 +131,5 @@ class IsoTpClient:
             return data
 
     def close(self) -> None:
+        """Closes the socket."""
         self._sock.close()

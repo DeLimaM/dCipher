@@ -87,6 +87,8 @@ class _Settled:
 
 
 class CaptureStore:
+    """Board captures written as their sectors arrive, cut and decoded into trips."""
+
     def __init__(
         self,
         folder: Path,

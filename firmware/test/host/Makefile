@@ -13,20 +13,26 @@ CFLAGS := -std=c11 -Wall -Wextra -Werror -Wconversion -Wno-sign-conversion -O0 -
           -fsanitize=address,undefined -I$(abspath ../../components/slcan/include) \
           -I$(abspath ../../components/tripcore/include) -I$(abspath .)
 
+# gcov report of one source; the target fails if a line of it was never executed.
+define cover
+	cd $(BUILD) && gcov -b $(1) | grep -A4 "File .*/$(2)'" > $(2).cov; cat $(BUILD)/$(2).cov; \
+	grep -q "Lines executed:100.00%" $(BUILD)/$(2).cov || { echo "$(2): lines never executed by the host tests" >&2; exit 1; }
+endef
+
 .PHONY: test clean
 test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive $(BUILD)/test_tripconf $(BUILD)/test_tripota
 	cd $(BUILD) && ./test_slcan
-	cd $(BUILD) && gcov -b test_slcan-slcan.gcda | grep -A4 "File .*slcan.c'"
+	$(call cover,test_slcan-slcan.gcda,slcan.c)
 	cd $(BUILD) && ./test_tripcore
-	cd $(BUILD) && gcov -b test_tripcore-tripcore.gcda | grep -A4 "File .*tripcore.c'"
-	cd $(BUILD) && gcov -b test_tripcore-tripnet.gcda | grep -A4 "File .*tripnet.c'"
-	cd $(BUILD) && gcov -b test_tripcore-tripsleep.gcda | grep -A4 "File .*tripsleep.c'"
+	$(call cover,test_tripcore-tripcore.gcda,tripcore.c)
+	$(call cover,test_tripcore-tripnet.gcda,tripnet.c)
+	$(call cover,test_tripcore-tripsleep.gcda,tripsleep.c)
 	cd $(BUILD) && ./test_tcarchive
-	cd $(BUILD) && gcov -b test_tcarchive-tcarchive.gcda | grep -A4 "File .*tcarchive.c'"
+	$(call cover,test_tcarchive-tcarchive.gcda,tcarchive.c)
 	cd $(BUILD) && ./test_tripconf
-	cd $(BUILD) && gcov -b test_tripconf-tripconf.gcda | grep -A4 "File .*tripconf.c'"
+	$(call cover,test_tripconf-tripconf.gcda,tripconf.c)
 	cd $(BUILD) && ./test_tripota
-	cd $(BUILD) && gcov -b test_tripota-tripota.gcda | grep -A4 "File .*tripota.c'"
+	$(call cover,test_tripota-tripota.gcda,tripota.c)
 
 $(BUILD)/test_tripota: test_tripota.c $(OTA) ../../components/tripcore/include/tripota.h
 	mkdir -p $(BUILD)

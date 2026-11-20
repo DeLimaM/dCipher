@@ -54,6 +54,7 @@ def _print_summary(defs: Definitions, recorder: Recorder, db: SessionDb, stats: 
 
 
 def cmd_record(args: argparse.Namespace) -> int:
+    """`dcipher record`: polls the calculator (or listens) and records a session."""
     defs = load(args.defs)
     check_emission_allowed(args.iface, iface_kind(args.iface), args.listen_only, args.transmit_on_real_bus)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -101,6 +102,7 @@ def cmd_record(args: argparse.Namespace) -> int:
 
 
 def cmd_sim(args: argparse.Namespace) -> int:
+    """`dcipher sim`: simulated calculator on a vcan interface."""
     physical, functional = open_sim_sockets(args.iface)
     stop = threading.Event()
     stop_on_signals(stop)
@@ -117,6 +119,7 @@ def cmd_sim(args: argparse.Namespace) -> int:
 
 
 def cmd_dids(args: argparse.Namespace) -> int:
+    """`dcipher dids`: inventory of the calculator's identifiers, read-only."""
     defs = load(args.defs)
     check_emission_allowed(args.iface, iface_kind(args.iface), False, args.transmit_on_real_bus)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -134,6 +137,7 @@ def cmd_dids(args: argparse.Namespace) -> int:
 
 
 def cmd_dids_compare(args: argparse.Namespace) -> int:
+    """`dcipher dids-compare`: an inventory compared with the DDT database files."""
     try:
         scan = DidScan.from_json(json.loads(args.inventory.read_text(encoding="utf-8")))
         candidates = compare_with_base(scan, args.database)
@@ -144,6 +148,7 @@ def cmd_dids_compare(args: argparse.Namespace) -> int:
 
 
 def add_commands(sub: argparse._SubParsersAction) -> None:
+    """Adds the bus commands to the command line."""
     r = sub.add_parser("record", help="poll the ECU and record a session")
     r.add_argument("--iface", default="vcan0")
     r.add_argument("--defs", type=Path, default=DEFAULT_DEFS)

@@ -152,21 +152,25 @@ class Dashboard:
         ]
 
     def static(self, request: Request) -> Response:
+        """GET of an interface file."""
         name, content_type = STATIC_FILES[request.path]
         path = STATIC_DIR / name
         stat = path.stat()
         return self.responses.fetch(("static", name, stat.st_mtime_ns, stat.st_size), path.read_bytes, content_type)
 
     def sessions(self, request: Request) -> Response:
+        """GET /api/sessions: every trip, definitions version and measures."""
         defs = self.store.defs
         value = {"sessions": self.store.list_sessions(), "defs_version": defs.version if defs else None}
         return _json(request, {**value, "measures": MEASURES})
 
     def overall(self, request: Request) -> Response:
+        """GET /api/overall: All trips totals."""
         trips = self.store.finished_trips()
         return self._session_json(request, trips, ("overall",), lambda: self.store.overall(trips))
 
     def board(self, request: Request) -> Response:
+        """GET /api/board: the board's state."""
         assert self.board_status is not None
         return _json(request, summarize(read_status(self.board_status), time.time()))
 
@@ -177,6 +181,7 @@ class Dashboard:
         return info
 
     def session(self, request: Request) -> Response:
+        """GET /api/session/id/(data|stats|events|counts): one trip."""
         session_id, action = request.params
         info = self._find(session_id)
         store = self.store

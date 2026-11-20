@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from email.message import Message
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, cast
 from urllib.parse import parse_qs, urlsplit
 
 JSON_TYPE = "application/json; charset=utf-8"
@@ -250,7 +250,7 @@ def make_handler(
             if response.stream is not None:
                 self.send_header("Content-Type", response.content_type)
                 self.end_headers()
-                response.stream(self.wfile)
+                response.stream(cast(BinaryIO, self.wfile))  # socket file: a binary stream
                 return
             if status != HTTPStatus.NOT_MODIFIED and (body or self.command != "HEAD"):
                 self.send_header("Content-Type", response.content_type)
@@ -283,7 +283,14 @@ def make_handler(
             url = urlsplit(self.path)
             matching = [(route, params) for route in routes if (params := route.match(url.path)) is not None]
             request = Request(
-                self.command, url.path, (), parse_qs(url.query), self.headers, client, started, self.rfile
+                self.command,
+                url.path,
+                (),
+                parse_qs(url.query),
+                self.headers,
+                client,
+                started,
+                cast(BinaryIO, self.rfile),
             )
             if not matching:
                 self._refuse(request, HTTPStatus.NOT_FOUND, "not found")

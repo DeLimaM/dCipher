@@ -26,6 +26,8 @@ class DefinitionError(ValueError):
 
 @dataclass(frozen=True)
 class Signal:
+    """Polled signal: request, answer bytes and formula."""
+
     name: str
     label: str
     unit: str
@@ -38,6 +40,7 @@ class Signal:
 
     @property
     def request(self) -> bytes:
+        """Request bytes that read this signal."""
         if self.service == OBD_CURRENT_DATA:
             return bytes([OBD_CURRENT_DATA, self.ident])
         return bytes([UDS_READ_DID, self.ident >> 8, self.ident & 0xFF])
@@ -45,6 +48,8 @@ class Signal:
 
 @dataclass(frozen=True)
 class Derived:
+    """Signal computed from other signals."""
+
     name: str
     label: str
     unit: str
@@ -79,6 +84,8 @@ class Broadcast:
 
 @dataclass(frozen=True)
 class Definitions:
+    """Contents of definitions.yaml, checked, with lookups by request and by CAN identifier."""
+
     version: str
     sha256: str
     tx_id: int
@@ -94,13 +101,20 @@ class Definitions:
     _by_can_id: dict[int, tuple[Broadcast, ...]] = field(repr=False, compare=False)
 
     def signal_for(self, service: int, ident: int) -> Signal | None:
+        """The polled signal answering this service and identifier, if any."""
         return self._by_key.get((service, ident))
 
     def broadcast_for(self, can_id: int) -> tuple[Broadcast, ...]:
+        """Broadcast signals carried by frame `can_id`."""
         return self._by_can_id.get(can_id, ())
 
     def statuses(self) -> dict[str, str]:
-        return {x.name: x.status for x in (*self.signals, *self.derived, *self.broadcast) if x.status}
+        """Status of each signal that has one."""
+        return {x.name: x.status for x in self.all_entries() if x.status}
+
+    def all_entries(self) -> tuple[Signal | Derived | Broadcast, ...]:
+        """Every polled, derived and broadcast signal."""
+        return (*self.signals, *self.derived, *self.broadcast)
 
 
 def _int(entry: dict[str, Any], key: str, lo: int, hi: int, where: str) -> int:
@@ -210,6 +224,7 @@ def _broadcast(entry: dict[str, Any], index: int) -> Broadcast:
 
 
 def parse(text: str) -> Definitions:
+    """Definitions from YAML text; DefinitionError if anything is invalid."""
     try:
         doc = yaml.load(text, Loader=YAML_LOADER)
     except yaml.YAMLError as exc:
@@ -280,4 +295,5 @@ def parse(text: str) -> Definitions:
 
 
 def load(path: Path) -> Definitions:
+    """Definitions from a YAML file."""
     return parse(path.read_text(encoding="utf-8"))

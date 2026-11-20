@@ -36,17 +36,23 @@ GROWING = ("bin", "log")  # what a trip completed by the NAS extends; its databa
 
 
 class SyncBusy(SyncError):
+    """Another sync is running on this folder."""
+
     pass
 
 
 @dataclass(frozen=True)
 class SyncConfig:
+    """Address of the NAS and the laptop's token."""
+
     url: str
     token: str
 
 
 @dataclass
 class SyncPlan:
+    """Files to send, to fetch, in conflict, and trips completed on the NAS."""
+
     push: list[str] = field(default_factory=list)
     pull: list[str] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
@@ -55,6 +61,8 @@ class SyncPlan:
 
 @dataclass
 class SyncReport:
+    """What a sync did."""
+
     pushed: int = 0
     pulled: int = 0
     busy: int = 0
@@ -63,6 +71,7 @@ class SyncReport:
 
     @property
     def ok(self) -> bool:
+        """No conflict and no error."""
         return not self.conflicts and not self.errors
 
 
@@ -160,6 +169,7 @@ def _newer_wins(name: str, local: FileInfo, remote: FileInfo, plan: SyncPlan) ->
 
 
 def make_plan(local: dict[str, FileInfo], remote: dict[str, FileInfo], busy: set[str]) -> SyncPlan:
+    """What to transfer, from both inventories; files being written left out."""
     plan = SyncPlan()
     for name in sorted(set(local) | set(remote) - busy, key=_sort_key):
         here, there = local.get(name), remote.get(name)
@@ -262,6 +272,7 @@ def _take_completed(
 def run_sync(
     config: SyncConfig, folder: Path, direction: str = BOTH, *, dry_run: bool = False, now: float | None = None
 ) -> SyncReport:
+    """Plans and runs a sync of `folder` with the NAS."""
     folder.mkdir(parents=True, exist_ok=True)
     nas = Nas(config.url, config.token)
     with _exclusive(folder):

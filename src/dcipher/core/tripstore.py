@@ -188,12 +188,14 @@ class TripStore:
             start += 1.0
 
     def clock_offset(self) -> float:
+        """Calibrated offset between the vehicle minute counter and real time (s)."""
         try:
             return float(json.loads((self.status / "clock.json").read_text(encoding="utf-8"))["offset_s"])
         except (OSError, ValueError, KeyError, TypeError):
             return CLOCK_SEED_OFFSET_S
 
     def set_clock_offset(self, offset: float, minutes: int = 0) -> None:
+        """Stores the calibrated offset of the minute counter."""
         _atomic_bytes(self.status / "clock.json", json.dumps({"offset_s": offset, "minutes": minutes}).encode())
 
     def _stored_clock_minutes(self) -> int:

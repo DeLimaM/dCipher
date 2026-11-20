@@ -7,7 +7,7 @@ dependencies = ["pyyaml>=6"]
 
 [project.optional-dependencies]
 logger = ["python-can>=4.4"]
-dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "vulture>=2.11", "python-can>=4.4"]
+dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "vulture>=2.11", "mypy>=1.10", "python-can>=4.4"]
 bench = ["pyserial>=3.5"]
 
 [project.scripts]
@@ -25,7 +25,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--cov=dcipher --cov-branch --cov-report=term-missing --cov-fail-under=90"
+addopts = "--cov=dcipher --cov-branch --cov-report=term-missing --cov-fail-under=98"
 cache_dir = "$HOME/.cache/voiture-ecu/pytest"
 
 [tool.coverage.run]
@@ -37,14 +37,28 @@ target-version = "py312"
 cache-dir = "~/.cache/voiture-ecu/ruff"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PL", "ERA", "ARG"]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PL", "ERA", "ARG", "D1"]
 # ARG005: the simulator's signal tables are functions of time that may ignore it.
-ignore = ["PLR2004", "PLR0913", "PLR0917", "PLR0912", "PLR0911", "RUF001", "RUF002", "RUF003", "ARG005"]
+# D105, D107: the class docstring covers __init__ and dunder methods.
+ignore = [
+    "PLR2004", "PLR0913", "PLR0917", "PLR0912", "PLR0911", "RUF001", "RUF002", "RUF003", "ARG005", "D105", "D107",
+]
 
 [tool.ruff.lint.per-file-ignores]
 # Fakes keep the signature of what they replace; fixtures are requested for their effect.
-"tests/**" = ["ARG"]
+"tests/**" = ["ARG", "D1"]
+# Tools run by hand: their module docstring is the documentation.
+"bench/**" = ["D1"]
+"firmware/tools/**" = ["D1"]
 
 [tool.vulture]
 paths = ["src", "tools/vulture_allow.py"]
 min_confidence = 60
+
+[tool.mypy]
+files = ["src/dcipher"]
+python_version = "3.12"
+warn_unused_ignores = true
+warn_redundant_casts = true
+# python-can and pyserial ship without complete type information.
+ignore_missing_imports = true

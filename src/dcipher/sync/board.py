@@ -19,11 +19,15 @@ BELL = b"\a"
 
 
 class BoardError(Exception):
+    """The board did not answer, or answered something unreadable."""
+
     pass
 
 
 @dataclass(frozen=True)
 class BoardInfo:
+    """Answer to XI: firmware, poll list, archive storage and what is waiting for the NAS."""
+
     firmware: str
     plan: str  # version of the poll list, the NAS one or the firmware one
     store: str  # sd, flash (internal flash, without a microSD) or none
@@ -35,6 +39,8 @@ class BoardInfo:
 
 @dataclass(frozen=True)
 class SdInfo:
+    """Answer to XD: state of the microSD and of its archive."""
+
     state: str  # ready, absent (no card answering), failed (unreadable archive), none (no reader)
     detect: int | None = None  # card detect pin, raw
     size_mb: int = 0
@@ -48,11 +54,14 @@ class SdInfo:
 
     @property
     def unsent(self) -> int:
+        """Archive sectors not yet confirmed by the NAS."""
         return self.next_seq - self.sent_seq
 
 
 @dataclass(frozen=True)
 class SdCheck:
+    """Result of a microSD check: positions written and read back, bad ones, size."""
+
     ok: bool
     positions: int
     bad: int  # -1: a write failed
@@ -80,6 +89,8 @@ def open_port(port: str | None) -> Any:
 
 
 class Board:
+    """The board's USB service commands (`X…`), bridge channel closed."""
+
     def __init__(self, link: Any) -> None:
         self.link = link
         link.write(b"\r")  # closes a possible incomplete line left by another program
@@ -87,6 +98,7 @@ class Board:
         link.reset_input_buffer()
 
     def close(self) -> None:
+        """Closes the serial link."""
         self.link.close()
 
     def _ask(self, command: str) -> list[str]:
@@ -105,6 +117,7 @@ class Board:
         return words
 
     def info(self) -> BoardInfo:
+        """Firmware, poll list and archive state (XI)."""
         words = self._ask("XI")
         try:
             if len(words) != 8:
@@ -114,6 +127,7 @@ class Board:
             raise BoardError(f"unexpected status: {' '.join(words)}") from exc
 
     def sd(self) -> SdInfo:
+        """MicroSD state (XD)."""
         words = self._ask("XD")
         try:
             if words[1] != "ready":

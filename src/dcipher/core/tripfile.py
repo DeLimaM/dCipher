@@ -38,6 +38,8 @@ ANCHOR, SAME_BOOT, CHAINED, VEHICLE_CLOCK, RECEPTION = "anchor", "same_boot", "c
 
 
 class TripTime(NamedTuple):
+    """Start of a trip: time, whether it is approximate, where it comes from."""
+
     start: float
     approximate: bool
     source: str
@@ -49,6 +51,8 @@ class TripFormatError(ValueError):
 
 @dataclass(frozen=True)
 class TripFrame:
+    """One CAN frame of a trip file, `ms` after its start."""
+
     ms: int
     can_id: int
     data: bytes
@@ -56,6 +60,8 @@ class TripFrame:
 
 @dataclass(frozen=True)
 class TripEvent:
+    """One event of a trip file, `ms` after its start."""
+
     ms: int
     kind: str
     detail: str
@@ -63,6 +69,8 @@ class TripEvent:
 
 @dataclass
 class Trip:
+    """A trip file read whole: header, frames and events."""
+
     mode: str
     boot_id: int
     session: int
@@ -74,6 +82,7 @@ class Trip:
 
     @property
     def duration_s(self) -> float:
+        """Time between the start and the last frame."""
         return self.frames[-1].ms / 1000 if self.frames else 0.0
 
     @property
@@ -200,6 +209,7 @@ class TripWriter:
         )
 
     def add(self, record: TripFrame | TripEvent) -> None:
+        """Writes one record."""
         ms = max(record.ms, self._last)
         out = bytearray(_encode_varint(ms - self._last))
         self._last = ms
@@ -220,6 +230,7 @@ class TripStream:
         self._ms = 0
 
     def feed(self, chunk: bytes) -> list[TripFrame | TripEvent]:
+        """Records completed by `chunk`."""
         self._pending += chunk
         if self.trip is None:
             if len(self._pending) < HEADER.size:

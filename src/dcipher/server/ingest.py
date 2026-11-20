@@ -114,12 +114,14 @@ class Ingest:
         ]
 
     def health(self, _: Request) -> Response:
+        """GET /api/health: alive, build, time and clock calibration."""
         # The board's clock comes from here; the laptop takes the vehicle counter calibration from it.
         now_ms = int(time.time() * 1000)
         clock = self.store.clock_offset()
         return json_response({"ok": True, "build": build_id(), "now_ms": now_ms, "clock_offset_s": clock})
 
     def poll(self, request: Request) -> Response:
+        """GET /api/poll: the board's polling list."""
         # `format=text`: the form read by the board (tripcore.h), same content and same ETag as the JSON.
         fmt = request.arg("format", "json")
         if fmt not in ("json", "text"):
@@ -131,6 +133,7 @@ class Ingest:
         return json_response(self.plan, etag=self.plan["etag"])
 
     def board_config(self, request: Request) -> Response:
+        """GET /api/config: the board's settings."""
         # Text only: the board's form. No JSON, so that no other client is tempted to read the secrets.
         if request.arg("format", "") != "text":
             raise HttpError(HTTPStatus.BAD_REQUEST, "format: text")
@@ -150,6 +153,7 @@ class Ingest:
         return image
 
     def firmware_manifest(self, request: Request) -> Response:
+        """GET /api/firmware: manifest of the image offered to the board."""
         # Text only, the board's form (tripota.h).
         if request.arg("format", "") != "text":
             raise HttpError(HTTPStatus.BAD_REQUEST, "format: text")
@@ -157,10 +161,12 @@ class Ingest:
         return _text(image.manifest, image.etag, {"Cache-Control": "no-store"})
 
     def firmware_image(self, _: Request) -> Response:
+        """GET /api/firmware/image: the image itself."""
         image = self._firmware()
         return Response(image.data, content_type=BINARY_TYPE, etag=image.etag, headers={"Cache-Control": "no-store"})
 
     def archive(self, request: Request) -> Response:
+        """PUT /api/archive: sectors of the board's whole-bus archive."""
         card, sha = request.arg("card"), _sha256_arg(request)
         first, count = request.int_arg("first", minimum=1), request.int_arg("count", minimum=1)
         # Optional: the board's time, to date a capture that has no anchor yet.
@@ -183,6 +189,7 @@ class Ingest:
         return json_response({**ack, "duplicate": result.duplicate, "gaps": result.gaps})
 
     def device(self, request: Request) -> Response:
+        """POST /api/device: the board's status."""
         try:
             status = json.loads(request.body(MAX_STATUS_BYTES))
         except ValueError:
@@ -193,9 +200,11 @@ class Ingest:
         return json_response({"ok": True})
 
     def sessions(self, _: Request) -> Response:
+        """GET /api/sessions: session files held by the NAS."""
         return json_response({"files": self.store.list_files()})
 
     def get_session_file(self, request: Request) -> Response:
+        """GET /api/session-file/name: one session file."""
         path = self.store.sessions / _session_name(request)
         if not path.is_file():
             raise HttpError(HTTPStatus.NOT_FOUND, "not found")
@@ -212,6 +221,7 @@ class Ingest:
         return Response(content_type=BINARY_TYPE, headers=headers, stream=send)
 
     def head_session_file(self, request: Request) -> Response:
+        """HEAD /api/session-file/name: whether the file extends the laptop's copy."""
         # The laptop asks whether a session file extends its copy (trip completed after it pulled it):
         # 200 if the first `prefix_size` bytes have the hash `prefix_sha256`, 409 otherwise. Never a body.
         name, sha = _session_name(request), _sha256_arg(request, "prefix_sha256")
@@ -228,6 +238,7 @@ class Ingest:
         return Response(status=HTTPStatus.OK if same else HTTPStatus.CONFLICT)
 
     def put_session_file(self, request: Request) -> Response:
+        """PUT /api/session-file/name: a session file from the laptop."""
         name, sha = _session_name(request), _sha256_arg(request)
         mtime_ns = request.int_arg("mtime_ns")
         length = request.length(MAX_SESSION_FILE_BYTES)
@@ -276,6 +287,7 @@ class IngestServer(ThreadingHTTPServer):
         self._settled_at = 0.0
 
     def service_actions(self) -> None:
+        """Between requests: closes the trips that no longer receive anything."""
         now = time.monotonic()
         if now - self._settled_at < SETTLE_TICK_SECONDS:
             return

@@ -26,6 +26,7 @@ def read_token(path: Path) -> str:
 
 
 def cmd_ingest(args: argparse.Namespace) -> int:
+    """`dcipher ingest`: the NAS reception service."""
     board_token, laptop_token = read_token(args.token_file), read_token(args.laptop_token_file)
     try:
         access = token_access(board_token, laptop_token, networks(args.allow_from))
