@@ -15,7 +15,7 @@ def generateur():
 
 def test_poll_table_a_jour():
     gen = generateur()
-    assert gen.OUT.read_text(encoding="utf-8") == gen.render(), "lancer firmware/tools/gen_tables.py"
+    assert gen.OUT.read_text(encoding="utf-8") == gen.render(), "run firmware/tools/gen_tables.py"
 
 
 def test_liste_de_secours_identique_a_celle_du_nas():
