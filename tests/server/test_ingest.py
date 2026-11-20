@@ -5,6 +5,7 @@ import http.client
 import io
 import json
 import sqlite3
+import threading
 
 import pytest
 from tripdata import (
@@ -37,7 +38,7 @@ from dcipher.core.tripfile import (
 )
 from dcipher.core.tripstore import trip_start
 from dcipher.server import commands as server_commands
-from dcipher.server.ingest import make_ingest_server, token_access
+from dcipher.server.ingest import make_ingest_server, prepare_forever, token_access
 from dcipher.viewer.sessions import SessionStore
 
 # ------------------------------------------------------------ board records ----
@@ -426,6 +427,20 @@ def test_commande_ingest(monkeypatch, tmp_path, capsys, jetons):
     assert not acces.client_allowed("10.0.0.1")
     assert acces.scopes(f"Bearer {BOARD_TOKEN}") == {"board"} and acces.scopes(f"Bearer {LAPTOP_TOKEN}") == {"laptop"}
     assert vus["config"].path == tmp_path / "board.env" and vus["root"] == racine
+
+
+def test_preparation_du_cache_du_tableau_de_bord_continue_apres_une_erreur():
+    arret, journal, tours = threading.Event(), [], []
+
+    class Sessions:
+        def prepare(self):
+            tours.append(1)
+            if len(tours) == 1:
+                raise OSError("disk full")
+            arret.set()
+
+    prepare_forever(Sessions(), arret, every=0, log=journal.append)
+    assert len(tours) == 2 and journal == ["ingest: cannot prepare the dashboard cache: disk full"]
 
 
 @pytest.mark.parametrize(

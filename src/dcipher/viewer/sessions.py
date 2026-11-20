@@ -1,10 +1,13 @@
 """Recorded trips: list, read-only reading (SQLite), summaries, measures in memory.
 
-Read-only: this module never opens the bus and never writes to the sessions.
+Read-only: this module never opens the bus and never writes to the sessions; it only keeps what it computed per
+trip in `<sessions>/.cache/` when that folder can be written (tripcache.py).
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import os
 import sqlite3
@@ -18,7 +21,7 @@ from typing import Any
 from urllib.parse import quote
 
 from ..core.definitions import UNSEEN, Definitions
-from .analysis import compute_kpis, merge_totals, trip_totals
+from .analysis import compute_kpis, merge_totals, totals_from_json, totals_to_json, trip_totals
 from .distributions import HISTOGRAMS, band_counts, heat_label, heat_measure, heatmap, histogram
 from .measures import (
     RATE_LABEL,
@@ -26,6 +29,7 @@ from .measures import (
     VALID_RAW,
 )
 from .timeseries import HOLD_CAP_SECONDS, CounterRate, downsample, measure_column, measure_rows, on_change_names
+from .tripcache import TripCache
 
 LIVE_STALE_SECONDS = 20.0  # not written for this long: interrupted session, not live
 
@@ -37,6 +41,9 @@ MAX_CACHED_SERIES = 4  # trips kept in memory for the statistics of a span
 
 
 TRIP_MIN_KM = 0.2  # below that: stationary test or manoeuvre, not a trip
+
+
+ALL_TRIPS = "all-trips"  # cache entry of the merged All trips summary, next to the per-trip ones
 
 
 def _uses_wal(path: Path) -> bool:
@@ -104,6 +111,21 @@ class SessionStore:
     # Summary of each finished trip (All trips tab): a few KB, kept as long as this version exists.
     _totals: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
     _totals_lock: threading.Lock = field(default_factory=threading.Lock)
+    _disk: TripCache = field(init=False)
+    _seen_key: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        self._disk = TripCache(self.root)
+        # A description lists the `unseen` signals a trip fills: it depends on which signals are `unseen`.
+        unseen = sorted(n for n, status in (self.defs.statuses() if self.defs else {}).items() if status == UNSEEN)
+        self._seen_key = hashlib.sha256(",".join(unseen).encode()).hexdigest()[:8]
+
+    def _with_context(self, path: Path, info: dict[str, Any]) -> dict[str, Any]:
+        """Adds to a description what depends on the folder and the definitions, not on the trip file."""
+        raw = path.with_name(f"{info['id']}.log")
+        info["raw_path"] = str(raw) if raw.exists() else None
+        info["stale_defs"] = bool(self.defs and info["defs_version"] != self.defs.version)
+        return info
 
     def _describe(self, path: Path) -> dict[str, Any] | None:
         stat = path.stat()
@@ -117,6 +139,12 @@ class SessionStore:
         cached = self._cache.get(path)
         if cached is not None and cached[0] == key and not cached[1]["live"]:
             return cached[1]
+        disk_key = f"{key[0]}-{key[1]}/{self._seen_key}"
+        stored = self._disk.get(path.name, "info", disk_key)
+        if stored is not None:  # never a live trip: those are not stored
+            info = self._with_context(path, stored)
+            self._cache[path] = (key, info)
+            return info
         try:
             with open_readonly(path) as db:
                 row = db.execute(
@@ -153,9 +181,9 @@ class SessionStore:
             "seen": seen,
         }
         info["duration_s"] = max((info["t1"] or 0) - (info["t0"] or 0), 0)
-        raw = path.with_name(f"{info['id']}.log")
-        info["raw_path"] = str(raw) if raw.exists() else None
-        info["stale_defs"] = bool(self.defs and row[5] != self.defs.version)
+        if not info["live"]:
+            self._disk.put(path.name, "info", disk_key, info)
+        info = self._with_context(path, info)
         self._cache[path] = (key, info)
         return info
 
@@ -349,6 +377,12 @@ class SessionStore:
             found = self._totals.get(key)
         if found is not None:
             return found
+        stored = self._disk.get(info["file"], "totals", info["stamp"])
+        if stored is not None:
+            found = totals_from_json(stored)
+            with self._totals_lock:
+                self._totals[key] = found
+            return found
         with self._series_lock:
             series = self._series.get(key)  # already in memory if the trip was just opened
         if series is None:
@@ -356,17 +390,37 @@ class SessionStore:
         with open_readonly(self.path_of(info)) as db:
             changes = on_change_names(self.signal_catalog(db, {}))  # only the sources matter here
         found = trip_totals(series, changes, info["t0"] or 0.0, info["t1"] or 0.0)
+        self._disk.put(info["file"], "totals", info["stamp"], totals_to_json(found))
         with self._totals_lock:
             self._totals[key] = found
         return found
 
     def overall(self, infos: tuple[dict[str, Any], ...]) -> dict[str, Any]:
-        merged = merge_totals([(info, self.trip_totals(info)) for info in infos], self.statuses())
+        """The All trips summary of `infos`; kept on disk for this set of trip versions and these statuses."""
+        statuses = self.statuses()
+        versions = [[info["file"], info["stamp"]] for info in infos]
+        key = hashlib.sha256(json.dumps([versions, sorted(statuses.items())]).encode()).hexdigest()[:16]
+        stored = self._disk.get(ALL_TRIPS, "overall", key)
+        if stored is not None:
+            return stored
+        merged = merge_totals([(info, self.trip_totals(info)) for info in infos], statuses)
+        self._disk.put(ALL_TRIPS, "overall", key, merged)
         wanted = {(info["file"], info["stamp"]) for info in infos}
         with self._totals_lock:
             for key in [k for k in self._totals if k not in wanted]:  # trip recomputed or deleted
                 del self._totals[key]
         return merged
+
+    def prepare(self) -> int:
+        """Computes and keeps on disk what a dashboard needs for every finished trip; drops entries of removed files.
+
+        Run by whoever can write the folder (the NAS reception service), so that the dashboard computes nothing.
+        Returns the number of finished trips.
+        """
+        trips = self.finished_trips()
+        self.overall(trips)
+        self._disk.purge({ALL_TRIPS, *(path.name for path in self.root.glob("*.sqlite"))})
+        return len(trips)
 
     def tail(
         self, info: dict[str, Any], after: int, limit: int = 5000
