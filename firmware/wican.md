@@ -1,16 +1,16 @@
 # dCipher firmware on the WiCAN Pro
 
-Building, flashing, regaining control, and what sets the WiCAN Pro apart from the Waveshare.
+Building, flashing, regaining control, and what is specific to the board.
 
 ## Build, flash
 
 ```sh
-BOARD=wican ./idf.sh build                  # build in ~/.cache/voiture-ecu/firmware-build-wican/
-BOARD=wican ./idf.sh -p /dev/ttyACM0 flash  # WiCAN on 12 V (OBD port), USB-C to the laptop
+./idf.sh build                  # build in ~/.cache/voiture-ecu/firmware-build-wican/
+./flash.sh [/dev/ttyACM0]       # build then flash; WiCAN on 12 V (OBD port), USB-C to the laptop
 ```
 
 The WiCAN is **not** powered through USB-C: 12 V on pin 16 is required. `/dev/ttyACM0` is the ESP32's native USB
-(`303a:1001`, like the Waveshare): `slcand`, `dcipher board` and the rest do not change. Provisioning with
+(`303a:1001`): `slcand`, `dcipher board` and the rest do not change. Provisioning with
 `tools/provision.py --flash` is done the same way on the OBD port, ignition off; it only writes the NVS (0x9000, same
 partition table): the archive stays and goes out on the first connection.
 

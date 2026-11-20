@@ -2,6 +2,7 @@
 
 import dataclasses
 import http.client
+import io
 import json
 import sqlite3
 
@@ -25,7 +26,15 @@ from tripdata import (
 
 from dcipher import cli
 from dcipher.core.definitions import load
-from dcipher.core.tripfile import HEADER, MAGIC, TripFormatError, TripFrame, TripStream, encode_trip, parse_trip
+from dcipher.core.tripfile import (
+    HEADER,
+    MAGIC,
+    TripFormatError,
+    TripFrame,
+    TripStream,
+    TripWriter,
+    parse_trip,
+)
 from dcipher.core.tripstore import trip_start
 from dcipher.server import commands as server_commands
 from dcipher.server.ingest import make_ingest_server, token_access
@@ -52,11 +61,11 @@ def test_coupure_d_alimentation_garde_ce_qui_precede(coupe):
 @pytest.mark.parametrize(
     ("corps", "message"),
     [
-        (b"court", "plus court"),
+        (b"court", "shorter"),
         (HEADER.pack(b"XXXX", 1, 0, 0, 1, 1, 1, b""), "signature"),
         (HEADER.pack(MAGIC, 9, 0, 0, 1, 1, 1, b""), "version"),
         (trip_bytes((9 << 11 | 1).to_bytes(2, "little").rjust(3, b"\0")), "dlc"),
-        (trip_bytes(b"\xff" * 9), "délai"),
+        (trip_bytes(b"\xff" * 9), "unreadable delay"),
     ],
 )
 def test_fichiers_illisibles(corps, message):
@@ -95,7 +104,11 @@ def test_flux_refuse_un_dlc_impossible():
 
 def test_encodage_relu_a_l_identique():
     corps = trip_bytes(TRAJET + event(5, 42, b"\x09"))
-    assert encode_trip(parse_trip(corps)) == corps
+    trip, out = parse_trip(corps), io.BytesIO()
+    writer = TripWriter(out, trip)
+    for record in sorted([*trip.frames, *trip.events], key=lambda r: r.ms):
+        writer.add(record)
+    assert out.getvalue() == corps
 
 
 # ------------------------------------------------------------ a published trip, decoded ----

@@ -86,7 +86,7 @@ over USB: they go to the NAS over the network.
 ## Sync with the NAS (`dcipher sync`, `push`, `pull`)
 
 `sync.py`: each side receives what it is missing, through `ingest` (`GET /api/sessions`, `PUT`, `GET` and
-`HEAD /api/session-file/<name>`). Nothing to run by hand: `banc/enregistrer.sh` syncs at the end, and the
+`HEAD /api/session-file/<name>`). Nothing to run by hand: `bench/record.sh` syncs at the end, and the
 `dcipher-sync.timer` timer (`deploy/laptop/`, copied into `~/.config/systemd/user/`) runs every 15 min. Exit code 3 =
 NAS unreachable, normal when off the network. Settings in `board.env`: `SYNC_URL` (NAS address on the tailnet, falls
 back to `INGEST_URL`) and `SYNC_TOKEN` (the NAS's `config/laptop-token`, distinct from the board's token).
@@ -104,7 +104,7 @@ back to `INGEST_URL`) and `SYNC_TOKEN` (the NAS's `config/laptop-token`, distinc
   `.bin`, `.log` and `.sqlite` from the NAS, all or none (downloaded then renamed together). Otherwise: conflict,
   nothing is downloaded. A trip redated between two publications does not extend byte for byte and stays in conflict.
 - The board's token opens none of these routes: a token read from the board does not give access to the trips.
-- `dcipher` alias in `~/.zshrc`: without arguments, records (`banc/enregistrer.sh`); with arguments, same as the
+- `dcipher` alias in `~/.zshrc`: without arguments, records (`bench/record.sh`); with arguments, same as the
   `dcipher` command.
 
 ## Board status on the dashboard

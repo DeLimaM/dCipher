@@ -40,7 +40,7 @@ def render(defs_path: Path = DEFS) -> str:
 
 def main() -> int:
     OUT.write_text(render(), encoding="utf-8")
-    print(f"écrit : {OUT}")
+    print(f"written: {OUT}")
     return 0
 
 

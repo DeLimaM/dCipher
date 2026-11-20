@@ -67,8 +67,8 @@ def test_meme_format_que_le_firmware():
     ("raw", "message"),
     [
         (b"\0" * SECTOR_SIZE, "signature"),
-        (sector(1, b"x", card=0x11111111), "autre archive"),
-        (sector(1, b"x")[:16] + b"\xff\xff" + sector(1, b"x")[18:], "longueur"),
+        (sector(1, b"x", card=0x11111111), "another archive"),
+        (sector(1, b"x")[:16] + b"\xff\xff" + sector(1, b"x")[18:], "impossible length"),
         (sector(1, b"x")[:HEADER_SIZE] + b"y" + sector(1, b"x")[HEADER_SIZE + 1 :], "CRC"),
     ],
 )
@@ -148,10 +148,10 @@ def test_fichier_retire_a_la_main(tmp_path):
 @pytest.mark.parametrize(
     ("card", "first", "body", "message"),
     [
-        ("XYZ", 1, sector(1, b"x"), "identifiant"),
-        (CARD, 1, b"", "nombre entier"),
-        (CARD, 1, sector(1, b"x")[:100], "nombre entier"),
-        (CARD, 2, sector(1, b"x"), "numéro 1 au lieu de 2"),
+        ("XYZ", 1, sector(1, b"x"), "card identifier"),
+        (CARD, 1, b"", "whole number"),
+        (CARD, 1, sector(1, b"x")[:100], "whole number"),
+        (CARD, 2, sector(1, b"x"), "number 1 instead of 2"),
     ],
 )
 def test_morceaux_refuses(tmp_path, card, first, body, message):
@@ -211,7 +211,7 @@ def test_http_refus(serveur):
     assert put(server, "card=0a0b0c0d&first=x&count=1&sha256=" + "0" * 64, secteurs[:SECTOR_SIZE])[0] == 400
     autre = sector(1, b"x", card=0x11111111)
     statut, reponse = put(server, requete(autre), autre)
-    assert statut == 422 and "autre archive" in reponse["error"]
+    assert statut == 422 and "another archive" in reponse["error"]
     assert not (store.archive.root / CARD).exists()
 
 

@@ -97,7 +97,7 @@ def fetch(url: str) -> bytes:
 def install(name: str, archive: bytes, expected: str, target: Path) -> None:
     digest = hashlib.sha256(archive).hexdigest()
     if digest != expected:
-        raise SystemExit(f"{name} : empreinte inattendue {digest}")
+        raise SystemExit(f"{name}: unexpected hash {digest}")
     folder = target / name
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
@@ -111,14 +111,14 @@ def apply_patches(name: str, folder: Path) -> None:
         path = folder / relative
         text, count = re.subn(pattern, replacement, path.read_text(encoding="utf-8"), flags=re.MULTILINE)
         if count != expected:
-            raise SystemExit(f"{name} : correctif non applicable à {relative} ({count} au lieu de {expected})")
+            raise SystemExit(f"{name}: patch does not apply to {relative} ({count} instead of {expected})")
         path.write_text(text, encoding="utf-8")
 
 
 def main() -> int:
     for name, url, expected in COMPONENTS:
         install(name, fetch(url), expected, TARGET)
-        print(f"{name} : {TARGET / name}")
+        print(f"{name}: {TARGET / name}")
     return 0
 
 

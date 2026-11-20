@@ -14,5 +14,5 @@ if [[ -z "$port" ]]; then
     fi
     port="${ports[0]}"
 fi
-BOARD=wican "$here/idf.sh" build
-BOARD=wican exec "$here/idf.sh" -p "$port" flash
+"$here/idf.sh" build
+exec "$here/idf.sh" -p "$port" flash

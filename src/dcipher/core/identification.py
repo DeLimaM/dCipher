@@ -111,7 +111,7 @@ class Identification:
                 by_nrc.setdefault(nrc, []).append(did)
             for nrc, dids in by_nrc.items():
                 label = NRC_NAMES.get(nrc, "refused")
-                lines.append(f"  refused NRC {nrc:02X} ({label}) : {' '.join(f'{d:04X}' for d in dids)}")
+                lines.append(f"  refused NRC {nrc:02X} ({label}): {' '.join(f'{d:04X}' for d in dids)}")
         if self.uds_silent:
             lines.append(f"  no response: {' '.join(f'{d:04X}' for d in self.uds_silent)}")
         if self.uds_stopped:

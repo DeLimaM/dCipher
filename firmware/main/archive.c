@@ -15,11 +15,9 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
-#if BOARD_HAS_SD
 #include "driver/gpio.h"
 #include "driver/sdmmc_host.h"
 #include "sdmmc_cmd.h"
-#endif
 
 /* 1 MB in PSRAM, ~80 s of whole bus: enough to wait for slow storage, or for the mount at boot. */
 #define POOL_SECTORS 256u
@@ -30,7 +28,7 @@
 
 typedef enum { ST_IDLE, ST_STARTING, ST_READY, ST_FAILED } state_t;
 /* microSD: not tried yet, mounted, no card answers, unreadable archive or failed card, no reader */
-typedef enum { SD_IDLE, SD_READY, SD_ABSENT, SD_FAILED, SD_NONE } sd_state_t;
+typedef enum { SD_IDLE, SD_READY, SD_ABSENT, SD_FAILED } sd_state_t;
 typedef enum { STORE_NONE, STORE_SD, STORE_FLASH } store_t;
 
 static const char *const STATE_NAMES[] = {"idle", "starting", "ready", "failed"};
@@ -51,7 +49,7 @@ static SemaphoreHandle_t s_lock; /* s_ta and the mounted storage */
 static SemaphoreHandle_t s_open; /* mounts, one at a time */
 static QueueHandle_t s_free, s_write;
 static atomic_int s_state = ST_IDLE;
-static atomic_int s_sd = BOARD_HAS_SD ? SD_IDLE : SD_NONE;
+static atomic_int s_sd = SD_IDLE;
 static atomic_int s_store = STORE_NONE;
 static atomic_uint s_epoch;
 static atomic_bool s_park, s_parked;
@@ -114,7 +112,6 @@ static bool flash_mount(void)
 
 /* -------------------------------------------------------------------------------------------- microSD ---- */
 
-#if BOARD_HAS_SD
 
 static sdmmc_card_t s_card;
 static int s_detect = -1;
@@ -183,21 +180,6 @@ static bool sd_open(void)
     return atomic_load(&s_sd) == SD_READY && atomic_load(&s_store) == STORE_SD;
 }
 
-#else
-
-static int s_detect = -1;
-
-static uint32_t card_mb(void)
-{
-    return 0;
-}
-
-static bool sd_open(void)
-{
-    return false;
-}
-
-#endif
 
 /* The microSD preferably, the internal flash otherwise. Once per boot. */
 static bool archive_open(void)
@@ -440,7 +422,6 @@ size_t archive_info(char *out, size_t size, const char *firmware, const char *pl
     return clip(n, size);
 }
 
-#if BOARD_HAS_SD
 
 size_t archive_report(char *out, size_t size)
 {
@@ -488,16 +469,3 @@ size_t archive_probe(char *out, size_t size)
                 size);
 }
 
-#else
-
-size_t archive_report(char *out, size_t size)
-{
-    return clip(snprintf(out, size, "XD none\r"), size);
-}
-
-size_t archive_probe(char *out, size_t size)
-{
-    return clip(snprintf(out, size, "XT none\r"), size);
-}
-
-#endif

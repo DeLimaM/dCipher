@@ -118,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return int(args.func(args))
     except (CliError, DefinitionError, FileExistsError, OSError) as exc:
-        print(f"dcipher : {exc}", file=sys.stderr)
+        print(f"dcipher: {exc}", file=sys.stderr)
         return 2
 
 

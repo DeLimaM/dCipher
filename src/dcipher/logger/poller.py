@@ -57,7 +57,7 @@ class Poller:
         defs: Definitions,
         client: Requester,
         *,
-        on_event: Callable[[Event], None] = lambda e: None,
+        on_event: Callable[[Event], None] = lambda _: None,
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,

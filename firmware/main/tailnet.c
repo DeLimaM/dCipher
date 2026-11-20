@@ -14,7 +14,7 @@
 #define POLL_MS 200u
 
 static microlink_t *s_ml;
-static const char *s_error = "Tailscale : pas démarré";
+static const char *s_error = "Tailscale: not started";
 static char s_detail[64];
 
 /* http://100.99.89.56:30131 → address and port, in host order. */
@@ -51,7 +51,7 @@ static void describe_failure(uint32_t ip)
 {
     microlink_peer_info_t info;
     const char *nas = !find_nas(ip, &info) ? "absent" : !info.online ? "hors ligne" : info.direct_path ? "direct" : "relais";
-    snprintf(s_detail, sizeof(s_detail), "Tailscale : pas de tunnel (%d pairs, NAS %s)", microlink_get_peer_count(s_ml), nas);
+    snprintf(s_detail, sizeof(s_detail), "Tailscale: no tunnel (%d peers, NAS %s)", microlink_get_peer_count(s_ml), nas);
     s_error = s_detail;
 }
 
@@ -75,7 +75,7 @@ bool tailnet_start(const char *auth_key, const char *url, uint32_t timeout_ms)
     uint32_t ip;
     uint16_t port;
     if (s_ml != NULL || !parse_url(url, &ip, &port)) {
-        s_error = "Tailscale : adresse du NAS invalide";
+        s_error = "Tailscale: invalid NAS address";
         return false;
     }
     microlink_config_t cfg;
@@ -89,17 +89,17 @@ bool tailnet_start(const char *auth_key, const char *url, uint32_t timeout_ms)
     cfg.priority_peer_ip = ip;
     s_ml = microlink_init(&cfg);
     if (s_ml == NULL || microlink_start(s_ml) != ESP_OK) {
-        s_error = "Tailscale : démarrage impossible";
+        s_error = "Tailscale: cannot start";
         return false;
     }
     int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     while (!microlink_is_connected(s_ml)) {
         if (microlink_get_state(s_ml) == ML_STATE_AUTH_FAILED) {
-            s_error = "Tailscale : clé refusée ou machine à approuver";
+            s_error = "Tailscale: key refused or machine to approve";
             return false;
         }
         if (esp_timer_get_time() >= deadline) {
-            s_error = "Tailscale : inscription trop longue";
+            s_error = "Tailscale: registration too long";
             return false;
         }
         vTaskDelay(pdMS_TO_TICKS(POLL_MS));
@@ -152,7 +152,7 @@ bool tailnet_wake(const char *url)
 
 const char *tailnet_error(void)
 {
-    return "firmware sans Tailscale";
+    return "firmware without Tailscale";
 }
 
 void tailnet_stop(void)

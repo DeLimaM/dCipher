@@ -30,7 +30,7 @@ ISOTP_EXCHANGE_ERRORS = frozenset({errno.ETIMEDOUT, errno.ECOMM, errno.EILSEQ, e
 
 class IsoTpSocket(Protocol):  # pragma: no cover - interface
     def send(self, data: bytes, /) -> int: ...
-    def recv(self, bufsize: int, /) -> bytes: ...
+    def recv(self, _bufsize: int, /) -> bytes: ...
     def fileno(self) -> int: ...
     def close(self) -> None: ...
 
@@ -45,7 +45,7 @@ def open_isotp_socket(iface: str, tx_id: int, rx_id: int, padding: int | None) -
 
 
 def iface_kind(iface: str) -> str:
-    """Link type according to `ip -d -j link`: "vcan", "slcan"… or "inconnu"."""
+    """Link type according to `ip -d -j link`: "vcan", "slcan"… or "unknown"."""
     try:
         out = subprocess.run(
             ["ip", "-details", "-json", "link", "show", "dev", iface],

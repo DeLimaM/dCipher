@@ -65,7 +65,7 @@ def open_port(port: str | None) -> Any:
         import serial  # noqa: PLC0415
         from serial.tools import list_ports  # noqa: PLC0415
     except ImportError as exc:
-        raise BoardError("pyserial is missing: pip install -e '.[banc]'") from exc
+        raise BoardError("pyserial is missing: pip install -e '.[bench]'") from exc
     if port is None:
         found = [p.device for p in list_ports.comports() if p.vid == ESPRESSIF_VID]
         if not found:

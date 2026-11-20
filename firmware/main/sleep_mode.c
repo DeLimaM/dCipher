@@ -56,7 +56,6 @@ static atomic_uint s_state;
 static atomic_bool s_force;
 static bool s_started;
 
-#if BOARD_HAS_SLEEP
 static sleep_prepare_t s_prepare;
 
 static uint64_t now_ms(void)
@@ -138,7 +137,6 @@ static void sleep_task(void *arg)
     }
 }
 
-#endif
 
 void sleep_mode_start(sleep_prepare_t prepare)
 {
@@ -146,12 +144,8 @@ void sleep_mode_start(sleep_prepare_t prepare)
         s_previous = s_report;
     }
     s_report.magic = 0;
-#if BOARD_HAS_SLEEP
     s_prepare = prepare;
     s_started = xTaskCreate(sleep_task, "sleep", 4096, NULL, 5, NULL) == pdPASS;
-#else
-    (void)prepare;
-#endif
 }
 
 bool sleep_mode_woke(void)

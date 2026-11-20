@@ -26,12 +26,6 @@ EXIT_SYNC_INCOMPLETE = 1
 EXIT_SYNC_OFFLINE = 3  # NAS unreachable: normal on a laptop, the systemd timer will retry
 
 
-SYNC_BUSY_ATTEMPTS = 15
-
-
-SYNC_BUSY_WAIT_SECONDS = 2.0
-
-
 def cmd_sync(args: argparse.Namespace) -> int:
     try:
         config = load_sync_config(args.env)
@@ -47,7 +41,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
     return 0 if report.ok else EXIT_SYNC_INCOMPLETE
 
 
-def cmd_board_status(board: Board, args: argparse.Namespace) -> int:
+def cmd_board_status(board: Board, _args: argparse.Namespace) -> int:
     info = board.info()
     print(f"firmware {info.firmware}, poll list {info.plan}")
     if info.store == "none":
@@ -64,7 +58,7 @@ def _gb(size_mb: float) -> str:
     return f"{size_mb / 1024:.1f} GB"
 
 
-def cmd_board_sd(board: Board, args: argparse.Namespace) -> int:
+def cmd_board_sd(board: Board, _args: argparse.Namespace) -> int:
     sd = board.sd()
     if sd.state != "ready":
         detail = "" if sd.detect is None else f" (detect pin {sd.detect})"

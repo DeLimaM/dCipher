@@ -298,10 +298,6 @@ def band_counts(column: list[float | None], edges: tuple[float, ...]) -> list[in
     return counts
 
 
-def bands(column: list[float | None], edges: tuple[float, ...]) -> list[dict[str, Any]]:
-    return band_list(band_counts(column, edges), edges)
-
-
 def band_list(counts: list[int], edges: tuple[float, ...]) -> list[dict[str, Any]]:
     total = sum(counts) or 1
     return [

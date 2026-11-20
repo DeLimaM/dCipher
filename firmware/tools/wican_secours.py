@@ -9,7 +9,7 @@ lost.
 
 Usage, WiCAN unplugged from the OBD port, USB-C plugged into the laptop:
     ~/.espressif/python_env/idf6.0_py3.12_env/bin/python tools/wican_secours.py
-then plug the WiCAN into the OBD port. --sans-flash stops in download mode (port left to the CH342F).
+then plug the WiCAN into the OBD port. --no-flash stops in download mode (port left to the CH342F).
 """
 
 import argparse
@@ -84,16 +84,16 @@ def flash_args(build: Path) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--attendre", type=float, default=300, help="secondes d'attente au total (défaut 300)")
-    parser.add_argument("--sans-flash", action="store_true", help="s'arrêter en mode téléchargement")
+    parser.add_argument("--wait", type=float, default=300, help="seconds to wait in all (default 300)")
+    parser.add_argument("--no-flash", action="store_true", help="stop in download mode")
     parser.add_argument("--build", type=Path, default=BUILD)
     args = parser.parse_args()
-    if not args.sans_flash and not (args.build / "flash_args").exists():
-        print(f"Pas de build WiCAN dans {args.build} : BOARD=wican ./idf.sh build", file=sys.stderr)
+    if not args.no_flash and not (args.build / "flash_args").exists():
+        print(f"No WiCAN build in {args.build}: ./idf.sh build", file=sys.stderr)
         return 2
 
-    deadline = time.monotonic() + args.attendre
-    print("En attente du CH342F : brancher le WiCAN sur la prise OBD.", flush=True)
+    deadline = time.monotonic() + args.wait
+    print("Waiting for the CH342F: plug the WiCAN into the OBD port.", flush=True)
     attempt = 0
     while time.monotonic() < deadline:
         port = grab(deadline)
@@ -104,20 +104,20 @@ def main() -> int:
             download_mode(port)
             esp = detect_chip(port, connect_mode="no-reset")
         except Exception as e:  # port lost: the firmware switched USB before us
-            print(f"Tentative {attempt} perdue ({type(e).__name__}) : débrancher le WiCAN, rebrancher.", flush=True)
+            print(f"Attempt {attempt} lost ({type(e).__name__}): unplug the WiCAN, plug it again.", flush=True)
             with contextlib.suppress(Exception):
                 port.close()
             while serial_a() is not None and time.monotonic() < deadline:
                 time.sleep(0.05)
             continue
-        print(f"Tentative {attempt} : ESP32 en mode téléchargement sur {port.port}.", flush=True)
-        if args.sans_flash:
+        print(f"Attempt {attempt}: ESP32 in download mode on {port.port}.", flush=True)
+        if args.no_flash:
             port.close()
             return 0
         options = ["--chip", "esp32s3", "-b", "921600", "--before", "no-reset", "--after", "hard-reset", "write-flash"]
         esptool.main([*options, *flash_args(args.build)], esp=esp)
         return 0
-    print("Échéance atteinte sans reprendre la main.", file=sys.stderr)
+    print("Deadline reached without regaining control.", file=sys.stderr)
     return 1
 
 

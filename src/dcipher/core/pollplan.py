@@ -53,20 +53,20 @@ def poll_plan(defs: Definitions) -> dict[str, Any]:
     requests = []
     for s in defs.signals:
         if s.service not in POLL_SERVICES:
-            raise PollPlanError(f"{s.name} : service 0x{s.service:02X} not polled by the card")
+            raise PollPlanError(f"{s.name}: service 0x{s.service:02X} not polled by the card")
         try:
             check_request(s.request)
         except ForbiddenRequest as exc:
-            raise PollPlanError(f"{s.name} : {exc}") from exc
+            raise PollPlanError(f"{s.name}: {exc}") from exc
         period_ms = _ms(s.period)
         if not min_interval_ms <= period_ms <= PERIOD_MAX_MS:
-            raise PollPlanError(f"{s.name} : period {period_ms} ms outside {min_interval_ms}..{PERIOD_MAX_MS}")
+            raise PollPlanError(f"{s.name}: period {period_ms} ms outside {min_interval_ms}..{PERIOD_MAX_MS}")
         requests.append({"name": s.name, "service": s.service, "ident": s.ident, "period_ms": period_ms})
     engine = defs.engine
     if engine is None:
-        raise PollPlanError("poll.engine missing : the card polls only with the engine running")
+        raise PollPlanError("poll.engine missing: the card polls only with the engine running")
     if not VERSION_TEXT.fullmatch(defs.version):
-        raise PollPlanError(f"version {defs.version!r} : one word of 1 to 23 characters [A-Za-z0-9._:-]")
+        raise PollPlanError(f"version {defs.version!r}: one word of 1 to 23 characters [A-Za-z0-9._:-]")
     plan: dict[str, Any] = {
         "version": defs.version,
         "defs_sha256": defs.sha256,

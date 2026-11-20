@@ -36,7 +36,7 @@
 #define HOST_LEFT_MAGIC 0x4C454654u /* "LEFT" */
 
 _Static_assert(ESP_RST_SW == 3 && ESP_RST_PANIC == 4 && ESP_RST_BROWNOUT == 9 && ESP_RST_CPU_LOCKUP == 15,
-               "tn_reset_name suit l'ordre de esp_reset_reason_t");
+               "tn_reset_name follows the order of esp_reset_reason_t");
 
 typedef struct {
     uint32_t magic;

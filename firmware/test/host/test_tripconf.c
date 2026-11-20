@@ -12,7 +12,7 @@ static int checks;
         checks++;                                                                                                      \
         if (!(cond)) {                                                                                                 \
             failures++;                                                                                                \
-            fprintf(stderr, "%s:%d: échec : %s\n", __FILE__, __LINE__, #cond);                                         \
+            fprintf(stderr, "%s:%d: failed: %s\n", __FILE__, __LINE__, #cond);                                         \
         }                                                                                                              \
     } while (0)
 
@@ -86,7 +86,7 @@ static void test_refused(void)
         } else {
             CHECK(!ok);
             if (ok) {
-                fprintf(stderr, "  accepté à tort : cas %zu\n", i);
+                fprintf(stderr, "  wrongly accepted: case %zu\n", i);
             }
         }
     }
@@ -185,6 +185,6 @@ int main(void)
     test_merge();
     test_poll_ceiling();
     test_restart();
-    printf("%d vérifications, %d échec(s)\n", checks, failures);
+    printf("%d checks, %d failure(s)\n", checks, failures);
     return failures ? 1 : 0;
 }

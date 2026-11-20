@@ -17,7 +17,7 @@ static int checks;
         checks++;                                                                                                      \
         if (!(cond)) {                                                                                                 \
             failures++;                                                                                                \
-            fprintf(stderr, "%s:%d: échec : %s\n", __FILE__, __LINE__, #cond);                                         \
+            fprintf(stderr, "%s:%d: failed: %s\n", __FILE__, __LINE__, #cond);                                         \
         }                                                                                                              \
     } while (0)
 
@@ -543,7 +543,7 @@ static void test_plan_parse(void)
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         bool ok = parse_with(bad[i][0], bad[i][1], &p);
         if (ok) {
-            fprintf(stderr, "accepté à tort : %s\n", bad[i][1]);
+            fprintf(stderr, "wrongly accepted: %s\n", bad[i][1]);
         }
         CHECK(!ok);
     }
@@ -726,6 +726,6 @@ int main(void)
     test_sleep_voltage();
     test_sleep_states();
     test_sleep_chip();
-    printf("%d vérifications, %d échec(s)\n", checks, failures);
+    printf("%d checks, %d failure(s)\n", checks, failures);
     return failures ? 1 : 0;
 }

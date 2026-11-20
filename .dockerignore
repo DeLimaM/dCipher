@@ -5,6 +5,6 @@
 tests
 docs
 firmware
-banc
+bench
 deploy
 *.sqlite*

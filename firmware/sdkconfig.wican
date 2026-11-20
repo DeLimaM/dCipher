@@ -1,3 +1,0 @@
-# Added to sdkconfig.defaults for the WiCAN Pro (BOARD=wican ./idf.sh …). ESP32-S3-WROOM-1-N16R8: 16 MB of flash,
-# 8 MB of octal PSRAM, like the Waveshare: only the board choice changes.
-CONFIG_DCIPHER_BOARD_WICAN_PRO=y

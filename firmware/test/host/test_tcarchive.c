@@ -13,7 +13,7 @@ static int checks;
         checks++;                                                                                                      \
         if (!(cond)) {                                                                                                 \
             failures++;                                                                                                \
-            fprintf(stderr, "%s:%d: échec : %s\n", __FILE__, __LINE__, #cond);                                         \
+            fprintf(stderr, "%s:%d: failed: %s\n", __FILE__, __LINE__, #cond);                                         \
         }                                                                                                              \
     } while (0)
 
@@ -647,6 +647,6 @@ int main(void)
     test_write_failure();
     test_stream();
     test_stream_loss();
-    printf("tcarchive : %d vérifications, %d échecs\n", checks, failures);
+    printf("tcarchive: %d checks, %d failure(s)\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

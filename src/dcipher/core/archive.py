@@ -57,28 +57,28 @@ class ArchiveResult:
 def parse_sector(raw: bytes, card_id: int) -> Sector:
     magic, card, seq, session, length, flags, _, crc = SECTOR_HEADER.unpack_from(raw)
     if magic != SECTOR_MAGIC:
-        raise ArchiveFormatError("signature de secteur absente")
+        raise ArchiveFormatError("sector signature missing")
     if card != card_id:
-        raise ArchiveFormatError(f"secteur d'une autre archive ({card:08x})")
+        raise ArchiveFormatError(f"sector from another archive ({card:08x})")
     if length > PAYLOAD_MAX:
-        raise ArchiveFormatError(f"longueur {length} impossible")
+        raise ArchiveFormatError(f"impossible length {length}")
     payload = raw[HEADER_SIZE : HEADER_SIZE + length]
     if zlib.crc32(payload, zlib.crc32(raw[:CRC_COVERED])) != crc:
-        raise ArchiveFormatError(f"secteur {seq} abîmé (CRC)")
+        raise ArchiveFormatError(f"sector {seq} damaged (CRC)")
     return Sector(seq, session, flags, payload)
 
 
 def parse_chunk(card: str, first: int, body: bytes) -> list[Sector]:
     """The whole chunk checked before anything is written."""
     if not CARD_ID.match(card):
-        raise ArchiveFormatError("identifiant de carte refusé")
+        raise ArchiveFormatError("card identifier refused")
     if not body or len(body) % SECTOR_SIZE:
-        raise ArchiveFormatError("taille qui n'est pas un nombre entier de secteurs")
+        raise ArchiveFormatError("size is not a whole number of sectors")
     card_id = int(card, 16)
     sectors = [parse_sector(body[i : i + SECTOR_SIZE], card_id) for i in range(0, len(body), SECTOR_SIZE)]
     for k, sector in enumerate(sectors):
         if sector.seq != first + k:
-            raise ArchiveFormatError(f"numéro {sector.seq} au lieu de {first + k}")
+            raise ArchiveFormatError(f"number {sector.seq} instead of {first + k}")
     return sectors
 
 
