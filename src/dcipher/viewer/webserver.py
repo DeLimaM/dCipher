@@ -29,10 +29,10 @@ from ..core.web import (
     cacheable,
     make_handler,
 )
-from .analysis import CounterRate
 from .boardstatus import read_status, summarize
 from .measures import MEASURES, RATE_SIGNAL
 from .sessions import SessionStore, query_number
+from .timeseries import CounterRate
 
 STATIC_DIR = Path(__file__).resolve().parent / "web"
 

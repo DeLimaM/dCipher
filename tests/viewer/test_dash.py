@@ -19,30 +19,24 @@ from dcipher.core.definitions import load
 from dcipher.core.storage import SessionDb
 from dcipher.core.web import Access, cacheable, make_handler, networks
 from dcipher.viewer import measures, sessions, webserver
-from dcipher.viewer.analysis import (
+from dcipher.viewer.analysis import compute_kpis, merge_totals, trip_totals
+from dcipher.viewer.distributions import band_counts, band_list, heat_cells, heat_from_cells, heatmap
+from dcipher.viewer.measures import RATE_SIGNAL
+from dcipher.viewer.sessions import SessionStore
+from dcipher.viewer.timeseries import (
     HOLD_CAP_SECONDS,
     CounterRate,
-    band_counts,
-    band_list,
     bins_quantile,
     cap_for,
-    compute_kpis,
     counter_total,
     downsample,
-    heat_cells,
-    heat_from_cells,
-    heatmap,
     hold_column,
     measure_rows,
-    merge_totals,
     on_change_names,
-    trip_totals,
     value_bins,
     weighted_pairs,
     weighted_stats,
 )
-from dcipher.viewer.measures import RATE_SIGNAL
-from dcipher.viewer.sessions import SessionStore
 from dcipher.viewer.webserver import Dashboard, ResponseCache, make_server
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"

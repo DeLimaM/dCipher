@@ -192,7 +192,7 @@ flowchart TB
     LOGGER["<b>logger</b>: the only one to reach the bus<br/>commands, poller, recorder,<br/>transport, dids, sim"]
     SERVER["<b>server</b>: NAS<br/>commands, ingest"]
     SYNC["<b>sync</b>: laptop<br/>commands, sync, board"]
-    VIEWER["<b>viewer</b>: laptop and NAS<br/>webserver, sessions, analysis, measures,<br/>boardstatus, web/"]
+    VIEWER["<b>viewer</b>: laptop and NAS<br/>webserver, sessions, analysis, distributions,<br/>timeseries, measures, boardstatus, web/"]
     CORE["<b>core</b>: bus-free base<br/>whitelist, definitions, formula, decoder, identification,<br/>isotp_passive, frames, storage, tripfile, tripstore, cli_support,<br/>pollplan, boardconfig"]
     DEFS[("definitions.yaml")]
     FW["firmware/<br/>generated tables"]
@@ -457,10 +457,16 @@ How the files fit together:
 flowchart LR
     WS["webserver.py"] --> SE["sessions.py<br/>SessionStore"]
     WS --> BS["boardstatus.py"]
-    WS --> AN["analysis.py"]
-    SE --> AN
+    WS --> TS["timeseries.py<br/>hold, weighted stats, resampling"]
+    SE --> AN["analysis.py<br/>indicators, totals"]
+    SE --> DI["distributions.py<br/>bands, engine map"]
+    SE --> TS
+    AN --> DI
+    AN --> TS
     SE --> ME["measures.py"]
     AN --> ME
+    DI --> ME
+    TS --> ME
     SE --> SQ[("SQLite<br/>opened with mode=ro")]
 ```
 
