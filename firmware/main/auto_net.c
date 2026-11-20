@@ -472,8 +472,11 @@ static bool drain(bool via_tailnet)
             status_led_net(TN_LED_SYNCED); /* without waiting for the end of the connection */
             post_status("");
             /* Nothing to send, no capture: a firmware image, over a known Wi-Fi only (the hotspot is metered). */
-            if (!via_tailnet && ota_check(client_for)) {
-                atomic_store(&am_update_restart, true);
+            if (!via_tailnet) {
+                if (ota_check(client_for)) {
+                    atomic_store(&am_update_restart, true);
+                }
+                post_status(""); /* the outcome of that check, without waiting for the next connection */
             }
             return true;
         }

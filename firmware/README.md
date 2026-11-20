@@ -85,7 +85,9 @@ the next flash over USB with a new key; keep a copy.
 
 **Rollback.** A new image boots once in "pending verify" state and confirms itself on the first authenticated answer of
 the NAS. Any restart before that, wake-up from sleep included, makes the bootloader run the previous image again, and
-that version is never installed again.
+that version is never installed again. The bridge mode never talks to the NAS: an image booted with a computer on USB
+(or restarted into the bridge because one was plugged in) stays unconfirmed and is rolled back at the next restart.
+A crash while an image is being written puts that version aside until the board loses power.
 
 **Flash over USB after a partition change**: `flash.sh` writes bootloader, partition table, `otadata` and the
 application. NVS keeps its place (settings and tokens stay); an archive partition that moved is reformatted on the first
