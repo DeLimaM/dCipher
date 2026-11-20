@@ -235,7 +235,7 @@ def lancer(tmp_path):
 
     def demarrer(statut):
         server = make_server(SessionStore(tmp_path, load(REELLES)), "127.0.0.1", 0, board_status=statut)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         serveurs.append(server)
         return server
 
@@ -330,7 +330,7 @@ def test_repere_absent_des_evenements_de_la_session(tmp_path):
 
 def test_sante_donne_l_heure(tmp_path):
     server = make_ingest_server(TripStore(tmp_path, load(REELLES)), TOKEN, "127.0.0.1", 0)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     try:
         code, reponse = appel(server, "GET", "/api/health", token="sans importance")
         assert code == 200 and reponse["ok"] is True

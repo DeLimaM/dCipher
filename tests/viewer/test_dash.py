@@ -101,7 +101,7 @@ def store(racine, defs):
 @pytest.fixture
 def serveur(store):
     server = make_server(store, "127.0.0.1", 0)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     yield server
     server.shutdown()
@@ -514,7 +514,7 @@ def test_sans_definitions_ni_statut_ni_champ_vu(tmp_path, defs):
 def test_reponse_en_cache_suit_un_statut_leve_par_une_autre_session(tmp_path, defs):
     session(tmp_path / "20261107T100000Z.sqlite", defs, TRAJET)
     server = make_server(SessionStore(tmp_path, defs), "127.0.0.1", 0)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
         chemin = f"/api/session/{SESSION_ID}/data"
@@ -835,7 +835,7 @@ def test_hote_etranger_refuse(serveur):
 
 def test_ecoute_tailscale_ne_repond_qu_aux_noms_donnes(store):
     server = make_server(store, "127.0.0.2", 0, ("nas.exemple.ts.net",))
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
         assert get(server, "/api/sessions", host="nas.exemple.ts.net:30130", address="127.0.0.2")[0] == 200
@@ -848,7 +848,7 @@ def test_ecoute_tailscale_ne_repond_qu_aux_noms_donnes(store):
 
 def test_ecoute_sur_autre_adresse_ne_filtre_pas(store):
     server = make_server(store, "0.0.0.0", 0)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
         assert get(server, "/api/sessions", host="192.168.1.20:8765")[0] == 200
@@ -957,7 +957,7 @@ def test_direct_envoie_les_nouvelles_lignes_puis_la_fin(tmp_path, defs):
     magasin = SessionStore(tmp_path, defs)
     server = webserver.ThreadingHTTPServer(("127.0.0.1", 0), webserver.make_handler(magasin, set(), poll=0.05))
     server.daemon_threads = True
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
         conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
@@ -991,7 +991,7 @@ def test_direct_entretient_la_connexion_et_supporte_la_deconnexion(tmp_path, def
     monkeypatch.setattr(sessions.time, "monotonic", lambda: float(next(horloge)))
     server = webserver.ThreadingHTTPServer(("127.0.0.1", 0), webserver.make_handler(magasin, set(), poll=0.01))
     server.daemon_threads = True
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
         conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
@@ -1155,7 +1155,7 @@ def test_trajet_recalcule_jamais_servi_depuis_l_ancien_cache(tmp_path, defs):
     session(chemin, defs, TRAJET[:40], mode="redecode")
     magasin = SessionStore(tmp_path, defs)
     server = make_server(magasin, "127.0.0.1", 0)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
         avant = get_json(server, f"/api/session/{SESSION_ID}/data")
@@ -1181,7 +1181,7 @@ def test_trajet_en_direct_jamais_garde(tmp_path, defs, monkeypatch):
     magasin.load_series(info)
     assert len(appels) == 2
     server = make_server(magasin, "127.0.0.1", 0)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
         assert get_json(server, f"/api/session/{SESSION_ID}/data")["session"]["live"]
@@ -1395,3 +1395,7 @@ def test_actions_du_conducteur_sur_la_page_d_un_trajet_seulement():
     trajet = stats.split("async function renderTripStats", 1)[1].split("\nasync function", 1)[0]
     tous = stats.split("async function renderAll", 1)[1]
     assert "splitCard(k), actionsCard(k)" in trajet and "actionsCard" not in tous and "daysCard" in tous
+
+
+def test_health_reports_the_build(serveur):
+    assert get_json(serveur, "/api/health") == {"ok": True, "build": "dev"}

@@ -168,7 +168,7 @@ def test_morceaux_refuses(tmp_path, card, first, body, message):
 def serveur(tmp_path):
     store = TripStore(tmp_path / "data", load(REELLES))
     server = make_ingest_server(store, TOKEN, "127.0.0.1", 0)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     yield server, store
     server.shutdown()
     server.server_close()

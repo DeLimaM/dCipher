@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from .. import build_id
 from ..core.archive import CARD_ID, SECTOR_SIZE, ArchiveFormatError
 from ..core.boardconfig import BoardConfigFile
 from ..core.pollplan import PollPlanError, poll_plan, poll_plan_text
@@ -179,7 +180,14 @@ def make_handler(store: TripStore, token: str, config: BoardConfigFile | None = 
             path = urlsplit(self.path).path
             if path == "/api/health":
                 # The board's clock comes from here; the laptop takes the vehicle counter calibration from it.
-                self._json({"ok": True, "now_ms": int(time.time() * 1000), "clock_offset_s": store.clock_offset()})
+                self._json(
+                    {
+                        "ok": True,
+                        "build": build_id(),
+                        "now_ms": int(time.time() * 1000),
+                        "clock_offset_s": store.clock_offset(),
+                    }
+                )
                 return
             file_match = SESSION_FILE_PATH.fullmatch(path)
             if path not in ("/api/sessions", "/api/trip-status", "/api/poll", "/api/config") and file_match is None:

@@ -422,7 +422,7 @@ On the laptop: `dcipher board status`, `sd`, `sd-check --erase` (`sync/board.py`
 
 | Method, route | Token | Body or parameters | Response |
 |---|---|---|---|
-| `GET /api/health` | no | | `ok`, `now_ms`, `clock_offset_s` |
+| `GET /api/health` | no | | `ok`, `build`, `now_ms`, `clock_offset_s` |
 | `PUT /api/trip` | yes | `sha256`, `boot`, `uptime_ms`, filtered capture, 32 MiB at most (unused by the board) | `sha256`, `session`, `decoded`, `duplicate`, `approximate_time` |
 | `PUT /api/archive` | yes | whole-bus archive: `card`, `first`, `count`, `sha256`, `boot` and `uptime_ms` (optional, for dating), `count` raw 4 KiB sectors, 1 MiB at most | `sha256`, `next` (next expected sector), `stored`, `duplicate`, `gaps`; 422: sector refused |
 | `POST /api/trip/live` | yes | filtered capture in progress (unused by the board): `boot`, `session`, `offset`, `uptime_ms`, binary chunk, 64 KiB at most | `offset`, `session` (open trip); 409: `offset` to resume from; 422: capture refused |

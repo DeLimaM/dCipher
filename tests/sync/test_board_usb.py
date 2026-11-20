@@ -77,7 +77,7 @@ def trajet(boot=1):
 def nas(tmp_path):
     store = TripStore(tmp_path / "nas", load(REELLES))
     server = make_ingest_server(store, TOKEN, "127.0.0.1", 0)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     env = tmp_path / "board.env"
     env.write_text(f"SYNC_URL=http://127.0.0.1:{server.server_address[1]}\nINGEST_TOKEN={TOKEN}\n")
     env.chmod(0o600)

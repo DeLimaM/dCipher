@@ -35,7 +35,7 @@ B = "20270102T100000Z"
 def nas(tmp_path):
     store = TripStore(tmp_path / "nas", load(REELLES))
     server = make_ingest_server(store, TOKEN, "127.0.0.1", 0)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     yield store, SyncConfig(f"http://127.0.0.1:{server.server_address[1]}", TOKEN), server
     server.shutdown()
     server.server_close()

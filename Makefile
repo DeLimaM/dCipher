@@ -1,0 +1,34 @@
+# Everyday commands. `make check` must pass before any deployment (deploy/nas/deploy.sh runs it).
+PY := .venv/bin/python
+RUFF := .venv/bin/ruff
+
+.PHONY: check check-fast lint test test-firmware test-js deploy deploy-rollback flash
+
+check: lint test test-firmware test-js
+
+# Short loop while coding: no coverage, stops at the first failure.
+check-fast: lint
+	$(PY) -m pytest -q --no-cov -x
+
+lint:
+	$(RUFF) check src tests banc firmware/tools
+	$(RUFF) format --check src tests banc firmware/tools
+
+test:
+	$(PY) -m pytest -q
+
+test-firmware:
+	$(MAKE) -s -C firmware/test/host
+
+test-js:
+	if [ -d tests/js ]; then node --test tests/js/; fi
+
+deploy:
+	deploy/nas/deploy.sh
+
+deploy-rollback:
+	deploy/nas/deploy.sh --rollback
+
+# WiCAN Pro over USB: PORT=/dev/ttyACM0 by default.
+flash:
+	firmware/flash.sh

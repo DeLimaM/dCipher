@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from .. import build_id
 from .analysis import (
     CounterRate,
 )
@@ -189,6 +190,8 @@ def make_handler(
                 stat = path.stat()
                 payload = responses.fetch(("static", name, stat.st_mtime_ns, stat.st_size), path.read_bytes)
                 self._deliver(HTTPStatus.OK, payload, content_type)
+            elif url.path == "/api/health":
+                self._json({"ok": True, "build": build_id()})
             elif url.path == "/api/sessions":
                 self._json(
                     {

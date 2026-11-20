@@ -78,8 +78,11 @@ domain name must be in `--allowed-host`, otherwise the dashboard refuses the req
    it can be regenerated, then set on the board again.
 
 **Updating the code, without sudo**: the code and `definitions.yaml` are read from `/mnt/apps/dCipher/src`, mounted
-read-only (`PYTHONPATH=/src/src`); the containers run `python -m dcipher.cli`, the image only provides Python. The
-`rsync` from step 3, the `chown` from step 2, then `app.redeploy` are enough.
+read-only (`PYTHONPATH=/src/src`); the containers run `python -m dcipher.cli`, the image only provides Python.
+`make deploy` (`deploy/nas/deploy.sh`) does it all: `make check`, copy of the running code to `src.prev`, the `rsync`
+from step 3, the build identifier (`git describe`) into `src/BUILD`, the `chown` from step 2, `app.redeploy`, then waits
+until `/api/health` of both services reports that build. If they do not within 60 s, `src.prev` is put back and
+redeployed. `make deploy-rollback` does the same by hand.
 
 **New image, sudo**: only if the Dockerfile or the dependencies change (`pyproject.toml`). Step 3, then change the tag
 in `compose.yaml` and `app.update`. The tag does not change as long as the image does not, even if the code or the
