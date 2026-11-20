@@ -9,21 +9,22 @@ Exchange diagrams: [`protocols.md`](protocols.md), sections 11 to 15. Code: `syn
 The board only sends the whole bus, as raw sectors of its archive (`../firmware/standalone.md`); **the NAS alone
 derives trips, signals and the live view from it**.
 
-- `server/ingest.py`: `PUT /api/archive?card&first&count&sha256&boot&uptime_ms`, with a token. Each chunk is checked
+- `server/ingest.py`: `PUT /api/archive?card&first&count&sha256&boot&uptime_ms`, with the board's token. Each chunk is checked
   in full (CRC, identifier, consecutive numbers) before being written (`core/archive.py`); each capture becomes
   `data/archive/<card>/<first sector>.bin`, in the `tripfile.py` format. A chunk sent again is recognised, no
   duplicate. Formats: `protocols.md`, sections 10, 11 and 13.
-- With `dcipher ingest --trips-from archive` (the NAS setting), each received chunk is split and decoded as it arrives
-  (`core/captures.py`, state in `data/bus/<card>/`): live view, trips and dashboard come from the whole bus. Dating a
+- Each received chunk is split and decoded as it arrives (`core/captures.py`, state in `data/bus/<card>/`): live
+  view, trips and dashboard come from the whole bus. Dating a
   capture: on its first received chunk (time anchor, same board boot thanks to `boot` and `uptime_ms`, vehicle minute
   counter, reception time), redated on its time anchor in the published trip.
 - `GET /api/poll?format=text`: the board's polling list, derived from `definitions.yaml` (`core/pollplan.py`).
 - `GET /api/config?format=text`: the board's settings that may change without flashing (networks, hotspot, Tailscale,
   polling off), from `--board-config` (`core/boardconfig.py`, `protocols.md`).
 - `POST /api/device`: board status in `status/device.json`. `GET /api/health` returns `now_ms`.
-- `PUT /api/trip` and `POST /api/trip/live` receive filtered captures, kept in `data/captures/`; with
-  `--trips-from captures` (the command's default), trips are derived from them and the archive is only stored. The
-  board does not use them.
+- Two tokens, one per client: `--token-file` for the board (archive, poll, config, device), `--laptop-token-file` for
+  the sync (sessions, session files). Each token only opens its own routes; the two must differ.
+- `--allow-from` (repeatable): client networks accepted, checked before the token; refused clients are logged, never
+  the token they sent.
 - An open trip's database uses a classic journal (no WAL): the dashboard reads it live from a read-only mount.
 - Captures are reread in blocks (`TripReader`) and a closed trip is written as a stream (`TripWriter`): the service's
   memory does not depend on trip length.
@@ -88,7 +89,7 @@ over USB: they go to the NAS over the network.
 `HEAD /api/session-file/<name>`). Nothing to run by hand: `banc/enregistrer.sh` syncs at the end, and the
 `dcipher-sync.timer` timer (`deploy/laptop/`, copied into `~/.config/systemd/user/`) runs every 15 min. Exit code 3 =
 NAS unreachable, normal when off the network. Settings in `board.env`: `SYNC_URL` (NAS address on the tailnet, falls
-back to `INGEST_URL`) and `INGEST_TOKEN`.
+back to `INGEST_URL`) and `SYNC_TOKEN` (the NAS's `config/laptop-token`, distinct from the board's token).
 
 - Closed list of files (`.log`, `.sqlite`, `.redecode.sqlite`, `.bin`, `.dids.json`): never `-wal`, `-shm`, nor a
   temporary file.
@@ -102,7 +103,7 @@ back to `INGEST_URL`) and `INGEST_TOKEN`.
   checks (`HEAD /api/session-file/<name>`) that its `.bin` and `.log` start with the laptop's; if so, the laptop takes
   `.bin`, `.log` and `.sqlite` from the NAS, all or none (downloaded then renamed together). Otherwise: conflict,
   nothing is downloaded. A trip redated between two publications does not extend byte for byte and stays in conflict.
-- The board's token also grants read access to trips: same network required (LAN or tailnet).
+- The board's token opens none of these routes: a token read from the board does not give access to the trips.
 - `dcipher` alias in `~/.zshrc`: without arguments, records (`banc/enregistrer.sh`); with arguments, same as the
   `dcipher` command.
 
@@ -123,5 +124,6 @@ cause and the call stack of a crash. Each new `boot` appends a line to `status/b
 
 Listen-only, PIDs are missing: `rpm_can`, `speed_can`, `torque_can`, `coolant_can`, `ambient_can` (broadcast frames,
 at most one sample per `min_period` when decoding) serve as fallback sources in `MEASURES`.
-Dashboard on another address: `--allowed-host` restricts the accepted names; on a non-writable folder, databases are
+Dashboard on another address: `--allowed-host` restricts the accepted names (`Host` header), `--allow-from` the
+client networks (source address); on a non-writable folder, databases are
 opened with `immutable=1`.

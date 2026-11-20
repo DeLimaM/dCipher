@@ -14,12 +14,15 @@ services:
       HOME: /tmp
       XDG_CACHE_HOME: /tmp
       PYTHONPATH: /src/src  # the code comes from the dataset, the image only brings Python
-    # Reachable through the NAS Tailscale IP and local IP. Listens on all interfaces, not on each address:
-    # startup does not depend on Tailscale. The --allowed-host filter refuses any other name or address.
+    # Listens on all interfaces, not on each address: startup does not depend on Tailscale. Clients accepted:
+    # the tailnet, the LAN, the NAS itself and the reverse proxy's docker network (nginx-proxy-manager).
+    # The --allowed-host filter refuses any other name in the Host header.
     command: ["python", "-m", "dcipher.cli", "dash", "--defs", "/src/definitions.yaml", "--out", "/data/sessions",
               "--host", "0.0.0.0", "--port", "30130",
               "--allowed-host", "100.99.89.56", "--allowed-host", "192.168.1.161",
               "--allowed-host", "dcipher.mdelima.fr",
+              "--allow-from", "100.64.0.0/10", "--allow-from", "192.168.1.0/24",
+              "--allow-from", "127.0.0.1", "--allow-from", "172.16.6.0/24",
               "--board-status", "/data/status/device.json"]
     volumes:
       - /mnt/apps/dCipher/data/sessions:/data/sessions:ro
@@ -34,12 +37,13 @@ services:
     read_only: true
     environment:
       PYTHONPATH: /src/src
-    # All interfaces, like dash: LAN for the board, Tailscale for the laptop sync. Token required.
-    # Trips drawn from the whole-bus archive; filtered captures are kept without producing trips.
+    # All interfaces, like dash: LAN and tailnet for the board, tailnet for the laptop sync. One token per
+    # client: ingest-token for the board, laptop-token for the sync.
     command: ["python", "-m", "dcipher.cli", "ingest", "--defs", "/src/definitions.yaml", "--root", "/data",
-              "--token-file", "/run/config/ingest-token", "--board-config", "/run/config/board.env",
+              "--token-file", "/run/config/ingest-token", "--laptop-token-file", "/run/config/laptop-token",
+              "--board-config", "/run/config/board.env",
               "--host", "0.0.0.0", "--port", "30131",
-              "--trips-from", "archive"]
+              "--allow-from", "100.64.0.0/10", "--allow-from", "192.168.1.0/24", "--allow-from", "127.0.0.1"]
     volumes:
       - /mnt/apps/dCipher/data:/data
       # The folder rather than each file: board.env may be missing (the board then keeps its own settings).

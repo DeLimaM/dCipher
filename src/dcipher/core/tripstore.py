@@ -1,8 +1,7 @@
-"""The data folder: received captures (`captures.py`), produced trips, hashes, time of a trip.
+"""The NAS data folder: whole-bus archive, trips cut from it, laptop session files, board status, trip dating.
 
-Trips come either from the board's filtered captures (`captures/`), or from the whole-bus archive
-(`archive/<card>/`, cut into `bus/<card>/`): `trips_from`. The other source is kept without producing trips.
-Used by the NAS reception service and by the laptop's USB import. No path to the bus.
+The archive (`archive/<card>/`, `archive.py`) is cut into trips under `bus/<card>/` (`captures.py`); trips are
+published in `sessions/`. Used by the NAS reception service. No path to the bus.
 """
 
 from __future__ import annotations
@@ -35,11 +34,9 @@ from .tripfile import (
     TIME_ANCHOR,
     VEHICLE_CLOCK,
     Trip,
-    TripFormatError,
     TripFrame,
     TripReader,
     TripTime,
-    parse_trip,
 )
 
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
@@ -72,20 +69,8 @@ CLOCK_RESET_SECONDS = 86400.0
 CLOCK_SEED_OFFSET_S = 1465097376.7
 
 
-TRIPS_FROM_CAPTURES, TRIPS_FROM_ARCHIVE = "captures", "archive"
-
-
 # Kept from each board boot in `status/boots.jsonl` (save_status).
 BOOT_FIELDS = ("received", "boot", "uptime_ms", "reset", "crash", "firmware")
-TRIPS_FROM = (TRIPS_FROM_CAPTURES, TRIPS_FROM_ARCHIVE)
-
-
-@dataclass(frozen=True)
-class Stored:
-    session_id: str
-    decoded: bool
-    duplicate: bool = False
-    approximate_time: bool = False
 
 
 def _atomic_bytes(path: Path, data: bytes) -> None:
@@ -125,33 +110,18 @@ class _Decoded:
 
 
 class TripStore:
-    def __init__(
-        self, root: Path, defs: Definitions, sessions: Path | None = None, trips_from: str = TRIPS_FROM_CAPTURES
-    ) -> None:
-        if trips_from not in TRIPS_FROM:
-            raise ValueError(f"source de trajets inconnue : {trips_from}")
+    """The data folder of the reception service: everything it receives and the trips it publishes."""
+
+    def __init__(self, root: Path, defs: Definitions) -> None:
         self.root = root
         self.defs = defs
-        self.trips_from = trips_from
-        self.sessions = sessions or root / "sessions"
-        self.rejected = root / "rejected"
-        self.index = root / "index"
+        self.sessions = root / "sessions"
         self.status = root / "status"
-        for folder in (self.sessions, self.rejected, self.index, self.status):
+        for folder in (self.sessions, self.status):
             folder.mkdir(parents=True, exist_ok=True)
-        self.captures = CaptureStore(
-            root / "captures",
-            self.sessions,
-            defs,
-            self._date,
-            self._allocate,
-            self._publish,
-            cut=trips_from == TRIPS_FROM_CAPTURES,
-        )
-        self.captures.resume()
         self.archive = ArchiveStore(root / "archive")
         self._bus: dict[str, CaptureStore] = {}
-        if trips_from == TRIPS_FROM_ARCHIVE and (root / "bus").is_dir():
+        if (root / "bus").is_dir():
             for folder in sorted((root / "bus").iterdir()):
                 if folder.is_dir():
                     self._bus_store(folder.name).resume()
@@ -166,32 +136,28 @@ class TripStore:
                 self._date,
                 self._allocate,
                 self._publish,
-                data_dir=self.root / "archive" / card,
+                self.root / "archive" / card,
             )
             self._bus[card] = store
         return store
 
-    def _stores(self) -> list[CaptureStore]:
-        return [self.captures, *self._bus.values()]
-
     def receive_archive(
         self, card: str, first: int, body: bytes, boot: int = 0, uptime_ms: int = 0, now: float | None = None
     ) -> ArchiveResult:
-        """A chunk of the whole-bus archive: kept, then cut into trips if it is the chosen source."""
+        """A chunk of the whole-bus archive: kept, then cut into trips."""
         result = self.archive.receive(card, first, body)
-        if self.trips_from == TRIPS_FROM_ARCHIVE:
-            bus = self._bus_store(card)
-            for stem, offset, data in result.written:
-                bus.received(stem, offset, data, boot, uptime_ms, now)
+        bus = self._bus_store(card)
+        for stem, offset, data in result.written:
+            bus.received(stem, offset, data, boot, uptime_ms, now)
         return result
 
     def session_ids(self) -> set[str]:
         """The trips being received, to keep away from sync: they will still change."""
-        return set().union(*(store.session_ids() for store in self._stores()))
+        return set().union(*(store.session_ids() for store in self._bus.values()))
 
     def settle(self, now: float | None = None) -> None:
         """To call regularly: the board may have lost power without saying anything."""
-        for store in self._stores():
+        for store in self._bus.values():
             store.settle(now)
 
     def _date(self, trip: Trip, boot_id: int, uptime_ms: int, now: float) -> TripTime:
@@ -200,7 +166,7 @@ class TripStore:
     def _allocate(self, start: float) -> str:
         return self._free_id(start)[0]
 
-    def _publish(self, session_id: str, built: Path, truncated: bool, time_info: TripTime) -> bool:
+    def _publish(self, session_id: str, built: Path, truncated: bool, time_info: TripTime) -> None:
         """A trip the cutting just closed: the original first, the decoding is redone."""
         trip_file = self.sessions / f"{session_id}.bin"
         built.replace(trip_file)
@@ -208,11 +174,9 @@ class TripStore:
         try:
             self._decode(session_id, trip_file, truncated, time_info, found)
         except (sqlite3.Error, OSError, ValueError) as exc:
-            print(f"ingest: décodage impossible de {session_id} : {exc}", flush=True)
-            return False
+            print(f"ingest: cannot decode {session_id}: {exc}", flush=True)
         finally:
             self.calibrate(found.clock_reading, time_info)
-        return True
 
     def _free_id(self, start: float) -> tuple[str, float]:
         """One more second if the identifier is taken: two trips never overwrite each other."""
@@ -267,7 +231,7 @@ class TripStore:
             iface=IFACE,
             mode=trip.mode,
             raw_file=f"{session_id}.log",
-            tool_version=f"{__version__} carte {trip.firmware}",
+            tool_version=f"{__version__} board {trip.firmware}",
             started_utc=utc_iso(start),
         )
         raw = RawLog(base.with_suffix(".log"))
@@ -284,11 +248,11 @@ class TripStore:
                 extra.append(Event(start + record.ms / 1000, record.kind, record.detail))
         raw.close()
         if truncated:
-            extra.append(Event(start + found.duration_s, "truncated_trip", "dernier enregistrement coupé"))
+            extra.append(Event(start + found.duration_s, "truncated_trip", "last record cut"))
         if approximate:
-            extra.append(Event(start, "time_approx", "la carte a redémarré depuis le trajet : heure approchée"))
+            extra.append(Event(start, "time_approx", "board restarted since the trip: approximate time"))
         if time_info.source == VEHICLE_CLOCK:
-            extra.append(Event(start, "time_vehicle_clock", "date tirée du compteur de minutes du véhicule"))
+            extra.append(Event(start, "time_vehicle_clock", "date drawn from the vehicle minute counter"))
         recorder.add_events(extra)
         db.close(ended_utc=utc_iso(start + found.duration_s))
         # The dashboard reads from a read-only mount: no more WAL on a finished trip.
@@ -296,27 +260,6 @@ class TripStore:
             conn.execute("PRAGMA journal_mode=DELETE")
         conn.close()
         temp.replace(base.with_suffix(".sqlite"))
-
-    def store(self, body: bytes, boot_id: int, uptime_ms: int, now: float | None = None, settle: bool = True) -> Stored:
-        """A whole capture. `settle` false (reception service): the open trip waits for a possible continuation."""
-        digest = hashlib.sha256(body).hexdigest()
-        marker = self.index / digest
-        if marker.exists():  # acknowledgement lost: the board sends the same capture again
-            return Stored(marker.read_text(encoding="ascii").strip(), True, duplicate=True)
-        now = time.time() if now is None else now
-        try:
-            trip = parse_trip(body)
-            time_info = trip_start(trip, boot_id, uptime_ms, now, self.clock_offset())
-            sessions, decoded = self.captures.finish(trip, body, time_info, now)
-        except TripFormatError:
-            _atomic_bytes(self.rejected / f"{digest}.bin", body)
-            marker.write_text(f"rejected-{digest[:12]}\n", encoding="ascii")
-            return Stored(f"rejected-{digest[:12]}", False)
-        if settle:
-            sessions, decoded = self.captures.flush()
-        session_id = sessions[-1] if sessions else f"capture-{trip.boot_id}-{trip.session}"
-        marker.write_text(f"{session_id}\n", encoding="ascii")
-        return Stored(session_id, decoded, approximate_time=time_info.approximate)
 
     def list_files(self) -> list[dict[str, Any]]:
         """Inventory for sync: the size is enough to compare files that no longer change."""
@@ -357,25 +300,12 @@ class TripStore:
             if target.exists() and not name.endswith(REPLACEABLE_SUFFIX):
                 with target.open("rb") as existing:
                     same = hashlib.file_digest(existing, "sha256").hexdigest() == sha256
-                if same:
-                    self._remember_trip(name, sha256)
                 return SAME if same else CONFLICT
             os.utime(temp, ns=(mtime_ns, mtime_ns))
             temp.replace(target)
-            self._remember_trip(name, sha256)
             return STORED
         finally:
             temp.unlink(missing_ok=True)
-
-    def _remember_trip(self, name: str, sha256: str) -> None:
-        """A trip that came through the laptop: if the board also sends it over its Wi-Fi, it must not be duplicated."""
-        marker = self.index / sha256
-        if name.endswith(".bin") and not marker.exists():
-            marker.write_text(f"{name.split('.', 1)[0]}\n", encoding="ascii")
-
-    def known_trip(self, sha256: str) -> str | None:
-        marker = self.index / sha256
-        return marker.read_text(encoding="ascii").strip() if marker.exists() else None
 
     def save_status(self, status: dict[str, Any], now: float | None = None) -> None:
         """Last board status (`device.json`); on each new boot, one more line in `boots.jsonl`.

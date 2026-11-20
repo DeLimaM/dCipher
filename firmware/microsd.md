@@ -76,5 +76,5 @@ internal memory.
 - Each capture becomes `archive/<card>/<number of the first sector>.bin`, readable by `parse_trip`. A gap closes the
   current capture; the continuation without a start is set aside (`orphans` in `state.json`). A chunk sent again:
   ignored (`duplicate`). A cut between data and state: repaired on the next chunk.
-- With `dcipher ingest --trips-from archive` (the NAS setting, `deploy/nas/compose.yaml`), trips, the live view and
-  the dashboard are derived from the archive (`../docs/sync.md`).
+- On the NAS (`dcipher ingest`), trips, the live view and the dashboard are derived from the archive
+  (`../docs/sync.md`).

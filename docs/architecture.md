@@ -107,15 +107,15 @@ flowchart TB
     end
 
     subgraph INGEST["ingest container: user 568, read-only root"]
-        I1["python -m dcipher.cli ingest<br/>0.0.0.0:30131, token required"]
+        I1["python -m dcipher.cli ingest<br/>0.0.0.0:30131, one token per client"]
     end
 
     subgraph DATASET["Dataset apps/dCipher on SSD"]
         SRC[("src/<br/>copy of the repository")]
         SESSIONS[("data/sessions/")]
         STATUS[("data/status/")]
-        OTHER[("data/archive/, data/bus/, data/captures/,<br/>data/rejected/, data/index/")]
-        TOKEN[("config/ingest-token,<br/>config/board.env")]
+        OTHER[("data/archive/, data/bus/")]
+        TOKEN[("config/ingest-token, config/laptop-token,<br/>config/board.env")]
     end
 
     HETZNER[("Hetzner<br/>cloudsync task 3, 00:00<br/>encrypted, data/ only")]
@@ -154,12 +154,16 @@ flowchart LR
 
     subgraph SERVICES["Services"]
         direction TB
+        CHECKA{"Source in<br/>--allow-from?"}
         CHECKH{"Host in<br/>--allowed-host?"}
-        CHECKT{"Valid Bearer<br/>token?"}
+        CHECKT{"Bearer token<br/>with the route's scope?"}
         DASH["dash :30130<br/>no authentication"]
         INGEST["ingest :30131"]
         R403["403"]
         R401["401"]
+        CHECKA -->|no| R403
+        CHECKA -->|"yes, dash"| CHECKH
+        CHECKA -->|"yes, ingest"| CHECKT
         CHECKH -->|yes| DASH
         CHECKH -->|no| R403
         CHECKT -->|yes| INGEST
@@ -171,13 +175,15 @@ flowchart LR
     LAPTOP --> TS
     USER --> LAN
     USER --> TS
-    LAN --> CHECKH
-    TS --> CHECKH
-    LAN --> CHECKT
-    TS --> CHECKT
+    LAN --> CHECKA
+    TS --> CHECKA
 ```
 
-`GET /api/health` is the only `ingest` route without a token: the board reads the time from it. The dashboard has no authentication: only the local network and the Tailscale ACLs restrict access, and the host name filter blocks DNS rebinding.
+Both services share `core/web.py`: declarative routes, source address filter, `Host` filter, token scopes, JSON
+errors, ETag and gzip. `GET /api/health` is the only `ingest` route without a token: the board reads the time from it.
+The board's token opens the board's routes only, the laptop's token the sync routes only. The dashboard has no
+authentication: the source address filter (tailnet, LAN, the NAS itself, the reverse proxy's docker network), the
+Tailscale ACLs and the host name filter (DNS rebinding) restrict access.
 
 ## 5. Python modules
 
@@ -405,15 +411,13 @@ One database per session, written in WAL mode. The `sample_signal_ts (signal, ts
 
 /mnt/apps/dCipher/
 ├── src/                 the code that runs
-├── config/ingest-token  shared with the board, 32 characters at least
+├── config/ingest-token  the board's token, 32 characters at least
+├── config/laptop-token  the laptop's token (dcipher sync), distinct from the board's
 ├── config/board.env     board settings served at /api/config (optional)
 └── data/                only what cannot be replaced: backed up
     ├── sessions/
     ├── archive/         whole bus sent by the board
     ├── bus/             splitting of the archive into trips
-    ├── captures/        filtered captures (unused by the board)
-    ├── rejected/        unreadable received files, kept
-    ├── index/           one SHA-256 hash per received file
     └── status/          device.json, boots.jsonl, clock.json
 ```
 

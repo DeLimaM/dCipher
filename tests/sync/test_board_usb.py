@@ -1,17 +1,11 @@
 """Board over USB: dialogue with the (simulated) board, status of the board and its archive, microSD."""
 
-import hashlib
-import threading
 import types
 from pathlib import Path
 
 import pytest
-from test_ingest import TOKEN, TRAJET, appel, trip_bytes
 
 from dcipher import cli
-from dcipher.core.definitions import load
-from dcipher.core.tripstore import TripStore
-from dcipher.server.ingest import make_ingest_server
 from dcipher.sync import board as board_module
 from dcipher.sync import commands as sync_commands
 from dcipher.sync.board import Board, BoardError, BoardInfo, open_port
@@ -67,23 +61,6 @@ class CarteSimulee:
             self.delais.append(self.timeout)
             return f"{self.xt}\r".encode()
         return b"XE unknown\r"
-
-
-def trajet(boot=1):
-    return trip_bytes(TRAJET, boot=boot)
-
-
-@pytest.fixture
-def nas(tmp_path):
-    store = TripStore(tmp_path / "nas", load(REELLES))
-    server = make_ingest_server(store, TOKEN, "127.0.0.1", 0)
-    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-    env = tmp_path / "board.env"
-    env.write_text(f"SYNC_URL=http://127.0.0.1:{server.server_address[1]}\nINGEST_TOKEN={TOKEN}\n")
-    env.chmod(0o600)
-    yield store, env, server
-    server.shutdown()
-    server.server_close()
 
 
 @pytest.fixture
@@ -267,42 +244,3 @@ def test_carte_absente(monkeypatch, capsys):
     monkeypatch.setattr(sync_commands, "open_port", absente)
     assert lance("status") == 2
     assert "not found" in capsys.readouterr().err
-
-
-# ------------------------------------------- NAS side: trip held ----
-
-
-def test_etat_d_un_trajet(nas):
-    store, _, server = nas
-    corps = trajet(1)
-    sha = hashlib.sha256(corps).hexdigest()
-    assert appel(server, "GET", f"/api/trip-status?sha256={sha}") == (200, {"known": False, "session": None})
-    resultat = store.store(corps, 1, 1000)
-    assert appel(server, "GET", f"/api/trip-status?sha256={sha}") == (
-        200,
-        {"known": True, "session": resultat.session_id},
-    )
-    assert appel(server, "GET", f"/api/trip-status?sha256={sha}", token="faux")[0] == 401
-    assert appel(server, "GET", "/api/trip-status?sha256=abc")[0] == 400
-
-
-def test_fichier_illisible_n_est_pas_un_trajet_detenu(nas):
-    store, _, server = nas
-    corps = b"pas un trajet du tout, vraiment pas, assez long ici"
-    store.store(corps, 1, 1)
-    sha = hashlib.sha256(corps).hexdigest()
-    assert appel(server, "GET", f"/api/trip-status?sha256={sha}")[1]["known"] is False
-
-
-def test_bin_recu_du_laptop_memorise_meme_deja_present(nas):
-    store, _, server = nas
-    nom = "20270101T100000Z.bin"
-    corps = trajet(2)
-    sha = hashlib.sha256(corps).hexdigest()
-    (store.sessions / nom).write_bytes(corps)
-    assert appel(server, "PUT", f"/api/session-file/{nom}?sha256={sha}&mtime_ns=1", corps)[1]["outcome"] == "same"
-    assert store.known_trip(sha) == "20270101T100000Z"
-    sql = "20270101T100000Z.sqlite"
-    sha2 = hashlib.sha256(b"abc").hexdigest()
-    appel(server, "PUT", f"/api/session-file/{sql}?sha256={sha2}&mtime_ns=1", b"abc")
-    assert store.known_trip(sha2) is None  # only the .bin identifies a trip

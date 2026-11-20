@@ -1,0 +1,134 @@
+"""Test data shared by the NAS-side tests: board records, whole-bus archive sectors, a running ingest service."""
+
+import contextlib
+import http.client
+import json
+import struct
+import threading
+import zlib
+from pathlib import Path
+
+from dcipher.core.archive import FLAG_FIRST, PAYLOAD_MAX, SECTOR_SIZE
+from dcipher.core.boardconfig import BoardConfigFile
+from dcipher.core.captures import SETTLE_SECONDS
+from dcipher.core.definitions import load
+from dcipher.core.tripfile import HEADER, MAGIC
+from dcipher.core.tripstore import TripStore
+from dcipher.server.ingest import make_ingest_server, token_access
+
+REELLES = Path(__file__).resolve().parents[1] / "definitions.yaml"
+BOARD_TOKEN = "b" * 40
+LAPTOP_TOKEN = "l" * 40
+CARD = "0a0b0c0d"
+CARD_ID = 0x0A0B0C0D
+NOW = 1_800_000_000.0
+
+
+def varint(value):
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        out.append(byte | (0x80 if value else 0))
+        if not value:
+            return bytes(out)
+
+
+def frame(delay, can_id, data):
+    return varint(delay) + (len(data) << 11 | can_id).to_bytes(2, "little") + data
+
+
+def event(delay, kind, payload=b"\x01"):
+    return varint(delay) + (0x8000 | kind).to_bytes(2, "little") + bytes([len(payload)]) + payload
+
+
+def moteur(delai, regime=1600):
+    return frame(delai, 0x186, (regime * 8).to_bytes(2, "big") + bytes(6))
+
+
+def vitesse(delai):
+    return frame(delai, 0x354, bytes.fromhex("0FA0"))  # 40.00 km/h
+
+
+def autre(delai, can_id=0x123):
+    """Frame missing from definitions.yaml: a filter would have dropped it."""
+    return frame(delai, can_id, bytes(range(8)))
+
+
+def trip_bytes(records=b"", boot=7, start=1000, mode=1, firmware=b"t1", session=3):
+    return HEADER.pack(MAGIC, 1, mode, 0, boot, session, start, firmware) + records
+
+
+def capture(records, session=1, boot=7, start=1000, mode=0):
+    return trip_bytes(records, boot, start, mode, b"auto-20-wican", session)
+
+
+# A short drive with a read request answered and an event: engine speed, broadcast speed, PID 0D.
+TRAJET = b"".join(
+    [
+        frame(0, 0x186, bytes.fromhex("3200400000000000")),  # 1600 rpm: the trip starts here
+        frame(0, 0x354, bytes.fromhex("0FA0")),  # 40.00 km/h
+        frame(100, 0x186, bytes.fromhex("3200400000000000")),
+        frame(100, 0x7E8, bytes.fromhex("03410D2A55555555")),  # PID 0D: 42 km/h
+        event(50, 1, b"\x02\x00\x00\x00"),
+        frame(50, 0x5DE, bytes.fromhex("0000000000000002")),
+    ]
+)
+
+
+# One minute of whole bus: engine speed every 100 ms, other frames in between.
+ROULAGE = b"".join(moteur(50) + autre(25) + autre(25, 0x7FF) for _ in range(600))
+
+
+def sector(seq, payload, session=1, flags=0):
+    head = struct.pack("<IIIIHBB", 0x52414344, CARD_ID, seq, session, len(payload), flags, 0)
+    raw = head + struct.pack("<I", zlib.crc32(payload, zlib.crc32(head))) + b"\xff" * 8 + payload
+    return raw + bytes(SECTOR_SIZE - len(raw))
+
+
+def sectors(body, first, session=1):
+    """A capture split into sectors, the first one flagged: (sectors, number of the next one)."""
+    parts = [body[i : i + PAYLOAD_MAX] for i in range(0, len(body), PAYLOAD_MAX)]
+    raw = b"".join(sector(first + k, p, session, FLAG_FIRST if k == 0 else 0) for k, p in enumerate(parts))
+    return raw, first + len(parts)
+
+
+def bus_store(tmp_path):
+    return TripStore(tmp_path / "data", load(REELLES))
+
+
+def bins(store):
+    return sorted(store.sessions.glob("*.bin"))
+
+
+def publish(store, body, first=1, *, session=1, boot=7, uptime_ms=61000, now=NOW):
+    """Sends a whole capture through the archive, then lets the trip close: (published ids, next sector)."""
+    raw, following = sectors(body, first, session)
+    before = {b.stem for b in bins(store)}
+    store.receive_archive(CARD, first, raw, boot, uptime_ms, now)
+    store.settle(now + SETTLE_SECONDS)
+    return sorted({b.stem for b in bins(store)} - before), following
+
+
+@contextlib.contextmanager
+def ingest_server(store, config_path=None, log=None):
+    """The reception service on a free port, board and laptop tokens set."""
+    access = token_access(BOARD_TOKEN, LAPTOP_TOKEN)
+    server = make_ingest_server(store, access, "127.0.0.1", 0, BoardConfigFile(config_path, BOARD_TOKEN.encode()), log)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def call(server, method, path, body=b"", *, token=BOARD_TOKEN, headers=None):
+    """One request: (status, JSON body or None)."""
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+    conn.request(method, path, body=body, headers={"Authorization": f"Bearer {token}", **(headers or {})})
+    response = conn.getresponse()
+    raw = response.read()
+    conn.close()
+    return response.status, json.loads(raw) if raw else None

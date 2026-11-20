@@ -418,24 +418,23 @@ On the laptop: `dcipher board status`, `sd`, `sd-check --erase` (`sync/board.py`
 
 ## 13. HTTP reception
 
-`ingest` service, port 30131. Plain HTTP, `Authorization: Bearer …` token.
+`ingest` service, port 30131. Plain HTTP, `Authorization: Bearer …` token. Two tokens, each opening only its own
+routes: `board` (`--token-file`) and `laptop` (`--laptop-token-file`, `SYNC_TOKEN` on the laptop). Checks, in order:
+source address (`--allow-from`, 403), method (405 with `Allow`), route (404), token (401).
 
 | Method, route | Token | Body or parameters | Response |
 |---|---|---|---|
 | `GET /api/health` | no | | `ok`, `build`, `now_ms`, `clock_offset_s` |
-| `PUT /api/trip` | yes | `sha256`, `boot`, `uptime_ms`, filtered capture, 32 MiB at most (unused by the board) | `sha256`, `session`, `decoded`, `duplicate`, `approximate_time` |
-| `PUT /api/archive` | yes | whole-bus archive: `card`, `first`, `count`, `sha256`, `boot` and `uptime_ms` (optional, for dating), `count` raw 4 KiB sectors, 1 MiB at most | `sha256`, `next` (next expected sector), `stored`, `duplicate`, `gaps`; 422: sector refused |
-| `POST /api/trip/live` | yes | filtered capture in progress (unused by the board): `boot`, `session`, `offset`, `uptime_ms`, binary chunk, 64 KiB at most | `offset`, `session` (open trip); 409: `offset` to resume from; 422: capture refused |
-| `POST /api/device` | yes | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash; `config`: etags of the settings `applied` and `stored`); new `boot`: line appended to `status/boots.jsonl` | `ok` |
-| `GET /api/sessions` | yes | | `files`: name, size, date |
-| `GET /api/trip-status` | yes | `sha256` | `known`, `session` |
-| `GET /api/poll` | yes | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the list held | polling list, `ETag` header; 304: unchanged; 400: unknown format; 503: list refused by the NAS |
-| `GET /api/config` | yes | `format=text` (required); `If-None-Match` (optional): `etag` of the settings held | board settings, `ETag` header; 304: unchanged; 400: other format; 404: no settings file; 503: settings refused by the NAS |
-| `PUT /api/session-file/name` | yes | `sha256`, `mtime_ns`, 8 GiB at most | `sha256`, `outcome` |
-| `GET /api/session-file/name` | yes | | file, `X-Content-SHA256`, `X-Mtime-Ns` |
-| `HEAD /api/session-file/name` | yes | `prefix_size`, `prefix_sha256`: start of the laptop's copy | 200: the file starts with these bytes; 409: no; never a body |
+| `PUT /api/archive` | board | whole-bus archive: `card`, `first`, `count`, `sha256`, `boot` and `uptime_ms` (optional, for dating), `count` raw 4 KiB sectors, 1 MiB at most | `sha256`, `next` (next expected sector), `stored`, `duplicate`, `gaps`; 422: sector refused |
+| `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash; `config`: etags of the settings `applied` and `stored`); new `boot`: line appended to `status/boots.jsonl` | `ok` |
+| `GET /api/sessions` | laptop | | `files`: name, size, date |
+| `GET /api/poll` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the list held | polling list, `ETag` header; 304: unchanged; 400: unknown format; 503: list refused by the NAS |
+| `GET /api/config` | board | `format=text` (required); `If-None-Match` (optional): `etag` of the settings held | board settings, `ETag` header; 304: unchanged; 400: other format; 404: no settings file; 503: settings refused by the NAS |
+| `PUT /api/session-file/name` | laptop | `sha256`, `mtime_ns`, 8 GiB at most | `sha256`, `outcome` |
+| `GET /api/session-file/name` | laptop | | file, `X-Content-SHA256`, `X-Mtime-Ns` |
+| `HEAD /api/session-file/name` | laptop | `prefix_size`, `prefix_sha256`: start of the laptop's copy | 200: the file starts with these bytes; 409: no; never a body |
 
-Error codes: 400 parameter, 401 token, 404 unknown, 409 different file already present, 411 length missing, 413 too large, 422 wrong hash.
+Error codes: 400 parameter, 401 token, 403 source address, 404 unknown, 405 method, 409 different file already present, 411 length missing, 413 too large, 422 wrong hash. Errors are JSON: `{"error": "…"}`.
 
 **Polling list** (`GET /api/poll`, `core/pollplan.py`): the board's read requests, derived from `definitions.yaml`, so
 they can change without flashing. Each request goes through the whitelist again; the board keeps its own, fixed in the
@@ -485,7 +484,7 @@ boot. `etag`: hash of the content keyed with the ingest token (it shows on the d
 | `WIFI_SSID` / `WIFI_PASS`, `WIFI_SSID_1` to `_3` / `WIFI_PASS_n` | known networks added after the provisioned ones, four in all; a provisioned name is never replaced |
 | `HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL` (all four or none) | replace the provisioned hotspot and Tailscale settings |
 | `POLL` | `0` turns polling off; `1` keeps it only if the provisioning allowed it: the NAS never turns transmission on |
-| `INGEST_URL`, `INGEST_TOKEN`, `BENCH`; `SYNC_URL` | ignored: provisioning only, so a mistake on the NAS cannot cut the board off from it; laptop only |
+| `INGEST_URL`, `INGEST_TOKEN`, `BENCH`; `SYNC_URL`, `SYNC_TOKEN` | ignored: provisioning only, so a mistake on the NAS cannot cut the board off from it; laptop only |
 
 Unknown keys, a key given twice, a lone SSID or password, an SSID over 32 bytes, a password outside 8 to 64 bytes, a
 `TS_URL` other than `http://` or a text form beyond 2,048 bytes: refused (503, error naming the key, never its value).

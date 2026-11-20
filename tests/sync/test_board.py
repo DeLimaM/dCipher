@@ -8,13 +8,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from test_ingest import NOW, TOKEN, TRAJET, appel, event, frame, trip_bytes
+from tripdata import NOW, TRAJET, bus_store, call, capture, event, frame, ingest_server, publish, trip_bytes
 
 from dcipher import cli
 from dcipher.core.definitions import load
 from dcipher.core.tripfile import MIN_ANCHOR_MS, parse_trip
 from dcipher.core.tripstore import TripStore, trip_start
-from dcipher.server.ingest import make_ingest_server
 from dcipher.viewer import boardstatus
 from dcipher.viewer.boardstatus import age_text, read_status, summarize
 from dcipher.viewer.sessions import SessionStore
@@ -319,25 +318,19 @@ def test_repere_dans_le_futur_ignore():
 
 
 def test_repere_absent_des_evenements_de_la_session(tmp_path):
-    magasin = TripStore(tmp_path, load(REELLES))
-    resultat = magasin.store(trip_bytes(repere(0, HEURE_MS) + TRAJET, boot=1), 2, 1000, now=NOW)
-    assert not resultat.approximate_time
-    assert resultat.session_id == datetime.fromtimestamp(HEURE_MS / 1000, UTC).strftime("%Y%m%dT%H%M%SZ")
-    lecteur = SessionStore(tmp_path / "sessions", load(REELLES))
-    comptes = lecteur.session_events(lecteur.find(resultat.session_id))["counts"]
-    assert "time_anchor" not in comptes and comptes["rx_overrun"] == 1
+    magasin = bus_store(tmp_path)
+    (session_id,), _ = publish(magasin, capture(repere(0, HEURE_MS) + TRAJET, boot=1), boot=2, uptime_ms=1000)
+    assert session_id == datetime.fromtimestamp(HEURE_MS / 1000, UTC).strftime("%Y%m%dT%H%M%SZ")
+    lecteur = SessionStore(magasin.sessions, load(REELLES))
+    comptes = lecteur.session_events(lecteur.find(session_id))["counts"]
+    assert "time_anchor" not in comptes and "time_approx" not in comptes and comptes["rx_overrun"] == 1
 
 
 def test_sante_donne_l_heure(tmp_path):
-    server = make_ingest_server(TripStore(tmp_path, load(REELLES)), TOKEN, "127.0.0.1", 0)
-    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-    try:
-        code, reponse = appel(server, "GET", "/api/health", token="sans importance")
-        assert code == 200 and reponse["ok"] is True
-        assert abs(reponse["now_ms"] / 1000 - time.time()) < 5
-    finally:
-        server.shutdown()
-        server.server_close()
+    with ingest_server(bus_store(tmp_path)) as server:
+        code, reponse = call(server, "GET", "/api/health", token="sans importance")
+    assert code == 200 and reponse["ok"] is True
+    assert abs(reponse["now_ms"] / 1000 - time.time()) < 5
 
 
 def test_module_documente_les_champs_de_l_envoi():
@@ -389,47 +382,52 @@ def magasin(tmp_path):
     return TripStore(tmp_path, load(REELLES))
 
 
+def envoie(magasin, corps, boot, now, premier=1):
+    """A capture sent at the next boot of the board (99), without the time: (published ids, next sector)."""
+    return publish(
+        magasin, capture(corps, boot=boot, session=premier), premier, session=premier, boot=99, uptime_ms=1, now=now
+    )
+
+
 def test_trajet_hors_wifi_date_par_le_compteur(magasin, tmp_path):
     magasin.set_clock_offset(OFFSET)
-    resultat = magasin.store(trip_bytes(trame_350(0) + TRAJET, boot=1), 99, 1, now=QUAND + 3600)
-    assert not resultat.approximate_time
-    assert resultat.session_id == datetime.fromtimestamp(QUAND, UTC).strftime("%Y%m%dT%H%M%SZ")
-    lecteur = SessionStore(tmp_path / "sessions", load(REELLES))
-    comptes = lecteur.session_events(lecteur.find(resultat.session_id))["counts"]
+    (session_id,), _ = envoie(magasin, trame_350(0) + TRAJET, 1, QUAND + 3600)
+    assert session_id == datetime.fromtimestamp(QUAND, UTC).strftime("%Y%m%dT%H%M%SZ")
+    lecteur = SessionStore(magasin.sessions, load(REELLES))
+    comptes = lecteur.session_events(lecteur.find(session_id))["counts"]
     assert comptes["time_vehicle_clock"] == 1 and "time_approx" not in comptes
 
 
 def test_deux_trajets_hors_wifi_gardent_leur_ordre(magasin):
     magasin.set_clock_offset(OFFSET)
-    ancien = magasin.store(trip_bytes(trame_350(0, COMPTEUR) + TRAJET, boot=1), 99, 1, now=QUAND + 7200)
-    recent = magasin.store(trip_bytes(trame_350(0, COMPTEUR + 40) + TRAJET, boot=2), 99, 1, now=QUAND + 7200)
-    assert ancien.session_id < recent.session_id
+    (ancien,), suivant = envoie(magasin, trame_350(0, COMPTEUR) + TRAJET, 1, QUAND + 7200)
+    (recent,), _ = envoie(magasin, trame_350(0, COMPTEUR + 40) + TRAJET, 2, QUAND + 7200, suivant)
+    assert ancien < recent
 
 
 def test_calage_par_un_trajet_bien_date(magasin):
     assert magasin.clock_offset() == pytest.approx(OFFSET)  # starting value, drawn from the captures
     heure = int((QUAND + 17) * 1000)
-    magasin.store(trip_bytes(repere(0, heure) + trame_350(0) + TRAJET, boot=1), 99, 1, now=QUAND + 3600)
+    envoie(magasin, repere(0, heure) + trame_350(0) + TRAJET, 1, QUAND + 3600)
     assert magasin.clock_offset() == pytest.approx(OFFSET + 17)
 
 
 def test_un_vieux_trajet_ne_recule_pas_le_calage(magasin):
-    magasin.store(trip_bytes(repere(0, int(QUAND * 1000)) + trame_350(0) + TRAJET, boot=1), 99, 1, now=QUAND + 9)
+    _, suivant = envoie(magasin, repere(0, int(QUAND * 1000)) + trame_350(0) + TRAJET, 1, QUAND + 9)
     ancien = COMPTEUR - 1000
     corps = repere(0, int((OFFSET + ancien * 60 + 30) * 1000)) + trame_350(0, ancien) + TRAJET
-    magasin.store(trip_bytes(corps, boot=2), 99, 1, now=QUAND + 9)
+    envoie(magasin, corps, 2, QUAND + 9, suivant)
     assert magasin.clock_offset() == pytest.approx(OFFSET)
 
 
 def test_compteur_remis_a_zero_recale_quand_meme(magasin):
-    magasin.store(trip_bytes(repere(0, int(QUAND * 1000)) + trame_350(0) + TRAJET, boot=1), 99, 1, now=QUAND + 9)
-    corps = repere(0, int(QUAND * 1000)) + trame_350(0, 50) + TRAJET
-    magasin.store(trip_bytes(corps, boot=2), 99, 1, now=QUAND + 9)
+    _, suivant = envoie(magasin, repere(0, int(QUAND * 1000)) + trame_350(0) + TRAJET, 1, QUAND + 9)
+    envoie(magasin, repere(0, int(QUAND * 1000)) + trame_350(0, 50) + TRAJET, 2, QUAND + 9, suivant)
     assert magasin.clock_offset() == pytest.approx(QUAND - 50 * 60)
 
 
 def test_sans_compteur_rien_a_caler(magasin):
-    magasin.store(trip_bytes(repere(0, int(QUAND * 1000)) + TRAJET, boot=1), 99, 1, now=QUAND + 9)
+    envoie(magasin, repere(0, int(QUAND * 1000)) + TRAJET, 1, QUAND + 9)
     assert not (magasin.status / "clock.json").exists()
 
 

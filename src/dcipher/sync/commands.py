@@ -123,7 +123,7 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     ):
         y = sub.add_parser(name, help=label)
         y.add_argument("--out", type=Path, default=DEFAULT_OUT, help="sessions folder")
-        y.add_argument("--env", type=Path, default=DEFAULT_ENV, help="file holding SYNC_URL and INGEST_TOKEN")
+        y.add_argument("--env", type=Path, default=DEFAULT_ENV, help="file holding SYNC_URL and SYNC_TOKEN")
         y.add_argument("--dry-run", action="store_true", help="show what would be copied")
         y.set_defaults(func=cmd_sync, direction=direction)
 
