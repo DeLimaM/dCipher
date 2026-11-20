@@ -197,3 +197,43 @@ def test_cle_d_une_autre_version(tmp_path):
     assert cache.get("a.sqlite", "totals", "1-2") == [1]
     assert cache.get("a.sqlite", "totals", "1-3") is None and cache.get("b.sqlite", "totals", "1-2") is None
     assert TripCache(tmp_path / "absent").purge(set()) == 0
+
+
+def test_lire_un_trajet_fini_ne_cree_rien_a_cote(racine, defs):
+    avant = sorted(p.name for p in racine.iterdir())
+    calcul(racine, defs)
+    assert sorted(p.name for p in racine.iterdir() if p.name != CACHE_DIR) == avant
+    with sessions.open_readonly(racine / "20261107T100000Z.sqlite") as db:
+        assert db.execute("PRAGMA temp_store").fetchone() == (2,)  # memory: no temporary file
+
+
+def test_un_trajet_en_cours_d_ecriture_se_lit_normalement(tmp_path, defs):
+    chemin = tmp_path / "20261107T100000Z.sqlite"
+    ecrivain = SessionDb(chemin, defs, iface="can0", mode="poll", raw_file=None, tool_version="t", started_utc=None)
+    ecrivain.add([Sample(T0 + t, "rpm", 900.0) for t in range(5)], [])
+    ecrivain.commit()
+    assert (tmp_path / "20261107T100000Z.sqlite-wal").stat().st_size > 0
+    with sessions.open_readonly(chemin) as db:
+        assert db.execute("SELECT COUNT(*) FROM sample").fetchone() == (5,)
+    ecrivain.add([Sample(T0 + 5, "rpm", 900.0)], [])
+    ecrivain.commit()
+    with sessions.open_readonly(chemin) as db:
+        assert db.execute("SELECT COUNT(*) FROM sample").fetchone() == (6,)
+    ecrivain.close()
+
+
+def test_un_trajet_illisible_n_empeche_pas_les_autres(racine, defs, monkeypatch):
+    lire = SessionStore._read_series
+
+    def casse(self, info):
+        if info["file"] == "20261107T100000Z.sqlite":
+            raise sqlite3.OperationalError("disk I/O error")
+        return lire(self, info)
+
+    monkeypatch.setattr(SessionStore, "_read_series", casse)
+    with pytest.raises(RuntimeError, match=r"20261107T100000Z.sqlite \(disk I/O error\)"):
+        SessionStore(racine, defs).prepare()
+    dossier = racine / CACHE_DIR
+    assert (dossier / "20261108T100000Z.sqlite.totals.json").exists()
+    assert not (dossier / "20261107T100000Z.sqlite.totals.json").exists()
+    assert not (dossier / "all-trips.overall.json").exists()

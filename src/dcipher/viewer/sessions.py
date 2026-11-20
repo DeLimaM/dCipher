@@ -56,14 +56,27 @@ def _uses_wal(path: Path) -> bool:
         return True
 
 
+def _wal_in_use(path: Path) -> bool:
+    """A non-empty -wal file: a writer has, or may have, data not yet in the database file."""
+    try:
+        return path.with_name(path.name + "-wal").stat().st_size > 0
+    except OSError:
+        return False
+
+
 def open_readonly(path: Path) -> sqlite3.Connection:
-    # Read-only mount (NAS): SQLite cannot create the -shm of a WAL database there, which is therefore frozen.
-    # A database with a classic journal (live data received by the NAS) reads normally: locks work there.
-    frozen = not os.access(path.parent, os.W_OK) and _uses_wal(path)
+    """Opens a trip database without ever writing to it nor next to it.
+
+    A WAL database is read as immutable (no -wal nor -shm created next to it) when nothing can be pending in its WAL:
+    folder not writable (NAS read-only mount, where SQLite could not create the -shm anyway), or no non-empty -wal
+    file (finished trip). A trip being recorded, or a database with a classic journal (live data received by the NAS),
+    reads normally: locks work there. Sorting stays in memory: the NAS reception service has no writable /tmp.
+    """
+    frozen = _uses_wal(path) and (not os.access(path.parent, os.W_OK) or not _wal_in_use(path))
     immutable = "&immutable=1" if frozen else ""
-    return sqlite3.connect(
-        f"file:{quote(str(path))}?mode=ro{immutable}", uri=True, timeout=2.0, check_same_thread=False
-    )
+    db = sqlite3.connect(f"file:{quote(str(path))}?mode=ro{immutable}", uri=True, timeout=2.0, check_same_thread=False)
+    db.execute("PRAGMA temp_store = MEMORY")
+    return db
 
 
 def parse_iso(text: str | None) -> float | None:
@@ -418,8 +431,16 @@ class SessionStore:
         Returns the number of finished trips.
         """
         trips = self.finished_trips()
-        self.overall(trips)
+        failed = []
+        for info in trips:
+            try:
+                self.trip_totals(info)
+            except sqlite3.Error as exc:
+                failed.append(f"{info['file']} ({exc})")
         self._disk.purge({ALL_TRIPS, *(path.name for path in self.root.glob("*.sqlite"))})
+        if failed:  # the others are kept; All trips waits for every trip to be readable
+            raise RuntimeError(f"unreadable trips: {', '.join(failed)}")
+        self.overall(trips)
         return len(trips)
 
     def tail(
