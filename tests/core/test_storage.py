@@ -35,7 +35,7 @@ def test_parse_raw_candump_variants():
 def test_session_db(tmp_path, defs):
     path = tmp_path / "s.sqlite"
     db = SessionDb(path, defs, iface="vcan0", mode="poll", raw_file="s.log", tool_version="0.1.0", started_utc="X")
-    db.add([Sample(1.0, "rpm", 800.0)], [Event(1.0, "vin", "VF1TEST")])
+    db.add([Sample(1.0, "maf", 8.0)], [Event(1.0, "vin", "VF1TEST")])
     db.add([], [])
     db.commit()
     db.close(ended_utc="Y")
@@ -48,9 +48,9 @@ def test_session_db(tmp_path, defs):
         defs.version,
         "poll",
     )
-    assert con.execute("SELECT * FROM sample").fetchall() == [(1.0, "rpm", 800.0)]
+    assert con.execute("SELECT * FROM sample").fetchall() == [(1.0, "maf", 8.0)]
     units = dict(con.execute("SELECT name, source FROM signal").fetchall())
-    assert units["rpm"] == "01:0C" and units["boost_kpa"].startswith("derived:")
+    assert units["maf"] == "01:10" and units["boost_kpa"].startswith("derived:")
     with pytest.raises(FileExistsError):
         SessionDb(path, defs, iface="vcan0", mode="poll", raw_file=None, tool_version="0")
 

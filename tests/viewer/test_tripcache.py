@@ -18,10 +18,10 @@ from dcipher.viewer.tripcache import CACHE_DIR, TripCache
 DEFS = Path(__file__).resolve().parents[2] / "definitions.yaml"
 T0 = 1_794_000_000.0
 TRAJET = [
-    *[(float(t), "rpm", 800.0 + t * 10) for t in range(0, 121)],
-    *[(float(t), "speed", 0.0 if t < 10 else 40.0 + t % 7) for t in range(0, 121)],
-    *[(float(t), "torque_nm", 40.0 + t % 13) for t in range(0, 121)],
-    *[(float(t), "coolant", 60.0 + t / 10) for t in range(0, 121)],
+    *[(float(t), "rpm_can", 800.0 + t * 10) for t in range(0, 121)],
+    *[(float(t), "speed_can", 0.0 if t < 10 else 40.0 + t % 7) for t in range(0, 121)],
+    *[(float(t), "torque_can", 40.0 + t % 13) for t in range(0, 121)],
+    *[(float(t), "coolant_can", 60.0 + t / 10) for t in range(0, 121)],
     *[(float(t), "fuel_inj_lh", 3.6) for t in range(0, 121)],
     (0.0, "eco_mode", 1.0),
 ]
@@ -80,7 +80,7 @@ def test_un_fichier_modifie_est_recalcule(racine, defs, lectures):
     calcul(racine, defs)
     chemin = racine / "20261107T100000Z.sqlite"
     with sqlite3.connect(chemin) as db:
-        db.execute("INSERT INTO sample VALUES (?, 'rpm', 900.0)", (T0 + 121,))
+        db.execute("INSERT INTO sample VALUES (?, 'rpm_can', 900.0)", (T0 + 121,))
     os.utime(chemin, (T0, T0))  # new date: new stamp
     lectures.clear()
     store, totaux = calcul(racine, defs)
@@ -187,7 +187,7 @@ def test_un_statut_change_la_cle_du_resume(racine, defs, monkeypatch):
         return next(m["status"] for m in resume["table"] if m["id"] == "rpm")
 
     assert statut(calcul(racine, defs)[1]) == ""
-    monkeypatch.setattr(SessionStore, "statuses", lambda self: {"rpm": "refuted"})
+    monkeypatch.setattr(SessionStore, "statuses", lambda self: {"rpm_can": "refuted"})
     assert statut(calcul(racine, defs)[1]) == "refuted"
 
 
@@ -210,12 +210,12 @@ def test_lire_un_trajet_fini_ne_cree_rien_a_cote(racine, defs):
 def test_un_trajet_en_cours_d_ecriture_se_lit_normalement(tmp_path, defs):
     chemin = tmp_path / "20261107T100000Z.sqlite"
     ecrivain = SessionDb(chemin, defs, iface="can0", mode="poll", raw_file=None, tool_version="t", started_utc=None)
-    ecrivain.add([Sample(T0 + t, "rpm", 900.0) for t in range(5)], [])
+    ecrivain.add([Sample(T0 + t, "rpm_can", 900.0) for t in range(5)], [])
     ecrivain.commit()
     assert (tmp_path / "20261107T100000Z.sqlite-wal").stat().st_size > 0
     with sessions.open_readonly(chemin) as db:
         assert db.execute("SELECT COUNT(*) FROM sample").fetchone() == (5,)
-    ecrivain.add([Sample(T0 + 5, "rpm", 900.0)], [])
+    ecrivain.add([Sample(T0 + 5, "rpm_can", 900.0)], [])
     ecrivain.commit()
     with sessions.open_readonly(chemin) as db:
         assert db.execute("SELECT COUNT(*) FROM sample").fetchone() == (6,)

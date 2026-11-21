@@ -177,7 +177,7 @@ class Decoder:
     def _derived(self, ts: float, updated: set[str]) -> list[Sample]:
         out: list[Sample] = []
         for d in self.defs.derived:
-            if d.formula.names & updated and d.formula.names <= self.latest.keys():
+            if d.triggers & updated and d.formula.names <= self.latest.keys():
                 try:
                     value = d.formula(self.latest)
                 except (ZeroDivisionError, OverflowError):

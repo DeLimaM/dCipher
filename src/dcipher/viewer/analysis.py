@@ -75,11 +75,6 @@ PERCENTILE_STEP = {
 MIN_DISTANCE_FOR_L100_KM = 0.2
 
 
-def _first_present(series: dict[str, tuple[list[float], list[float]]], *names: str) -> str:
-    """A listen-only session has no PIDs: their broadcast equivalent takes over."""
-    return next((name for name in names if name in series), names[0])
-
-
 def _delta(column: list[float | None]) -> float | None:
     known = [v for v in column if v is not None]
     return known[-1] - known[0] if len(known) >= 2 else None
@@ -159,8 +154,8 @@ def phase_runs(
     def col(name: str) -> list[float | None]:
         return hold_column(*series[name], start, n, cap=cap_for(name, on_change)) if name in series else [None] * n
 
-    speed = col(_first_present(series, "speed", "speed_can"))
-    rpm = col(_first_present(series, "rpm", "rpm_can"))
+    speed = col("speed_can")
+    rpm = col("rpm_can")
     qty, load = col("fuel_qty_mg"), col("load")
     runs: list[list[Any]] = []
     for k in range(n):
@@ -184,8 +179,8 @@ def compute_kpis(
     def col(name: str) -> list[float | None]:
         return hold_column(*series[name], start, n, cap=cap_for(name, on_change)) if name in series else [None] * n
 
-    speed = col(_first_present(series, "speed", "speed_can"))
-    rpm = col(_first_present(series, "rpm", "rpm_can"))
+    speed = col("speed_can")
+    rpm = col("rpm_can")
     load, qty, inj, eco = (col(k) for k in ("load", "fuel_qty_mg", "fuel_inj_lh", "eco_mode"))
     moving = sum(1 for v in speed if v is not None and v >= MOVING_KMH)
     distance = sum(v for v in speed if v is not None) / 3600

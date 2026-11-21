@@ -15,7 +15,12 @@ ecu: {tx_id: 0x7E0, rx_id: 0x7E8}
 def test_project_definitions(defs):
     assert defs.tx_id == 0x7E0 and defs.rx_id == 0x7E8 and defs.padding == 0x55
     names = {s.name for s in defs.signals}
-    assert {"rpm", "speed", "map_kpa", "baro_kpa", "fuel_rate", "coolant"} <= names
+    assert {"map_kpa", "baro_kpa", "fuel_rate", "fuel_qty_mg"} <= names
+    # A quantity a broadcast frame carries is not polled as well.
+    assert not names & {"rpm", "speed", "coolant", "ambient_temp", "pedal", "fuel_level", "torque_nm", "rpm_ddt"}
+    assert {"rpm_can", "speed_can", "coolant_can", "ambient_can", "pedal_pct", "torque_can", "fuel_level_l"} <= {
+        b.name for b in defs.broadcast
+    }
     assert {d.name for d in defs.derived} == {
         "boost_kpa",
         "boost_rel_bar",
@@ -25,8 +30,9 @@ def test_project_definitions(defs):
         "fuel_inj_l100",
         "power_kw",
     }
-    rpm = defs.signal_for(0x01, 0x0C)
-    assert rpm is not None and rpm.request == b"\x01\x0c"
+    maf = defs.signal_for(0x01, 0x10)
+    assert maf is not None and maf.request == b"\x01\x10"
+    assert defs.signal_for(0x01, 0x0C) is None
     assert len(defs.sha256) == 64
 
 
@@ -76,6 +82,8 @@ signals:
         (BASE + "derived: [{name: 2b, formula: x}]", "derived #1"),
         (BASE + "derived: [{name: b, formula: zz}]", "unknown"),
         (BASE + "derived: [{name: b}]", "missing formula"),
+        (BASE + "derived: [{name: b, formula: '1', trigger: [zz]}]", "trigger"),
+        (BASE + "derived: [{name: b, formula: '1', trigger: zz}]", "trigger"),
     ],
 )
 def test_invalid(body, message):
@@ -494,9 +502,7 @@ def test_min_period_de_broadcast():
         (0x2806, "fuel_qty_mg", "02BC", 7.0),
         (0x2401, "boost_mbar", "03F2", 1010.0),
         (0x2402, "boost_sp_hpa", "0406", 1030.0),
-        (0x2004, "torque_nm", "3400", 16.0),
         (0x240B, "map_mbar", "03F2", 1010.0),
-        (0x2002, "rpm_ddt", "0C80", 800.0),
         (0x2007, "oil_temp", "0DC0", 79.0),
         (0x242C, "soot_g", "04D2", 12.34),
         (0x2481, "regen_ok", "07", 7.0),
@@ -518,12 +524,16 @@ def test_puissance_calculee_depuis_le_couple_et_le_regime():
 
 def test_consommation_calculee_depuis_la_quantite_injectee():
     derive = {d.name: d for d in load(REELLES).derived}
-    valeurs = {"fuel_qty_mg": 7.0, "rpm": 800.0, "speed": 50.0}
+    valeurs = {"fuel_qty_mg": 7.0, "rpm_can": 800.0, "speed_can": 50.0}
     assert derive["fuel_inj_lh"].formula(valeurs) == pytest.approx(0.8096, abs=1e-3)
     assert derive["fuel_inj_l100"].formula(valeurs) == pytest.approx(1.619, abs=1e-3)
+    assert derive["fuel_inj_lh"].triggers == {"fuel_qty_mg"} and derive["power_kw"].triggers == {
+        "torque_can",
+        "rpm_can",
+    }
 
 
 def test_cadence_totale_sous_la_limite_du_poller():
     defs = load(REELLES)
-    absents = {"fuel_rate", "fuel_level"}  # not announced by the car
+    absents = {"fuel_rate"}  # not announced by the car
     assert sum(1 / s.period for s in defs.signals if s.name not in absents) < 1 / defs.min_interval

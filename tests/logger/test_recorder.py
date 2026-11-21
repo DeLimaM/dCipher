@@ -14,7 +14,7 @@ def test_recorder_end_to_end(tmp_path, defs):
     msgs = [can.Message(timestamp=1.0, arbitration_id=0x7E0, is_extended_id=False, data=segment(b"\x01\x0c")[0])]
     msgs += [
         can.Message(timestamp=1.01, arbitration_id=0x7E8, is_extended_id=False, data=f)
-        for f in segment(b"\x41\x0c\x1a\xf8")
+        for f in segment(b"\x41\x10\x03\x20")
     ]
     vin = bytes([0x49, 0x02, 0x01]) + b"VF1SDRA0123456789"
     msgs += [can.Message(timestamp=1.1, arbitration_id=0x7E8, is_extended_id=False, data=f) for f in segment(vin)]
@@ -29,7 +29,7 @@ def test_recorder_end_to_end(tmp_path, defs):
     assert rec.frames == len(msgs) - 1 and rec.error_frames == 1
     assert raw.count == rec.frames
     con = sqlite3.connect(tmp_path / "s.sqlite")
-    assert con.execute("SELECT ts, signal, value FROM sample").fetchall() == [(1.01, "rpm", 1726.0)]
+    assert con.execute("SELECT ts, signal, value FROM sample").fetchall() == [(1.01, "maf", 8.0)]
     assert con.execute("SELECT vin FROM session").fetchone() == ("VF1SDRA0123456789",)
     kinds = [k for (k,) in con.execute("SELECT kind FROM event")]
     assert kinds == ["vin", "error_frame"]

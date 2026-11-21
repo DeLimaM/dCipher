@@ -15,8 +15,7 @@ def test_responses_decode(defs):
         samples, events = dec.decode(0, ecu.respond(s.request, 5.0))
         assert events == [], s.name
         values.update({x.signal: x.value for x in samples})
-    assert 700 < values["rpm"] < 2900
-    assert values["coolant"] == 25.0
+    assert 5 <= values["maf"] <= 45
     assert values["battery"] == 14.1
     assert values["boost_kpa"] >= 0
 

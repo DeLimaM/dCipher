@@ -99,12 +99,13 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
 
 - **One quantity = one measurement** (`MEASURES` in `viewer/measures.py`): title, unit, type, number of decimals,
   `range` scale (gauges, bars, curves) and sources tried in order (e.g. intake pressure: `2401`, otherwise PID `0B`).
-  Speed, engine speed and torque read the broadcast frames first (`354` and `186`, about 25 and 20 samples per
-  second), the PIDs only when the frames are missing. A `smooth` measure (speed, engine speed, torque, power) is
+  A broadcast frame always comes before a polled value of the same quantity, and a quantity the bus carries is not
+  polled at all: speed, engine speed, torque, pedal, coolant and ambient temperature come from the frames only (`354`
+  and `186` at about 25 and 20 samples per second, `5DA`, `3B7`). A `smooth` measure (speed, engine speed, torque, power) is
   interpolated between two samples at most 1 s apart (`smoothAt`, `base.js`), so the needles move at the display rate;
   after the last sample (live) the value is held.
-  Pressures in bar; intake and setpoint **relative** to atmosphere, 0 at idle. Duplicates serve as last sources
-  (displayed speed, DDT rpm, BCM battery voltage). Raw signals and refuted ones (`DIAGNOSTIC_ONLY`) only show in
+  Pressures in bar; intake and setpoint **relative** to atmosphere, 0 at idle. Close quantities serve as last sources
+  (displayed speed after wheel speed, ECU voltage after BCM battery voltage). Raw signals and refuted ones (`DIAGNOSTIC_ONLY`) only show in
   Diagnostics; an added signal must be placed in one of the two (checked by `test_dash.py`). `status:` in
   `definitions.yaml` shows a badge. `unseen` (a field of Renault's list not yet seen filled) goes by itself: as soon as
   one session, trip or stationary test, shows the signal taking two valid raw values (`VALID_RAW`, from the `valid`

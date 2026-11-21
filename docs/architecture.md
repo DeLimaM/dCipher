@@ -339,7 +339,7 @@ flowchart TB
     U22 --> FORMULA
     BC --> FORMULA
     FORMULA --> SAMPLE["Sample<br/>ts, signal, value"]
-    SAMPLE --> DERIVED["Derived<br/>boost, L/100, power"]
+    SAMPLE -->|"one of its triggers"| DERIVED["Derived<br/>boost, L/100, power"]
     DERIVED --> DB[("sample table")]
     SAMPLE --> DB
     M09 --> EVT[("event table, VIN")]
@@ -351,13 +351,11 @@ At display time, a **measurement** (`viewer/measures.py`) picks the first source
 
 ```mermaid
 flowchart LR
-    M["rpm measurement"] --> Q1{"rpm_can<br/>frame 186, 20 Hz"}
+    M["battery measurement"] --> Q1{"battery_bcm<br/>frame 4AC"}
     Q1 -->|"present"| V1["used"]
-    Q1 -->|"missing"| Q2{"rpm<br/>PID 0C, 2 Hz"}
+    Q1 -->|"missing"| Q2{"battery<br/>PID 42"}
     Q2 -->|"present"| V2["used"]
-    Q2 -->|"missing"| Q3{"rpm_ddt<br/>DID 2002"}
-    Q3 -->|"present"| V3["used"]
-    Q3 -->|"missing"| V4["no tile"]
+    Q2 -->|"missing"| V4["no tile"]
 ```
 
 ## 9. Storage

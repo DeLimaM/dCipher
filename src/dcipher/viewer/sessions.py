@@ -104,14 +104,12 @@ def _integral(db: sqlite3.Connection, signal: str) -> tuple[float | None, float 
 
 def _trip_summary(db: sqlite3.Connection) -> dict[str, Any]:
     """What is needed to recognise a trip in a long list, without loading its measures."""
-    distance, top_speed = _integral(db, "speed")
-    if distance is None:
-        distance, top_speed = _integral(db, "speed_can")
+    distance, top_speed = _integral(db, "speed_can")
     fuel, _ = _integral(db, "fuel_inj_lh")
     distance = distance or 0.0
     modes = {row[0] for row in db.execute("SELECT DISTINCT value FROM sample WHERE signal = 'eco_mode'")}
-    first = db.execute(
-        "SELECT value FROM sample WHERE signal IN ('coolant', 'coolant_can') ORDER BY ts LIMIT 1"
+    first = db.execute(  # 0x5DA sends 0xFF (215 °C) at key-on: the first real reading
+        "SELECT value FROM sample WHERE signal = 'coolant_can' AND value != 215 ORDER BY ts LIMIT 1"
     ).fetchone()
     return {
         "distance_km": distance,

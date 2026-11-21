@@ -130,7 +130,7 @@ def test_un_trajet_devient_une_session_lisible_par_le_tableau_de_bord(tmp_path):
     assert info["mode"] == "poll" and info["ended"]
     donnees = lecteur.session_data(info)["signals"]
     assert donnees["speed_can"]["v"] == [40.0] and donnees["rpm_can"]["v"] == [1600.0]
-    assert donnees["speed"]["v"] == [42.0]
+    assert "speed" not in donnees  # PID 0x0D answered, but no longer decoded: the bus carries the speed
     assert lecteur.session_events(info)["counts"]["rx_overrun"] == 1
     tableau = {r["id"]: r for r in lecteur.session_stats(info, info["t0"], info["t1"])["table"]}
     assert tableau["speed"]["name"] == "speed_can"  # the broadcast frame takes precedence over the PID
@@ -337,7 +337,7 @@ def test_liste_d_interrogation_servie_a_la_carte(serveur):
     code, etag, corps = lire(serveur, "/api/poll")
     liste = json.loads(corps)
     assert code == 200 and etag == f'"{liste["etag"]}"'
-    assert liste["requests"][0] == {"name": "rpm", "service": 1, "ident": 0x0C, "period_ms": 500}
+    assert liste["requests"][0] == {"name": "map_kpa", "service": 1, "ident": 0x0B, "period_ms": 500}
     assert lire(serveur, "/api/poll", etag) == (304, etag, "")
     assert lire(serveur, "/api/poll", liste["etag"])[0] == 304
     assert lire(serveur, "/api/poll", f'"autre", {etag}')[0] == 304
@@ -350,7 +350,9 @@ def test_liste_d_interrogation_au_format_de_la_carte(serveur):
     code, etag, texte = lire(serveur, "/api/poll?format=text")
     assert code == 200 and etag == etag_json  # same content, same hash
     assert texte.startswith("dcipher-poll 1\n") and f"etag {liste['etag']}\n" in texte
-    assert "\nreq 01 0C 500\n" in texte and texte.endswith(f"end {len(liste['requests'])}\n")
+    assert (
+        "\nreq 01 0B 500\n" in texte and "req 01 0C" not in texte and texte.endswith(f"end {len(liste['requests'])}\n")
+    )
     assert lire(serveur, "/api/poll?format=text", etag) == (304, etag, "")
     code, _, corps = lire(serveur, "/api/poll?format=xml")
     assert code == 400 and "format" in json.loads(corps)["error"]

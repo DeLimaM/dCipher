@@ -7,9 +7,12 @@
 # Signal: obd_pid (mode 01) OR uds_did (service 0x22), bytes, formula, unit,
 # period (seconds between two polls). These requests are also the board's: the NAS serves them to it
 # (`GET /api/poll`), 48 at most.
+# Derived: formula over other signals, recomputed when one of them changes, or only when one listed in `trigger` does.
 # OBD formulas: SAE J1979 / ISO 15031-5. Actually supported list: PID masks read at identification.
+# A quantity that a broadcast frame already carries is not polled: engine speed, vehicle speed, coolant, ambient
+# temperature, pedal, torque and fuel level come from the bus (section `broadcast`), more often and without a request.
 
-version: "2026-11-21.2"
+version: "2026-11-22.1"
 
 ecu:
   tx_id: 0x7E0    # engine ECU, physical addressing
@@ -23,32 +26,24 @@ poll:
   engine: {can_id: 0x186, first_byte: 0, bytes: 2, min_raw: 2400}
 
 signals:
-  - {name: rpm,          label: Engine speed,                     obd_pid: 0x0C, bytes: 2, formula: "(A*256+B)/4",    unit: rpm, period: 0.5}
-  - {name: speed,        label: Vehicle speed,                    obd_pid: 0x0D, bytes: 1, formula: "A",              unit: km/h,   period: 0.5}
   # Non-standard scale: 0x4F byte D = 255, i.e. 2550 kPa at most, so 10 kPa per step.
   - {name: map_kpa,      label: Manifold pressure,        obd_pid: 0x0B, bytes: 1, formula: "A*10",           unit: kPa,    period: 0.5}
   - {name: map_max_kpa,  label: Manifold pressure, advertised maximum, obd_pid: 0x4F, bytes: 4, formula: "D*10",  unit: kPa,    period: 10.0}
   - {name: maf,          label: Air flow,                obd_pid: 0x10, bytes: 2, formula: "(A*256+B)/100",  unit: g/s,    period: 0.5}
   - {name: fuel_rate,    label: Fuel rate,            obd_pid: 0x5E, bytes: 2, formula: "(A*256+B)/20",   unit: L/h,    period: 0.5}
   - {name: load,         label: Calculated load,            obd_pid: 0x04, bytes: 1, formula: "A*100/255",      unit: "%",    period: 1.0}
-  - {name: pedal,        label: Accelerator pedal D,    obd_pid: 0x49, bytes: 1, formula: "A*100/255",      unit: "%",    period: 1.0, status: reduced_scale}
   - {name: rail_kpa,     label: Rail pressure,           obd_pid: 0x23, bytes: 2, formula: "(A*256+B)*10",   unit: kPa,    period: 1.0}
-  - {name: coolant,      label: Coolant temperature,          obd_pid: 0x05, bytes: 1, formula: "A-40",           unit: °C,     period: 2.0}
   - {name: intake_temp,  label: Intake air temperature, obd_pid: 0x0F, bytes: 1, formula: "A-40",          unit: °C,     period: 2.0}
   # Reported by the car as oil temperature, but follows the coolant: not an oil measurement.
   - {name: oil_pid,      label: "PID 5C temperature (tracks coolant, not oil)", obd_pid: 0x5C, bytes: 1, formula: "A-40", unit: °C, period: 5.0, status: refuted}
-  - {name: ambient_temp, label: Ambient temperature,     obd_pid: 0x46, bytes: 1, formula: "A-40",           unit: °C,     period: 10.0}
   - {name: baro_kpa,     label: Barometric pressure,     obd_pid: 0x33, bytes: 1, formula: "A",              unit: kPa,    period: 10.0}
   - {name: battery,      label: ECU voltage,        obd_pid: 0x42, bytes: 2, formula: "(A*256+B)/1000", unit: V,      period: 5.0}
-  - {name: fuel_level,   label: Fuel level,        obd_pid: 0x2F, bytes: 1, formula: "A*100/255",      unit: "%",    period: 10.0}
   # DDT database, closest file EDC17C84_170B_700_7D0…; version 7H00 missing from every database:
   # a reading keeps its status until it has been checked against a reference on the car.
   - {name: fuel_qty_mg,  label: Total injected fuel,   uds_did: 0x2806, bytes: 2, formula: "(A*256+B)*0.01", unit: mg/stroke, period: 1.0}
   - {name: boost_mbar,   label: Boost pressure (DDT), uds_did: 0x2401, bytes: 2, formula: "A*256+B",  unit: mbar,   period: 1.0}
   - {name: boost_sp_hpa, label: Boost setpoint, uds_did: 0x2402, bytes: 2, formula: "A*256+B",     unit: hPa,    period: 1.0}
-  - {name: torque_nm,    label: Estimated engine torque,       uds_did: 0x2004, bytes: 2, formula: "(A*256+B-12800)/32", unit: Nm, period: 1.0}
   - {name: map_mbar,     label: Manifold pressure (DDT),    uds_did: 0x240B, bytes: 2, formula: "A*256+B",      unit: mbar,   period: 5.0}
-  - {name: rpm_ddt,      label: Engine speed (DDT),                 uds_did: 0x2002, bytes: 2, formula: "(A*256+B)/4",  unit: rpm, period: 5.0}
   # "Oil temperature" for the database, but follows the coolant: not an oil measurement.
   - {name: oil_temp,     label: "DID 2007 temperature (tracks coolant, not oil)", uds_did: 0x2007, bytes: 2, formula: "(A*256+B-2730)/10", unit: °C, period: 5.0, status: refuted}
   - {name: soot_g,       label: DPF soot mass,  uds_did: 0x242C, bytes: 2, formula: "(A*256+B)/100", unit: g,     period: 10.0, status: unverified}
@@ -59,11 +54,12 @@ derived:
   # Relative to atmospheric pressure: 0 without boost. Millibar precision, against 10 kPa for boost_kpa.
   - {name: boost_rel_bar, label: Relative boost pressure, formula: "boost_mbar / 1000 - baro_kpa / 100", unit: bar}
   - {name: boost_sp_rel_bar, label: Relative boost setpoint, formula: "boost_sp_hpa / 1000 - baro_kpa / 100", unit: bar}
-  # Instantaneous consumption in L/100 km: only meaningful while driving (speed > 0).
-  - {name: fuel_l100, label: Instant consumption, formula: "fuel_rate * 100 / max(speed, 1)", unit: L/100km}
-  # mg per injection and per cylinder, 4 cylinders and 4 strokes, diesel at 0.83 kg/L.
-  - {name: fuel_inj_lh, label: Calculated fuel flow, formula: "fuel_qty_mg * rpm * 120 / 1000000 / 0.83", unit: L/h}
-  - {name: fuel_inj_l100, label: Calculated consumption, formula: "fuel_qty_mg * rpm * 120 / 1000000 / 0.83 * 100 / max(speed, 1)", unit: L/100km}
+  # Instantaneous consumption in L/100 km: only meaningful while driving (speed > 0). PID 0x5E is not answered by this car.
+  - {name: fuel_l100, label: Instant consumption, formula: "fuel_rate * 100 / max(speed_can, 1)", unit: L/100km, trigger: [fuel_rate]}
+  # mg per injection and per cylinder, 4 cylinders and 4 strokes, diesel at 0.83 kg/L. Computed when the polled
+  # quantity arrives (`trigger`), not on each 20 Hz engine speed frame.
+  - {name: fuel_inj_lh, label: Calculated fuel flow, formula: "fuel_qty_mg * rpm_can * 120 / 1000000 / 0.83", unit: L/h, trigger: [fuel_qty_mg]}
+  - {name: fuel_inj_l100, label: Calculated consumption, formula: "fuel_qty_mg * rpm_can * 120 / 1000000 / 0.83 * 100 / max(speed_can, 1)", unit: L/100km, trigger: [fuel_qty_mg]}
   # P (kW) = torque (Nm) × speed (rpm) × 2π / 60 000, i.e. / 9549. Torque and speed come from the same 0x186 frame:
   # aligned, 20 Hz, also present in listen-only mode. Negative under engine braking.
   - {name: power_kw, label: Engine power, formula: "torque_can * rpm_can / 9549", unit: kW}
