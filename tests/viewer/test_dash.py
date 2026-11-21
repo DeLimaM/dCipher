@@ -1501,6 +1501,8 @@ def test_voyants_du_combine_dessines_et_relies_au_catalogue():
     # The multifunction lamp is the car's framed trace, amber for SERVICE and red for STOP.
     assert ("multi", "tach", "warn") in {lampe[:3] for lampe in lampes}
     assert "lamp_check" in measures.MEASURE_BY_ID
+    # The ECO telltale is the word, as on the cluster; the eco-mode share on Stats keeps a leaf.
+    assert "ECO</text>" in base and 'kpi("leaf", ' in (webserver.STATIC_DIR / "stats.js").read_text(encoding="utf-8")
 
 
 def test_pas_de_couloirs_sous_le_combine_et_alertes_du_chronogramme_au_catalogue():

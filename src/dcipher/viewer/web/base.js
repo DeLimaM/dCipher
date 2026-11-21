@@ -72,6 +72,7 @@ const ICONS = {
   play: '<path d="M7 4.5l12.5 7.5L7 19.5z"/>',
   pause: '<path d="M8 4.5v15M16 4.5v15"/>',
   link: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+  leaf: '<path d="M5 19C5 10.5 10 5 20 4c0 10-5 15-14 15z"/><path d="M5 19l8-8"/>',
   eco: '<text x="12" y="15.6" text-anchor="middle" font-size="9.6" font-weight="700" font-family="B612, sans-serif" fill="currentColor" stroke="none">ECO</text>',
   flag: '<path d="M5 21V4M5 4h12l-2.2 4L17 12H5"/>',
   dist: '<path d="M8 3L5 21M16 3l3 18M12 5.5v3M12 11v3M12 16.5v3"/>',
