@@ -55,6 +55,12 @@ class Derived:
     unit: str
     formula: Formula
     status: str = ""
+    trigger: frozenset[str] = frozenset()  # signals whose arrival recomputes it; empty: any of its inputs
+
+    @property
+    def triggers(self) -> frozenset[str]:
+        """The signals whose new value recomputes this one."""
+        return self.trigger or self.formula.names
 
 
 @dataclass(frozen=True)
@@ -267,8 +273,18 @@ def parse(text: str) -> Definitions:
         unknown = formula.names - set(names)
         if unknown:
             raise DefinitionError(f"derived {name}: unknown signals {sorted(unknown)}")
+        trigger = e.get("trigger") or []
+        if not isinstance(trigger, list) or not set(trigger) <= formula.names:
+            raise DefinitionError(f"derived {name}: 'trigger' must list signals of its formula")
         derived.append(
-            Derived(name, str(e.get("label", name)), str(e.get("unit", "")), formula, str(e.get("status", "")))
+            Derived(
+                name,
+                str(e.get("label", name)),
+                str(e.get("unit", "")),
+                formula,
+                str(e.get("status", "")),
+                frozenset(trigger),
+            )
         )
         names.append(name)
     by_can_id: dict[int, tuple[Broadcast, ...]] = {}

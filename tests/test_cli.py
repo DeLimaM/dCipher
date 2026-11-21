@@ -52,7 +52,8 @@ def test_redecode(tmp_path, capsys):
     assert "decoded" in capsys.readouterr().out
     con = sqlite3.connect(out)
     signals = {s for (s,) in con.execute("SELECT DISTINCT signal FROM sample")}
-    assert {"rpm", "speed", "map_kpa", "baro_kpa", "boost_kpa", "fuel_rate", "fuel_l100"} <= signals
+    assert {"map_kpa", "baro_kpa", "boost_kpa", "fuel_rate"} <= signals
+    assert not signals & {"rpm", "speed"}  # answered by the simulator, but no longer defined: the bus carries them
     assert con.execute("SELECT vin, mode, started_utc FROM session").fetchone() == (
         "SIMULATEUR0000001",
         "redecode",
@@ -118,11 +119,11 @@ def test_record_with_simulated_ecu(monkeypatch, tmp_path, capsys):
     finally:
         link.close()
     out = capsys.readouterr().out
-    assert "rpm" in out and "missed 0/" in out
+    assert "maf" in out and "rpm " not in out and "missed 0/" in out
     db = next(tmp_path.glob("*.sqlite"))
     con = sqlite3.connect(db)
     assert con.execute("SELECT vin, mode FROM session").fetchone() == ("SIMULATEUR0000001", "poll")
-    assert con.execute("SELECT COUNT(*) FROM sample WHERE signal = 'rpm'").fetchone()[0] >= 2
+    assert con.execute("SELECT COUNT(*) FROM sample WHERE signal = 'maf'").fetchone()[0] >= 2
     raw = next(tmp_path.glob("*.log"))
     assert raw.read_text().count("vcan0 7E0#") >= 10
 

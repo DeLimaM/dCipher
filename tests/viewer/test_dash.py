@@ -63,15 +63,15 @@ def session(path, defs, rows, *, events=(), ended=True, mode="poll", wal_old=Tru
 
 
 TRAJET = [
-    *[(float(t), "rpm", 800.0 + t * 10) for t in range(0, 61)],
-    *[(float(t), "speed", 0.0 if t < 10 else 36.0) for t in range(0, 61)],
+    *[(float(t), "rpm_can", 800.0 + t * 10) for t in range(0, 61)],
+    *[(float(t), "speed_can", 0.0 if t < 10 else 36.0) for t in range(0, 61)],
     *[(float(t), "load", 0.0 if 40 <= t < 50 else 30.0) for t in range(0, 61)],
     *[(float(t), "boost_kpa", 5.0) for t in range(0, 61)],
     *[(float(t), "boost_rel_bar", 0.5) for t in range(0, 61)],
     *[(float(t), "boost_mbar", 1500.0) for t in range(0, 61)],
     *[(float(t), "map_kpa", 150.0) for t in range(0, 61)],
-    *[(float(t), "coolant", 60.0 + t / 10) for t in range(0, 61)],
-    *[(float(t), "torque_nm", 40.0) for t in range(0, 61)],
+    *[(float(t), "coolant_can", 60.0 + t / 10) for t in range(0, 61)],
+    *[(float(t), "torque_can", 40.0) for t in range(0, 61)],
     *[(float(t), "fuel_inj_lh", 3.6) for t in range(0, 61)],
     (0.0, "eco_mode", 1.0),
     (0.0, "pedal_pct", 0.0),
@@ -91,7 +91,7 @@ def defs():
 
 @pytest.fixture
 def racine(tmp_path, defs):
-    session(tmp_path / "20261107T100000Z.sqlite", defs, TRAJET, events=[(5, "miss", "rpm"), (6, "miss", "rpm")])
+    session(tmp_path / "20261107T100000Z.sqlite", defs, TRAJET, events=[(5, "miss", "map_kpa"), (6, "miss", "map_kpa")])
     session(tmp_path / "20261107T100000Z.redecode.sqlite", defs, TRAJET, mode="redecode")
     session(tmp_path / "20261107T090000Z.sqlite", defs, TRAJET[:40])
     session(tmp_path / "20261107T080000Z.sqlite", defs, [])
@@ -258,15 +258,15 @@ def test_code_barre_du_trajet():
         [50, 10, "moving"],
     ]
     # Engine stopped, then no rpm: "off" while the last rpm is held (30 s), then "none"; an empty span gives no run.
-    rows = [(float(t), "speed", 0.0) for t in range(20)] + [(float(t), "rpm", 0.0) for t in range(5)]
+    rows = [(float(t), "speed_can", 0.0) for t in range(20)] + [(float(t), "rpm_can", 0.0) for t in range(5)]
     assert phase_runs(series_of(rows), T0, T0 + 40) == [[0, 35, "off"], [35, 5, "none"]]
     assert phase_runs(series_of(rows), T0, T0) == []
 
 
 def test_actions_du_conducteur():
     # Moving 0-9 s, stopped 10-29 s (engine running), moving 30-39 s, stopped 40-59 s.
-    vitesse = [(float(t), "speed", 0.0 if 10 <= t < 30 or t >= 40 else 30.0) for t in range(60)]
-    regime = [(float(t), "rpm", 850.0) for t in range(60)]
+    vitesse = [(float(t), "speed_can", 0.0 if 10 <= t < 30 or t >= 40 else 30.0) for t in range(60)]
+    regime = [(float(t), "rpm_can", 850.0) for t in range(60)]
     # On-change switches: clutch down 8-12 s and 38-41 s (3 = invalid, dropped); reverse once, at 45 s.
     embrayage = [(0.0, 1.0), (8.0, 2.0), (12.0, 1.0), (20.0, 3.0), (25.0, 1.0), (38.0, 2.0), (41.0, 1.0)]
     marche = [(0.0, 1.0), (45.0, 2.0), (50.0, 1.0)]
@@ -285,17 +285,17 @@ def test_actions_du_conducteur():
 
 
 def test_actions_sans_contacteurs():
-    k = compute_kpis(series_of([(float(t), "speed", 30.0) for t in range(10)]), T0, T0 + 10)
+    k = compute_kpis(series_of([(float(t), "speed_can", 30.0) for t in range(10)]), T0, T0 + 10)
     assert k["clutch_presses"] is None and k["clutch_s"] is None and k["reverse_count"] is None
     assert k["stops"] == 0 and k["longest_idle_s"] == 0
     # Creeping in traffic: a 4 s dip below 1 km/h is no stop, a 5 s one is.
     for arret, attendu in ((range(2, 6), 0), (range(2, 7), 1)):
-        rows = [(float(t), "speed", 0.0 if t in arret else 5.0) for t in range(10)]
+        rows = [(float(t), "speed_can", 0.0 if t in arret else 5.0) for t in range(10)]
         assert compute_kpis(series_of(rows), T0, T0 + 10)["stops"] == attendu
 
 
 def test_carburant_du_compteur_si_la_quantite_n_est_pas_lue():
-    rows = [(float(t), "speed", 36.0) for t in range(0, 101)] + [
+    rows = [(float(t), "speed_can", 36.0) for t in range(0, 101)] + [
         (float(t), "fuel_counter", t * 2.0) for t in range(0, 101)
     ]
     k = compute_kpis(series_of(rows), T0, T0 + 100, frozenset({"fuel_counter"}))
@@ -304,11 +304,15 @@ def test_carburant_du_compteur_si_la_quantite_n_est_pas_lue():
 
 
 def test_resume_de_trajet_dans_la_liste(tmp_path, defs):
-    froid = [(0.0, "eco_mode", 1.0), (5.0, "eco_mode", 2.0), (0.0, "coolant", 24.0), (1.0, "coolant", 25.0)]
-    route = [(float(t), "speed", 72.0) for t in range(0, 61)] + [(float(t), "fuel_inj_lh", 7.2) for t in range(0, 61)]
+    froid = [(0.0, "eco_mode", 1.0), (5.0, "eco_mode", 2.0), (0.0, "coolant_can", 24.0), (1.0, "coolant_can", 25.0)]
+    route = [(float(t), "speed_can", 72.0) for t in range(0, 61)] + [
+        (float(t), "fuel_inj_lh", 7.2) for t in range(0, 61)
+    ]
     session(tmp_path / "20261107T100000Z.sqlite", defs, froid + route)
     session(
-        tmp_path / "20261107T110000Z.sqlite", defs, [(0.0, "speed", 0.0), (1.0, "speed", 0.0), (0.0, "eco_mode", 2.0)]
+        tmp_path / "20261107T110000Z.sqlite",
+        defs,
+        [(0.0, "speed_can", 0.0), (1.0, "speed_can", 0.0), (0.0, "eco_mode", 2.0)],
     )
     session(tmp_path / "20261107T120000Z.sqlite", defs, [])
     magasin = SessionStore(tmp_path, defs)
@@ -329,7 +333,7 @@ def test_indicateurs_sans_donnees():
 
 
 def test_coupure_detectee_par_la_quantite_si_disponible():
-    rows = [(float(t), "rpm", 1500.0) for t in range(10)] + [(float(t), "fuel_qty_mg", 0.0) for t in range(5)]
+    rows = [(float(t), "rpm_can", 1500.0) for t in range(10)] + [(float(t), "fuel_qty_mg", 0.0) for t in range(5)]
     rows += [(float(t), "fuel_qty_mg", 8.0) for t in range(5, 10)] + [(float(t), "load", 50.0) for t in range(10)]
     assert compute_kpis(series_of(rows), T0, T0 + 10)["cut_s"] == 5
 
@@ -418,7 +422,7 @@ def test_cumul_des_mesures_pondere_et_situe_les_extremes():
     tout = merge_totals(trajets, {"torque_can": "unverified"})
     lignes = {r["id"]: r for r in tout["table"]}
     regime = lignes["rpm"]
-    a = weighted_stats(*series_of(TRAJET)["rpm"], T0, T0 + 60)
+    a = weighted_stats(*series_of(TRAJET)["rpm_can"], T0, T0 + 60)
     assert regime["mean"] == pytest.approx((a["mean"] * a["covered_s"] + 2000 * 120) / (a["covered_s"] + 120))
     assert regime["covered_s"] == pytest.approx(a["covered_s"] + 120)
     assert (regime["min"], regime["min_trip"], regime["min_t"]) == (800.0, "A", 0.0)
@@ -457,8 +461,10 @@ SUIE = [(0.0, "soot_g", 5.0), (60.0, "soot_g", 5.5)]
 @pytest.fixture
 def garage(tmp_path, defs):
     session(tmp_path / "20261107T100000Z.sqlite", defs, TRAJET)
-    session(tmp_path / "20261107T110000Z.sqlite", defs, [(t + 0.0, "speed", 54.0) for t in range(0, 121)] + SUIE)
-    session(tmp_path / "20261107T120000Z.sqlite", defs, [(0.0, "rpm", 800.0), (5.0, "rpm", 800.0)])  # stationary
+    session(tmp_path / "20261107T110000Z.sqlite", defs, [(t + 0.0, "speed_can", 54.0) for t in range(0, 121)] + SUIE)
+    session(
+        tmp_path / "20261107T120000Z.sqlite", defs, [(0.0, "rpm_can", 800.0), (5.0, "rpm_can", 800.0)]
+    )  # stationary
     session(tmp_path / "20261107T130000Z.sqlite", defs, TRAJET, ended=False)  # live
     return tmp_path
 
@@ -488,7 +494,7 @@ def test_stats_globales_reprennent_les_mesures_deja_en_memoire(garage, defs, mon
 def test_stats_globales_oublient_l_ancienne_version_d_un_trajet(garage, defs):
     magasin = SessionStore(garage, defs)
     avant = magasin.overall(magasin.finished_trips())
-    session(garage / "20261107T110000Z.redecode.sqlite", defs, [(t + 0.0, "speed", 90.0) for t in range(0, 121)])
+    session(garage / "20261107T110000Z.redecode.sqlite", defs, [(t + 0.0, "speed_can", 90.0) for t in range(0, 121)])
     apres = magasin.overall(magasin.finished_trips())
     assert apres["totals"]["distance_km"] == pytest.approx(avant["totals"]["distance_km"] + 1.2)
     assert len(magasin._totals) == 2
@@ -647,7 +653,7 @@ def test_embrayage_lu_sur_le_contacteur_de_fond_de_course():
 def test_eau_sans_l_octet_a_0xff_de_la_trame_5da():
     """0x5DA sends 0xFF (215 °C) at key-on and now and then: skipped, in the statistics as on the page."""
     eau = measures.MEASURE_BY_ID["coolant"]
-    source = eau["sources"][1]
+    source = eau["sources"][0]  # the broadcast frame first: refreshed more often than the PID
     series = {"coolant_can": ([T0, T0 + 1, T0 + 5, T0 + 6], [215.0, 50.0, 215.0, 51.0])}
     assert measures.source_series(source, series) == ([T0 + 1, T0 + 6], [50.0, 51.0])
     ligne = {r["id"]: r for r in measure_rows(series, {}, frozenset({"coolant_can"}), T0, T0 + 10)}["coolant"]
@@ -656,8 +662,17 @@ def test_eau_sans_l_octet_a_0xff_de_la_trame_5da():
 
 def test_doublons_en_repli_et_signaux_ranges_par_groupe():
     assert measures.MEASURE_BY_ID["speed"]["sources"][-1] == {"s": "speed_displayed"}
-    assert measures.MEASURE_BY_ID["rpm"]["sources"][-1] == {"s": "rpm_ddt"}
-    assert measures.MEASURE_BY_ID["battery"]["sources"][-1] == {"s": "battery_bcm"}
+    assert measures.MEASURE_BY_ID["battery"]["sources"][-1] == {"s": "battery"}
+    # The broadcast frame first wherever a PID gives the same quantity.
+    for mesure, trame in [
+        ("speed", "speed_can"),
+        ("rpm", "rpm_can"),
+        ("torque", "torque_can"),
+        ("coolant", "coolant_can"),
+        ("ambient", "ambient_can"),
+        ("battery", "battery_bcm"),
+    ]:
+        assert measures.MEASURE_BY_ID[mesure]["sources"][0]["s"] == trame
     # Every measure has a section, in the order of `GROUPS`; the States section holds the states only.
     groupes = [m["group"] for m in measures.MEASURES]
     assert list(dict.fromkeys(groupes)) == list(measures.GROUPS)
@@ -911,8 +926,8 @@ def test_serveur_en_lecture_seule(serveur, methode):
 
 def test_api_donnees(serveur):
     data = get_json(serveur, "/api/session/20261107T100000Z/data")
-    assert data["t0"] == T0 and data["signals"]["rpm"]["t"][1] == 1.0
-    assert data["signals"]["rpm"]["v"][0] == 800.0
+    assert data["t0"] == T0 and data["signals"]["rpm_can"]["t"][1] == 1.0
+    assert data["signals"]["rpm_can"]["v"][0] == 800.0
     assert RATE_SIGNAL in data["signals"]
     assert data["catalog"]["soot_g"]["status"] == "unverified"
     assert data["last_rowid"] > 0
@@ -953,22 +968,22 @@ def test_api_evenements_viennent_de_la_session_d_origine(serveur):
     data = get_json(serveur, "/api/session/20261107T100000Z/events")
     assert data["counts"]["miss"] == 2
     lignes = {s["name"]: s for s in data["signals"]}
-    assert lignes["rpm"]["misses"] == 2 and lignes["rpm"]["rate"] == pytest.approx(61 / 60)
+    assert lignes["map_kpa"]["misses"] == 2 and lignes["map_kpa"]["rate"] == pytest.approx(61 / 60)
     assert lignes["eco_mode"]["rate"] is None
     assert data["events"][0]["kind"] == "miss"
 
 
 def test_les_libelles_viennent_des_definitions_actuelles(tmp_path, defs):
     chemin = tmp_path / "20261107T100000Z.sqlite"
-    session(chemin, defs, [(0.0, "rpm", 800.0)])
+    session(chemin, defs, [(0.0, "rpm_can", 800.0)])
     db = sqlite3.connect(chemin)
-    db.execute("UPDATE signal SET label = 'Régime', unit = 'tr/min' WHERE name = 'rpm'")
+    db.execute("UPDATE signal SET label = 'Régime', unit = 'tr/min' WHERE name = 'rpm_can'")
     db.execute("INSERT INTO signal VALUES ('ancien', 'Ancien signal', 'x', '01:00')")
     db.commit()
     db.close()
     magasin = SessionStore(tmp_path, defs)
     catalogue = magasin.session_data(magasin.find("20261107T100000Z"))["catalog"]
-    assert catalogue["rpm"]["label"] == "Engine speed" and catalogue["rpm"]["unit"] == "rpm"
+    assert catalogue["rpm_can"]["label"] == "Engine speed (CAN)" and catalogue["rpm_can"]["unit"] == "rpm"
     assert catalogue["ancien"]["label"] == "Ancien signal"  # removed from the definitions: what is known is kept
 
 
@@ -991,7 +1006,7 @@ def test_api_introuvable(serveur, chemin):
 
 def test_direct_envoie_les_nouvelles_lignes_puis_la_fin(tmp_path, defs):
     db = session(
-        tmp_path / "20261107T120000Z.sqlite", defs, [(0.0, "rpm", 800.0), (0.0, "fuel_counter", 10.0)], ended=False
+        tmp_path / "20261107T120000Z.sqlite", defs, [(0.0, "rpm_can", 800.0), (0.0, "fuel_counter", 10.0)], ended=False
     )
     magasin = SessionStore(tmp_path, defs)
     server = webserver.ThreadingHTTPServer(
@@ -1008,14 +1023,14 @@ def test_direct_envoie_les_nouvelles_lignes_puis_la_fin(tmp_path, defs):
         premiere = response.readline()
         assert premiere.startswith(b"data: ")
         lignes = json.loads(premiere[6:])
-        assert [s[1] for s in lignes["samples"]] == ["rpm", "fuel_counter"]
+        assert [s[1] for s in lignes["samples"]] == ["rpm_can", "fuel_counter"]
         assert lignes["rowid"] == 2
         response.readline()
-        db.add([Sample(T0 + 1.5, "fuel_counter", 12.0), Sample(T0 + 1.5, "speed", 30.0)], [])
+        db.add([Sample(T0 + 1.5, "fuel_counter", 12.0), Sample(T0 + 1.5, "speed_can", 30.0)], [])
         db.commit()
         suite = json.loads(response.readline()[6:])
         noms = [s[1] for s in suite["samples"]]
-        assert "speed" in noms and RATE_SIGNAL in noms
+        assert "speed_can" in noms and RATE_SIGNAL in noms
         response.readline()
         db.close()
         assert response.readline() == b"event: ended\n"
@@ -1116,9 +1131,12 @@ def test_polices_embarquees_avec_licence():
     assert not list(webserver.STATIC_DIR.glob("uPlot*"))  # home-made canvas drawing: no more library
 
 
-def test_pid_49_reserve_au_diagnostic():
-    assert "pedal" in measures.DIAGNOSTIC_ONLY
-    assert "pedal" not in {src["s"] for m in measures.MEASURES for src in m["sources"]}
+def test_pid_en_double_d_une_trame_ni_interroge_ni_affiche(defs):
+    """Engine speed, speed, torque, coolant, ambient, pedal: the bus carries them, more often than a poll."""
+    sources = {src["s"] for m in measures.MEASURES for src in m["sources"]}
+    retires = {"rpm", "speed", "torque_nm", "rpm_ddt", "coolant", "ambient_temp", "pedal", "fuel_level"}
+    assert not retires & sources and not retires & measures.DIAGNOSTIC_ONLY
+    assert not retires & {s.name for s in defs.signals}
 
 
 # ------------------------------------------------------- cache and compression ----
@@ -1480,18 +1498,21 @@ def test_voyants_du_combine_dessines_et_relies_au_catalogue():
         assert f'lampSlot("{place}"' in dash, place
         for ident in portes if ids == "DOORS" else re.findall(r'"(\w+)"', ids):
             assert ident in measures.MEASURE_BY_ID, ident
-    # The multifunction lamp is a plain "!", amber for SERVICE and red for STOP.
-    assert ("bang", "tach", "warn") in {lampe[:3] for lampe in lampes}
+    # The multifunction lamp is the car's framed trace, amber for SERVICE and red for STOP.
+    assert ("multi", "tach", "warn") in {lampe[:3] for lampe in lampes}
     assert "lamp_check" in measures.MEASURE_BY_ID
+    # The ECO telltale is the word, as on the cluster; the eco-mode share on Stats keeps a leaf.
+    assert "ECO</text>" in base and 'kpi("leaf", ' in (webserver.STATIC_DIR / "stats.js").read_text(encoding="utf-8")
 
 
-def test_couloirs_de_voyants_relies_au_catalogue():
+def test_pas_de_couloirs_sous_le_combine_et_alertes_du_chronogramme_au_catalogue():
+    """The telltales show on the cluster only: no lanes of accessories on the Dashboard's time axis."""
+    dash = (webserver.STATIC_DIR / "dash.js").read_text(encoding="utf-8")
     cluster = (webserver.STATIC_DIR / "cluster.js").read_text(encoding="utf-8")
-    couloirs = re.search(r"const LANES = \[\n(.*?)\n\];", cluster, re.S).group(1)
-    alertes = re.findall(r'"(\w+)"', re.search(r"const WARNING_LAMPS = \[(.*?)\];", cluster).group(1))
-    for ids in re.findall(r"ids: (\[[^\]]*\]|WARNING_LAMPS)", couloirs):
-        for ident in alertes if ids == "WARNING_LAMPS" else re.findall(r'"(\w+)"', ids):
-            assert ident in measures.MEASURE_BY_ID, ident
+    assert "LANES" not in cluster and "lanes" not in dash
+    plot = (webserver.STATIC_DIR / "plot.js").read_text(encoding="utf-8")
+    for ident in re.findall(r'"(\w+)"', re.search(r"const WARNING_LAMPS = \[(.*?)\];", plot).group(1)):
+        assert ident in measures.MEASURE_BY_ID, ident
 
 
 def test_compte_tours_jusqu_a_7000_sans_zone_rouge():

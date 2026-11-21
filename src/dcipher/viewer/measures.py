@@ -206,7 +206,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "digits": 0,
         "range": (0, 100),
         "smooth": True,
-        "sources": [{"s": "speed_can"}, {"s": "speed"}, {"s": "speed_displayed"}],
+        "sources": [{"s": "speed_can"}, {"s": "speed_displayed"}],
     },
     {
         "id": "rpm",
@@ -217,7 +217,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "digits": 0,
         "range": (0, 3500),
         "smooth": True,
-        "sources": [{"s": "rpm_can"}, {"s": "rpm"}, {"s": "rpm_ddt"}],
+        "sources": [{"s": "rpm_can"}],
     },
     {
         "id": "power",
@@ -242,7 +242,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "digits": 0,
         "range": (-50, 220),
         "smooth": True,
-        "sources": [{"s": "torque_can"}, {"s": "torque_nm"}],
+        "sources": [{"s": "torque_can"}],
     },
     {
         "id": "pedal",
@@ -393,7 +393,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "warn": 105,
         "crit": 115,
         # 0x5DA sends 0xFF (215 °C) at key-on and now and then.
-        "sources": [{"s": "coolant"}, {"s": "coolant_can", "skip": (215,)}],
+        "sources": [{"s": "coolant_can", "skip": (215,)}],
     },
     {
         "id": "intake",
@@ -414,7 +414,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "type": "temperature",
         "unit": "°C",
         "digits": 0,
-        "sources": [{"s": "ambient_temp"}, {"s": "ambient_can"}],
+        "sources": [{"s": "ambient_can"}],
     },
     {
         "id": "battery",
@@ -428,7 +428,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "digits": 1,
         "range": (11, 15.5),
         "low": 11.8,
-        "sources": [{"s": "battery"}, {"s": "battery_bcm"}],
+        "sources": [{"s": "battery_bcm"}, {"s": "battery"}],
     },
     {
         "id": "odometer",
@@ -522,13 +522,11 @@ DIAGNOSTIC_ONLY = frozenset(
         "boost_mbar",
         "boost_sp_hpa",
         "fuel_counter",
-        "fuel_level",
         "map_kpa",
         "map_max_kpa",
         "map_mbar",
         "oil_pid",
         "oil_temp",
-        "pedal",
         "regen_ok",
         "vehicle_minutes",
     }

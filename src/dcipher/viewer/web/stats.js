@@ -300,7 +300,7 @@ async function renderTripStats(view) {
     kpi("clock", duration(k.duration_s), "driving time", `Engine running ${duration(k.running_s)}`),
     kpi("speed", num(k.avg_speed_moving, 1), "km/h moving", "Average speed while moving"),
     kpi("l100", num(k.l100_calc, 1), "L/100 km", k.fuel_calc_l !== null ? `${fuelTip} · ${num(k.fuel_calc_l, 2)} L` : fuelTip),
-    kpi("eco", k.eco_share === null ? "–" : `${Math.round(100 * k.eco_share)}%`, "eco mode", "Share of time in eco mode"),
+    kpi("leaf", k.eco_share === null ? "–" : `${Math.round(100 * k.eco_share)}%`, "eco mode", "Share of time in eco mode"),
     kpi("idle", share(k.idle_s, k.duration_s), "idling", `Stopped, engine running · ${duration(k.idle_s)}`),
     kpi("cut", duration(k.cut_s), "fuel cut", "Injection cut (engine braking)"),
   ];
@@ -334,7 +334,7 @@ async function renderAll(view) {
     kpi("clock", hoursMinutes(k.moving_s), "driving time", `Engine running ${hoursMinutes(k.running_s)}`),
     kpi("speed", num(k.avg_speed_moving, 1), "km/h moving", "Average speed while moving"),
     kpi("l100", num(k.l100, 1), "L/100 km", `Fuel used ÷ distance · ${num(k.fuel_l, 1)} L over ${num(k.fuel_km, 1)} km${counter ? ` · ${counter} trip${counter > 1 ? "s" : ""} by 66A counter` : ""}`),
-    kpi("eco", k.eco_share === null ? "–" : `${Math.round(100 * k.eco_share)}%`, "eco mode", "Share of time in eco mode"),
+    kpi("leaf", k.eco_share === null ? "–" : `${Math.round(100 * k.eco_share)}%`, "eco mode", "Share of time in eco mode"),
     kpi("idle", share(k.idle_s, k.duration_s), "idling", `Stopped, engine running · ${hoursMinutes(k.idle_s)}`),
     kpi("cut", `${Math.round(k.cut_s / 60)} min`, "fuel cut", "Injection cut (engine braking)"),
   ];

@@ -38,21 +38,32 @@ def test_format_dtc():
 
 def test_mode01_single_and_derived(defs):
     dec = Decoder(defs)
-    samples, events = dec.decode(1.0, bytes.fromhex("410C1AF8"))
-    assert [(s.signal, s.value) for s in samples] == [("rpm", 1726.0)]
+    samples, events = dec.decode(1.0, bytes([0x41, 0x0F, 63]))
+    assert [(s.signal, s.value) for s in samples] == [("intake_temp", 23.0)]
     assert events == []
     dec.decode(1.1, bytes([0x41, 0x33, 100]))
     samples, _ = dec.decode(1.2, bytes([0x41, 0x0B, 18]))
     assert ("boost_kpa", 80.0) in [(s.signal, s.value) for s in samples]
-    # consumption: 6 L/h at 60 km/h → 10 L/100 km
-    dec.decode(1.3, bytes([0x41, 0x0D, 60]))
+    # consumption: 6 L/h at 60 km/h (broadcast 0x354) → 10 L/100 km
+    dec.decode_broadcast(1.3, 0x354, (6000).to_bytes(2, "big"))
     samples, _ = dec.decode(1.4, bytes([0x41, 0x5E, 0x00, 120]))
     assert dict((s.signal, s.value) for s in samples)["fuel_l100"] == pytest.approx(10.0)
 
 
+def test_derive_recalcule_seulement_a_l_arrivee_de_son_declencheur(defs):
+    """`trigger`: the calculated flow follows the polled quantity, not each 20 Hz engine speed frame."""
+    dec = Decoder(defs)
+    rpm = lambda v: (v * 8).to_bytes(2, "big") + bytes(6)  # noqa: E731
+    dec.decode_broadcast(1.0, 0x186, rpm(2000))
+    samples, _ = dec.decode(1.1, bytes([0x62, 0x28, 0x06, 0x03, 0xE8]))  # 10 mg/stroke
+    assert dict((s.signal, s.value) for s in samples)["fuel_inj_lh"] == pytest.approx(10 * 2000 * 120 / 1e6 / 0.83)
+    samples, _ = dec.decode_broadcast(1.2, 0x186, rpm(3000))
+    assert [s.signal for s in samples] == ["rpm_can", "power_kw"]  # torque 0 too: power from the same frame
+
+
 def test_mode01_multi_pid(defs):
-    samples, events = Decoder(defs).decode(2.0, bytes.fromhex("410C1AF80D3C05 82".replace(" ", "")))
-    assert {s.signal: s.value for s in samples} == {"rpm": 1726.0, "speed": 60.0, "coolant": 90.0}
+    samples, events = Decoder(defs).decode(2.0, bytes.fromhex("410B120F3F0480".replace(" ", "")))
+    assert {s.signal: s.value for s in samples} == {"map_kpa": 180.0, "intake_temp": 23.0, "load": 128 * 100 / 255}
     assert events == []
 
 
@@ -64,7 +75,7 @@ def test_mode01_bitmap_unknown_truncated(defs):
     assert kinds(events) == ["truncated"]
     _, events = dec.decode(0, bytes.fromhex("41FF01"))
     assert kinds(events) == ["unknown_pid"]
-    _, events = dec.decode(0, bytes.fromhex("410C1A"))
+    _, events = dec.decode(0, bytes.fromhex("41100A"))
     assert kinds(events) == ["truncated"]
 
 

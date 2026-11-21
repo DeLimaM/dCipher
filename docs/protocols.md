@@ -629,9 +629,9 @@ sequenceDiagram
         L->>L: checks, keeps the date, renames
     end
     loop Trips completed by the NAS
-        L->>N: HEAD /api/session-file/name?prefix_size=…&prefix_sha256=… (.bin, .log)
+        L->>N: HEAD /api/session-file/name?prefix_size=…&prefix_sha256=… (.bin)
         N-->>L: 200 extends, 409 does not
-        L->>N: GET .bin, .log, .sqlite if everything extends
+        L->>N: GET .bin, .log, .sqlite if the .bin extends
         L->>L: checks, renames all three together
     end
 ```

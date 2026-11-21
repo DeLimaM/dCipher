@@ -32,8 +32,9 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
   maximum of the window or selection.
   - **Telltales** (`LAMPS`) sit in the pods, warnings in the rev counter, lights and indicators in the speedometer, ESC
     and fuel around the trip computer. Off, they are barely visible; info lamps glow as an outline, warnings are
-    filled, red ones get a double ring, so the severity never rests on the hue alone. The multifunction lamp is a
-    plain "!", amber for SERVICE and red for STOP (`vehicle_warning`); the door lamp lights for any door, the
+    filled, red ones get a double ring, so the severity never rests on the hue alone. Their symbols follow the
+    owner's handbook. The multifunction lamp is the framed trace, amber for SERVICE and red for STOP
+    (`vehicle_warning`); the door lamp lights for any door, the
     tailgate or the bonnet. While the cluster runs its lamp check (`lamp_check`), every lamp lights up and the
     display shows 88.8, as in the car. A lamp whose signal is missing from the trip stays dimmer and says so in its
     tooltip (older trips: `redecode`).
@@ -50,9 +51,7 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
     side of zero (engine braking hatched, requested torque as a notch, peak of the window with its instant),
     acceleration ball (lateral, longitudinal, ±0.6 g), clutch, brake and accelerator pedals and the engine load
     (hatched).
-  - Below, the **telltale lanes** (`LANES`): indicators, low beam, clutch, brake, reverse, handbrake, low fuel and
-    any warning lamp, on the same time axis as the tracks; click = go to that instant, drag = select.
-  - Then **up to 4 tracks** picked by clicking (or Enter) on a pod or a gauge, remembered by the browser
+  - Below, **up to 4 tracks** picked by clicking (or Enter) on a pod or a gauge, remembered by the browser
     (`dcipher-picked`); a track can overlay two measurements with the same unit (solid then dashed line, `PICK`).
     Each track gives min, median, mean and max of the window or selection; clicking min or max jumps to that
     instant.
@@ -68,7 +67,7 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
   catalogue show as hatched zones. The same forms apply to a Dashboard track holding a single measurement. The page scrolls inside the view. Last, the **States**
   section, one text chip per state (gear, pedal switches, lights, doors, A/C...), led by a large icon over both lines:
   the Sandero 2 cluster telltale when there is one (lights, indicators, (!) handbrake, ABS, seatbelt, low fuel,
-  engine, preheating, oil, coolant, battery, airbag, ESC, particulate filter, SERVICE / STOP shown as "!"),
+  engine, preheating, oil, coolant, battery, airbag, ESC, particulate filter, SERVICE / STOP as the framed trace),
   otherwise the usual pictogram. A chip whose value stands out (pressed, open, on, `on` in the catalogue) gets a darker
   border, a darker icon and a "●" before the text; a value without a label shows "–"; the full name is in the tooltip.
   Below, the **Timeline**: every state present in the trip on one time axis, one row each, like a timing diagram.
@@ -99,12 +98,13 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
 
 - **One quantity = one measurement** (`MEASURES` in `viewer/measures.py`): title, unit, type, number of decimals,
   `range` scale (gauges, bars, curves) and sources tried in order (e.g. intake pressure: `2401`, otherwise PID `0B`).
-  Speed, engine speed and torque read the broadcast frames first (`354` and `186`, about 25 and 20 samples per
-  second), the PIDs only when the frames are missing. A `smooth` measure (speed, engine speed, torque, power) is
+  A broadcast frame always comes before a polled value of the same quantity, and a quantity the bus carries is not
+  polled at all: speed, engine speed, torque, pedal, coolant and ambient temperature come from the frames only (`354`
+  and `186` at about 25 and 20 samples per second, `5DA`, `3B7`). A `smooth` measure (speed, engine speed, torque, power) is
   interpolated between two samples at most 1 s apart (`smoothAt`, `base.js`), so the needles move at the display rate;
   after the last sample (live) the value is held.
-  Pressures in bar; intake and setpoint **relative** to atmosphere, 0 at idle. Duplicates serve as last sources
-  (displayed speed, DDT rpm, BCM battery voltage). Raw signals and refuted ones (`DIAGNOSTIC_ONLY`) only show in
+  Pressures in bar; intake and setpoint **relative** to atmosphere, 0 at idle. Close quantities serve as last sources
+  (displayed speed after wheel speed, ECU voltage after BCM battery voltage). Raw signals and refuted ones (`DIAGNOSTIC_ONLY`) only show in
   Diagnostics; an added signal must be placed in one of the two (checked by `test_dash.py`). `status:` in
   `definitions.yaml` shows a badge. `unseen` (a field of Renault's list not yet seen filled) goes by itself: as soon as
   one session, trip or stationary test, shows the signal taking two valid raw values (`VALID_RAW`, from the `valid`
@@ -131,8 +131,8 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
 - **Size**: `html { font-size: clamp(13px, min(100vw / 120, 100vh / 67.5), 19px) }`, 14 px on a phone: everything is
   in `rem`, so the screen keeps its proportions from 1920 × 1080 to 2560 × 1440. **On a computer, the page itself never
   scrolls**: the view fills the remaining height and the blocks share it (Measures scrolls inside the view). On a phone
-  (≤ 600 px wide), one or two columns, the speedometer above the two other pods, gauges at a fixed height, the
-  telltale lanes and a single track, and every page scrolls. A phone in landscape (≤ 500 px high) gets the same
+  (≤ 600 px wide), one or two columns, the speedometer above the two other pods, gauges at a fixed height, a single
+  track, and every page scrolls. A phone in landscape (≤ 500 px high) gets the same
   treatment: gauges at a fixed height, every page scrolls. Between 601 and 1100 px wide, the Dashboard stacks the
   cluster, the gauges and the tracks and scrolls inside the view.
 - **Touch screens**: hover styles only apply with a mouse or a pen (`@media (hover: hover)`), so a tap leaves no

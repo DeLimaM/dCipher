@@ -66,16 +66,16 @@ test("telltales: lit from the bus, all of them during the lamp check, dim withou
     handbrake: state("hb", [2], [1, 2]), vehicle_warning: state("vw", [1, 2, 3], [0, 1, 2, 3]), lamp_check: state("chk", [1], [0, 1]),
   });
   const at = (k) => lamps.findIndex((lamp) => lamp.k === k);
-  const nodes = ["park", "bang", "airbag"].map((k) => [node(), at(k)]);
+  const nodes = ["park", "multi", "airbag"].map((k) => [node(), at(k)]);
   run("paintLamps")(nodes, 0);
-  const [park, bang, airbag] = nodes.map(([n]) => n);
+  const [park, multi, airbag] = nodes.map(([n]) => n);
   assert.ok(park.classes.has("on"));
-  assert.ok(bang.classes.has("on") && !bang.classes.has("red") && bang.style.value === "var(--tt-amber)"); // SERVICE
+  assert.ok(multi.classes.has("on") && !multi.classes.has("red") && multi.style.value === "var(--tt-amber)"); // SERVICE
   assert.ok(!airbag.classes.has("on") && airbag.classes.has("nodata"));
   assert.match(airbag.dataset.tip, /no signal/);
   S.data.vw.v = [2]; // STOP
   run("paintLamps")(nodes, 0);
-  assert.ok(bang.classes.has("red") && bang.style.value === "var(--tt-red)");
+  assert.ok(multi.classes.has("red") && multi.style.value === "var(--tt-red)");
   S.data.hb.v = [1];
   S.data.chk.v = [1]; // lamp check: everything lit, even without a signal
   run("paintLamps")(nodes, 0);
