@@ -1,6 +1,6 @@
 /* The dashboard's instrument cluster, drawn after the Sandero 2 one: rev counter and speedometer pods, trip
-   computer face, and the gauges the car does not show (boost, coolant, battery, consumption, power, torque), then
-   the telltale lanes under the tracks' time axis. Each canvas keeps a static layer (face, scale) in an off-screen
+   computer face, and the gauges the car does not show (boost, coolant, battery, consumption, power, torque). Each
+   canvas keeps a static layer (face, scale) in an off-screen
    canvas and redraws only the needle and the figures when its value moves. */
 "use strict";
 
@@ -379,61 +379,4 @@ function drawBipolar(canvas) {
     note(ctx, stats ? `↑ ${fmt(id, stats.max)} ${unit} at ${elapsed(stats.maxT)}` : "", 0.7 * REM, h - 0.5 * REM);
   };
   layered(canvas, `${id}|${low}|${high}`, base, [quantize(value, low, high), quantize(wanted, low, high), stats ? Math.round(stats.max) : "-", stats ? Math.round(stats.maxT) : "-"].join("|"), dyn);
-}
-
-/* ---------- telltale lanes, on the time axis of the tracks below ---------- */
-const WARNING_LAMPS = ["mil", "coolant_warning", "dpf_warning", "oil_warning", "airbag", "abs_fault", "esp_fault", "battery_warning", "vehicle_warning"];
-const LANES = [
-  { name: "Indicators", ids: ["indicator_lamps"], c: "c-neutral" },
-  { name: "Low beam", ids: ["low_beam"], c: "c-neutral" },
-  { name: "Clutch", ids: ["clutch_touch"], c: "c-pedal" },
-  { name: "Brake", ids: ["brake_switch"], c: "c-pedal" },
-  { name: "Reverse", ids: ["reverse"], c: "c-neutral" },
-  { name: "Handbrake", ids: ["handbrake"], c: "alert" },
-  { name: "Low fuel", ids: ["fuel_low"], c: "c-fuel" },
-  { name: "Warnings", ids: WARNING_LAMPS, c: "alert" },
-];
-/* The lanes canvas spans the name column and the curve column of the strip grid: its curve area starts where the
-   tracks' curves start, so that an instant falls at the same x. */
-function lanesGeometry(canvas) {
-  const cols = getComputedStyle(canvas.parentNode).gridTemplateColumns.split(" ").map(parseFloat);
-  const padL = cols.length === 3 ? cols[0] + 2.5 * REM : 5.5 * REM;
-  return { padL, padR: 0.5 * REM, padT: 0.3 * REM, padB: 0.3 * REM };
-}
-function drawLanesBase(canvas, view, geo) {
-  if (!canvas._base) canvas._base = document.createElement("canvas");
-  const box = prep(canvas, canvas._base);
-  if (!box) return;
-  const { ctx, w, h } = box;
-  const [v0, v1] = view;
-  const { padL, padR, padT, padB } = geo;
-  const X = (t) => padL + ((t - v0) / (v1 - v0)) * (w - padL - padR);
-  const lh = (h - padT - padB) / LANES.length;
-  ctx.font = small();
-  ctx.textBaseline = "middle";
-  LANES.forEach((lane, i) => {
-    const y = padT + i * lh;
-    const present = lane.ids.some((id) => resolve(id));
-    ctx.fillStyle = present ? C.ink2 : C.ink3;
-    ctx.textAlign = "right";
-    ctx.fillText(present ? lane.name : `${lane.name} · no signal`, padL - 0.5 * REM, y + lh / 2);
-    ctx.fillStyle = C.grid;
-    ctx.fillRect(padL, Math.round(y + lh / 2), w - padL - padR, 1);
-    ctx.fillStyle = C[lane.c];
-    for (const [a, b] of unionRuns(lane.ids.map((id) => litRuns(id, v0, v1)))) {
-      const x0 = X(a), x1 = Math.max(x0 + 1.5, X(b));
-      ctx.fillRect(x0, y + lh * 0.18, x1 - x0, lh * 0.64);
-    }
-  });
-  canvas._geo = { ...geo, w, v0, v1, X };
-}
-function drawLanes(canvas) {
-  const size = sizes.get(canvas);
-  if (!size || size.w < 2) return;
-  if (!canvas._lanesGeo || canvas._lanesW !== size.w || canvas._lanesRem !== REM) {
-    canvas._lanesGeo = lanesGeometry(canvas);
-    canvas._lanesW = size.w;
-    canvas._lanesRem = REM;
-  }
-  drawTimeLayers(canvas, canvas._lanesGeo, drawLanesBase);
 }

@@ -50,9 +50,7 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
     side of zero (engine braking hatched, requested torque as a notch, peak of the window with its instant),
     acceleration ball (lateral, longitudinal, ±0.6 g), clutch, brake and accelerator pedals and the engine load
     (hatched).
-  - Below, the **telltale lanes** (`LANES`): indicators, low beam, clutch, brake, reverse, handbrake, low fuel and
-    any warning lamp, on the same time axis as the tracks; click = go to that instant, drag = select.
-  - Then **up to 4 tracks** picked by clicking (or Enter) on a pod or a gauge, remembered by the browser
+  - Below, **up to 4 tracks** picked by clicking (or Enter) on a pod or a gauge, remembered by the browser
     (`dcipher-picked`); a track can overlay two measurements with the same unit (solid then dashed line, `PICK`).
     Each track gives min, median, mean and max of the window or selection; clicking min or max jumps to that
     instant.
@@ -132,8 +130,8 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
 - **Size**: `html { font-size: clamp(13px, min(100vw / 120, 100vh / 67.5), 19px) }`, 14 px on a phone: everything is
   in `rem`, so the screen keeps its proportions from 1920 × 1080 to 2560 × 1440. **On a computer, the page itself never
   scrolls**: the view fills the remaining height and the blocks share it (Measures scrolls inside the view). On a phone
-  (≤ 600 px wide), one or two columns, the speedometer above the two other pods, gauges at a fixed height, the
-  telltale lanes and a single track, and every page scrolls. A phone in landscape (≤ 500 px high) gets the same
+  (≤ 600 px wide), one or two columns, the speedometer above the two other pods, gauges at a fixed height, a single
+  track, and every page scrolls. A phone in landscape (≤ 500 px high) gets the same
   treatment: gauges at a fixed height, every page scrolls. Between 601 and 1100 px wide, the Dashboard stacks the
   cluster, the gauges and the tracks and scrolls inside the view.
 - **Touch screens**: hover styles only apply with a mouse or a pen (`@media (hover: hover)`), so a tap leaves no

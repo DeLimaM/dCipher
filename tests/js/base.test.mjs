@@ -122,22 +122,23 @@ test("isLit: a state stands out when its value is one of the measure's on values
   assert.equal(isLit("unknown", 6), false);
 });
 
-test("litRuns: spans where a state stands out, held until the next frame or HOLD_CAP", () => {
-  const litRuns = run("litRuns");
-  S.measures = { brake: { sources: [{ s: "sw" }], on: [1] } };
+test("runsWhere: spans where a test holds, held until the next frame or HOLD_CAP", () => {
+  const runsWhere = run("runsWhere");
+  const on = (value) => value === 1;
+  S.measures = { brake: { sources: [{ s: "sw" }] } };
   S.data = { sw: { t: [0, 2, 4, 6, 8], v: [0, 1, 1, 0, 1] } };
   S.catalog = { sw: { source: "can:242" } };
   S.duration = 10;
-  assert.deepEqual(JSON.parse(JSON.stringify(litRuns("brake", 0, 10))), [[2, 6], [8, 10]]);
-  assert.deepEqual(JSON.parse(JSON.stringify(litRuns("brake", 3, 7))), [[3, 6]]); // clipped to the window
+  assert.deepEqual(JSON.parse(JSON.stringify(runsWhere("brake", 0, 10, on))), [[2, 6], [8, 10]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(runsWhere("brake", 3, 7, on))), [[3, 6]]); // clipped to the window
   // Polled: a gap longer than HOLD_CAP ends the span.
   S.catalog = {};
   S.data = { sw: { t: [0, 1, 100], v: [1, 1, 0] } };
   S.duration = 100;
-  assert.deepEqual(JSON.parse(JSON.stringify(litRuns("brake", 0, 100))), [[0, 31]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(runsWhere("brake", 0, 100, on))), [[0, 31]]);
   S.data = { sw: { t: [0, 1], v: [1, 1] } };
-  assert.deepEqual(JSON.parse(JSON.stringify(litRuns("brake", 0, 100))), [[0, 31]]);
-  assert.deepEqual(JSON.parse(JSON.stringify(litRuns("unknown", 0, 100))), []);
+  assert.deepEqual(JSON.parse(JSON.stringify(runsWhere("brake", 0, 100, on))), [[0, 31]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(runsWhere("unknown", 0, 100, on))), []);
 });
 
 test("unionRuns: sorted and merged", () => {

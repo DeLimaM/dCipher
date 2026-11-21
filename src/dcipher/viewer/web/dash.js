@@ -64,7 +64,7 @@ const LAMPS = [
   { k: "eco", at: "speed", g: "info", c: "tt-green", ids: ["eco"], on: valueIn("eco", [1]), tip: "Eco mode" },
   { k: "battlamp", at: "speed", g: "warn", c: "tt-red", ids: ["battery_warning"], on: lit("battery_warning"), tip: "Battery charge warning" },
   { k: "oil", at: "speed", g: "warn", c: "tt-red", ids: ["oil_warning"], on: lit("oil_warning"), tip: "Oil pressure warning" },
-  { k: "bang", at: "tach", g: "warn", c: (t) => (valueOf("vehicle_warning", t) >= 2 ? "tt-red" : "tt-amber"), ids: ["vehicle_warning"], on: lit("vehicle_warning"), tip: "Vehicle warning: red STOP, orange SERVICE" },
+  { k: "multi", at: "tach", g: "warn", c: (t) => (valueOf("vehicle_warning", t) >= 2 ? "tt-red" : "tt-amber"), ids: ["vehicle_warning"], on: lit("vehicle_warning"), tip: "Vehicle warning: red STOP, orange SERVICE" },
   { k: "airbag", at: "tach", g: "warn", c: "tt-red", ids: ["airbag"], on: lit("airbag"), tip: "Airbag fault" },
   { k: "park", at: "tach", g: "warn", c: "tt-red", ids: ["handbrake"], on: lit("handbrake"), tip: "Handbrake applied" },
   { k: "coolantw", at: "tach", g: "warn", c: "tt-red", ids: ["coolant_warning"], on: lit("coolant_warning"), tip: "Coolant temperature warning" },
@@ -128,7 +128,7 @@ function lcdNode() {
     el("span", { class: "main" },
       el("span", { class: "lrow end" }, part("val", "lnum l-big")),
       el("span", { class: "lrow" },
-        el("span", { class: "gsi" }, part("up", "up"), part("down", "dn")),
+        el("span", { class: "gsi" }, el("span", { "data-l": "up" }, icon("shiftUp")), el("span", { "data-l": "down" }, icon("shiftDown"))),
         el("span", { class: "ltag" }, part("tag"), " ", part("unit"))),
       el("span", { class: "lrow" },
         el("span", {}, part("odo", "lnum l-sm"), el("span", { class: "ltag", text: " km" })),
@@ -188,9 +188,6 @@ function pedalsCard() {
     el("span", { class: "gh" }, icon("pedal"), el("span", { text: "Pedals and load" })),
     el("div", { class: "barcol" }, pedalBar("clutch", "clutch"), pedalBar("brake", "brake"), pedalBar("pedal", "pedal"), pedalBar("load", "pedal")));
 }
-function lanesRow() {
-  return el("div", { class: "strip lanes" }, el("canvas", { "data-k": "lanes" }));
-}
 function statCell(symbol, kind, id, tip) {
   const jump = kind === "min" || kind === "max";
   return el("div", { "data-tip": jump ? `${tip} · click: go to that moment` : tip, class: jump ? "jump" : "" },
@@ -216,7 +213,7 @@ function renderDash(view) {
       gauge("battery", "battery", "Battery"), gauge("fuel_l100", "fuel", "Consumption"),
       gauge("power", "bipolar", "Power", { "data-m": "power" }), gauge("torque", "bipolar", "Torque", { "data-m": "torque", "data-ref": "requested_torque" }),
       gCard(), pedalsCard()),
-    el("div", { class: "card a-strips" }, lanesRow(), ...strips)));
+    el("div", { class: "card a-strips" }, ...strips)));
 }
 
 /* ---------------- all measures, one section per group ---------- */

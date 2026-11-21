@@ -386,7 +386,7 @@ function drawStrip(canvas) {
     ctx.stroke();
   }
 }
-/* Rows on the time axis (telltale lanes, timeline): `drawBase(canvas, view, geo)` once per view, then the selection
+/* Rows on the time axis (timeline): `drawBase(canvas, view, geo)` once per view, then the selection
    and the cursor over it. */
 function drawTimeLayers(canvas, geo, drawBase) {
   const size = sizes.get(canvas);
@@ -413,6 +413,7 @@ function drawTimeLayers(canvas, geo, drawBase) {
 }
 
 /* ---------- timeline: every state of the trip, one row each ---------- */
+const WARNING_LAMPS = ["mil", "coolant_warning", "dpf_warning", "oil_warning", "airbag", "abs_fault", "esp_fault", "battery_warning", "vehicle_warning"];
 const CHRONO_ROW = 1.25; // rem per row
 const CHRONO_REST = ["Off", "None"]; // a state at rest: a low line, like a square wave
 /* The states present in the open trip, in catalogue order. */

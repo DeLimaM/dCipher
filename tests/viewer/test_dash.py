@@ -1498,18 +1498,19 @@ def test_voyants_du_combine_dessines_et_relies_au_catalogue():
         assert f'lampSlot("{place}"' in dash, place
         for ident in portes if ids == "DOORS" else re.findall(r'"(\w+)"', ids):
             assert ident in measures.MEASURE_BY_ID, ident
-    # The multifunction lamp is a plain "!", amber for SERVICE and red for STOP.
-    assert ("bang", "tach", "warn") in {lampe[:3] for lampe in lampes}
+    # The multifunction lamp is the car's framed trace, amber for SERVICE and red for STOP.
+    assert ("multi", "tach", "warn") in {lampe[:3] for lampe in lampes}
     assert "lamp_check" in measures.MEASURE_BY_ID
 
 
-def test_couloirs_de_voyants_relies_au_catalogue():
+def test_pas_de_couloirs_sous_le_combine_et_alertes_du_chronogramme_au_catalogue():
+    """The telltales show on the cluster only: no lanes of accessories on the Dashboard's time axis."""
+    dash = (webserver.STATIC_DIR / "dash.js").read_text(encoding="utf-8")
     cluster = (webserver.STATIC_DIR / "cluster.js").read_text(encoding="utf-8")
-    couloirs = re.search(r"const LANES = \[\n(.*?)\n\];", cluster, re.S).group(1)
-    alertes = re.findall(r'"(\w+)"', re.search(r"const WARNING_LAMPS = \[(.*?)\];", cluster).group(1))
-    for ids in re.findall(r"ids: (\[[^\]]*\]|WARNING_LAMPS)", couloirs):
-        for ident in alertes if ids == "WARNING_LAMPS" else re.findall(r'"(\w+)"', ids):
-            assert ident in measures.MEASURE_BY_ID, ident
+    assert "LANES" not in cluster and "lanes" not in dash
+    plot = (webserver.STATIC_DIR / "plot.js").read_text(encoding="utf-8")
+    for ident in re.findall(r'"(\w+)"', re.search(r"const WARNING_LAMPS = \[(.*?)\];", plot).group(1)):
+        assert ident in measures.MEASURE_BY_ID, ident
 
 
 def test_compte_tours_jusqu_a_7000_sans_zone_rouge():

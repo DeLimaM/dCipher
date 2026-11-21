@@ -124,7 +124,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 .ss div span { color: var(--ink3); }
 .jump[data-t]:not([data-t=""]) { cursor: pointer; border-radius: .3em; }
 
-/* ---------- dashboard: cluster and add-on gauges on top, then the telltale lanes and the tracks ---------- */
+/* ---------- dashboard: cluster and add-on gauges on top, then the tracks ---------- */
 .a-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "bn gauges" "strips strips"; gap: .8em; padding: .8em 1em; }
 /* The binnacle stays dark in both themes, like the real instrument; its colours are its own. */
 .binnacle {
@@ -169,8 +169,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 .fuelcol i.on { background: var(--bn-lcd-ink); }
 .fuelcol .ic { width: 4.6cqw; height: 4.6cqw; margin-top: .6cqw; }
 .gsi { display: inline-flex; gap: 1cqw; align-items: center; }
-.gsi span { width: 0; height: 0; border-left: 1.9cqw solid transparent; border-right: 1.9cqw solid transparent; opacity: .1; }
-.gsi .up { border-bottom: 2.4cqw solid var(--bn-lcd-ink); } .gsi .dn { border-top: 2.4cqw solid var(--bn-lcd-ink); }
+.gsi > span { display: grid; color: var(--bn-lcd-ink); opacity: .1; }
+.gsi .ic { width: 4.4cqw; height: 4.4cqw; }
 .gsi .on { opacity: 1; }
 /* Add-on gauges: what the car does not show, one form each. */
 .a-gauges { grid-area: gauges; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: .8em; min-height: 0; }
@@ -196,8 +196,6 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 .a-strips { grid-area: strips; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .a-strips .strip { flex: 1; border-top: 1px solid var(--line); min-height: 0; }
 .a-strips .strip:first-child { border-top: 0; }
-.a-strips .strip.lanes { flex: none; height: 9rem; }
-.lanes canvas { grid-column: 1 / 3; }
 
 /* ------------------ all measures: 25 cards, 5 × 5 ---------- */
 .meas { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: .7em; padding: .8em 1em; }
@@ -436,8 +434,6 @@ dialog::backdrop { background: var(--shade); }
   .vbar .num { font-size: 1.05rem; }
   .a-strips .strip { display: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); flex: none; height: 9em; }
   .a-strips .strip:last-child { display: grid; }
-  .a-strips .strip.lanes { display: grid; grid-template-rows: minmax(0, 1fr); }
-  .lanes canvas { grid-column: 1; }
   .strip .sh { flex-direction: row; align-items: center; justify-content: flex-start; gap: .6em; padding: .4em .6em 0; }
   .strip .sh .big { font-size: 1.8rem; }
   .strip .ss { display: none; }
