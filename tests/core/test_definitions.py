@@ -483,7 +483,7 @@ RENAULT_LIST = frozenset(
 
 
 def test_min_period_de_broadcast():
-    assert load(REELLES).broadcast_for(0x354)[0].min_period == 0.2
+    assert load(REELLES).broadcast_for(0x354)[0].min_period == 0.035
     with pytest.raises(DefinitionError, match="min_period"):
         parse(f"{BROADCAST_BASE}broadcast:\n  - {{name: b, can_id: 0x100, bytes: 1, formula: A, min_period: -1}}\n")
 

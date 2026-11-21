@@ -175,9 +175,11 @@ STATES: tuple[dict[str, Any], ...] = (
 
 
 # One physical quantity = one measure, one unit, one colour (its type). Sources are tried in order: the first one
-# present in the session gives the value. Everything else (duplicates, raw values) is only seen in diagnostics.
+# present in the session gives the value. Broadcast frames come first when they carry the same quantity: they arrive
+# far more often than a polled PID. Everything else (duplicates, raw values) is only seen in diagnostics.
 # `range`: scale of the curves, widened to the trip values unless `clip` (instantaneous consumption: spikes when
 # stopped); without it, the scale follows the values. `cap`: ceiling applied after the source factor.
+# `smooth`: continuous quantity, interpolated between two close samples on the gauges during playback.
 # Source: `k` factor, then `b` offset; `valid`: the only raw values kept (two-bit switches: 0 and 3 mean
 # "unavailable" and "invalid"), the others are skipped as if not received; `skip`: raw values skipped the same way
 # (a byte at 0xFF, out of the physical range).
@@ -203,7 +205,8 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "unit": "km/h",
         "digits": 0,
         "range": (0, 100),
-        "sources": [{"s": "speed"}, {"s": "speed_can"}, {"s": "speed_displayed"}],
+        "smooth": True,
+        "sources": [{"s": "speed_can"}, {"s": "speed"}, {"s": "speed_displayed"}],
     },
     {
         "id": "rpm",
@@ -213,7 +216,8 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "unit": "rpm",
         "digits": 0,
         "range": (0, 3500),
-        "sources": [{"s": "rpm"}, {"s": "rpm_can"}, {"s": "rpm_ddt"}],
+        "smooth": True,
+        "sources": [{"s": "rpm_can"}, {"s": "rpm"}, {"s": "rpm_ddt"}],
     },
     {
         "id": "power",
@@ -225,6 +229,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "unit": "hp",
         "digits": 0,
         "range": (-20, 90),
+        "smooth": True,
         "sources": [{"s": "power_kw", "k": KW_TO_METRIC_HP}],
     },
     {
@@ -236,7 +241,8 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "unit": "Nm",
         "digits": 0,
         "range": (-50, 220),
-        "sources": [{"s": "torque_nm"}, {"s": "torque_can"}],
+        "smooth": True,
+        "sources": [{"s": "torque_can"}, {"s": "torque_nm"}],
     },
     {
         "id": "pedal",
