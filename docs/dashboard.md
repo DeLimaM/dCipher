@@ -88,7 +88,8 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
   idling run, km between stops, clutch presses and time on the floor switch (`clutch_full`), reverse gear
   engagements (`reverse_gear`). Switch counts keep only the values 1 and 2 and start from the state just before the
   span; without the frame they show "–". With a selection: statistics of the selection only. All trips keeps the
-  same frame without the trip in time, the g-g diagram and driver actions, and shows km per day.
+  same frame: records instead of the trip in time, the week and the trips cloud instead of the g-g diagram and
+  driver actions ([all-trips.md](all-trips.md)).
 - **Diagnostics** (link icon, second click = back): samples, misses, refusals, error frames, definitions version (and
   the `redecode` command if it changed), every raw signal in its original unit, events.
 - **Clutch**: the car only has two on/off switches. The clutch bar and card read the floor switch `clutch_full`:

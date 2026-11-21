@@ -31,6 +31,7 @@ const document = { ...listeners, getElementById: () => null, createElement: (tag
 const context = vm.createContext({ document, ...listeners, Intl, Date });
 for (const name of ["base.js", "stats.js"]) vm.runInContext(readFileSync(new URL(name, web), "utf8"), context, { filename: name });
 const run = (expression) => vm.runInContext(expression, context);
+run("var clamp = (v, a, b) => (v < a ? a : v > b ? b : v);"); // from plot.js
 
 test("trip in time: one bar per run, gaps left empty, stops of 30 s and more named, totals in the header", () => {
   const opened = [];
@@ -59,4 +60,58 @@ test("speed: one column per 5 km/h, the first in grey, the mean when moving dash
   assert.equal(card.all("avg")[0].attributes.style, "left:60.00%");
   assert.match(columns[3].attributes["data-tip"], /^15–20 km\/h · 20 s · 33%$/);
   assert.equal(run("speedCard")([], null).all("empty").length, 1);
+});
+
+const trip = (id, iso, km, extra = {}) => ({ id, started: iso, t0: Date.parse(iso) / 1000, distance_km: km, duration_s: 600, l100: 6, coolant_start: 20, ...extra });
+
+test("week: trips of the same weekday and hour share a disc, the click opens the longest", () => {
+  const opened = [];
+  context.openMoment = (id, t) => opened.push([id, t]);
+  // Local time: built from local components, so the test holds in any time zone.
+  const at = (day, hour) => new Date(2026, 10, 16 + day, hour, 10).toISOString();
+  const card = run("weekCard")([trip("a", at(0, 8), 2), trip("b", at(0, 8), 6), trip("c", at(6, 18), 2)]);
+  const discs = card.all("on");
+  assert.equal(discs.length, 2);
+  assert.match(discs[0].attributes["data-tip"], /^Mon 8h · 2 trips · 8\.0 km · click: open the longest$/);
+  assert.equal(discs[0].children[0].attributes.style, "--d:1.00");
+  assert.equal(discs[1].children[0].attributes.style, "--d:0.50");
+  discs[0].listeners.click();
+  assert.deepEqual(opened, [["b", 0]]);
+  // Hours 8 to 18 shown: 11 columns per day, at least WEEK_HOURS_MIN.
+  assert.equal(card.all("wc").length, 7 * 11);
+  assert.equal(run("weekCard")([]).all("empty").length, 1);
+});
+
+test("trips cloud: one disc per trip with a known consumption, colder darker, the mean dashed", () => {
+  const card = run("tripsCard")([
+    trip("cold", "2026-11-16T08:00:00Z", 4, { coolant_start: 10 }),
+    trip("warm", "2026-11-16T09:00:00Z", 16, { coolant_start: 80, l100: 30 }),
+    trip("unknown", "2026-11-16T10:00:00Z", 1, { coolant_start: null }),
+    trip("short", "2026-11-16T11:00:00Z", 0.1),
+    trip("nofuel", "2026-11-16T12:00:00Z", 5, { l100: null }),
+  ], 6.5);
+  const points = card.all("pt");
+  assert.equal(points.length, 3);
+  const style = (id) => points.find((p) => p.attributes["data-tip"].includes(id === "warm" ? "16.0 km" : id === "cold" ? "4.0 km" : "1.0 km")).attributes.style;
+  assert.match(style("cold"), /left:50\.00%;bottom:33\.33%;.*--a:0\.95/);
+  assert.match(style("warm"), /left:100\.00%;bottom:100\.00%;.*--a:0\.35/);
+  assert.equal(card.all("unknown").length, 1);
+  assert.match(points.find((p) => p.attributes.style.includes("left:100")).attributes["data-tip"], /above the scale/);
+  assert.equal(card.all("avgl")[0].attributes.style, "bottom:36.11%");
+});
+
+test("records: longest, top speed at its instant, consumption over 3 km only, coldest start", () => {
+  const opened = [];
+  context.openMoment = (id, t) => opened.push([id, t]);
+  run("S").sessions = [];
+  const row = run("recordsRow")([
+    trip("long", "2026-11-16T08:00:00Z", 12, { l100: 7 }),
+    trip("short", "2026-11-16T09:00:00Z", 1, { l100: 2, coolant_start: 5 }),
+    trip("eco", "2026-11-16T10:00:00Z", 4, { l100: 4.5, duration_s: 900 }),
+  ], [{ id: "speed", max: 96, max_trip: "long", max_t: 321 }]);
+  assert.deepEqual(row.children.map((r) => r.all("big")[0].textContent), ["12.0", "15 min", "96", "4.5", "7.0", "5"]);
+  assert.match(row.children[2].attributes["data-tip"], /^Top speed · Mon, 16 Nov · \d\d:00 · click: open it$/);
+  row.children[2].listeners.click();
+  row.children[3].listeners.click();
+  assert.deepEqual(opened, [["long", 321], ["eco", 0]]);
 });

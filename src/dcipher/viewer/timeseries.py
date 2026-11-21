@@ -209,6 +209,16 @@ def hold_column(
     return out
 
 
+def first_value(series: dict[str, tuple[list[float], list[float]]], measure_id: str) -> float | None:
+    """The first value of a measure in its unit, from the first source present, invalid and skipped values aside."""
+    measure = MEASURE_BY_ID[measure_id]
+    source = source_of(measure, series)
+    if source is None:
+        return None
+    _, vs = source_series(source, series)
+    return scaled(measure, source, vs[0]) if vs else None
+
+
 def measure_column(
     series: dict[str, tuple[list[float], list[float]]],
     measure_id: str,

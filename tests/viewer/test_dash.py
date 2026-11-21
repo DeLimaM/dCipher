@@ -553,6 +553,7 @@ def test_api_stats_globales(serveur, monkeypatch):
     assert data["totals"]["trips"] == 1 and [t["id"] for t in data["trips"]] == [SESSION_ID]
     assert data["heatmap"]["y_label"] == "Torque (Nm)" and data["histograms"]["rpm"]["trips"] == 1
     assert sum(data["speed_hist"]) == 60
+    assert data["trips"][0]["coolant_start"] == pytest.approx(60.0)  # first value of the trip, for the trips cloud
     vitesse = next(r for r in data["table"] if r["id"] == "speed")
     assert len(vitesse["shape"]) == 24 and sum(vitesse["shape"]) == pytest.approx(vitesse["covered_s"])
     appels = compter_lectures(monkeypatch)
@@ -1436,7 +1437,8 @@ def test_actions_du_conducteur_sur_la_page_d_un_trajet_seulement():
     trajet = stats.split("async function renderTripStats", 1)[1].split("\nasync function", 1)[0]
     tous = stats.split("async function renderAll", 1)[1]
     assert "barcodeCard(" in trajet and "ggCard(data.gg), actionsCard(k)" in trajet
-    assert not any(carte in tous for carte in ("actionsCard", "barcodeCard", "ggCard")) and "daysCard" in tous
+    assert not any(carte in tous for carte in ("actionsCard", "barcodeCard", "ggCard"))
+    assert all(carte in tous for carte in ("recordsRow(", "weekCard(", "tripsCard("))
     # Speed: the continuous histogram in both, the bands of the other measures stay.
     assert 'key === "speed" ? speedCard(' in stats
 

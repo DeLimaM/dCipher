@@ -27,6 +27,7 @@ from .timeseries import (
     bins_quantile,
     cap_for,
     counter_total,
+    first_value,
     hold_column,
     measure_column,
     measure_rows,
@@ -278,6 +279,7 @@ def trip_totals(
     return {
         "kpis": compute_kpis(series, start, end, on_change),
         "bands": {key: band_counts(column, HISTOGRAMS[key][1]) for key, column in columns.items()},
+        "coolant_start": first_value(series, "coolant"),
         "heat_y": heat_y,
         "heat": cells,
         "measures": moments,
@@ -369,6 +371,7 @@ def merge_totals(trips: list[tuple[dict[str, Any], dict[str, Any]]], statuses: d
                 "eco_share": k["eco_share"],
                 "eco_known_s": k["eco_known_s"],
                 "top_speed": trip["measures"].get("speed", {}).get("max"),
+                "coolant_start": trip["coolant_start"],
             }
         )
     # A single quantity on the vertical axis: the one with the most trips, torque first on a tie.

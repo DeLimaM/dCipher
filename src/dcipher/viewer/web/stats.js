@@ -4,7 +4,7 @@
 
 const BAND_KEYS = ["speed", "rpm", "pedal", "boost"];
 const RANGE_ROWS = ["speed", "rpm", "power", "torque", "pedal", "load", "brake", "boost", "rail", "fuel_lh", "fuel_l100", "coolant", "intake", "battery", "lat_g", "long_g"];
-const DAYS_SHOWN = 10;
+const RECORD_MIN_KM = 3;
 const STOP_NAMED_S = 30;
 const SPEED_STEP = 5; // km/h per column, as SPEED_STEP in distributions.py
 const PHASES = {
@@ -178,24 +178,107 @@ function actionsCard(k) {
       cell("dist", k.stops && km ? num(km / k.stops, 1) : "–", "km between stops", "Distance ÷ number of stops", "speed"),
       cell("left", known(k.reverse_count), "reverse", k.reverse_count === null ? "No reverse frame in this trip" : "Times reverse gear was engaged", "neutral")));
 }
-const DAY_KEY = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" });
-function daysCard(trips) {
-  const days = new Map();
+const WEEK_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const WEEK_HOURS_MIN = 8;
+/* When the car is driven: one row per weekday, one column per hour (browser time zone), disc area = km. */
+function weekCard(trips) {
+  const card = el("div", { class: "card panel weekp", "data-g": "speed" },
+    el("h4", { "data-tip": "Trips by weekday and starting hour, in this browser's time zone · disc area = km" }, icon("cal"), el("span", { class: "u", text: "week · area = km" })));
+  const cells = new Map();
+  let first = 23, last = 0;
   for (const trip of trips) {
-    const key = DAY_KEY.format(startOf(trip));
-    days.set(key, (days.get(key) || 0) + trip.distance_km);
+    const start = startOf(trip);
+    const day = (start.getDay() + 6) % 7, hour = start.getHours();
+    first = Math.min(first, hour);
+    last = Math.max(last, hour);
+    const cell = cells.get(`${day}:${hour}`) || { km: 0, trips: [] };
+    cell.km += trip.distance_km;
+    cell.trips.push(trip);
+    cells.set(`${day}:${hour}`, cell);
   }
-  const keys = [...days.keys()].sort().slice(-DAYS_SHOWN);
-  const top = Math.max(...keys.map((k) => days.get(k)), 0.1);
-  return el("div", { class: "card panel dayp" },
-    el("h4", {}, icon("dist"), el("span", { class: "u", text: "km per day" })),
-    el("div", { class: "days" }, ...keys.map((key) => el("div", { class: "d", "data-tip": `${num(days.get(key), 1)} km` },
-      el("b", { text: num(days.get(key), 0) }), el("i", { style: `height:${((days.get(key) / top) * 80).toFixed(0)}%` }),
-      el("span", { text: `${key.slice(8)}/${key.slice(5, 7)}` })))));
+  if (!cells.size) { card.append(el("div", { class: "empty", text: "–" })); return card; }
+  while (last - first + 1 < WEEK_HOURS_MIN) {
+    if (first > 0) first -= 1;
+    if (last - first + 1 < WEEK_HOURS_MIN && last < 23) last += 1;
+  }
+  const top = Math.max(...[...cells.values()].map((c) => c.km), 0.1);
+  const grid = el("div", { class: "wk", style: `grid-template-columns: 2.4em repeat(${last - first + 1}, minmax(0, 1fr))` });
+  WEEK_DAYS.forEach((name, day) => {
+    grid.append(el("span", { class: "wd", text: name }));
+    for (let hour = first; hour <= last; hour += 1) {
+      const cell = cells.get(`${day}:${hour}`);
+      if (!cell) { grid.append(el("span", { class: "wc" })); continue; }
+      const longest = cell.trips.reduce((a, b) => (b.distance_km > a.distance_km ? b : a));
+      const count = cell.trips.length;
+      const size = Math.max(Math.sqrt(cell.km / top), 0.25);
+      grid.append(el("button", { class: "wc on", type: "button", onclick: () => openMoment(longest.id, 0),
+        "data-tip": `${name} ${hour}h · ${count} trip${count > 1 ? "s" : ""} · ${num(cell.km, 1)} km · click: open ${count > 1 ? "the longest" : "it"}` },
+        el("i", { style: `--d:${size.toFixed(2)}` })));
+    }
+  });
+  grid.append(el("span"));
+  for (let hour = first; hour <= last; hour += 1) grid.append(el("span", { class: "wh", text: hour % 3 ? "" : `${hour}h` }));
+  card.append(grid);
+  return card;
 }
-/* Same frame for a trip and for all trips; `top` (the trip in time) and `cards` (below the bands) differ. */
+/* Each trip: distance across (square root, short trips spread out), consumption up; the darker, the colder the
+   engine at the start; the bigger, the longer. Above the scale: pinned to the top. */
+function tripsCard(trips, average) {
+  const card = el("div", { class: "card panel scp", "data-g": "temperature" },
+    el("h4", { "data-tip": "Each trip: L/100 km against distance · darker = colder engine at the start · bigger = longer · click: open the trip" },
+      icon("l100"), el("span", { class: "u", text: "trips · L/100 km × km" }),
+      el("span", { class: "bck" }, el("i", { class: "dot cold" }), "cold"), el("span", { class: "bck" }, el("i", { class: "dot warm" }), "warm")));
+  const points = trips.filter((t) => t.l100 !== null && t.l100 !== undefined && t.distance_km >= 0.3);
+  if (!points.length) { card.append(el("div", { class: "empty", text: "–" })); return card; }
+  const xHigh = Math.max(...points.map((t) => t.distance_km), 1);
+  const yHigh = Math.ceil(Math.min(Math.max(...points.map((t) => t.l100)), Math.max(2.5 * (average || 6), 12)) / 2) * 2;
+  const X = (km) => (100 * Math.sqrt(Math.min(km, xHigh) / xHigh)).toFixed(2);
+  const Y = (l) => ((100 * Math.min(l, yHigh)) / yHigh).toFixed(2);
+  const plot = el("div", { class: "sc" });
+  const yStep = yHigh > 20 ? 5 : 2;
+  for (let v = yStep; v <= yHigh + 1e-9; v += yStep) plot.append(el("span", { class: "gy", style: `bottom:${Y(v)}%` }, el("b", { text: num(v, 0) })));
+  for (const km of [1, 2, 5, 10, 20, 50, 100, 200].filter((k) => k <= xHigh)) plot.append(el("span", { class: "gx", style: `left:${X(km)}%` }, el("b", { text: km === xHigh || km * 2 > xHigh ? `${km} km` : String(km) })));
+  if (average) plot.append(el("span", { class: "avgl", style: `bottom:${Y(average)}%` }, el("b", { text: `all trips ${num(average, 1)}` })));
+  for (const trip of [...points].sort((a, b) => b.duration_s - a.duration_s)) {
+    const cold = trip.coolant_start === null || trip.coolant_start === undefined ? null : clamp((trip.coolant_start - 10) / 70, 0, 1);
+    const size = Math.min(0.5 + Math.sqrt(trip.duration_s / 60) * 0.12, 1.6);
+    const water = cold === null ? "water at start unknown" : `water ${num(trip.coolant_start, 0)} °C at the start`;
+    plot.append(el("button", { class: cold === null ? "pt unknown" : "pt", type: "button", onclick: () => openMoment(trip.id, 0),
+      style: `left:${X(trip.distance_km)}%;bottom:${Y(trip.l100)}%;--s:${size.toFixed(2)}em;--a:${cold === null ? 0 : (0.95 - 0.6 * cold).toFixed(2)}`,
+      "data-tip": `${tripName(trip)} · ${num(trip.distance_km, 1)} km · ${num(trip.l100, 1)} L/100 km${trip.l100 > yHigh ? " (above the scale)" : ""} · ${duration(trip.duration_s)} · ${water}` }));
+  }
+  card.append(plot);
+  return card;
+}
+/* The trips that stand out, one click away. */
+function recordsRow(trips, table) {
+  const longEnough = trips.filter((t) => t.l100 !== null && t.l100 !== undefined && t.distance_km >= RECORD_MIN_KM);
+  const warmed = trips.filter((t) => t.coolant_start !== null && t.coolant_start !== undefined);
+  const pick = (list, key, better) => (list.length ? list.reduce((a, b) => (better(b[key], a[key]) ? b : a)) : null);
+  const speed = table.find((r) => r.id === "speed");
+  const record = (name, trip, value, unitText, label, t = 0) => {
+    if (!trip) return null;
+    const where = S.sessions.find((s) => s.id === trip.id) || trips.find((t) => t.id === trip.id) || trip;
+    return el("button", { class: "card kpi rec", type: "button", "data-tip": `${label} · ${tripName(where)} · click: open it`, onclick: () => openMoment(trip.id, t) },
+      icon(name), el("span", { class: "num big", text: value }), el("span", { class: "u", text: unitText }));
+  };
+  const longest = pick(trips, "distance_km", (a, b) => a > b);
+  const lasting = pick(trips, "duration_s", (a, b) => a > b);
+  const frugal = pick(longEnough, "l100", (a, b) => a < b);
+  const thirsty = pick(longEnough, "l100", (a, b) => a > b);
+  const coldest = pick(warmed, "coolant_start", (a, b) => a < b);
+  return el("div", { class: "recs" },
+    record("dist", longest, longest && num(longest.distance_km, 1), "km · longest", "Longest trip"),
+    record("clock", lasting, lasting && duration(lasting.duration_s), "longest drive", "Longest drive"),
+    speed && speed.max_trip ? record("speed", { id: speed.max_trip }, num(speed.max, 0), "km/h · top speed", "Top speed", speed.max_t) : null,
+    record("l100", frugal, frugal && num(frugal.l100, 1), "L/100 · best", `Lowest consumption over ${RECORD_MIN_KM} km or more`),
+    record("fuel", thirsty, thirsty && num(thirsty.l100, 1), "L/100 · worst", `Highest consumption over ${RECORD_MIN_KM} km or more`),
+    record("coolant", coldest, coldest && num(coldest.coolant_start, 0), "°C · coldest start", "Coldest engine at the start"));
+}
+
+/* Same frame for a trip and for all trips; `top` (the trip in time, the records) and `cards` (beside the map) differ. */
 function statsLayout({ kpis, data, speeds, top, cards, overall, total }) {
-  return el("div", { class: top ? "all onetrip" : "all" },
+  return el("div", { class: "all tall" },
     el("div", { class: "kpis" }, ...kpis),
     top,
     el("div", { class: "bands" }, ...BAND_KEYS.map((key) => (key === "speed" ? speedCard(data.speed_hist || [], speeds) : bandsCard(key, data.histograms[key])))),
@@ -255,6 +338,6 @@ async function renderAll(view) {
     kpi("idle", share(k.idle_s, k.duration_s), "idling", `Stopped, engine running · ${hoursMinutes(k.idle_s)}`),
     kpi("cut", `${Math.round(k.cut_s / 60)} min`, "fuel cut", "Injection cut (engine braking)"),
   ];
-  view.replaceChildren(statsLayout({ kpis, data, speeds: k.avg_speed_moving, top: null, cards: [daysCard(data.trips)], overall: true, total: k.trips }));
+  view.replaceChildren(statsLayout({ kpis, data, speeds: k.avg_speed_moving, top: recordsRow(data.trips, data.table), cards: [weekCard(data.trips), tripsCard(data.trips, k.l100)], overall: true, total: k.trips }));
   afterRender();
 }
