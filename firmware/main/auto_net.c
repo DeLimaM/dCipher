@@ -23,6 +23,7 @@
 #include "poll_plan.h"
 #include "psa/crypto.h"
 #include "reset_info.h"
+#include "sleep_mode.h"
 #include "status_led.h"
 #include "tailnet.h"
 #include "tcarchive.h"
@@ -517,9 +518,12 @@ static bool link_session(const auto_network_t *net, bool via_tailnet)
     if (ok) {
         fetch_plan();
         fetch_config();
+        /* An image to install holds sleep back while this link lasts: over a known Wi-Fi only, like the installation. */
+        sleep_mode_hold(!via_tailnet && ota_peek(client_for));
         if (!settings_restart_due(via_tailnet)) {
             ok = drain(via_tailnet);
         }
+        sleep_mode_hold(false);
     }
     if (via_tailnet) {
         tailnet_stop();

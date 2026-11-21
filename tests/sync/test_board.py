@@ -191,7 +191,12 @@ def test_pile_d_appels_du_plantage():
             "rejected, auto-28-wican rolled back",
             True,
         ),
-        ({"rejected": 3}, "–", False),
+        (
+            {"pending": False, "offered": True, "rejected": "", "last": "install"},
+            "install, new image waiting, sleep held",
+            False,
+        ),
+        ({"rejected": 3, "offered": "yes"}, "–", False),
     ],
 )
 def test_mise_a_jour_du_firmware(ota, valeur, alerte):

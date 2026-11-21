@@ -493,7 +493,11 @@ one that is not signed with the key of the running firmware. The new image resta
 confirms itself on the first answer of the NAS that accepts its token (`POST /api/device` or `GET /api/config`
 200 or 304, or an archive acknowledgement); any restart before that rolls it back, the bridge mode included (it never
 talks to the NAS). A status follows each check, so `ota.last` gives its outcome. Status fields: `ota.pending`,
-`ota.rejected`, `ota.last`.
+`ota.offered`, `ota.rejected`, `ota.last`.
+
+The same decision runs, without downloading, when a session opens over a known Wi-Fi (`ota.offered`: an image waits to
+be installed, `ota.last`: `install`): sleep then waits for it while the link holds, 10 min at most beyond the usual
+delay (`firmware/sleep.md`).
 
 **Board settings** (`GET /api/config`, `core/boardconfig.py`): what may change without flashing, beyond the polling
 list. Source: the file given by `dcipher ingest --board-config` (on the NAS, `config/board.env`), in the format of the
