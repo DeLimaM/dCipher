@@ -122,8 +122,8 @@ cause and the call stack of a crash. Each new `boot` appends a line to `status/b
 
 ## Listen-only fallback, access
 
-Listen-only, PIDs are missing: `rpm_can`, `speed_can`, `torque_can`, `coolant_can`, `ambient_can` (broadcast frames,
-at most one sample per `min_period` when decoding) serve as fallback sources in `MEASURES`.
+Listen-only, PIDs are missing: `coolant_can` and `ambient_can` (broadcast frames, at most one sample per `min_period`
+when decoding) serve as fallback sources in `MEASURES`; `rpm_can`, `speed_can` and `torque_can` already come first.
 Dashboard on another address: `--allowed-host` restricts the accepted names (`Host` header), `--allow-from` the
 client networks (source address); on a non-writable folder, databases are
 opened with `immutable=1`.

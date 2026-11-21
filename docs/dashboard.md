@@ -99,6 +99,10 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
 
 - **One quantity = one measurement** (`MEASURES` in `viewer/measures.py`): title, unit, type, number of decimals,
   `range` scale (gauges, bars, curves) and sources tried in order (e.g. intake pressure: `2401`, otherwise PID `0B`).
+  Speed, engine speed and torque read the broadcast frames first (`354` and `186`, about 25 and 20 samples per
+  second), the PIDs only when the frames are missing. A `smooth` measure (speed, engine speed, torque, power) is
+  interpolated between two samples at most 1 s apart (`smoothAt`, `base.js`), so the needles move at the display rate;
+  after the last sample (live) the value is held.
   Pressures in bar; intake and setpoint **relative** to atmosphere, 0 at idle. Duplicates serve as last sources
   (displayed speed, DDT rpm, BCM battery voltage). Raw signals and refuted ones (`DIAGNOSTIC_ONLY`) only show in
   Diagnostics; an added signal must be placed in one of the two (checked by `test_dash.py`). `status:` in

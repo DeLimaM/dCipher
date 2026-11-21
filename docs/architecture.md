@@ -351,10 +351,10 @@ At display time, a **measurement** (`viewer/measures.py`) picks the first source
 
 ```mermaid
 flowchart LR
-    M["rpm measurement"] --> Q1{"rpm<br/>PID 0C"}
+    M["rpm measurement"] --> Q1{"rpm_can<br/>frame 186, 20 Hz"}
     Q1 -->|"present"| V1["used"]
-    Q1 -->|"missing"| Q2{"rpm_can<br/>frame 186"}
-    Q2 -->|"present"| V2["used: listen-only case"]
+    Q1 -->|"missing"| Q2{"rpm<br/>PID 0C, 2 Hz"}
+    Q2 -->|"present"| V2["used"]
     Q2 -->|"missing"| Q3{"rpm_ddt<br/>DID 2002"}
     Q3 -->|"present"| V3["used"]
     Q3 -->|"missing"| V4["no tile"]
