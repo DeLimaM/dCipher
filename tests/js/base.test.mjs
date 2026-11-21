@@ -117,3 +117,16 @@ test("unionRuns: sorted and merged", () => {
   assert.deepEqual(JSON.parse(JSON.stringify(unionRuns([[[5, 8], [0, 1]], [[7, 9]], []]))), [[0, 1], [5, 9]]);
   assert.deepEqual(JSON.parse(JSON.stringify(unionRuns([]))), []);
 });
+
+test("skip: raw values out of the physical range are left aside, the first value skips them too", () => {
+  const firstValue = run("firstValue"), valueOf = run("valueOf");
+  S.measures = { coolant: { sources: [{ s: "pid" }, { s: "can", skip: [215] }] } };
+  S.data = { can: { t: [0, 1, 2], v: [215, 50, 215] } };
+  S.catalog = { can: { source: "can:5DA" } };
+  assert.equal(firstValue("coolant"), 50);
+  assert.equal(valueOf("coolant", 1.5), 50);
+  assert.equal(valueOf("coolant", 2.5), null);
+  S.data = { can: { t: [0], v: [215] } };
+  assert.equal(firstValue("coolant"), null);
+  assert.equal(firstValue("unknown"), null);
+});

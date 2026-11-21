@@ -177,7 +177,8 @@ STATES: tuple[dict[str, Any], ...] = (
 # `range`: scale of the curves, widened to the trip values unless `clip` (instantaneous consumption: spikes when
 # stopped); without it, the scale follows the values. `cap`: ceiling applied after the source factor.
 # Source: `k` factor, then `b` offset; `valid`: the only raw values kept (two-bit switches: 0 and 3 mean
-# "unavailable" and "invalid"), the others are skipped as if not received.
+# "unavailable" and "invalid"), the others are skipped as if not received; `skip`: raw values skipped the same way
+# (a byte at 0xFF, out of the physical range).
 # `group`: section of the Measures page (`GROUPS` gives their order).
 # `state`: shown as text, `labels` gives the text of each raw value.
 MEASURES: tuple[dict[str, Any], ...] = (
@@ -366,7 +367,8 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "range": (0, 110),
         "warn": 105,
         "crit": 115,
-        "sources": [{"s": "coolant"}, {"s": "coolant_can"}],
+        # 0x5DA sends 0xFF (215 °C) at key-on and now and then.
+        "sources": [{"s": "coolant"}, {"s": "coolant_can", "skip": (215,)}],
     },
     {
         "id": "intake",
@@ -506,13 +508,13 @@ Series = dict[str, tuple[list[float], list[float]]]
 
 
 def source_series(source: dict[str, Any], series: Series) -> tuple[list[float], list[float]]:
-    """Samples of a source, without the raw values outside `valid`."""
+    """Samples of a source, without the raw values outside `valid` or in `skip`."""
     entry = series.get(source["s"], ([], []))
     ts, vs = entry
-    valid = source.get("valid")
-    if valid is None or all(v in valid for v in vs):
+    valid, skip = source.get("valid"), source.get("skip", ())
+    if all((valid is None or v in valid) and v not in skip for v in vs):
         return entry
-    kept = [(t, v) for t, v in zip(ts, vs, strict=True) if v in valid]
+    kept = [(t, v) for t, v in zip(ts, vs, strict=True) if (valid is None or v in valid) and v not in skip]
     return [t for t, _ in kept], [v for _, v in kept]
 
 

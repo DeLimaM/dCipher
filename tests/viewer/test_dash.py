@@ -615,6 +615,16 @@ def test_embrayage_lu_sur_le_contacteur_de_fond_de_course():
     assert measures.source_series(source, propre) is propre["clutch_full"]
 
 
+def test_eau_sans_l_octet_a_0xff_de_la_trame_5da():
+    """0x5DA sends 0xFF (215 °C) at key-on and now and then: skipped, in the statistics as on the page."""
+    eau = measures.MEASURE_BY_ID["coolant"]
+    source = eau["sources"][1]
+    series = {"coolant_can": ([T0, T0 + 1, T0 + 5, T0 + 6], [215.0, 50.0, 215.0, 51.0])}
+    assert measures.source_series(source, series) == ([T0 + 1, T0 + 6], [50.0, 51.0])
+    ligne = {r["id"]: r for r in measure_rows(series, {}, frozenset({"coolant_can"}), T0, T0 + 10)}["coolant"]
+    assert ligne["max"] == 51.0 and ligne["min"] == 50.0
+
+
 def test_doublons_en_repli_et_signaux_ranges_par_groupe():
     assert measures.MEASURE_BY_ID["speed"]["sources"][-1] == {"s": "speed_displayed"}
     assert measures.MEASURE_BY_ID["rpm"]["sources"][-1] == {"s": "rpm_ddt"}

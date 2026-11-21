@@ -87,7 +87,8 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
   one session, trip or stationary test, shows the signal taking two valid raw values (`VALID_RAW`, from the `valid`
   of its state measure), every page drops the badge. Cached responses carry the statuses in their key.
 - **Source options**: `k` factor, then `b` offset; `valid` lists the only raw values kept (Renault two-bit switches:
-  0 = unavailable, 3 = invalid), the others are skipped as if not received, in the statistics (`source_series`) as on
+  0 = unavailable, 3 = invalid), `skip` the raw values to leave aside (0x5DA coolant byte at 0xFF, 215 °C); both are
+  skipped as if not received, in the statistics (`source_series`) as on
   the page (`scaledOf` returns null). A `state` measurement shows `labels[raw value]` and stays out of the statistics.
 - **Brake**: raw pressure ÷ 2, capped at 100 % (`cap`); its title says the scale is provisional.
 - **Power** (`power_kw`): torque × rpm / 9549, from frame 0x186, so also available listen-only. Shown in metric

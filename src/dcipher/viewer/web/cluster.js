@@ -236,23 +236,12 @@ function drawBoost(canvas) {
   };
   layered(canvas, "", base, [quantize(b, BOOST[0], BOOST[1]), quantize(sp, BOOST[0], BOOST[1])].join("|"), dyn);
 }
-/* First value of the trip at or below `ceiling`: at key-on, some frames carry their "not available" value first
-   (0xFF, 215 °C for the coolant). */
-function startValue(id, ceiling) {
-  const line = resolve(id);
-  if (!line) return null;
-  for (const raw of S.data[line.s].v) {
-    const value = scaledOf(line, raw);
-    if (value !== null && value <= ceiling) return value;
-  }
-  return null;
-}
 /* Coolant: a thermometer with the catalogue's warning and critical thresholds; the temperature at the start. */
 const COOLANT = [20, 120];
 function drawCoolant(canvas) {
   const m = S.measures.coolant || {};
   const c = valueOf("coolant", cursorT());
-  const start = startValue("coolant", COOLANT[1]);
+  const start = firstValue("coolant");
   const geo = (w, h) => {
     const top = 0.7 * REM, bot = h - 2 * REM, x = Math.min(w * 0.28, 4 * REM);
     return { x, top, bot, y: (v) => bot - ((clamp(v, COOLANT[0], COOLANT[1]) - COOLANT[0]) / (COOLANT[1] - COOLANT[0])) * (bot - top) };

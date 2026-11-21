@@ -231,17 +231,28 @@ function resolve(id) {
   const measure = S.measures[id];
   if (!measure) return null;
   const source = measure.sources.find((x) => hasSignal(x.s));
-  return source ? { measure, s: source.s, k: source.k ?? 1, b: source.b || 0, valid: source.valid || null } : null;
+  if (!source) return null;
+  return { measure, s: source.s, k: source.k ?? 1, b: source.b || 0, valid: source.valid || null, skip: source.skip || [] };
 }
-/* Raw value in the measure's unit; null outside `valid` (switch unavailable or invalid). */
+/* Raw value in the measure's unit; null outside `valid` (switch unavailable or invalid) or in `skip`. */
 function scaledOf(line, raw) {
-  if (raw === null || raw === undefined || (line.valid && !line.valid.includes(raw))) return null;
+  if (raw === null || raw === undefined || (line.valid && !line.valid.includes(raw)) || (line.skip || []).includes(raw)) return null;
   const value = raw * line.k + line.b;
   return line.measure.cap !== undefined && value > line.measure.cap ? line.measure.cap : value;
 }
 function valueOf(id, t) {
   const line = resolve(id);
   return line ? scaledOf(line, valueAt(line.s, t)) : null;
+}
+/* First value of the session in the measure's unit, skipped raw values left aside. */
+function firstValue(id) {
+  const line = resolve(id);
+  if (!line) return null;
+  for (const raw of S.data[line.s].v) {
+    const value = scaledOf(line, raw);
+    if (value !== null) return value;
+  }
+  return null;
 }
 /* A state stands out (pressed, open, lamp on) when its value is one of the measure's `on` values. */
 function isLit(id, t) {
