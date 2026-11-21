@@ -11,6 +11,7 @@ from typing import Any
 from .measures import MEASURE_BY_ID, MEASURES, scaled, source_of, source_series
 
 HOLD_CAP_SECONDS = 30.0  # a value is not extended beyond this: beyond it, nothing is known
+SHAPE_SLICES = 24  # the distribution drawn along a range bar: time per slice between the min and the max
 
 
 COUNTER_MODULO = 256
@@ -158,7 +159,18 @@ def weighted_stats(
         "p05": quantile(0.05),
         "median": quantile(0.5),
         "p95": quantile(0.95),
+        "shape": shape_of(pairs, vs[low], vs[high]),
     }
+
+
+def shape_of(pairs: list[tuple[float, float]], low: float, high: float, slices: int = SHAPE_SLICES) -> list[float]:
+    """Time per equal slice of [low, high]: the shape of the distribution along a range bar."""
+    shape = [0.0] * slices
+    width = high - low
+    for value, duration in pairs:
+        k = min(max(int((value - low) / width * slices), 0), slices - 1) if width > 0 else 0
+        shape[k] += duration
+    return [round(v, 1) for v in shape]
 
 
 def value_bins(pairs: list[tuple[float, float]], step: float) -> dict[int, float]:

@@ -21,8 +21,17 @@ from typing import Any
 from urllib.parse import quote
 
 from ..core.definitions import UNSEEN, Definitions
-from .analysis import compute_kpis, merge_totals, totals_from_json, totals_to_json, trip_totals
-from .distributions import HISTOGRAMS, band_counts, heat_label, heat_measure, heatmap, histogram
+from .analysis import compute_kpis, merge_totals, phase_runs, totals_from_json, totals_to_json, trip_totals
+from .distributions import (
+    HISTOGRAMS,
+    band_counts,
+    gg_cloud,
+    heat_label,
+    heat_measure,
+    heatmap,
+    histogram,
+    speed_profile,
+)
 from .measures import (
     RATE_LABEL,
     RATE_SIGNAL,
@@ -346,6 +355,9 @@ class SessionStore:
             row["max_t"] = round(row.pop("max_ts") - t0, 3)
         return {
             "kpis": compute_kpis(series, start, end, changes),
+            "phases": phase_runs(series, start, end, changes),
+            "speed_hist": speed_profile(columns["speed"]),
+            "gg": gg_cloud(*(measure_column(series, key, start, n, changes) for key in ("lat_g", "long_g"))),
             "table": table,
             "histograms": histograms,
             "heatmap": heat,

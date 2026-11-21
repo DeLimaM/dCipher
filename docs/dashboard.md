@@ -76,13 +76,19 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
   bus segments labelled when they fit (gear shift indicator, engine status, indicators, fan), its rest value
   ("Off", "None") as a low line. Warning lamps are drawn in the alert colour. Click = go to that moment, drag =
   select, as on the tracks.
-- **Stats**: key figures, time per band (rpm, speed, pedal, boost; empty leading and trailing bands hidden),
-  measurement ranges (p05–p95 bar, median, clickable min and max), rpm × torque map, the **time split** (moving,
-  idle, fuel cut-off) and, below it, **driver actions**: stops after moving (5 s still at least, `STOP_MIN_S`), longest idling run, km between stops,
-  clutch presses and time on the floor switch (`clutch_full`), reverse gear engagements (`reverse_gear`). Switch
-  counts keep only the values 1 and 2 and start from the state just before the span; without the frame they show
-  "–". With a selection: statistics of the selection only. Same layout as All trips, which replaces these two tiles
-  with km per day.
+- **Stats**: key figures, then the **trip in time**: one bar per run of the same phase (`phase_runs`), moving,
+  idling (stopped, engine running), injection cut (hatched, takes priority over moving) and engine off (low line);
+  seconds without speed or rpm stay empty. Idling runs of 30 s or more carry their length. Click = that moment on
+  the Dashboard. Speed as a continuous histogram (5 km/h columns, `SPEED_STEP`; the first one, stops and creeping,
+  in grey; the mean while moving dashed); time per band for rpm, pedal and boost (empty leading and trailing bands
+  hidden); measurement ranges (p05–p95 box, median, clickable min and max, and the shape of the distribution: time
+  per slice between min and max, `SHAPE_SLICES`, height as a square root); rpm × torque map; **g-g diagram**
+  (lateral across, left on the left; longitudinal up, acceleration at the top; time per 0.02 g cell, dashed circle
+  holding 95 % of the time); **driver actions**: stops after moving (5 s still at least, `STOP_MIN_S`), longest
+  idling run, km between stops, clutch presses and time on the floor switch (`clutch_full`), reverse gear
+  engagements (`reverse_gear`). Switch counts keep only the values 1 and 2 and start from the state just before the
+  span; without the frame they show "–". With a selection: statistics of the selection only. All trips keeps the
+  same frame without the trip in time, the g-g diagram and driver actions, and shows km per day.
 - **Diagnostics** (link icon, second click = back): samples, misses, refusals, error frames, definitions version (and
   the `redecode` command if it changed), every raw signal in its original unit, events.
 - **Clutch**: the car only has two on/off switches. The clutch bar and card read the floor switch `clutch_full`:

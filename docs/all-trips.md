@@ -13,10 +13,12 @@ Tests: `tests/viewer/test_dash.py`, "tous trajets confondus" section.
 - **Average consumption = litres ÷ kilometres over the trips whose fuel is known only**: injected quantity, otherwise
   the 66A counter, as in Stats. The indicator says how many trips come from 66A.
 - Eco mode weighted by the time during which the mode is known.
+- Speed as a continuous histogram: the 1 km/h cells of the speed range regrouped per 5 km/h (`profile_from_bins`).
 - Time per band (rpm, speed, pedal, boost) and engine map, added up. A band or the map that does not cover every trip
   says so ("5 of 9 trips": boost is missing from listen-only trips).
 - Km per day over the last 10 days driven (`DAYS_SHOWN`), in the browser's time zone.
-- Measurement ranges: min, p05, median, p95, max, time-weighted mean and standard deviation, number of trips that have
+- Measurement ranges: min, p05, median, p95, max, time-weighted mean and standard deviation, shape of the distribution
+  (from the same additive cells), number of trips that have
   the measurement, status of the current definitions. **Clicking a min or a max opens the trip at that instant** in
   Dashboard.
 - **Percentiles from additive histograms**: each trip counts its time per fixed-width bin in the measurement's unit

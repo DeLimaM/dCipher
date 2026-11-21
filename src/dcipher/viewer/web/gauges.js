@@ -149,8 +149,57 @@ function drawHeat(canvas) {
   canvas._geo = { padL, padB, cw, ch, cols, rows };
 }
 
+/* g-g diagram: lateral across (left on the left), longitudinal up (acceleration at the top), as seen from the seat. */
+function drawGgCloud(canvas) {
+  const gg = canvas._gg;
+  const size = sizes.get(canvas);
+  const key = [size && size.w, size && size.h, themeStamp, REM].join("|");
+  if (!gg || canvas._key === key) return;
+  const box = prep(canvas);
+  if (!box) return;
+  canvas._key = key;
+  const { ctx, w, h } = box;
+  const label = 0.7 * REM;
+  const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 1.4 * label;
+  let far = 0, most = 1;
+  for (const [i, j, n] of gg.cells) { far = Math.max(far, Math.hypot(i, j) * gg.step); most = Math.max(most, n); }
+  const reach = Math.max(0.4, Math.ceil(Math.min(far, 1) / 0.2) * 0.2);
+  const s = R / reach;
+  ctx.strokeStyle = C.grid;
+  ctx.lineWidth = 1;
+  for (let g = 0.2; g <= reach + 1e-9; g += 0.2) { ctx.beginPath(); ctx.arc(cx, cy, g * s, 0, 2 * Math.PI); ctx.stroke(); }
+  ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
+  const cell = Math.max(gg.step * s, 1.5);
+  const top = Math.log1p(most);
+  ctx.fillStyle = typeColor("neutral");
+  for (const [i, j, n] of gg.cells) {
+    ctx.globalAlpha = 0.18 + (0.82 * Math.log1p(n)) / top;
+    ctx.fillRect(cx - i * gg.step * s - cell / 2, cy - j * gg.step * s - cell / 2, cell, cell);
+  }
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 3]);
+  ctx.beginPath(); ctx.arc(cx, cy, gg.p95 * s, 0, 2 * Math.PI); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = C.ink3;
+  ctx.font = font(label);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText("accel", cx, cy - R - 0.4 * label);
+  ctx.textBaseline = "top";
+  ctx.fillText("brake", cx, cy + R + 0.3 * label);
+  ctx.textBaseline = "bottom";
+  ctx.textAlign = "left";
+  ctx.fillText("left", cx - R, cy - 2);
+  ctx.textAlign = "right";
+  ctx.fillText("right", cx + R, cy - 2);
+  ctx.textBaseline = "top";
+  for (let g = 0.2; g <= reach + 1e-9; g += 0.2) ctx.fillText(`${num(g, 1)}${g + 0.2 > reach + 1e-9 ? " g" : ""}`, cx + g * s - 2, cy + 2);
+}
+
 const DRAW = {
   strip: drawStrip, card: drawStrip, g: drawG, mini: drawOverview, heat: drawHeat,
   pod: drawPod, face: drawFace, boost: drawBoost, coolant: drawCoolant, battery: drawBattery, fuel: drawFuel,
-  bipolar: drawBipolar, lanes: drawLanes, chrono: drawChrono,
+  bipolar: drawBipolar, lanes: drawLanes, chrono: drawChrono, ggc: drawGgCloud,
 };

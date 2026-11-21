@@ -20,6 +20,7 @@ from .distributions import (
     heat_label,
     heat_measure,
     histogram,
+    profile_from_bins,
 )
 from .measures import COUNTER_ML_PER_COUNT, MEASURE_BY_ID, MEASURES, scaled, source_series
 from .timeseries import (
@@ -29,6 +30,7 @@ from .timeseries import (
     hold_column,
     measure_column,
     measure_rows,
+    shape_of,
     value_bins,
     weighted_pairs,
 )
@@ -124,6 +126,51 @@ def _stops(speed: list[float | None], rpm: list[float | None]) -> tuple[int, int
     return stops, longest
 
 
+def _in_cut(r: float | None, q: float | None, lo: float | None) -> bool:
+    """Fuel cut-off: engine driven above idle with nothing injected (or no load when the quantity is not read)."""
+    if r is None or r < CUT_MIN_RPM:
+        return False
+    if q is not None:
+        return q <= 0
+    return lo is not None and lo <= 1
+
+
+def _phase(s: float | None, r: float | None, q: float | None, lo: float | None) -> str:
+    """What the car does during one second: the order of the tests is the priority."""
+    if _in_cut(r, q, lo):
+        return "cut"
+    if s is not None and s >= MOVING_KMH:
+        return "moving"
+    if s is None or r is None:
+        return "none"
+    return "idle" if r >= ENGINE_RUNNING_RPM else "off"
+
+
+def phase_runs(
+    series: dict[str, tuple[list[float], list[float]]],
+    start: float,
+    end: float,
+    on_change: frozenset[str] = frozenset(),
+) -> list[list[Any]]:
+    """The span as runs of the same phase, `[offset_s, length_s, phase]`, offsets from `start`: the trip bar code."""
+    n = max(int(end - start), 0)
+
+    def col(name: str) -> list[float | None]:
+        return hold_column(*series[name], start, n, cap=cap_for(name, on_change)) if name in series else [None] * n
+
+    speed = col(_first_present(series, "speed", "speed_can"))
+    rpm = col(_first_present(series, "rpm", "rpm_can"))
+    qty, load = col("fuel_qty_mg"), col("load")
+    runs: list[list[Any]] = []
+    for k in range(n):
+        phase = _phase(speed[k], rpm[k], qty[k], load[k])
+        if runs and runs[-1][2] == phase:
+            runs[-1][1] += 1
+        else:
+            runs.append([k, 1, phase])
+    return runs
+
+
 def compute_kpis(
     series: dict[str, tuple[list[float], list[float]]],
     start: float,
@@ -150,16 +197,7 @@ def compute_kpis(
     known_inj = [v for v in inj if v is not None]
     fuel_calc = sum(known_inj) / 3600 if known_inj else None
 
-    def in_cut(k: int) -> bool:
-        r = rpm[k]
-        if r is None or r < CUT_MIN_RPM:
-            return False
-        q, lo = qty[k], load[k]
-        if q is not None:
-            return q <= 0
-        return lo is not None and lo <= 1
-
-    cut = sum(1 for k in range(n) if in_cut(k))
+    cut = sum(1 for k in range(n) if _in_cut(rpm[k], qty[k], load[k]))
     stops, longest_idle = _stops(speed, rpm)
     if "clutch_full" in series:
         ts, vs = series["clutch_full"]
@@ -368,6 +406,7 @@ def merge_totals(trips: list[tuple[dict[str, Any], dict[str, Any]]], statuses: d
                 "mean": mean,
                 "stddev": math.sqrt(max(acc["squares"] / covered - mean**2, 0.0)) if mean is not None else None,
                 **quantiles,
+                "shape": shape_of([((k + 0.5) * step, d) for k, d in acc["bins"].items()], acc["min"], acc["max"]),
                 **{key: acc[key] for key in ("min", "min_trip", "min_t", "max", "max_trip", "max_t")},
             }
         )
@@ -387,4 +426,5 @@ def merge_totals(trips: list[tuple[dict[str, Any], dict[str, Any]]], statuses: d
         "histograms": {key: {**histogram(key, band_sums[key]), "trips": band_trips[key]} for key in HISTOGRAMS},
         "heatmap": heat,
         "table": measures,
+        "speed_hist": profile_from_bins(table["speed"]["bins"], PERCENTILE_STEP["speed"]) if "speed" in table else [],
     }
