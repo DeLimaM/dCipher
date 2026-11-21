@@ -124,40 +124,80 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 .ss div span { color: var(--ink3); }
 .jump[data-t]:not([data-t=""]) { cursor: pointer; border-radius: .3em; }
 
-/* ---------- dashboard: three rows share the height ---------- */
-.a-grid { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1.15fr) auto minmax(0, 1fr); gap: .8em; padding: .8em 1em; }
-.a-cluster { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .8em; min-height: 0; }
-.a-cluster > .card { position: relative; display: flex; align-items: center; justify-content: center; min-height: 0; }
-.a-cluster canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.dial-c { position: relative; display: flex; flex-direction: column; align-items: center; gap: .05em; margin-top: .5em; pointer-events: none; }
-.dial-c .big { font-size: 3.9rem; line-height: 1; }
-.dial-c .ic { color: var(--c); width: 1.6em; height: 1.6em; }
-.gvals { position: absolute; left: 0; right: 0; bottom: .7em; display: flex; justify-content: center; align-items: center; gap: 1.2em; pointer-events: none; }
+/* ---------- dashboard: cluster and add-on gauges on top, then the telltale lanes and the tracks ---------- */
+.a-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "bn gauges" "strips strips"; gap: .8em; padding: .8em 1em; }
+/* The binnacle stays dark in both themes, like the real instrument; its colours are its own. */
+.binnacle {
+  grid-area: bn; min-width: 0; color: var(--bn-ink);
+  --bn-bg: #111517; --bn-face: #050708; --bn-ring: #78858b; --bn-ring2: #22292d; --bn-ink: #f1f4ef; --bn-ink2: #9aa6a0; --bn-mark: #4d8dff;
+  --bn-lcd: #0b171b; --bn-lcd-ink: #e6f1f4; --bn-ghost: rgba(230,241,244,.1);
+  --c-speed: #3987e5; --c-rpm: #a773e6; --tt-green: #3ccf5a; --tt-amber: #ff9f1a; --tt-red: #ff4d4d; --tt-blue: #4d8dff;
+  background: radial-gradient(120% 140% at 50% 0%, #1c2226 0%, var(--bn-bg) 62%); border-radius: 3em 3em 1.4em 1.4em; padding: 1em 1.1em .9em;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr); grid-template-areas: "tach speed lcd"; align-items: center; justify-items: center;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 0 0 1px #000;
+}
+.pod { position: relative; aspect-ratio: 1; container-type: inline-size; width: min(100%, 19rem); }
+.p-tach { grid-area: tach; } .p-speed { grid-area: speed; width: min(100%, 24rem); } .p-lcd { grid-area: lcd; }
+.pod canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.pod.pick.on { outline: none; }
+.pod.pick.on::after { content: ""; position: absolute; left: 42%; right: 42%; bottom: -.45em; height: 3px; border-radius: 2px; background: var(--bn-ink); }
+/* Telltales: off, barely visible as under the glass; on, info lamps glow as an outline, warnings are filled and red
+   ones get a double ring. Sizes follow the pod (container units). */
+.pl { position: absolute; display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start; gap: .8cqw; pointer-events: none; }
+.pl-bot { left: 28%; right: 28%; top: 64%; }
+.pl-top { left: 28%; right: 28%; top: 21%; }
+.pl-arrows { left: 32%; right: 32%; top: 29%; justify-content: space-between; }
+.pl-lcd { top: 69%; }
+.lamp { width: 8cqw; height: 8cqw; display: grid; place-items: center; border-radius: 1.8cqw; color: var(--bn-ink2); opacity: .12; pointer-events: auto; }
+.lamp .ic { width: 6.2cqw; height: 6.2cqw; }
+.lamp.nodata { opacity: .05; }
+.lamp.on { opacity: 1; }
+.lamp.info.on { color: var(--tt); filter: drop-shadow(0 0 1.2cqw var(--tt)); }
+.lamp.warn.on { background: var(--tt); color: var(--bn-face); }
+.lamp.warn.on.red { box-shadow: 0 0 0 .55cqw var(--bn-face), 0 0 0 1.1cqw var(--tt); }
+/* Trip computer: one page at a time, odometer and outside temperature below, fuel in blocks on the right. */
+.lcd { position: absolute; left: 18%; right: 18%; top: 34%; height: 31%; background: var(--bn-lcd); color: var(--bn-lcd-ink); border-radius: 2cqw; text-align: left;
+  box-shadow: inset 0 0 0 .4cqw #000; padding: 3cqw 3.4cqw; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2.6cqw; }
+.lcd .main { display: grid; align-content: space-between; min-width: 0; }
+.lrow { display: flex; justify-content: space-between; align-items: flex-end; gap: 1.6cqw; }
+.lrow.end { justify-content: flex-end; }
+.lnum { font-family: var(--num); font-variant-numeric: tabular-nums; font-weight: 600; line-height: 1; white-space: nowrap; }
+.l-big { font-size: 10.5cqw; } .l-sm { font-size: 4.6cqw; }
+.ltag { font-family: var(--num); font-size: 3.5cqw; letter-spacing: .06em; opacity: .8; white-space: nowrap; }
+.fuelcol { display: flex; flex-direction: column-reverse; gap: .65cqw; align-items: center; }
+.fuelcol i { width: 4.2cqw; height: 1.55cqw; background: var(--bn-ghost); }
+.fuelcol i.on { background: var(--bn-lcd-ink); }
+.fuelcol .ic { width: 4.6cqw; height: 4.6cqw; margin-top: .6cqw; }
+.gsi { display: inline-flex; gap: 1cqw; align-items: center; }
+.gsi span { width: 0; height: 0; border-left: 1.9cqw solid transparent; border-right: 1.9cqw solid transparent; opacity: .1; }
+.gsi .up { border-bottom: 2.4cqw solid var(--bn-lcd-ink); } .gsi .dn { border-top: 2.4cqw solid var(--bn-lcd-ink); }
+.gsi .on { opacity: 1; }
+/* Add-on gauges: what the car does not show, one form each. */
+.a-gauges { grid-area: gauges; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: .8em; min-height: 0; }
+.gauge { position: relative; display: flex; flex-direction: column; min-height: 0; padding: .5em .4em .2em; }
+.gh { display: flex; gap: .4em; align-items: center; color: var(--ink2); font-size: .82rem; padding: 0 .3em; min-width: 0; white-space: nowrap; }
+.gh .ic { color: var(--c); }
+.gauge canvas { flex: 1; min-height: 0; width: 100%; display: block; }
+.gvals { position: absolute; left: 0; right: 0; bottom: .5em; display: flex; justify-content: center; align-items: center; gap: 1.2em; pointer-events: none; }
 .dial-sub { display: flex; gap: .4em; align-items: center; color: var(--ink2); font-size: .95rem; }
 .dial-sub .num { color: var(--ink); }
 .pick { cursor: pointer; }
 .pick.on { outline: 2px solid var(--c); outline-offset: -2px; }
 .alertmark { color: var(--alert); display: inline-flex; align-self: center; }
 .alertmark.crit { animation: pulse 1s ease-in-out infinite; }
-.barcol { display: flex; gap: 1.2em; align-items: stretch; height: 84%; justify-content: center; }
-.vbar { padding: .3em .5em; border-radius: .6em; display: flex; flex-direction: column; align-items: center; gap: .4em; height: 100%; min-width: 3em; }
+.barcol { display: flex; gap: .5em; align-items: stretch; flex: 1; min-height: 0; justify-content: center; padding-top: .3em; }
+.vbar { padding: .2em .3em; border-radius: .6em; display: flex; flex-direction: column; align-items: center; gap: .3em; min-width: 2.6em; }
 .vbar .tr { flex: 1; width: 1.1em; background: var(--grid); border-radius: .6em; position: relative; overflow: hidden; }
 .vbar .tr.empty { background: none; border: 1.5px dashed var(--grid); }
 .vbar .fl { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: var(--c); border-radius: .6em; }
+.vbar .tr.load .fl { background: repeating-linear-gradient(135deg, var(--c) 0 3px, transparent 3px 6px); }
 .vbar .ic { color: var(--c); }
-.vbar .num { font-size: 1.6rem; }
-.a-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .8em; }
-.tile { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: .6em; align-items: center; padding: .6em .8em .5em; position: relative; overflow: hidden; text-align: left; }
-.tile.w2 { grid-column: span 2; }
-.tile > .ic { color: var(--c); width: 1.5em; height: 1.5em; }
-.tile .v { display: flex; align-items: baseline; gap: .3em; min-width: 0; }
-.tile .big { font-size: 1.9rem; line-height: 1; }
-.tile .v2 { display: flex; align-items: baseline; gap: .3em; color: var(--ink2); margin-left: .8em; }
-.tile .v2 .ic { width: 1.15em; height: 1.15em; align-self: center; }
-.tile canvas { grid-column: 1 / 3; width: 100%; height: 2.2em; margin-top: .35em; display: block; }
-.a-strips { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.vbar .num { font-size: 1.2rem; }
+.a-strips { grid-area: strips; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .a-strips .strip { flex: 1; border-top: 1px solid var(--line); min-height: 0; }
 .a-strips .strip:first-child { border-top: 0; }
+.a-strips .strip.lanes { flex: none; height: 9rem; }
+.lanes canvas { grid-column: 1 / 3; }
 
 /* ------------------ all measures: 25 cards, 5 × 5 ---------- */
 .meas { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: .7em; padding: .8em 1em; }
@@ -311,9 +351,9 @@ dialog::backdrop { background: var(--shade); }
 /* ---------- medium screens ---------- */
 @media (max-width: 1100px) and (min-width: 601px) {
   .brand { display: none; }
-  .a-cluster { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
-  .a-grid { grid-template-rows: minmax(0, 1.6fr) auto minmax(0, 1fr); }
-  .dial-c .big { font-size: 3rem; }
+  .a-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "bn" "gauges" "strips"; grid-template-rows: none; grid-auto-rows: max-content; overflow-y: auto; }
+  .a-gauges { grid-template-rows: repeat(2, 9.5em); }
+  .a-strips .strip { flex: none; height: 6.5em; }
   .meas { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 9.5em; overflow: auto; }
   .meas.sub { padding: 0; }
   .all { grid-template-rows: none; grid-auto-rows: max-content; overflow: auto; }
@@ -336,22 +376,18 @@ dialog::backdrop { background: var(--shade); }
   .tripnav .chip { flex: 1; justify-content: space-between; }
   #pickerfacts { display: none; }
   .a-grid { padding: .6em .7em; gap: .6em; grid-template-rows: none; grid-auto-rows: max-content; overflow-y: auto; }
-  .a-cluster { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(3, 11em); gap: .6em; }
-  .a-strips { height: 9em; }
-  .dial-c { margin-top: .3em; }
-  .dial-c .big { font-size: 2.3rem; }
-  .dial-c .ic { width: 1.2em; height: 1.2em; }
+  .a-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "bn" "gauges" "strips"; grid-auto-rows: max-content; overflow-y: auto; }
+  .binnacle { grid-template-columns: 1fr 1fr; grid-template-areas: "speed speed" "tach lcd"; gap: .4em; padding: .8em .5em .7em; border-radius: 2em 2em 1em 1em; }
+  .p-speed { width: min(100%, 17rem); }
+  .a-gauges { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(4, 10em); gap: .6em; }
   .dial-sub { font-size: .85rem; }
   .gvals { bottom: .3em; gap: .6em; }
-  .barcol { height: 92%; gap: .4em; }
-  .vbar { padding: .2em .3em; gap: .25em; min-width: 2.4em; }
-  .vbar .num { font-size: 1.15rem; }
-  .a-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6em; }
-  .tile { padding: .4em .6em .3em; }
-  .tile .big { font-size: 1.5rem; }
-  .tile canvas { height: 1.3em; margin-top: .2em; }
-  .a-strips .strip { display: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .a-strips .strip:last-child { display: grid; border-top: 0; }
+  .vbar { min-width: 2.2em; }
+  .vbar .num { font-size: 1.05rem; }
+  .a-strips .strip { display: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); flex: none; height: 9em; }
+  .a-strips .strip:last-child { display: grid; }
+  .a-strips .strip.lanes { display: grid; grid-template-rows: minmax(0, 1fr); }
+  .lanes canvas { grid-column: 1; }
   .strip .sh { flex-direction: row; align-items: center; justify-content: flex-start; gap: .6em; padding: .4em .6em 0; }
   .strip .sh .big { font-size: 1.8rem; }
   .strip .ss { display: none; }
@@ -378,9 +414,7 @@ dialog::backdrop { background: var(--shade); }
   .topbar { padding: .4em 1em; gap: .6em; }
   .foot { padding: .4em 1em; padding-bottom: max(.4em, env(safe-area-inset-bottom, 0px)); }
   .a-grid { grid-template-rows: none; grid-auto-rows: max-content; overflow-y: auto; }
-  .a-cluster { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, 11em); }
-  .dial-c .big { font-size: 2.6rem; }
-  .a-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .a-gauges { grid-template-rows: repeat(2, 9em); }
   .a-strips .strip { flex: none; height: 8em; }
   .meas { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 9.5em; overflow: auto; }
   .meas.sub { padding: 0; }

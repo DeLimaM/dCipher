@@ -4,7 +4,7 @@ Commands, recording, limits: [`application.md`](application.md). Performance: [`
 All trips: [`all-trips.md`](all-trips.md).
 
 Local server with no added dependency (standard library), UI with no library and no network: everything is drawn
-on canvas by `viewer/web/plot.js` and `gauges.js`. Databases opened with `mode=ro`, listening on `127.0.0.1`, foreign hosts refused,
+on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opened with `mode=ro`, listening on `127.0.0.1`, foreign hosts refused,
 **read-only server** (POST and DELETE: 405): no path to the bus. Live view follows the database written by
 `record` (Server-Sent Events).
 
@@ -26,12 +26,36 @@ on canvas by `viewer/web/plot.js` and `gauges.js`. Databases opened with `mode=r
 
 ## Pages
 
-- **Dashboard** (`dash.js`, primary measurements only): speed, rpm, power and torque gauges; acceleration ball
-  (lateral, longitudinal, ±0.6 g); brake, clutch and accelerator pedals. Tiles: boost, coolant, L/100 km, battery, then
-  accelerator and load at double width. At the bottom, **up to 4 tracks** picked by clicking (or Enter) on a gauge or a
-  tile, remembered by the browser (`dcipher-picked`); a track can overlay two measurements with the same unit (solid
-  then dashed line, `PICK`). Each track gives min, median, mean and max of the window or selection; clicking min or max
-  jumps to that instant.
+- **Dashboard** (`dash.js`, `cluster.js`): on the left, the **instrument cluster** drawn after the Sandero 2 one, dark
+  in both themes like the real binnacle (its colours are its own, on `.binnacle`): rev counter 0 to 7000 rpm without a
+  red zone, speedometer 0 to 220 km/h labelled on the odd tens, trip computer face. Each needle carries a notch at the
+  maximum of the window or selection.
+  - **Telltales** (`LAMPS`) sit in the pods, warnings in the rev counter, lights and indicators in the speedometer, ESC
+    and fuel around the trip computer. Off, they are barely visible; info lamps glow as an outline, warnings are
+    filled, red ones get a double ring, so the severity never rests on the hue alone. The multifunction lamp is a
+    plain "!", amber for SERVICE and red for STOP (`vehicle_warning`); the door lamp lights for any door, the
+    tailgate or the bonnet. While the cluster runs its lamp check (`lamp_check`), every lamp lights up and the
+    display shows 88.8, as in the car. A lamp whose signal is missing from the trip stays dimmer and says so in its
+    tooltip (older trips: `redecode`).
+  - **Trip computer**: one page at a time, a click on the display (or Enter) goes to the next one, like the button at
+    the end of the stalk (`LCD_PAGES`): instant consumption (shown above 30 km/h), average consumption, range,
+    distance, fuel used, average speed, distance to the oil change. Averages, distance and fuel are the car's own,
+    since its trip computer was last reset, not the open trip's. The range is computed (fuel in the tank over that
+    average): the car's own figure is not on the bus. Always shown: odometer, outside temperature, gear shift
+    arrows and the fuel level in 10 blocks for the 50 L tank.
+  - On the right, the **add-on gauges**, what the car does not show, one form each: boost manometer with the target
+    as a hollow triangle (gap hatched while the turbo lags), coolant thermometer with the catalogue's warning and
+    critical thresholds and the temperature at the start, voltmeter with the low threshold hatched and the battery
+    current, consumption bar with the trip computer average as a notch and the flow in L/h, power and torque either
+    side of zero (engine braking hatched, requested torque as a notch, peak of the window with its instant),
+    acceleration ball (lateral, longitudinal, ±0.6 g), clutch, brake and accelerator pedals and the engine load
+    (hatched).
+  - Below, the **telltale lanes** (`LANES`): indicators, low beam, clutch, brake, reverse, handbrake, low fuel and
+    any warning lamp, on the same time axis as the tracks; click = go to that instant, drag = select.
+  - Then **up to 4 tracks** picked by clicking (or Enter) on a pod or a gauge, remembered by the browser
+    (`dcipher-picked`); a track can overlay two measurements with the same unit (solid then dashed line, `PICK`).
+    Each track gives min, median, mean and max of the window or selection; clicking min or max jumps to that
+    instant.
 - **Measures**: every measurement, one section per `group` of the catalogue, in the order of `GROUPS` (driving,
   pedals, engine, fuel, temperatures, chassis, electrical, trip computer, eco coaching): one card each, named in full
   with its icon and badge, one curve, clickable min and max. The page scrolls inside the view. Last, the **States**
@@ -83,8 +107,10 @@ on canvas by `viewer/web/plot.js` and `gauges.js`. Databases opened with `mode=r
 - **Size**: `html { font-size: clamp(13px, min(100vw / 120, 100vh / 67.5), 19px) }`, 14 px on a phone: everything is
   in `rem`, so the screen keeps its proportions from 1920 × 1080 to 2560 × 1440. **On a computer, the page itself never
   scrolls**: the view fills the remaining height and the blocks share it (Measures scrolls inside the view). On a phone
-  (≤ 600 px wide), one or two columns, a single track, gauges at a fixed height, and every page scrolls. A phone in landscape (≤ 500 px high) gets the same
-  treatment: three gauges per row, every page scrolls.
+  (≤ 600 px wide), one or two columns, the speedometer above the two other pods, gauges at a fixed height, the
+  telltale lanes and a single track, and every page scrolls. A phone in landscape (≤ 500 px high) gets the same
+  treatment: gauges at a fixed height, every page scrolls. Between 601 and 1100 px wide, the Dashboard stacks the
+  cluster, the gauges and the tracks and scrolls inside the view.
 - **Touch screens**: hover styles only apply with a mouse or a pen (`@media (hover: hover)`), so a tap leaves no
   highlighted button behind. On tracks and Measures curves, a horizontal drag selects and a vertical swipe scrolls the
   page (`touch-action: pan-y`); a gesture taken over by scrolling neither selects nor moves the cursor. No text
@@ -109,7 +135,7 @@ when a dialog closes and on every render.
 
 ## Checking
 
-The JavaScript has no automated tests; `test_dash.py` checks the structure (served scripts, pages, measurements,
-colours, scale, no scrolling). For the UI: headless Chrome driven over CDP (`--remote-debugging-port`), which sends real
+`tests/js/` runs the pure functions of `base.js` and `dash.js` in Node (`node --test`); `test_dash.py` checks the
+structure (served scripts, pages, measurements, telltales, colours, scale, no scrolling). For the UI: headless Chrome driven over CDP (`--remote-debugging-port`), which sends real
 mouse and keyboard events (`Input.dispatchMouseEvent`) and collects console errors; Firefox:
 `firefox --headless --marionette`.

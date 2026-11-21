@@ -52,7 +52,7 @@ function afterRender() {
   const pairs = (attr) => [...view.querySelectorAll(`[${attr}]`)].map((node) => [node, node.getAttribute(attr)]);
   const canvases = [...view.querySelectorAll("canvas[data-k]")];
   canvases.forEach(watchSize);
-  S.nodes = { vals: pairs("data-val"), bars: pairs("data-bar"), sts: pairs("data-st"), states: pairs("data-state"), alerts: pairs("data-alert"), canvases };
+  S.nodes = { vals: pairs("data-val"), bars: pairs("data-bar"), sts: pairs("data-st"), states: pairs("data-state"), alerts: pairs("data-alert"), lamps: pairs("data-lamp"), lcd: view.querySelector("[data-lcd]"), canvases };
   S.dirty = true;
   paintFrame(true);
 }
@@ -102,6 +102,8 @@ function paintNodes() {
     const on = value !== null && ((S.measures[id] || {}).on || []).includes(value);
     if (node.parentNode.classList.contains("on") !== on) node.parentNode.classList.toggle("on", on);
   }
+  if (nodes.lamps.length) paintLamps(nodes.lamps, t);
+  paintLcd(nodes.lcd, t);
   for (const [node, id] of nodes.alerts) {
     const m = S.measures[id];
     const value = valueOf(id, t);

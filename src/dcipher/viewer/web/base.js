@@ -22,7 +22,7 @@ const S = {
   t: 0, hoverT: null, sel: null, zoom: null, win: 120, follow: false, playing: false, speed: 1,
   picked: ["speed", "rpm", "power", "pedal"], counts: null, countsTimer: null, statsTimer: null, lastSampleAt: 0,
   source: null, cache: new Map(), sessionsKey: "", openCount: 0, hashTimer: null, dirty: true, lastFrame: 0,
-  extents: new Map(), nodes: null, lastTransport: 0, lastLayout: 0, relayout: false,
+  extents: new Map(), nodes: null, lastTransport: 0, lastLayout: 0, relayout: false, lcdPage: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -131,6 +131,7 @@ const ICONS = {
   battlamp: '<rect x="2.5" y="7" width="19" height="12" rx="1.5"/><path d="M6 7V5h3v2M15 7V5h3v2M6 13h4M15 13h4M17 11v4"/>',
   airbag: '<circle cx="8" cy="5" r="2"/><path d="M5 20v-6.5a3 3 0 0 1 6 0V16l3 3"/><circle cx="17" cy="11" r="4"/>',
   esp: '<path d="M6 14l2-6h8l2 6v4H6z"/><path d="M4 21c2-1 3-1 4 0M10 21c1-1 3-1 4 0M16 21c1-1 3-1 4 0"/><circle cx="8.5" cy="14.5" r=".6"/><circle cx="15.5" cy="14.5" r=".6"/>',
+  bang: '<path stroke-width="3" d="M12 4.5v10M12 19v.4"/>',
   dpf: '<rect x="4" y="7" width="16" height="10" rx="2"/><path d="M8 7v10M12 7v10M16 7v10M2 12h2M20 12h2"/>',
 };
 // Icon of each measure (identifiers from measures.py).
@@ -145,7 +146,7 @@ const MEASURE_ICON = {
   driver_door_locked: "lock", belt_driver: "belt", belt_passenger: "belt", fuel_low: "fuel", rear_defrost: "defrostR",
   front_defrost: "defrostF", ac_request: "snow", ac_compressor: "pulley", engine_fan: "fan", washer: "washer",
   mil: "engine", preheat: "glow", coolant_warning: "coolantw", dpf_warning: "dpf", oil_warning: "oil", lamp_check: "grid",
-  airbag: "airbag", abs_fault: "abs", esp_fault: "esp", battery_warning: "battlamp", vehicle_warning: "warn",
+  airbag: "airbag", abs_fault: "abs", esp_fault: "esp", battery_warning: "battlamp", vehicle_warning: "bang",
 };
 const iconCache = new Map();
 function icon(name, cls = "") {
@@ -241,6 +242,43 @@ function scaledOf(line, raw) {
 function valueOf(id, t) {
   const line = resolve(id);
   return line ? scaledOf(line, valueAt(line.s, t)) : null;
+}
+/* A state stands out (pressed, open, lamp on) when its value is one of the measure's `on` values. */
+function isLit(id, t) {
+  const value = valueOf(id, t);
+  return value !== null && ((S.measures[id] || {}).on || []).includes(value);
+}
+/* Spans [start, end] where a state stands out, within [v0, v1]. A frame seen on change holds until the next one;
+   a polled value holds HOLD_CAP seconds at most. */
+function litRuns(id, v0, v1) {
+  const line = resolve(id);
+  if (!line) return [];
+  const { t, v } = S.data[line.s];
+  const on = line.measure.on || [];
+  const step = isOnChange(line.s);
+  const runs = [];
+  let start = null, lastLit = 0;
+  const close = (end) => { if (end > start) runs.push([start, end]); start = null; };
+  for (let i = Math.max(indexAt(t, v0), 0); i < t.length && t[i] <= v1; i++) {
+    const value = scaledOf(line, v[i]);
+    const lit = value !== null && on.includes(value);
+    if (start !== null && !step && t[i] - lastLit > HOLD_CAP) close(lastLit + HOLD_CAP);
+    if (lit) { if (start === null) start = Math.max(t[i], v0); lastLit = t[i]; }
+    else if (start !== null) close(t[i]);
+  }
+  if (start !== null) close(Math.min(v1, step ? Math.max(S.duration, lastLit) : lastLit + HOLD_CAP));
+  return runs;
+}
+/* Union of several lists of spans, sorted and merged. */
+function unionRuns(lists) {
+  const all = lists.flat().sort((a, b) => a[0] - b[0]);
+  const out = [];
+  for (const [a, b] of all) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
 }
 function typeOf(id) { return (S.measures[id] || {}).type || "neutral"; }
 function titleOf(id) {

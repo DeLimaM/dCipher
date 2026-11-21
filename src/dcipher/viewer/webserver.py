@@ -43,6 +43,7 @@ SCRIPTS = (
     "theme",
     "base",
     "plot",
+    "cluster",
     "gauges",
     "dash",
     "stats",

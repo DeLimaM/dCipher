@@ -1,4 +1,4 @@
-/* Canvas drawing, shared helpers and tracks (strips, cards, sparklines); gauges and the rest: gauges.js.
+/* Canvas drawing, shared helpers and tracks (strips, cards); the cluster: cluster.js; the rest: gauges.js.
    A track keeps its background (grid, curves) in an off-screen canvas, redrawn only when the view moves by a pixel,
    or the data or size change: on each frame, only the cursor and the selection are redrawn on top. */
 "use strict";
@@ -59,7 +59,7 @@ function statsRange() {
 }
 
 /* ---------- tracks ---------- */
-const LAYOUT = { strip: { labels: true }, card: { labels: false }, spark: { labels: false, bare: true } };
+const LAYOUT = { strip: { labels: true }, card: { labels: false } };
 function stripScale(ids) {
   const scales = ids.map(scaleOf);
   if (scales.length === 1) return scales[0];
@@ -69,7 +69,6 @@ function stripScale(ids) {
 function geometry(canvas, w, h) {
   const kind = LAYOUT[canvas.dataset.k];
   const axis = canvas.dataset.axis === "1";
-  if (kind.bare) return { padL: 0, padR: 0, padT: 3, padB: 1 };
   return { padL: kind.labels ? 2.5 * REM : 0.25 * REM, padR: kind.labels ? 0.5 * REM : 0.25 * REM, padT: 0.55 * REM, padB: axis ? 1.2 * REM : 0.3 * REM };
 }
 /* Points of a curve, reduced to the pixel column: first, min, max, last. Extremes stay visible. */
@@ -155,19 +154,17 @@ function drawStripBase(canvas, ids, view, geo) {
   ctx.lineWidth = 1;
   ctx.font = font(0.7 * REM);
   ctx.textBaseline = "middle";
-  if (!kind.bare) {
-    for (const tick of ticks) {
-      const y = Math.round(Y(tick)) + 0.5;
-      ctx.strokeStyle = C.grid;
-      ctx.beginPath();
-      ctx.moveTo(padL, y);
-      ctx.lineTo(w - padR, y);
-      ctx.stroke();
-      if (kind.labels) {
-        ctx.fillStyle = C.ink3;
-        ctx.textAlign = "right";
-        ctx.fillText(num(tick, Math.max(0, -Math.floor(Math.log10(niceStep(high - low, 3)) + 1e-9))), padL - 0.4 * REM, y);
-      }
+  for (const tick of ticks) {
+    const y = Math.round(Y(tick)) + 0.5;
+    ctx.strokeStyle = C.grid;
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(w - padR, y);
+    ctx.stroke();
+    if (kind.labels) {
+      ctx.fillStyle = C.ink3;
+      ctx.textAlign = "right";
+      ctx.fillText(num(tick, Math.max(0, -Math.floor(Math.log10(niceStep(high - low, 3)) + 1e-9))), padL - 0.4 * REM, y);
     }
   }
   if (canvas.dataset.axis === "1") {
@@ -184,7 +181,7 @@ function drawStripBase(canvas, ids, view, geo) {
   ids.forEach((id, index) => {
     const line = resolve(id);
     if (!line) {
-      if (index === 0 && !kind.bare) {
+      if (index === 0) {
         ctx.save();
         ctx.setLineDash([5, 5]);
         ctx.strokeStyle = C.grid;
@@ -220,8 +217,7 @@ function drawStrip(canvas) {
   const { ctx, w, h } = box;
   ctx.drawImage(canvas._base, 0, 0, w, h);
   const { padT, padB, padL, padR, X, Y } = canvas._geo;
-  const bare = LAYOUT[canvas.dataset.k].bare;
-  if (S.sel && !bare) {
+  if (S.sel) {
     const a = clamp(X(S.sel[0]), padL, w - padR), b = clamp(X(S.sel[1]), padL, w - padR);
     if (b > a) { ctx.fillStyle = C.ink; ctx.globalAlpha = 0.09; ctx.fillRect(a, padT, b - a, h - padT - padB); ctx.globalAlpha = 1; }
   }
@@ -229,12 +225,11 @@ function drawStrip(canvas) {
   if (t < view[0] || t > view[1]) return;
   const x = Math.round(X(t)) + 0.5;
   ctx.strokeStyle = C.ink;
-  ctx.lineWidth = bare ? 1.2 : 1.5;
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(x, bare ? 0 : padT - 2);
-  ctx.lineTo(x, h - (bare ? 0 : padB));
+  ctx.moveTo(x, padT - 2);
+  ctx.lineTo(x, h - padB);
   ctx.stroke();
-  if (bare) return;
   for (const id of ids) {
     const value = valueOf(id, t);
     if (value === null) continue;
