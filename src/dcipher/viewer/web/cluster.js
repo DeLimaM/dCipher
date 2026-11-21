@@ -25,27 +25,6 @@ function layered(canvas, baseKey, base, dynKey, dyn) {
   box.ctx.drawImage(canvas._base, 0, 0, box.w, box.h);
   dyn(box.ctx, box.w, box.h);
 }
-/* Diagonal hatching: the second state of a mark (lag, engine braking, alert zone) without a second colour. */
-const hatchTiles = new Map();
-function hatch(ctx, color, gap = 4, width = 1.4) {
-  const ratio = devicePixelRatio || 1;
-  const key = [color, gap, width, ratio].join("|");
-  if (!hatchTiles.has(key)) {
-    const size = Math.max(2, Math.round(gap * 2 * ratio));
-    const tile = document.createElement("canvas");
-    tile.width = tile.height = size;
-    const g = tile.getContext("2d");
-    g.strokeStyle = color;
-    g.lineWidth = width * ratio;
-    g.beginPath();
-    for (const o of [-size, 0, size]) { g.moveTo(o, size); g.lineTo(o + size, 0); }
-    g.stroke();
-    hatchTiles.set(key, tile);
-  }
-  const pattern = ctx.createPattern(hatchTiles.get(key), "repeat");
-  pattern.setTransform(new DOMMatrix().scale(1 / ratio));
-  return pattern;
-}
 const quantize = (value, low, high, steps = 600) => (value === null ? "-" : Math.round(((value - low) / (high - low)) * steps));
 
 /* ---------- binnacle: always dark, its colours read on its own element ---------- */

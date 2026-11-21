@@ -130,3 +130,29 @@ test("skip: raw values out of the physical range are left aside, the first value
   assert.equal(firstValue("coolant"), null);
   assert.equal(firstValue("unknown"), null);
 });
+
+test("runsWhere: spans where a test on the value holds", () => {
+  const runsWhere = run("runsWhere");
+  S.measures = { clutch: { sources: [{ s: "sw" }] } };
+  S.data = { sw: { t: [0, 2, 4, 6], v: [0, 100, 100, 0] } };
+  S.catalog = { sw: { source: "can:3F7" } };
+  S.duration = 10;
+  assert.deepEqual(JSON.parse(JSON.stringify(runsWhere("clutch", 0, 10, (v) => v > 50))), [[2, 6]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(runsWhere("clutch", 0, 10, (v) => v < 50))), [[0, 2], [6, 10]]);
+});
+
+test("windowSpan: first, last, low and high over the window, the held value included", () => {
+  const windowSpan = run("windowSpan");
+  S.measures = { odo: { sources: [{ s: "odometer" }] } };
+  S.data = { odometer: { t: [0, 10, 20, 30], v: [100, 101, 103, 102] } };
+  S.catalog = { odometer: { source: "can:5D7" } };
+  assert.deepEqual({ ...windowSpan("odo", 15, 30) }, { first: 101, last: 102, low: 101, high: 103 });
+  assert.equal(windowSpan("odo", -10, -5), null);
+  assert.equal(windowSpan("unknown", 0, 30), null);
+});
+
+test("bucketMedians: median per column, at the column centre", () => {
+  const bucketMedians = run("bucketMedians");
+  assert.deepEqual(JSON.parse(JSON.stringify(bucketMedians([0, 1, 2, 7, 8], [5, 1, 3, 4, 6], 6))), [3, 3, 9, 5]);
+  assert.deepEqual(JSON.parse(JSON.stringify(bucketMedians([], [], 6))), []);
+});

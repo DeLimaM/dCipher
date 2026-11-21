@@ -19,6 +19,27 @@ function typeColor(type) { return C[`c-${type}`] || C.ink; }
 function colorOf(id) { return typeColor(typeOf(id)); }
 const font = (px, weight = 500) => `${weight} ${px}px "Barlow Semi Condensed", Barlow, system-ui, sans-serif`;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+/* Diagonal hatching: the second state of a mark (lag, engine braking, negative part, alert zone) without a second colour. */
+const hatchTiles = new Map();
+function hatch(ctx, color, gap = 4, width = 1.4) {
+  const ratio = devicePixelRatio || 1;
+  const key = [color, gap, width, ratio].join("|");
+  if (!hatchTiles.has(key)) {
+    const size = Math.max(2, Math.round(gap * 2 * ratio));
+    const tile = document.createElement("canvas");
+    tile.width = tile.height = size;
+    const g = tile.getContext("2d");
+    g.strokeStyle = color;
+    g.lineWidth = width * ratio;
+    g.beginPath();
+    for (const o of [-size, 0, size]) { g.moveTo(o, size); g.lineTo(o + size, 0); }
+    g.stroke();
+    hatchTiles.set(key, tile);
+  }
+  const pattern = ctx.createPattern(hatchTiles.get(key), "repeat");
+  pattern.setTransform(new DOMMatrix().scale(1 / ratio));
+  return pattern;
+}
 
 /* Display size of the canvases, followed by an observer: reading it on each frame would force a layout. */
 const sizes = new WeakMap();
@@ -108,7 +129,9 @@ function tracePoints(line, v0, v1, X, Y) {
   if (step && seg && seg.length) seg.push(Math.round(X(Math.min(v1, S.duration))), ly);
   return segments;
 }
-function strokeSegments(ctx, segments, color, primary, baseY) {
+/* A curve: `fill` "area" (line and a light area down to the base), "signed" (the area above the base light, below it
+   hatched), "line" (line only), "dashed" (a second measure overlaid). */
+function strokeSegments(ctx, segments, color, fill, baseY, clipBox) {
   for (const seg of segments) {
     if (seg.length < 2) continue;
     ctx.beginPath();
@@ -116,24 +139,88 @@ function strokeSegments(ctx, segments, color, primary, baseY) {
     for (let i = 2; i < seg.length; i += 2) ctx.lineTo(seg[i], seg[i + 1]);
     if (seg.length === 2) ctx.lineTo(seg[0] + 1, seg[1]);
     ctx.strokeStyle = color;
-    if (primary) {
-      ctx.lineWidth = 2;
-      ctx.setLineDash([]);
-      ctx.stroke();
-      ctx.lineTo(seg[seg.length - 2], baseY);
-      ctx.lineTo(seg[0], baseY);
-      ctx.closePath();
-      ctx.globalAlpha = 0.14;
-      ctx.fillStyle = color;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    } else {
+    if (fill === "dashed") {
       ctx.lineWidth = 1.6;
       ctx.setLineDash([5, 4]);
       ctx.stroke();
       ctx.setLineDash([]);
+      continue;
     }
+    ctx.lineWidth = 2;
+    ctx.setLineDash([]);
+    ctx.stroke();
+    if (fill === "line") continue;
+    ctx.lineTo(seg[seg.length - 2], baseY);
+    ctx.lineTo(seg[0], baseY);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    if (fill === "signed") {
+      const [x0, top, x1, bottom] = clipBox;
+      ctx.save();
+      ctx.clip();
+      ctx.globalAlpha = 0.14;
+      ctx.fillRect(x0, top, x1 - x0, baseY - top);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = hatch(ctx, color, 4, 1.2);
+      ctx.fillRect(x0, baseY, x1 - x0, bottom - baseY);
+      ctx.restore();
+      continue;
+    }
+    ctx.globalAlpha = 0.14;
+    ctx.fill();
+    ctx.globalAlpha = 1;
   }
+}
+/* Threshold zones of a measure, hatched behind the curve: warning, critical, low. */
+function drawZones(ctx, id, Y, x0, x1) {
+  const m = S.measures[id] || {};
+  const band = (a, b, color) => {
+    const ya = Y(a), yb = Y(b);
+    if (Math.abs(ya - yb) < 1) return;
+    ctx.fillStyle = hatch(ctx, color, 4, 1);
+    ctx.fillRect(x0, Math.min(ya, yb), x1 - x0, Math.abs(ya - yb));
+  };
+  if (m.warn !== undefined) band(m.warn, m.crit ?? Infinity, C.ink3);
+  if (m.crit !== undefined) band(m.crit, Infinity, C.alert);
+  if (m.low !== undefined) band(-Infinity, m.low, C.alert);
+}
+/* Actual against its setpoint: hatched where the actual lags below it by more than `tol`. */
+function hatchGap(ctx, id, ref, X0, x1, v0, v1, Y, tol, color) {
+  ctx.beginPath();
+  for (let x = Math.ceil(X0); x < x1; x++) {
+    const t = v0 + ((x - X0) / (x1 - X0)) * (v1 - v0);
+    const a = valueOf(id, t), r = valueOf(ref, t);
+    if (a !== null && r !== null && r - a > tol) ctx.rect(x, Y(r), 1, Y(a) - Y(r));
+  }
+  ctx.fillStyle = hatch(ctx, color, 3, 1.2);
+  ctx.fill();
+}
+/* Samples as dots, then their median per 10 px column. */
+function drawCloud(ctx, line, v0, v1, X, Y, color) {
+  const { t, v } = S.data[line.s];
+  const xs = [], ys = [];
+  for (let i = Math.max(indexAt(t, v0), 0); i < t.length && t[i] <= v1; i++) {
+    const value = scaledOf(line, v[i]);
+    if (value === null) continue;
+    xs.push(X(t[i])); ys.push(Y(value));
+  }
+  ctx.fillStyle = color;
+  ctx.globalAlpha = 0.3;
+  for (let i = 0; i < xs.length; i++) ctx.fillRect(xs[i] - 1, ys[i] - 1, 2, 2);
+  ctx.globalAlpha = 1;
+  const med = bucketMedians(xs, ys, 10);
+  if (med.length < 4) return;
+  ctx.beginPath();
+  ctx.moveTo(med[0], med[1]);
+  for (let i = 2; i < med.length; i += 2) ctx.lineTo(med[i], med[i + 1]);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+/* Form of the first measure of a canvas; "ref" only drawn alone, the strips already overlay a second measure. */
+function formOf(ids) {
+  const form = (S.measures[ids[0]] || {}).form || "area";
+  return ids.length > 1 && (form === "ref" || form === "step") ? "area" : form;
 }
 function timeStep(span, width) {
   const wanted = span / Math.max(width / (5.5 * REM), 1);
@@ -148,7 +235,15 @@ function drawStripBase(canvas, ids, view, geo) {
   const kind = LAYOUT[canvas.dataset.k];
   const { padL, padR, padT, padB } = geo;
   const pw = w - padL - padR, ph = h - padT - padB;
-  const { low, high, ticks } = stripScale(ids);
+  const form = formOf(ids);
+  const ref = form === "ref" && resolve(S.measures[ids[0]].ref) ? S.measures[ids[0]].ref : null;
+  const span = form === "step" ? windowSpan(ids[0], v0, v1) : null;
+  let scale = stripScale(ref ? [ids[0], ref] : ids);
+  if (span) {
+    const pad = Math.max((span.high - span.low) * 0.15, 10 ** -((S.measures[ids[0]].digits) || 0));
+    scale = { low: span.low - pad, high: span.high + pad, ticks: niceTicks(span.low - pad, span.high + pad, 3) };
+  }
+  const { low, high, ticks } = scale;
   const X = (t) => padL + ((t - v0) / (v1 - v0)) * pw;
   const Y = (v) => padT + ph - ((clamp(v, low, high) - low) / (high - low)) * ph;
   ctx.lineWidth = 1;
@@ -178,6 +273,15 @@ function drawStripBase(canvas, ids, view, geo) {
     }
   }
   const baseY = Y(clamp(0, low, high));
+  drawZones(ctx, ids[0], Y, padL, w - padR);
+  if (form === "signed" && low < 0 && high > 0) {
+    ctx.strokeStyle = C.ink3;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padL, Math.round(baseY) + 0.5);
+    ctx.lineTo(w - padR, Math.round(baseY) + 0.5);
+    ctx.stroke();
+  }
   ids.forEach((id, index) => {
     const line = resolve(id);
     if (!line) {
@@ -199,9 +303,49 @@ function drawStripBase(canvas, ids, view, geo) {
       }
       return;
     }
-    strokeSegments(ctx, tracePoints(line, v0, v1, X, Y), colorOf(id), index === 0, baseY);
+    const color = colorOf(id);
+    if (index > 0) { strokeSegments(ctx, tracePoints(line, v0, v1, X, Y), color, "dashed", baseY); return; }
+    if (form === "switch") {
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.85;
+      for (const [a, b] of runsWhere(id, v0, v1, (value) => value > (low + high) / 2)) {
+        ctx.fillRect(X(a), padT, Math.max(X(b) - X(a), 1), ph);
+      }
+      ctx.globalAlpha = 1;
+    } else if (form === "cloud") drawCloud(ctx, line, v0, v1, X, Y, color);
+    else {
+      if (ref) {
+        hatchGap(ctx, id, ref, padL, w - padR, v0, v1, Y, (high - low) * 0.02, color);
+        strokeSegments(ctx, tracePoints(resolve(ref), v0, v1, X, Y), C.ink2, "dashed", baseY);
+      }
+      const fill = form === "signed" ? "signed" : form === "area" ? "area" : "line";
+      strokeSegments(ctx, tracePoints(line, v0, v1, X, Y), color, fill, baseY, [padL, padT, w - padR, padT + ph]);
+    }
+    if (index === 0) drawFormNote(ctx, id, form, ref, span, padL, w - padR, padT);
   });
   canvas._geo = { ...geo, w, v0, v1, X, Y };
+}
+/* A line of text inside the plot: the setpoint drawn dashed, or the change of a counter over the window. */
+function drawFormNote(ctx, id, form, ref, span, x0, x1, top) {
+  let text = "";
+  if (ref) text = `┄ ${S.measures[ref].short || S.measures[ref].title}`;
+  else if (span && form === "step") {
+    const delta = span.last - span.first;
+    text = `${delta >= 0 ? "+" : "−"}${fmt(id, Math.abs(delta))} ${S.measures[id].unit || ""}`.trim();
+  }
+  if (!text) return;
+  ctx.font = font(0.68 * REM);
+  ctx.textBaseline = "top";
+  const right = form === "step";
+  ctx.textAlign = right ? "right" : "left";
+  const x = right ? x1 - 2 : x0 + 2;
+  ctx.fillStyle = C.surface;
+  ctx.globalAlpha = 0.8;
+  const width = ctx.measureText(text).width;
+  ctx.fillRect(right ? x - width - 2 : x - 2, top, width + 4, 0.85 * REM);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = C.ink2;
+  ctx.fillText(text, x, top + 0.05 * REM);
 }
 function drawStrip(canvas) {
   const ids = canvas.dataset.m.split(",");

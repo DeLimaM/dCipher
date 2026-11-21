@@ -259,26 +259,60 @@ function isLit(id, t) {
   const value = valueOf(id, t);
   return value !== null && ((S.measures[id] || {}).on || []).includes(value);
 }
-/* Spans [start, end] where a state stands out, within [v0, v1]. A frame seen on change holds until the next one;
+/* Spans [start, end] within [v0, v1] where `test(value)` holds. A frame seen on change holds until the next one;
    a polled value holds HOLD_CAP seconds at most. */
-function litRuns(id, v0, v1) {
+function runsWhere(id, v0, v1, test) {
   const line = resolve(id);
   if (!line) return [];
   const { t, v } = S.data[line.s];
-  const on = line.measure.on || [];
   const step = isOnChange(line.s);
   const runs = [];
   let start = null, lastLit = 0;
   const close = (end) => { if (end > start) runs.push([start, end]); start = null; };
   for (let i = Math.max(indexAt(t, v0), 0); i < t.length && t[i] <= v1; i++) {
     const value = scaledOf(line, v[i]);
-    const lit = value !== null && on.includes(value);
+    const lit = value !== null && test(value);
     if (start !== null && !step && t[i] - lastLit > HOLD_CAP) close(lastLit + HOLD_CAP);
     if (lit) { if (start === null) start = Math.max(t[i], v0); lastLit = t[i]; }
     else if (start !== null) close(t[i]);
   }
   if (start !== null) close(Math.min(v1, step ? Math.max(S.duration, lastLit) : lastLit + HOLD_CAP));
   return runs;
+}
+/* Spans where a state stands out (value among the measure's `on` values). */
+function litRuns(id, v0, v1) {
+  const on = (S.measures[id] || {}).on || [];
+  return runsWhere(id, v0, v1, (value) => on.includes(value));
+}
+/* First, last, lowest and highest value of a measure over [v0, v1], the value held at v0 included. */
+function windowSpan(id, v0, v1) {
+  const line = resolve(id);
+  if (!line) return null;
+  const { t, v } = S.data[line.s];
+  let span = null;
+  for (let i = Math.max(indexAt(t, v0), 0); i < t.length && t[i] <= v1; i++) {
+    const value = scaledOf(line, v[i]);
+    if (value === null) continue;
+    if (!span) span = { first: value, last: value, low: value, high: value };
+    span.last = value;
+    if (value < span.low) span.low = value;
+    if (value > span.high) span.high = value;
+  }
+  return span;
+}
+/* Median of the points per `width`-wide column, as [x, y, x, y...] at the column centres. Points sorted by x. */
+function bucketMedians(xs, ys, width) {
+  const out = [];
+  let i = 0;
+  while (i < xs.length) {
+    const bucket = Math.floor(xs[i] / width);
+    const values = [];
+    for (; i < xs.length && Math.floor(xs[i] / width) === bucket; i++) values.push(ys[i]);
+    values.sort((a, b) => a - b);
+    const mid = values.length >> 1;
+    out.push((bucket + 0.5) * width, values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2);
+  }
+  return out;
 }
 /* Union of several lists of spans, sorted and merged. */
 function unionRuns(lists) {

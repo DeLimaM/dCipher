@@ -58,7 +58,14 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
     instant.
 - **Measures**: every measurement, one section per `group` of the catalogue, in the order of `GROUPS` (driving,
   pedals, engine, fuel, temperatures, chassis, electrical, trip computer, eco coaching): one card each, named in full
-  with its icon and badge, one curve, clickable min and max. The page scrolls inside the view. Last, the **States**
+  with its icon and badge, one curve, clickable min and max. The curve takes the **form** of the signal (`form` in
+  `MEASURES`, `FORMS`), so the nature of a signal reads before its value: a plain area by default; `signed` around
+  zero, the negative part hatched (power, torque, accelerations, steering, current); `ref` against its setpoint
+  drawn dashed and named in the plot, the gap hatched while the measure lags below it (boost, battery voltage);
+  `switch` filled while on, like a bar code (clutch floor switch); `step` for slow counters, scale fitted to the
+  window and the change over it in the corner (odometer, tank, oil change, trip, soot); `cloud` for noisy signals,
+  samples as dots and their median (instant consumption, A/C pressure). Warning, critical and low thresholds of the
+  catalogue show as hatched zones. The same forms apply to a Dashboard track holding a single measurement. The page scrolls inside the view. Last, the **States**
   section, one text chip per state (gear, pedal switches, lights, doors, A/C...), led by a large icon over both lines:
   the Sandero 2 cluster telltale when there is one (lights, indicators, (!) handbrake, ABS, seatbelt, low fuel,
   engine, preheating, oil, coolant, battery, airbag, ESC, particulate filter, SERVICE / STOP shown as "!"),

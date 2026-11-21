@@ -1470,3 +1470,21 @@ def test_bloc_du_combine_sombre_dans_les_deux_themes():
     for jeton in ("--bn-face", "--bn-ink", "--bn-lcd", "--tt-green", "--tt-amber", "--tt-red", "--tt-blue"):
         assert jeton in bloc, jeton
     assert feuille.count(".binnacle {\n") == 1
+
+
+def test_formes_des_mesures():
+    """Each form is a known one; a setpoint shares the unit of its measure; a signed measure can go below zero."""
+    for mesure in measures.MEASURES:
+        forme = mesure.get("form")
+        assert forme is None or forme in measures.FORMS, mesure["id"]
+        assert ("ref" in mesure) == (forme == "ref"), mesure["id"]
+        if forme == "ref":
+            consigne = measures.MEASURE_BY_ID[mesure["ref"]]
+            assert consigne["unit"] == mesure["unit"] and not consigne.get("state"), mesure["id"]
+        if forme == "signed" and "range" in mesure:
+            assert mesure["range"][0] < 0 < mesure["range"][1], mesure["id"]
+    assert measures.MEASURE_BY_ID["boost"]["ref"] == "boost_sp"
+    assert measures.MEASURE_BY_ID["clutch"]["form"] == "switch"
+    trace = (webserver.STATIC_DIR / "plot.js").read_text(encoding="utf-8")
+    for forme in measures.FORMS:
+        assert f'"{forme}"' in trace, forme

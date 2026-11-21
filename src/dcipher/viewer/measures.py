@@ -39,30 +39,32 @@ def _m(group: str, ident: str, title: str, kind: str, unit: str, digits: int, si
 
 # Signals of Renault's CAN list and other broadcast frames.
 GROUPED: tuple[dict[str, Any], ...] = (
-    _m("Chassis", "steering_angle", "Steering wheel angle (left +)", "neutral", "°", 0, "steering_angle"),
-    _m("Chassis", "steering_rate", "Steering wheel speed", "neutral", "°/s", 0, "steering_rate"),
-    _m("Chassis", "yaw_rate", "Yaw rate", "neutral", "°/s", 1, "yaw_rate"),
+    _m(
+        "Chassis", "steering_angle", "Steering wheel angle (left +)", "neutral", "°", 0, "steering_angle", form="signed"
+    ),
+    _m("Chassis", "steering_rate", "Steering wheel speed", "neutral", "°/s", 0, "steering_rate", form="signed"),
+    _m("Chassis", "yaw_rate", "Yaw rate", "neutral", "°/s", 1, "yaw_rate", form="signed"),
     _m("Chassis", "brake_vacuum", "Brake servo vacuum", "pressure", "bar", 2, "brake_vacuum_kpa", k=0.01),
     _m("Chassis", "wheel_fl", "Wheel front left", "speed", "rpm", 0, "wheel_fl"),
     _m("Chassis", "wheel_fr", "Wheel front right", "speed", "rpm", 0, "wheel_fr"),
     _m("Chassis", "wheel_rl", "Wheel rear left", "speed", "rpm", 0, "wheel_rl"),
     _m("Chassis", "wheel_rr", "Wheel rear right", "speed", "rpm", 0, "wheel_rr"),
-    _m("Engine", "requested_torque", "Requested torque", "power", "Nm", 0, "requested_torque"),
+    _m("Engine", "requested_torque", "Requested torque", "power", "Nm", 0, "requested_torque", form="signed"),
     _m("Engine", "friction_torque", "Engine friction torque", "power", "Nm", 0, "friction_torque"),
     _m("Pedals", "powertrain_setpoint", "Powertrain setpoint", "pedal", "%", 0, "powertrain_setpoint", range=(0, 100)),
     _m("Engine", "idle_target", "Idle speed target", "rpm", "rpm", 0, "idle_target"),
     _m("Temperatures", "engine_air_temp", "Engine air temperature", "temperature", "°C", 0, "engine_air_temp"),
-    _m("Engine", "ac_pressure", "A/C high pressure", "pressure", "bar", 1, "ac_pressure"),
+    _m("Engine", "ac_pressure", "A/C high pressure", "pressure", "bar", 1, "ac_pressure", form="cloud"),
     _m("Electrical", "alternator_setpoint", "Alternator voltage request", "neutral", "V", 2, "alternator_setpoint"),
-    _m("Electrical", "battery_current", "Battery current", "neutral", "A", 0, "battery_current"),
+    _m("Electrical", "battery_current", "Battery current", "neutral", "A", 0, "battery_current", form="signed"),
     _m("Electrical", "alternator_current", "Alternator current", "neutral", "A", 0, "alternator_current"),
     _m("Electrical", "alternator_load", "Alternator load", "pedal", "%", 0, "alternator_load", range=(0, 100)),
     _m("Electrical", "battery_soc", "Battery state of charge", "neutral", "%", 0, "battery_soc"),
     _m("Electrical", "aux_power", "Accessory electrical power", "neutral", "W", 0, "aux_power_w"),
-    _m("Trip computer", "fuel_tank", "Fuel in tank (displayed)", "fuel", "L", 0, "fuel_level_l"),
-    _m("Trip computer", "oil_drain", "Distance to oil change", "neutral", "km", 0, "oil_drain_km"),
-    _m("Trip computer", "trip_km", "Trip distance", "neutral", "km", 1, "trip_km"),
-    _m("Trip computer", "trip_fuel", "Trip fuel", "fuel", "L", 1, "trip_fuel_l"),
+    _m("Trip computer", "fuel_tank", "Fuel in tank (displayed)", "fuel", "L", 0, "fuel_level_l", form="step"),
+    _m("Trip computer", "oil_drain", "Distance to oil change", "neutral", "km", 0, "oil_drain_km", form="step"),
+    _m("Trip computer", "trip_km", "Trip distance", "neutral", "km", 1, "trip_km", form="step"),
+    _m("Trip computer", "trip_fuel", "Trip fuel", "fuel", "L", 1, "trip_fuel_l", form="step"),
     _m("Trip computer", "trip_l100", "Trip average consumption", "fuel", "L/100 km", 1, "trip_l100"),
     _m("Trip computer", "trip_avg_speed", "Trip average speed", "speed", "km/h", 1, "trip_avg_speed"),
     _m("Eco coaching", "eco_meter", "Econometer", "neutral", "%", 0, "eco_meter"),
@@ -181,6 +183,17 @@ STATES: tuple[dict[str, Any], ...] = (
 # (a byte at 0xFF, out of the physical range).
 # `group`: section of the Measures page (`GROUPS` gives their order).
 # `state`: shown as text, `labels` gives the text of each raw value.
+# `form`: how the curve is drawn, after the nature of the signal (`FORMS`); a plain area when absent. `ref`: the
+# setpoint drawn against the measure in the "ref" form.
+FORMS = frozenset(
+    {
+        "signed",  # around zero, the negative part hatched
+        "ref",  # actual against its setpoint (`ref`), the gap hatched while the actual lags below
+        "switch",  # all or nothing: filled while on, like a bar code
+        "step",  # slow counter: scale fitted to the window, change over the window
+        "cloud",  # noisy: samples as dots, median line
+    }
+)
 MEASURES: tuple[dict[str, Any], ...] = (
     {
         "id": "speed",
@@ -204,6 +217,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "power",
+        "form": "signed",
         "group": "Driving",
         "title": "Power (estimated)",
         "short": "Power",
@@ -215,6 +229,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "torque",
+        "form": "signed",
         "group": "Driving",
         "title": "Torque",
         "type": "power",
@@ -261,6 +276,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     # Floor switch of the pedal: 0 % released, 100 % pressed to the floor, nothing in between.
     {
         "id": "clutch",
+        "form": "switch",
         "group": "Pedals",
         "title": "Clutch pedal (floor switch)",
         "short": "Clutch",
@@ -272,6 +288,8 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "boost",
+        "form": "ref",
+        "ref": "boost_sp",
         "group": "Engine",
         "title": "Boost pressure",
         "short": "Boost",
@@ -335,6 +353,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "fuel_l100",
+        "form": "cloud",
         "group": "Fuel",
         "title": "Instant consumption",
         "short": "Consumption",
@@ -393,6 +412,8 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "battery",
+        "form": "ref",
+        "ref": "alternator_setpoint",
         "group": "Electrical",
         "title": "Battery voltage",
         "short": "Battery",
@@ -405,6 +426,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "odometer",
+        "form": "step",
         "group": "Trip computer",
         "title": "Odometer",
         "type": "neutral",
@@ -414,6 +436,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "soot",
+        "form": "step",
         "group": "Engine",
         "title": "DPF soot",
         "type": "neutral",
@@ -423,6 +446,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "lat_g",
+        "form": "signed",
         "group": "Chassis",
         "title": "Lateral acceleration",
         "short": "Lateral",
@@ -434,6 +458,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "long_g",
+        "form": "signed",
         "group": "Chassis",
         "title": "Longitudinal acceleration",
         "short": "Longitudinal",
