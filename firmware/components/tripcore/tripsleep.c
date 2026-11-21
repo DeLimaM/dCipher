@@ -14,6 +14,11 @@ void ts_force_sleep(ts_t *s)
     s->forced = true;
 }
 
+void ts_hold(ts_t *s, bool hold)
+{
+    s->hold = hold;
+}
+
 ts_action_t ts_step(ts_t *s, uint32_t battery_mv, bool host, uint64_t now_ms)
 {
     const uint32_t wake_mv = TS_SLEEP_MV + TS_WAKE_DELTA_MV;
@@ -35,7 +40,8 @@ ts_action_t ts_step(ts_t *s, uint32_t battery_mv, bool host, uint64_t now_ms)
             s->since_ms = now_ms;
             return TS_NONE;
         }
-        if (now_ms - s->since_ms >= TS_SLEEP_DELAY_MS) {
+        uint64_t low_ms = now_ms - s->since_ms;
+        if (low_ms >= TS_SLEEP_DELAY_MS && !(s->hold && low_ms < (uint64_t)TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS)) {
             s->state = TS_SLEEPING;
             return TS_ENTER_SLEEP;
         }

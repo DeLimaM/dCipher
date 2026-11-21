@@ -177,6 +177,8 @@ def _update_fact(status: dict[str, Any]) -> dict[str, Any] | None:
     parts = [str(ota.get("last") or "–")]
     if ota.get("pending") is True:
         parts.append("this image not confirmed yet")
+    if ota.get("offered") is True:
+        parts.append("new image waiting, sleep held")
     rejected = ota.get("rejected")
     rolled_back = isinstance(rejected, str) and bool(rejected)
     if rolled_back:

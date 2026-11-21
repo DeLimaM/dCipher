@@ -8,7 +8,10 @@
  *   token. Any restart before that, wake-up from sleep included, makes the bootloader go back to the previous image;
  * - the image the bootloader rolled back is never installed again, whatever the NAS keeps serving;
  * - a crash while installing puts that version aside until the next power-on: the mark is in RTC memory, kept
- *   across restarts and sleep, lost when power goes.
+ *   across restarts and sleep, lost when power goes;
+ * - an image to install, seen when a session opens over a known Wi-Fi (ota_peek), holds sleep back while that link
+ *   lasts (sleep_mode_hold), up to the limit in tripsleep.h: the installation itself waits for the end of the
+ *   capture and of the upload.
  */
 #include "ota.h"
 
@@ -32,6 +35,7 @@ static bool s_pending;                       /* running image not confirmed yet 
 static char s_rejected[TOTA_VERSION_SIZE];   /* image rolled back by the bootloader */
 static char s_failed[TOTA_VERSION_SIZE];     /* image whose download or check failed: not tried again before a boot */
 static const char *s_last = "not checked";   /* last check, for the status */
+static bool s_offer;                         /* the NAS serves an image to install: ota_peek, cleared by ota_check */
 static uint8_t s_buf[OTA_READ_SIZE];         /* network task only */
 /* Version being installed, or whose installation crashed; arbitrary content on a power-on (hence the magic). */
 static RTC_NOINIT_ATTR uint32_t s_attempt_magic;
@@ -139,24 +143,41 @@ static bool download(ota_client_fn client_for, const tota_manifest_t *m, const e
     return true;
 }
 
-bool ota_check(ota_client_fn client_for)
+/* Whether the image served by the NAS is to be installed here: the one decision behind both ota_peek and ota_check,
+ * so that sleep never waits for an image the board would then refuse. Fills *m and *part when true. */
+static bool wanted(ota_client_fn client_for, tota_manifest_t *m, const esp_partition_t **part)
 {
-    tota_manifest_t m;
-    if (s_pending || !fetch_manifest(client_for, &m)) {
+    if (s_pending || !fetch_manifest(client_for, m)) {
         return false; /* an image not yet confirmed never installs another one */
     }
-    const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
-    if (part == NULL) {
+    *part = esp_ota_get_next_update_partition(NULL);
+    if (*part == NULL) {
         s_last = "no update slot";
         return false;
     }
-    tota_decision_t d = tota_decide(&m, esp_app_get_description()->version, s_rejected, part->size);
-    bool crashed = s_attempt_magic == CRASHED_MAGIC && strcmp(m.version, s_attempt) == 0;
-    if (d == TOTA_INSTALL && (crashed || strcmp(m.version, s_failed) == 0)) {
+    tota_decision_t d = tota_decide(m, esp_app_get_description()->version, s_rejected, (*part)->size);
+    bool crashed = s_attempt_magic == CRASHED_MAGIC && strcmp(m->version, s_attempt) == 0;
+    if (d == TOTA_INSTALL && (crashed || strcmp(m->version, s_failed) == 0)) {
         return false; /* s_last keeps the reason given when that version failed */
     }
     s_last = tota_decision_name(d);
-    if (d != TOTA_INSTALL) {
+    return d == TOTA_INSTALL;
+}
+
+bool ota_peek(ota_client_fn client_for)
+{
+    tota_manifest_t m;
+    const esp_partition_t *part;
+    s_offer = wanted(client_for, &m, &part);
+    return s_offer;
+}
+
+bool ota_check(ota_client_fn client_for)
+{
+    tota_manifest_t m;
+    const esp_partition_t *part;
+    s_offer = false; /* installed or not, nothing is left to wait for on this boot */
+    if (!wanted(client_for, &m, &part)) {
         return false;
     }
     snprintf(s_attempt, sizeof(s_attempt), "%s", m.version);
@@ -173,7 +194,7 @@ bool ota_check(ota_client_fn client_for)
 
 size_t ota_status_json(char *out, size_t size)
 {
-    int n = snprintf(out, size, ",\"ota\":{\"pending\":%s,\"rejected\":\"%s\",\"last\":\"%s\"}",
-                     s_pending ? "true" : "false", s_rejected, s_last);
+    int n = snprintf(out, size, ",\"ota\":{\"pending\":%s,\"offered\":%s,\"rejected\":\"%s\",\"last\":\"%s\"}",
+                     s_pending ? "true" : "false", s_offer ? "true" : "false", s_rejected, s_last);
     return n > 0 && (size_t)n < size ? (size_t)n : 0;
 }

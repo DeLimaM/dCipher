@@ -54,6 +54,7 @@ static sleep_report_t s_previous;
 static atomic_uint s_last_mv;
 static atomic_uint s_state;
 static atomic_bool s_force;
+static atomic_bool s_hold;
 static bool s_started;
 
 static sleep_prepare_t s_prepare;
@@ -86,6 +87,7 @@ static void sleep_task(void *arg)
             continue;
         }
         atomic_store(&s_last_mv, mv);
+        ts_hold(&ts, atomic_load(&s_hold));
         ts_action_t action = ts_step(&ts, mv, usb_serial_jtag_is_connected(), now_ms());
         atomic_store(&s_state, (unsigned)ts.state);
         if (action == TS_ENTER_SLEEP) {
@@ -158,6 +160,11 @@ bool sleep_mode_woke(void)
 void sleep_mode_force(void)
 {
     atomic_store(&s_force, true);
+}
+
+void sleep_mode_hold(bool hold)
+{
+    atomic_store(&s_hold, hold);
 }
 
 size_t sleep_mode_report(char *out, size_t size)

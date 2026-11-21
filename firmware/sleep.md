@@ -18,6 +18,11 @@ components).
   most.
 - Deliberate differences from wican-fw: no sleep while a computer is plugged into USB; after six attempts without
   effect, the chip is put in reset and the board keeps sleeping (wican-fw restarts).
+- **Firmware image waiting** (`ota_peek` when a session opens over a known Wi-Fi, docs/protocols.md): while that link
+  holds, sleep waits up to 10 more minutes (`TS_HOLD_MAX_MS`), counted from the voltage drop, so 15 min at most below
+  13.1 V. The bus stays awake a few minutes after the engine stops and the image only installs once the capture is
+  over and the archive sent; installed, the board restarts (`update`) and the 5 min start over. No hold over the
+  hotspot, nor once the image installed, refused or failed.
 - Same ESP32 side as wican-fw: CPU power-down in light sleep, flash and PSRAM leakage fixes, internal RTC clock, no
   automatic light sleep (`PM_ENABLE`). AW2023 LED left active, PWM at 0.
 - Rule in plain C tested on the host: `tripsleep.{h,c}` (state machine, voltage conversion, chip monitoring).

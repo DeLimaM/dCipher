@@ -317,6 +317,42 @@ static void test_sleep_states(void)
     CHECK(ts_step(&s, 12600, false, 3000) == TS_NONE && s.state == TS_LOW_VOLTAGE); /* request consumed */
     s.state = (ts_state_t)99;
     CHECK(ts_step(&s, 12600, false, 0) == TS_NONE);
+
+    ts_init(&s); /* firmware image waiting: sleep delayed, TS_HOLD_MAX_MS at most after the usual delay */
+    CHECK(!s.hold);
+    CHECK(ts_step(&s, 12600, false, 0) == TS_NONE && s.state == TS_LOW_VOLTAGE);
+    ts_hold(&s, true);
+    CHECK(ts_step(&s, 12600, false, TS_SLEEP_DELAY_MS) == TS_NONE && s.state == TS_LOW_VOLTAGE);
+    CHECK(ts_step(&s, 12600, false, TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS - 1) == TS_NONE);
+    CHECK(ts_step(&s, 12600, false, TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS) == TS_ENTER_SLEEP && s.state == TS_SLEEPING);
+    ts_init(&s); /* hold released: sleep at the next reading once the usual delay is over */
+    CHECK(ts_step(&s, 12600, false, 0) == TS_NONE);
+    ts_hold(&s, true);
+    CHECK(ts_step(&s, 12600, false, TS_SLEEP_DELAY_MS + 60000) == TS_NONE);
+    ts_hold(&s, false);
+    CHECK(ts_step(&s, 12600, false, TS_SLEEP_DELAY_MS + 63000) == TS_ENTER_SLEEP);
+    ts_init(&s); /* released before the usual delay: no effect */
+    CHECK(ts_step(&s, 12600, false, 0) == TS_NONE);
+    ts_hold(&s, true);
+    ts_hold(&s, false);
+    CHECK(ts_step(&s, 12600, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP);
+    ts_init(&s); /* the limit counts from the voltage drop: a hold set late does not extend it */
+    CHECK(ts_step(&s, 12600, false, 0) == TS_NONE);
+    CHECK(ts_step(&s, 12600, false, TS_SLEEP_DELAY_MS - 1) == TS_NONE);
+    ts_hold(&s, true);
+    CHECK(ts_step(&s, 12600, false, TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS - 1) == TS_NONE);
+    CHECK(ts_step(&s, 12600, false, TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS) == TS_ENTER_SLEEP);
+    ts_init(&s); /* voltage back up during the hold: the delay starts over */
+    ts_hold(&s, true);
+    CHECK(ts_step(&s, 12600, false, 0) == TS_NONE);
+    CHECK(ts_step(&s, 14200, false, TS_SLEEP_DELAY_MS + 1000) == TS_NONE && s.state == TS_NORMAL);
+    CHECK(ts_step(&s, 12600, false, TS_SLEEP_DELAY_MS + 2000) == TS_NONE && s.state == TS_LOW_VOLTAGE);
+    CHECK(ts_step(&s, 12600, false, 2 * TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS + 1999) == TS_NONE);
+    CHECK(ts_step(&s, 12600, false, 2 * TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS + 2000) == TS_ENTER_SLEEP);
+    ts_init(&s); /* XS: the hold does not apply */
+    ts_hold(&s, true);
+    ts_force_sleep(&s);
+    CHECK(ts_step(&s, 12600, false, 0) == TS_ENTER_SLEEP);
 }
 
 static void test_sleep_chip(void)
