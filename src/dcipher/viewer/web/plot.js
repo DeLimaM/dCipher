@@ -171,7 +171,7 @@ function drawStripBase(canvas, ids, view, geo) {
     const step = timeStep(v1 - v0, pw);
     ctx.fillStyle = C.ink3;
     ctx.textBaseline = "alphabetic";
-    for (let t = Math.ceil(v0 / step) * step; t <= v1; t += step) {
+    for (let t = Math.max(Math.ceil(v0 / step) * step, 0); t <= v1; t += step) { // live: no label before the start
       const x = X(t);
       ctx.textAlign = x < padL + 1.2 * REM ? "left" : x > w - padR - 1.2 * REM ? "right" : "center";
       ctx.fillText(elapsed(t), x, h - 0.25 * REM);
