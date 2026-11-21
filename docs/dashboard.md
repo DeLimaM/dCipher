@@ -32,8 +32,9 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
   maximum of the window or selection.
   - **Telltales** (`LAMPS`) sit in the pods, warnings in the rev counter, lights and indicators in the speedometer, ESC
     and fuel around the trip computer. Off, they are barely visible; info lamps glow as an outline, warnings are
-    filled, red ones get a double ring, so the severity never rests on the hue alone. The multifunction lamp is a
-    plain "!", amber for SERVICE and red for STOP (`vehicle_warning`); the door lamp lights for any door, the
+    filled, red ones get a double ring, so the severity never rests on the hue alone. Their symbols follow the
+    owner's handbook. The multifunction lamp is the framed trace, amber for SERVICE and red for STOP
+    (`vehicle_warning`); the door lamp lights for any door, the
     tailgate or the bonnet. While the cluster runs its lamp check (`lamp_check`), every lamp lights up and the
     display shows 88.8, as in the car. A lamp whose signal is missing from the trip stays dimmer and says so in its
     tooltip (older trips: `redecode`).
@@ -66,7 +67,7 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
   catalogue show as hatched zones. The same forms apply to a Dashboard track holding a single measurement. The page scrolls inside the view. Last, the **States**
   section, one text chip per state (gear, pedal switches, lights, doors, A/C...), led by a large icon over both lines:
   the Sandero 2 cluster telltale when there is one (lights, indicators, (!) handbrake, ABS, seatbelt, low fuel,
-  engine, preheating, oil, coolant, battery, airbag, ESC, particulate filter, SERVICE / STOP shown as "!"),
+  engine, preheating, oil, coolant, battery, airbag, ESC, particulate filter, SERVICE / STOP as the framed trace),
   otherwise the usual pictogram. A chip whose value stands out (pressed, open, on, `on` in the catalogue) gets a darker
   border, a darker icon and a "●" before the text; a value without a label shows "–"; the full name is in the tooltip.
   Below, the **Timeline**: every state present in the trip on one time axis, one row each, like a timing diagram.
