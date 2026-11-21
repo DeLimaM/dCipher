@@ -76,7 +76,7 @@ CAN, ISO-TP, OBD-II, UDS on the bus; slcan, USB service commands and HTTP betwee
 | An allowed diagnostic service | `ALLOWED_SERVICES` and `LENGTH_RULES` in `src/dcipher/core/whitelist.py` | `firmware/tools/gen_tables.py` regenerates the firmware rules and test corpus, then a new firmware; read-only rule first |
 | A dashboard measurement (title, unit, group, sources) | `MEASURES` in `src/dcipher/viewer/measures.py` | its type needs a colour in `style.css` and `TYPES` (`plot.js`) |
 | A trip page | `PAGE_VIEWS` in `viewer/web/view.js`, its renderer (`dash.js`, `stats.js`, `diagnostics.js`), button in `index.html` | a new script goes into `SCRIPTS` (`viewer/webserver.py`) and `index.html` |
-| Canvas drawing | `viewer/web/plot.js` (tracks), `gauges.js` (gauges, overview, engine map) | |
+| Canvas drawing | `viewer/web/plot.js` (tracks), `cluster.js` (instrument cluster, add-on gauges, telltale lanes), `gauges.js` (g ball, overview, engine map) | |
 | Trip indicators, All trips totals | `compute_kpis`, `trip_totals`, `merge_totals` in `viewer/analysis.py`; bands and engine map in `viewer/distributions.py` | `docs/all-trips.md` |
 | An HTTP route | route table of `viewer/webserver.py` (dashboard) or `server/ingest.py` (NAS); shared layer `core/web.py` | routes used by the firmware are pinned by `tests/server/test_board_contract.py` |
 | Splitting into trips, dating | `core/tripcut.py`; `core/tripstore.py`, `core/tripbuild.py` | `docs/sync.md` |

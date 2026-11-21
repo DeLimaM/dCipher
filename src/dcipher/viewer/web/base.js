@@ -22,7 +22,7 @@ const S = {
   t: 0, hoverT: null, sel: null, zoom: null, win: 120, follow: false, playing: false, speed: 1,
   picked: ["speed", "rpm", "power", "pedal"], counts: null, countsTimer: null, statsTimer: null, lastSampleAt: 0,
   source: null, cache: new Map(), sessionsKey: "", openCount: 0, hashTimer: null, dirty: true, lastFrame: 0,
-  extents: new Map(), nodes: null, lastTransport: 0, lastLayout: 0, relayout: false,
+  extents: new Map(), nodes: null, lastTransport: 0, lastLayout: 0, relayout: false, lcdPage: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -122,6 +122,17 @@ const ICONS = {
   pulley: '<circle cx="7" cy="12" r="4.2"/><circle cx="7" cy="12" r="1.1"/><circle cx="18" cy="12" r="2.6"/><path d="M7 7.8l11 1.6M7 16.2l11-1.6"/>',
   fan: '<circle cx="12" cy="12" r="1.7"/><path d="M12 10.3c-1-2.7-.6-5.6 1.6-6.4 1.9.4 2 3.8-.3 6.6"/><path transform="rotate(120 12 12)" d="M12 10.3c-1-2.7-.6-5.6 1.6-6.4 1.9.4 2 3.8-.3 6.6"/><path transform="rotate(240 12 12)" d="M12 10.3c-1-2.7-.6-5.6 1.6-6.4 1.9.4 2 3.8-.3 6.6"/>',
   washer: '<path d="M3 5.5c6-2 12-2 18 0l-1.5 8c-5-1.2-10-1.2-15 0z"/><path d="M12 21v-3.5M10.3 17.5L8 15.3M13.7 17.5l2.3-2.2M12 15v-.2"/>',
+  blinkL: '<path d="M2.5 12L9 5.5v4h6v5H9v4z"/>',
+  blinkR: '<path d="M21.5 12L15 5.5v4H9v5h6v4z"/>',
+  door: '<path d="M5.2 16H2.5v-3.5l2.5-1 3-4.5h7l3.5 4.5 3 1V16h-2.7M8.8 16h6.4"/><circle cx="7" cy="16" r="1.8"/><circle cx="17" cy="16" r="1.8"/><path d="M11.5 7v4.5h-4"/>',
+  glow: '<path d="M5 8c2-1.5 2 1.5 4 0s2 1.5 4 0 2 1.5 4 0 2 1.5 2 0"/><path d="M7 11h10v3a5 5 0 0 1-10 0z"/><path d="M12 19v2.5"/>',
+  oil: '<path d="M3 13l3-2h7l4 3 4.5-2.5-4 6H6l-3-2z"/><path d="M13 11V8.5H9V11M19.5 16.5v.5"/><path d="M21 18.5a1.2 1.2 0 1 1-2.4 0c0-.8 1.2-2 1.2-2s1.2 1.2 1.2 2z"/>',
+  coolantw: '<path d="M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0z"/><path d="M12 9v8"/><path d="M3 20c1.5-1 3-1 4.5 0s3 1 4.5 0 3-1 4.5 0 3 1 4.5 0"/>',
+  battlamp: '<rect x="2.5" y="7" width="19" height="12" rx="1.5"/><path d="M6 7V5h3v2M15 7V5h3v2M6 13h4M15 13h4M17 11v4"/>',
+  airbag: '<circle cx="8" cy="5" r="2"/><path d="M5 20v-6.5a3 3 0 0 1 6 0V16l3 3"/><circle cx="17" cy="11" r="4"/>',
+  esp: '<path d="M6 14l2-6h8l2 6v4H6z"/><path d="M4 21c2-1 3-1 4 0M10 21c1-1 3-1 4 0M16 21c1-1 3-1 4 0"/><circle cx="8.5" cy="14.5" r=".6"/><circle cx="15.5" cy="14.5" r=".6"/>',
+  bang: '<path stroke-width="3" d="M12 4.5v10M12 19v.4"/>',
+  dpf: '<rect x="4" y="7" width="16" height="10" rx="2"/><path d="M8 7v10M12 7v10M16 7v10M2 12h2M20 12h2"/>',
 };
 // Icon of each measure (identifiers from measures.py).
 const MEASURE_ICON = {
@@ -134,6 +145,8 @@ const MEASURE_ICON = {
   rear_left_door: "doorRL", rear_right_door: "doorRR", tailgate: "tailgate", hood: "bonnet", locked_outside: "fob",
   driver_door_locked: "lock", belt_driver: "belt", belt_passenger: "belt", fuel_low: "fuel", rear_defrost: "defrostR",
   front_defrost: "defrostF", ac_request: "snow", ac_compressor: "pulley", engine_fan: "fan", washer: "washer",
+  mil: "engine", preheat: "glow", coolant_warning: "coolantw", dpf_warning: "dpf", oil_warning: "oil", lamp_check: "grid",
+  airbag: "airbag", abs_fault: "abs", esp_fault: "esp", battery_warning: "battlamp", vehicle_warning: "bang",
 };
 const iconCache = new Map();
 function icon(name, cls = "") {
@@ -218,17 +231,102 @@ function resolve(id) {
   const measure = S.measures[id];
   if (!measure) return null;
   const source = measure.sources.find((x) => hasSignal(x.s));
-  return source ? { measure, s: source.s, k: source.k ?? 1, b: source.b || 0, valid: source.valid || null } : null;
+  if (!source) return null;
+  return { measure, s: source.s, k: source.k ?? 1, b: source.b || 0, valid: source.valid || null, skip: source.skip || [] };
 }
-/* Raw value in the measure's unit; null outside `valid` (switch unavailable or invalid). */
+/* Raw value in the measure's unit; null outside `valid` (switch unavailable or invalid) or in `skip`. */
 function scaledOf(line, raw) {
-  if (raw === null || raw === undefined || (line.valid && !line.valid.includes(raw))) return null;
+  if (raw === null || raw === undefined || (line.valid && !line.valid.includes(raw)) || (line.skip || []).includes(raw)) return null;
   const value = raw * line.k + line.b;
   return line.measure.cap !== undefined && value > line.measure.cap ? line.measure.cap : value;
 }
 function valueOf(id, t) {
   const line = resolve(id);
   return line ? scaledOf(line, valueAt(line.s, t)) : null;
+}
+/* First value of the session in the measure's unit, skipped raw values left aside. */
+function firstValue(id) {
+  const line = resolve(id);
+  if (!line) return null;
+  for (const raw of S.data[line.s].v) {
+    const value = scaledOf(line, raw);
+    if (value !== null) return value;
+  }
+  return null;
+}
+/* A state stands out (pressed, open, lamp on) when its value is one of the measure's `on` values. */
+function isLit(id, t) {
+  const value = valueOf(id, t);
+  return value !== null && ((S.measures[id] || {}).on || []).includes(value);
+}
+/* Spans [start, end, value] of constant value within [v0, v1]. A frame seen on change holds until the next one; a
+   polled value holds HOLD_CAP seconds at most; a value outside `valid` or in `skip` ends the span. */
+function segmentsOf(id, v0, v1) {
+  const line = resolve(id);
+  if (!line) return [];
+  const { t, v } = S.data[line.s];
+  const step = isOnChange(line.s);
+  const out = [];
+  let cur = null, last = 0;
+  const close = (end) => { if (end > cur[0]) out.push([cur[0], end, cur[1]]); cur = null; };
+  for (let i = Math.max(indexAt(t, v0), 0); i < t.length && t[i] <= v1; i++) {
+    const value = scaledOf(line, v[i]);
+    if (cur && !step && t[i] - last > HOLD_CAP) close(last + HOLD_CAP);
+    if (cur && value !== cur[1]) close(t[i]);
+    if (value !== null) { if (!cur) cur = [Math.max(t[i], v0), value]; last = t[i]; }
+  }
+  if (cur) close(Math.min(v1, step ? Math.max(S.duration, last) : last + HOLD_CAP));
+  return out;
+}
+/* Spans [start, end] within [v0, v1] where `test(value)` holds. */
+function runsWhere(id, v0, v1, test) {
+  return unionRuns([segmentsOf(id, v0, v1).filter((seg) => test(seg[2])).map(([a, b]) => [a, b])]);
+}
+/* Spans where a state stands out (value among the measure's `on` values). */
+function litRuns(id, v0, v1) {
+  const on = (S.measures[id] || {}).on || [];
+  return runsWhere(id, v0, v1, (value) => on.includes(value));
+}
+/* First, last, lowest and highest value of a measure over [v0, v1], the value held at v0 included. */
+function windowSpan(id, v0, v1) {
+  const line = resolve(id);
+  if (!line) return null;
+  const { t, v } = S.data[line.s];
+  let span = null;
+  for (let i = Math.max(indexAt(t, v0), 0); i < t.length && t[i] <= v1; i++) {
+    const value = scaledOf(line, v[i]);
+    if (value === null) continue;
+    if (!span) span = { first: value, last: value, low: value, high: value };
+    span.last = value;
+    if (value < span.low) span.low = value;
+    if (value > span.high) span.high = value;
+  }
+  return span;
+}
+/* Median of the points per `width`-wide column, as [x, y, x, y...] at the column centres. Points sorted by x. */
+function bucketMedians(xs, ys, width) {
+  const out = [];
+  let i = 0;
+  while (i < xs.length) {
+    const bucket = Math.floor(xs[i] / width);
+    const values = [];
+    for (; i < xs.length && Math.floor(xs[i] / width) === bucket; i++) values.push(ys[i]);
+    values.sort((a, b) => a - b);
+    const mid = values.length >> 1;
+    out.push((bucket + 0.5) * width, values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2);
+  }
+  return out;
+}
+/* Union of several lists of spans, sorted and merged. */
+function unionRuns(lists) {
+  const all = lists.flat().sort((a, b) => a[0] - b[0]);
+  const out = [];
+  for (const [a, b] of all) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
 }
 function typeOf(id) { return (S.measures[id] || {}).type || "neutral"; }
 function titleOf(id) {

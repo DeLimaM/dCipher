@@ -23,6 +23,12 @@ PEDAL_EDGES = (0, 1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 101)
 BOOST_BAR_EDGES = (-0.5, 0.05, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.5, 3)  # up to 0.05: no boost
 
 
+SPEED_STEP = 5  # km/h per column of the continuous speed histogram
+
+
+GG_STEP = 0.02  # g per cell of the g-g cloud
+
+
 HEAT_RPM_STEP = 250
 
 
@@ -149,4 +155,45 @@ def heat_from_cells(cells: dict[tuple[int, int], int], fine_step: float, y_label
         "y_step": round(group * fine_step, 6),
         "cells": grid,
         "max": max(max(row) for row in grid),
+    }
+
+
+def speed_profile(column: list[float | None]) -> list[float]:
+    """Seconds per `SPEED_STEP` km/h, from 0 up to the fastest: the continuous speed histogram of a trip."""
+    counts: dict[int, float] = {}
+    for v in column:
+        if v is not None:
+            counts[math.floor(v)] = counts.get(math.floor(v), 0.0) + 1.0
+    return profile_from_bins(counts, 1.0)
+
+
+def profile_from_bins(bins: dict[int, float], step: float) -> list[float]:
+    """Cells of width `step` regrouped per `SPEED_STEP`: the speed histogram over all trips."""
+    profile: list[float] = []
+    for key, seconds in bins.items():
+        if key < 0:
+            continue
+        k = int(key * step // SPEED_STEP)
+        profile.extend([0.0] * (k + 1 - len(profile)))
+        profile[k] += seconds
+    return [round(v, 1) for v in profile]
+
+
+def gg_cloud(lat: list[float | None], long: list[float | None]) -> dict[str, Any] | None:
+    """g-g diagram: seconds per cell of `GG_STEP` g, and the radius that holds 95 % of the time."""
+    cells: dict[tuple[int, int], int] = {}
+    radii = []
+    for x, y in zip(lat, long, strict=True):
+        if x is None or y is None:
+            continue
+        key = (round(x / GG_STEP), round(y / GG_STEP))
+        cells[key] = cells.get(key, 0) + 1
+        radii.append(math.hypot(x, y))
+    if not radii:
+        return None
+    radii.sort()
+    return {
+        "step": GG_STEP,
+        "cells": [[i, j, n] for (i, j), n in sorted(cells.items())],
+        "p95": radii[min(int(0.95 * len(radii)), len(radii) - 1)],
     }

@@ -1,60 +1,6 @@
-/* Canvas drawing: gauges, g circle, trip overview, engine map, and the DRAW table that picks a drawing per canvas. */
+/* Canvas drawing: g circle, trip overview, engine map, and the DRAW table that picks a drawing per canvas. */
 "use strict";
 
-/* ----------- gauges ---------- */
-// Full scale and ticks of the dashboard gauges.
-const DIALS = {
-  speed: { max: 140, ticks: [0, 40, 80, 120] },
-  rpm: { max: 5000, ticks: [0, 1000, 2000, 3000, 4000] },
-  power: { max: 90, ticks: [0, 30, 60, 90] },
-  torque: { max: 220, ticks: [0, 100, 200] },
-};
-function drawDial(canvas) {
-  const id = canvas.dataset.m;
-  const dial = DIALS[id];
-  const value = valueOf(id, cursorT());
-  const [a, b] = statsRange();
-  const stats = rangeStats(id, a, b);
-  const size = sizes.get(canvas);
-  const key = [size && size.w, size && size.h, themeStamp, value === null ? "-" : Math.round((value / dial.max) * 400), stats ? Math.round((stats.max / dial.max) * 400) : "-"].join("|");
-  if (canvas._key === key) return;
-  const box = prep(canvas);
-  if (!box) return;
-  canvas._key = key;
-  const { ctx, w, h } = box;
-  const cx = w / 2, cy = h * 0.54, r = Math.min(w, h) * 0.32, lw = Math.min(w, h) * 0.062;
-  const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25;
-  const angle = (v) => a0 + (clamp(v, 0, dial.max) / dial.max) * (a1 - a0);
-  ctx.lineCap = "round";
-  ctx.lineWidth = lw;
-  ctx.strokeStyle = C.grid;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, a0, a1);
-  ctx.stroke();
-  if (value !== null) {
-    ctx.strokeStyle = colorOf(id);
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, a0, Math.max(a0 + 0.001, angle(value)));
-    ctx.stroke();
-  }
-  if (stats) {
-    const m = angle(stats.max);
-    ctx.strokeStyle = C.ink;
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(m) * (r - lw * 0.85), cy + Math.sin(m) * (r - lw * 0.85));
-    ctx.lineTo(cx + Math.cos(m) * (r + lw * 0.85), cy + Math.sin(m) * (r + lw * 0.85));
-    ctx.stroke();
-  }
-  ctx.fillStyle = C.ink3;
-  ctx.font = font(Math.max(10, r * 0.12));
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  for (const tick of dial.ticks) {
-    const m = angle(tick), rr = r + lw * 1.55;
-    ctx.fillText(String(tick), cx + Math.cos(m) * rr, cy + Math.sin(m) * rr);
-  }
-}
 /* g circle: the current point and its trail over the last 8 seconds. */
 const G_RANGE = 0.6;
 function drawG(canvas) {
@@ -203,4 +149,57 @@ function drawHeat(canvas) {
   canvas._geo = { padL, padB, cw, ch, cols, rows };
 }
 
-const DRAW = { strip: drawStrip, card: drawStrip, spark: drawStrip, dial: drawDial, g: drawG, mini: drawOverview, heat: drawHeat };
+/* g-g diagram: lateral across (left on the left), longitudinal up (acceleration at the top), as seen from the seat. */
+function drawGgCloud(canvas) {
+  const gg = canvas._gg;
+  const size = sizes.get(canvas);
+  const key = [size && size.w, size && size.h, themeStamp, REM].join("|");
+  if (!gg || canvas._key === key) return;
+  const box = prep(canvas);
+  if (!box) return;
+  canvas._key = key;
+  const { ctx, w, h } = box;
+  const label = 0.7 * REM;
+  const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 1.4 * label;
+  let far = 0, most = 1;
+  for (const [i, j, n] of gg.cells) { far = Math.max(far, Math.hypot(i, j) * gg.step); most = Math.max(most, n); }
+  const reach = Math.max(0.4, Math.ceil(Math.min(far, 1) / 0.2) * 0.2);
+  const s = R / reach;
+  ctx.strokeStyle = C.grid;
+  ctx.lineWidth = 1;
+  for (let g = 0.2; g <= reach + 1e-9; g += 0.2) { ctx.beginPath(); ctx.arc(cx, cy, g * s, 0, 2 * Math.PI); ctx.stroke(); }
+  ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
+  const cell = Math.max(gg.step * s, 1.5);
+  const top = Math.log1p(most);
+  ctx.fillStyle = typeColor("neutral");
+  for (const [i, j, n] of gg.cells) {
+    ctx.globalAlpha = 0.18 + (0.82 * Math.log1p(n)) / top;
+    ctx.fillRect(cx - i * gg.step * s - cell / 2, cy - j * gg.step * s - cell / 2, cell, cell);
+  }
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 3]);
+  ctx.beginPath(); ctx.arc(cx, cy, gg.p95 * s, 0, 2 * Math.PI); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = C.ink3;
+  ctx.font = font(label);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText("accel", cx, cy - R - 0.4 * label);
+  ctx.textBaseline = "top";
+  ctx.fillText("brake", cx, cy + R + 0.3 * label);
+  ctx.textBaseline = "bottom";
+  ctx.textAlign = "left";
+  ctx.fillText("left", cx - R, cy - 2);
+  ctx.textAlign = "right";
+  ctx.fillText("right", cx + R, cy - 2);
+  ctx.textBaseline = "top";
+  for (let g = 0.2; g <= reach + 1e-9; g += 0.2) ctx.fillText(`${num(g, 1)}${g + 0.2 > reach + 1e-9 ? " g" : ""}`, cx + g * s - 2, cy + 2);
+}
+
+const DRAW = {
+  strip: drawStrip, card: drawStrip, g: drawG, mini: drawOverview, heat: drawHeat,
+  pod: drawPod, face: drawFace, boost: drawBoost, coolant: drawCoolant, battery: drawBattery, fuel: drawFuel,
+  bipolar: drawBipolar, lanes: drawLanes, chrono: drawChrono, ggc: drawGgCloud,
+};

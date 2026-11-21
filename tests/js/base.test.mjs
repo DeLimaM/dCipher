@@ -82,3 +82,88 @@ test("rangeStats: min, median, mean and max over the range, first source present
   assert.equal(rangeStats("speed", 3, 3), null);
   assert.equal(rangeStats("unknown", 0, 3), null);
 });
+
+test("isLit: a state stands out when its value is one of the measure's on values", () => {
+  const isLit = run("isLit");
+  S.measures = { lamp: { sources: [{ s: "mil", valid: [0, 3] }], on: [3] } };
+  S.data = { mil: { t: [0, 5, 9], v: [0, 3, 7] } };
+  S.catalog = { mil: { source: "can:66A" } };
+  assert.equal(isLit("lamp", 1), false);
+  assert.equal(isLit("lamp", 6), true);
+  assert.equal(isLit("lamp", 9), false); // 7: not a valid value
+  assert.equal(isLit("unknown", 6), false);
+});
+
+test("litRuns: spans where a state stands out, held until the next frame or HOLD_CAP", () => {
+  const litRuns = run("litRuns");
+  S.measures = { brake: { sources: [{ s: "sw" }], on: [1] } };
+  S.data = { sw: { t: [0, 2, 4, 6, 8], v: [0, 1, 1, 0, 1] } };
+  S.catalog = { sw: { source: "can:242" } };
+  S.duration = 10;
+  assert.deepEqual(JSON.parse(JSON.stringify(litRuns("brake", 0, 10))), [[2, 6], [8, 10]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(litRuns("brake", 3, 7))), [[3, 6]]); // clipped to the window
+  // Polled: a gap longer than HOLD_CAP ends the span.
+  S.catalog = {};
+  S.data = { sw: { t: [0, 1, 100], v: [1, 1, 0] } };
+  S.duration = 100;
+  assert.deepEqual(JSON.parse(JSON.stringify(litRuns("brake", 0, 100))), [[0, 31]]);
+  S.data = { sw: { t: [0, 1], v: [1, 1] } };
+  assert.deepEqual(JSON.parse(JSON.stringify(litRuns("brake", 0, 100))), [[0, 31]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(litRuns("unknown", 0, 100))), []);
+});
+
+test("unionRuns: sorted and merged", () => {
+  const unionRuns = run("unionRuns");
+  assert.deepEqual(JSON.parse(JSON.stringify(unionRuns([[[5, 8], [0, 1]], [[7, 9]], []]))), [[0, 1], [5, 9]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(unionRuns([]))), []);
+});
+
+test("skip: raw values out of the physical range are left aside, the first value skips them too", () => {
+  const firstValue = run("firstValue"), valueOf = run("valueOf");
+  S.measures = { coolant: { sources: [{ s: "pid" }, { s: "can", skip: [215] }] } };
+  S.data = { can: { t: [0, 1, 2], v: [215, 50, 215] } };
+  S.catalog = { can: { source: "can:5DA" } };
+  assert.equal(firstValue("coolant"), 50);
+  assert.equal(valueOf("coolant", 1.5), 50);
+  assert.equal(valueOf("coolant", 2.5), null);
+  S.data = { can: { t: [0], v: [215] } };
+  assert.equal(firstValue("coolant"), null);
+  assert.equal(firstValue("unknown"), null);
+});
+
+test("runsWhere: spans where a test on the value holds", () => {
+  const runsWhere = run("runsWhere");
+  S.measures = { clutch: { sources: [{ s: "sw" }] } };
+  S.data = { sw: { t: [0, 2, 4, 6], v: [0, 100, 100, 0] } };
+  S.catalog = { sw: { source: "can:3F7" } };
+  S.duration = 10;
+  assert.deepEqual(JSON.parse(JSON.stringify(runsWhere("clutch", 0, 10, (v) => v > 50))), [[2, 6]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(runsWhere("clutch", 0, 10, (v) => v < 50))), [[0, 2], [6, 10]]);
+});
+
+test("windowSpan: first, last, low and high over the window, the held value included", () => {
+  const windowSpan = run("windowSpan");
+  S.measures = { odo: { sources: [{ s: "odometer" }] } };
+  S.data = { odometer: { t: [0, 10, 20, 30], v: [100, 101, 103, 102] } };
+  S.catalog = { odometer: { source: "can:5D7" } };
+  assert.deepEqual({ ...windowSpan("odo", 15, 30) }, { first: 101, last: 102, low: 101, high: 103 });
+  assert.equal(windowSpan("odo", -10, -5), null);
+  assert.equal(windowSpan("unknown", 0, 30), null);
+});
+
+test("bucketMedians: median per column, at the column centre", () => {
+  const bucketMedians = run("bucketMedians");
+  assert.deepEqual(JSON.parse(JSON.stringify(bucketMedians([0, 1, 2, 7, 8], [5, 1, 3, 4, 6], 6))), [3, 3, 9, 5]);
+  assert.deepEqual(JSON.parse(JSON.stringify(bucketMedians([], [], 6))), []);
+});
+
+test("segmentsOf: spans of constant value, an invalid value ends the span", () => {
+  const segmentsOf = run("segmentsOf");
+  S.measures = { fan: { sources: [{ s: "fan", valid: [0, 1, 2, 3] }] } };
+  S.data = { fan: { t: [0, 2, 3, 5, 6], v: [0, 2, 2, 7, 1] } };
+  S.catalog = { fan: { source: "can:5DA" } };
+  S.duration = 8;
+  assert.deepEqual(JSON.parse(JSON.stringify(segmentsOf("fan", 0, 8))), [[0, 2, 0], [2, 5, 2], [6, 8, 1]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(segmentsOf("fan", 1, 4))), [[1, 2, 0], [2, 4, 2]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(segmentsOf("unknown", 0, 8))), []);
+});

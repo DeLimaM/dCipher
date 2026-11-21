@@ -4,7 +4,7 @@ Commands, recording, limits: [`application.md`](application.md). Performance: [`
 All trips: [`all-trips.md`](all-trips.md).
 
 Local server with no added dependency (standard library), UI with no library and no network: everything is drawn
-on canvas by `viewer/web/plot.js` and `gauges.js`. Databases opened with `mode=ro`, listening on `127.0.0.1`, foreign hosts refused,
+on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opened with `mode=ro`, listening on `127.0.0.1`, foreign hosts refused,
 **read-only server** (POST and DELETE: 405): no path to the bus. Live view follows the database written by
 `record` (Server-Sent Events).
 
@@ -26,26 +26,70 @@ on canvas by `viewer/web/plot.js` and `gauges.js`. Databases opened with `mode=r
 
 ## Pages
 
-- **Dashboard** (`dash.js`, primary measurements only): speed, rpm, power and torque gauges; acceleration ball
-  (lateral, longitudinal, ±0.6 g); brake, clutch and accelerator pedals. Tiles: boost, coolant, L/100 km, battery, then
-  accelerator and load at double width. At the bottom, **up to 4 tracks** picked by clicking (or Enter) on a gauge or a
-  tile, remembered by the browser (`dcipher-picked`); a track can overlay two measurements with the same unit (solid
-  then dashed line, `PICK`). Each track gives min, median, mean and max of the window or selection; clicking min or max
-  jumps to that instant.
+- **Dashboard** (`dash.js`, `cluster.js`): on the left, the **instrument cluster** drawn after the Sandero 2 one, dark
+  in both themes like the real binnacle (its colours are its own, on `.binnacle`): rev counter 0 to 7000 rpm without a
+  red zone, speedometer 0 to 220 km/h labelled on the odd tens, trip computer face. Each needle carries a notch at the
+  maximum of the window or selection.
+  - **Telltales** (`LAMPS`) sit in the pods, warnings in the rev counter, lights and indicators in the speedometer, ESC
+    and fuel around the trip computer. Off, they are barely visible; info lamps glow as an outline, warnings are
+    filled, red ones get a double ring, so the severity never rests on the hue alone. The multifunction lamp is a
+    plain "!", amber for SERVICE and red for STOP (`vehicle_warning`); the door lamp lights for any door, the
+    tailgate or the bonnet. While the cluster runs its lamp check (`lamp_check`), every lamp lights up and the
+    display shows 88.8, as in the car. A lamp whose signal is missing from the trip stays dimmer and says so in its
+    tooltip (older trips: `redecode`).
+  - **Trip computer**: one page at a time, a click on the display (or Enter) goes to the next one, like the button at
+    the end of the stalk (`LCD_PAGES`): instant consumption (shown above 30 km/h), average consumption, range,
+    distance, fuel used, average speed, distance to the oil change. Averages, distance and fuel are the car's own,
+    since its trip computer was last reset, not the open trip's. The range is computed (fuel in the tank over that
+    average): the car's own figure is not on the bus. Always shown: odometer, outside temperature, gear shift
+    arrows and the fuel level in 10 blocks for the 50 L tank.
+  - On the right, the **add-on gauges**, what the car does not show, one form each: boost manometer with the target
+    as a hollow triangle (gap hatched while the turbo lags), coolant thermometer with the catalogue's warning and
+    critical thresholds and the temperature at the start, voltmeter with the low threshold hatched and the battery
+    current, consumption bar with the trip computer average as a notch and the flow in L/h, power and torque either
+    side of zero (engine braking hatched, requested torque as a notch, peak of the window with its instant),
+    acceleration ball (lateral, longitudinal, ±0.6 g), clutch, brake and accelerator pedals and the engine load
+    (hatched).
+  - Below, the **telltale lanes** (`LANES`): indicators, low beam, clutch, brake, reverse, handbrake, low fuel and
+    any warning lamp, on the same time axis as the tracks; click = go to that instant, drag = select.
+  - Then **up to 4 tracks** picked by clicking (or Enter) on a pod or a gauge, remembered by the browser
+    (`dcipher-picked`); a track can overlay two measurements with the same unit (solid then dashed line, `PICK`).
+    Each track gives min, median, mean and max of the window or selection; clicking min or max jumps to that
+    instant.
 - **Measures**: every measurement, one section per `group` of the catalogue, in the order of `GROUPS` (driving,
   pedals, engine, fuel, temperatures, chassis, electrical, trip computer, eco coaching): one card each, named in full
-  with its icon and badge, one curve, clickable min and max. The page scrolls inside the view. Last, the **States**
+  with its icon and badge, one curve, clickable min and max. The curve takes the **form** of the signal (`form` in
+  `MEASURES`, `FORMS`), so the nature of a signal reads before its value: a plain area by default; `signed` around
+  zero, the negative part hatched (power, torque, accelerations, steering, current); `ref` against its setpoint
+  drawn dashed and named in the plot, the gap hatched while the measure lags below it (boost, battery voltage);
+  `switch` filled while on, like a bar code (clutch floor switch); `step` for slow counters, scale fitted to the
+  window and the change over it in the corner (odometer, tank, oil change, trip, soot); `cloud` for noisy signals,
+  samples as dots and their median (instant consumption, A/C pressure). Warning, critical and low thresholds of the
+  catalogue show as hatched zones. The same forms apply to a Dashboard track holding a single measurement. The page scrolls inside the view. Last, the **States**
   section, one text chip per state (gear, pedal switches, lights, doors, A/C...), led by a large icon over both lines:
-  the Sandero 2 cluster telltale when there is one (lights, indicators, (!) handbrake, ABS, seatbelt, low fuel),
+  the Sandero 2 cluster telltale when there is one (lights, indicators, (!) handbrake, ABS, seatbelt, low fuel,
+  engine, preheating, oil, coolant, battery, airbag, ESC, particulate filter, SERVICE / STOP shown as "!"),
   otherwise the usual pictogram. A chip whose value stands out (pressed, open, on, `on` in the catalogue) gets a darker
   border, a darker icon and a "●" before the text; a value without a label shows "–"; the full name is in the tooltip.
-- **Stats**: key figures, time per band (rpm, speed, pedal, boost; empty leading and trailing bands hidden),
-  measurement ranges (p05–p95 bar, median, clickable min and max), rpm × torque map, the **time split** (moving,
-  idle, fuel cut-off) and, below it, **driver actions**: stops after moving (5 s still at least, `STOP_MIN_S`), longest idling run, km between stops,
-  clutch presses and time on the floor switch (`clutch_full`), reverse gear engagements (`reverse_gear`). Switch
-  counts keep only the values 1 and 2 and start from the state just before the span; without the frame they show
-  "–". With a selection: statistics of the selection only. Same layout as All trips, which replaces these two tiles
-  with km per day.
+  Below, the **Timeline**: every state present in the trip on one time axis, one row each, like a timing diagram.
+  A two-value state is a square wave, high and lightly filled while it stands out; a state with more values shows
+  bus segments labelled when they fit (gear shift indicator, engine status, indicators, fan), its rest value
+  ("Off", "None") as a low line. Warning lamps are drawn in the alert colour. Click = go to that moment, drag =
+  select, as on the tracks.
+- **Stats**: key figures, then the **trip in time**: one bar per run of the same phase (`phase_runs`), moving,
+  idling (stopped, engine running), injection cut (hatched, takes priority over moving) and engine off (low line);
+  seconds without speed or rpm stay empty. Idling runs of 30 s or more carry their length. Click = that moment on
+  the Dashboard. Speed as a continuous histogram (5 km/h columns, `SPEED_STEP`; the first one, stops and creeping,
+  in grey; the mean while moving dashed); time per band for rpm, pedal and boost (empty leading and trailing bands
+  hidden); measurement ranges (p05–p95 box, median, clickable min and max, and the shape of the distribution: time
+  per slice between min and max, `SHAPE_SLICES`, height as a square root); rpm × torque map; **g-g diagram**
+  (lateral across, left on the left; longitudinal up, acceleration at the top; time per 0.02 g cell, dashed circle
+  holding 95 % of the time); **driver actions**: stops after moving (5 s still at least, `STOP_MIN_S`), longest
+  idling run, km between stops, clutch presses and time on the floor switch (`clutch_full`), reverse gear
+  engagements (`reverse_gear`). Switch counts keep only the values 1 and 2 and start from the state just before the
+  span; without the frame they show "–". With a selection: statistics of the selection only. All trips keeps the
+  same frame: records instead of the trip in time, the week and the trips cloud instead of the g-g diagram and
+  driver actions ([all-trips.md](all-trips.md)).
 - **Diagnostics** (link icon, second click = back): samples, misses, refusals, error frames, definitions version (and
   the `redecode` command if it changed), every raw signal in its original unit, events.
 - **Clutch**: the car only has two on/off switches. The clutch bar and card read the floor switch `clutch_full`:
@@ -62,7 +106,8 @@ on canvas by `viewer/web/plot.js` and `gauges.js`. Databases opened with `mode=r
   one session, trip or stationary test, shows the signal taking two valid raw values (`VALID_RAW`, from the `valid`
   of its state measure), every page drops the badge. Cached responses carry the statuses in their key.
 - **Source options**: `k` factor, then `b` offset; `valid` lists the only raw values kept (Renault two-bit switches:
-  0 = unavailable, 3 = invalid), the others are skipped as if not received, in the statistics (`source_series`) as on
+  0 = unavailable, 3 = invalid), `skip` the raw values to leave aside (0x5DA coolant byte at 0xFF, 215 °C); both are
+  skipped as if not received, in the statistics (`source_series`) as on
   the page (`scaledOf` returns null). A `state` measurement shows `labels[raw value]` and stays out of the statistics.
 - **Brake**: raw pressure ÷ 2, capped at 100 % (`cap`); its title says the scale is provisional.
 - **Power** (`power_kw`): torque × rpm / 9549, from frame 0x186, so also available listen-only. Shown in metric
@@ -82,14 +127,18 @@ on canvas by `viewer/web/plot.js` and `gauges.js`. Databases opened with `mode=r
 - **Size**: `html { font-size: clamp(13px, min(100vw / 120, 100vh / 67.5), 19px) }`, 14 px on a phone: everything is
   in `rem`, so the screen keeps its proportions from 1920 × 1080 to 2560 × 1440. **On a computer, the page itself never
   scrolls**: the view fills the remaining height and the blocks share it (Measures scrolls inside the view). On a phone
-  (≤ 600 px wide), one or two columns, a single track, gauges at a fixed height, and every page scrolls. A phone in landscape (≤ 500 px high) gets the same
-  treatment: three gauges per row, every page scrolls.
+  (≤ 600 px wide), one or two columns, the speedometer above the two other pods, gauges at a fixed height, the
+  telltale lanes and a single track, and every page scrolls. A phone in landscape (≤ 500 px high) gets the same
+  treatment: gauges at a fixed height, every page scrolls. Between 601 and 1100 px wide, the Dashboard stacks the
+  cluster, the gauges and the tracks and scrolls inside the view.
 - **Touch screens**: hover styles only apply with a mouse or a pen (`@media (hover: hover)`), so a tap leaves no
   highlighted button behind. On tracks and Measures curves, a horizontal drag selects and a vertical swipe scrolls the
   page (`touch-action: pan-y`); a gesture taken over by scrolling neither selects nor moves the cursor. No text
   inflation in landscape on iOS (`-webkit-text-size-adjust`).
-- **Font**: Barlow and Barlow Semi Condensed (figures), embedded as woff2 (OFL licence, `Barlow.LICENSE`), tabular
-  figures.
+- **Fonts**: B612 (drawn for aircraft cockpit displays) for text, figures and canvas labels: its figures share one
+  width, so live values do not jitter, and its point, comma and colon stay narrow. DSEG7 (seven segments) for the trip
+  computer figures. Embedded as woff2 (OFL licences, `B612.LICENSE`, `DSEG7.LICENSE`); a glyph missing from DSEG7
+  falls back to B612.
 
 ## Tooltips
 
@@ -108,7 +157,7 @@ when a dialog closes and on every render.
 
 ## Checking
 
-The JavaScript has no automated tests; `test_dash.py` checks the structure (served scripts, pages, measurements,
-colours, scale, no scrolling). For the UI: headless Chrome driven over CDP (`--remote-debugging-port`), which sends real
+`tests/js/` runs the pure functions of `base.js` and `dash.js` in Node (`node --test`); `test_dash.py` checks the
+structure (served scripts, pages, measurements, telltales, colours, scale, no scrolling). For the UI: headless Chrome driven over CDP (`--remote-debugging-port`), which sends real
 mouse and keyboard events (`Input.dispatchMouseEvent`) and collects console errors; Firefox:
 `firefox --headless --marionette`.

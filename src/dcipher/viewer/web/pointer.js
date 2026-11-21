@@ -51,7 +51,7 @@ function openMoment(tripId, t) {
 
 /* Tracks and maps: hover = cursor, drag = selection, click = position. Overview: drag = zoom. */
 const drag = { canvas: null, x: 0, from: 0, moved: false, zoom: null };
-const DRAGGABLE = new Set(["strip", "card", "mini"]);
+const DRAGGABLE = new Set(["strip", "card", "mini", "lanes", "chrono"]);
 function pointerCanvas(event) {
   const canvas = event.target.closest && event.target.closest("canvas[data-k]");
   return canvas && DRAGGABLE.has(canvas.dataset.k) ? canvas : null;
@@ -119,6 +119,7 @@ function onPointerLeave(event) {
 function onViewClick(event) {
   const jump = event.target.closest(".jump[data-t]");
   if (jump && jump.dataset.t !== "") { S.playing = false; seek(Number(jump.dataset.t)); if (S.scope === "live") S.follow = false; return; }
+  if (event.target.closest("[data-lcd]")) { nextLcdPage(); return; }
   const pick = event.target.closest("[data-pick]");
   if (pick && !event.target.closest("button")) togglePick(pick.dataset.pick);
 }

@@ -19,8 +19,17 @@ from dcipher.core.definitions import load
 from dcipher.core.storage import SessionDb
 from dcipher.core.web import Access, cacheable, make_handler, networks
 from dcipher.viewer import measures, sessions, webserver
-from dcipher.viewer.analysis import compute_kpis, merge_totals, trip_totals
-from dcipher.viewer.distributions import band_counts, band_list, heat_cells, heat_from_cells, heatmap
+from dcipher.viewer.analysis import compute_kpis, merge_totals, phase_runs, trip_totals
+from dcipher.viewer.distributions import (
+    band_counts,
+    band_list,
+    gg_cloud,
+    heat_cells,
+    heat_from_cells,
+    heatmap,
+    profile_from_bins,
+    speed_profile,
+)
 from dcipher.viewer.measures import RATE_SIGNAL
 from dcipher.viewer.sessions import SessionStore
 from dcipher.viewer.timeseries import (
@@ -33,6 +42,7 @@ from dcipher.viewer.timeseries import (
     hold_column,
     measure_rows,
     on_change_names,
+    shape_of,
     value_bins,
     weighted_pairs,
     weighted_stats,
@@ -236,6 +246,21 @@ def test_indicateurs_du_trajet():
     assert k["trip_km_delta"] == 0.0  # 1 Hz grid: the measure at t = 60 s falls outside the span
     assert k["eco_share"] == 1.0
     assert k["counter_counts"] == 120.0
+
+
+def test_code_barre_du_trajet():
+    """Stopped engine running, moving, injection cut (before moving), then the gaps without speed or rpm."""
+    changes = frozenset({"eco_mode", "pedal_pct", "trip_km", "trip_fuel_l", "fuel_counter"})
+    assert phase_runs(series_of(TRAJET), T0, T0 + 60, changes) == [
+        [0, 10, "idle"],
+        [10, 30, "moving"],
+        [40, 10, "cut"],
+        [50, 10, "moving"],
+    ]
+    # Engine stopped, then no rpm: "off" while the last rpm is held (30 s), then "none"; an empty span gives no run.
+    rows = [(float(t), "speed", 0.0) for t in range(20)] + [(float(t), "rpm", 0.0) for t in range(5)]
+    assert phase_runs(series_of(rows), T0, T0 + 40) == [[0, 35, "off"], [35, 5, "none"]]
+    assert phase_runs(series_of(rows), T0, T0) == []
 
 
 def test_actions_du_conducteur():
@@ -527,6 +552,10 @@ def test_api_stats_globales(serveur, monkeypatch):
     data = get_json(serveur, "/api/overall")
     assert data["totals"]["trips"] == 1 and [t["id"] for t in data["trips"]] == [SESSION_ID]
     assert data["heatmap"]["y_label"] == "Torque (Nm)" and data["histograms"]["rpm"]["trips"] == 1
+    assert sum(data["speed_hist"]) == 60
+    assert data["trips"][0]["coolant_start"] == pytest.approx(60.0)  # first value of the trip, for the trips cloud
+    vitesse = next(r for r in data["table"] if r["id"] == "speed")
+    assert len(vitesse["shape"]) == 24 and sum(vitesse["shape"]) == pytest.approx(vitesse["covered_s"])
     appels = compter_lectures(monkeypatch)
     assert get_json(serveur, "/api/overall") == data
     assert appels == []
@@ -613,6 +642,16 @@ def test_embrayage_lu_sur_le_contacteur_de_fond_de_course():
     # Without invalid value, the series is the same object: nothing is copied.
     propre = {"clutch_full": ([T0], [2.0])}
     assert measures.source_series(source, propre) is propre["clutch_full"]
+
+
+def test_eau_sans_l_octet_a_0xff_de_la_trame_5da():
+    """0x5DA sends 0xFF (215 °C) at key-on and now and then: skipped, in the statistics as on the page."""
+    eau = measures.MEASURE_BY_ID["coolant"]
+    source = eau["sources"][1]
+    series = {"coolant_can": ([T0, T0 + 1, T0 + 5, T0 + 6], [215.0, 50.0, 215.0, 51.0])}
+    assert measures.source_series(source, series) == ([T0 + 1, T0 + 6], [50.0, 51.0])
+    ligne = {r["id"]: r for r in measure_rows(series, {}, frozenset({"coolant_can"}), T0, T0 + 10)}["coolant"]
+    assert ligne["max"] == 51.0 and ligne["min"] == 50.0
 
 
 def test_doublons_en_repli_et_signaux_ranges_par_groupe():
@@ -804,7 +843,7 @@ def test_interface_sans_ressource_externe():
     """No network in the car: everything must be served locally."""
     page = (webserver.STATIC_DIR / "index.html").read_text(encoding="utf-8")
     scripts = [p.read_text(encoding="utf-8") for p in webserver.STATIC_DIR.glob("*.js")]
-    assert len(scripts) == len(webserver.SCRIPTS) == 12
+    assert len(scripts) == len(webserver.SCRIPTS) == 13
     for texte in (page, *scripts):
         assert "http://" not in texte and "https://" not in texte
 
@@ -892,6 +931,9 @@ def test_api_statistiques_entiere_et_portion(serveur):
     assert entiere["heatmap"]["y_label"] == "Torque (Nm)"
     assert sum(b["seconds"] for b in entiere["histograms"]["boost"]["bands"]) == 60
     assert entiere["histograms"]["boost"]["bands"][3]["label"] == "0.4–0.6"
+    assert entiere["phases"][0] == [0, 10, "idle"] and sum(r[1] for r in entiere["phases"]) == 60
+    assert entiere["speed_hist"] == [10.0, 0, 0, 0, 0, 0, 0, 50.0] and entiere["gg"] is None
+    assert sum(lignes["rpm"]["shape"]) == pytest.approx(lignes["rpm"]["covered_s"])
     portion = get_json(serveur, "/api/session/20261107T100000Z/stats?from=20&to=30")
     assert portion["kpis"]["duration_s"] == 10 and portion["from"] == 20.0
     assert {r["id"]: r for r in portion["table"]}["rpm"]["max"] == 1100.0
@@ -1058,9 +1100,10 @@ def test_puissance_en_chevaux():
     mesure = measures.MEASURE_BY_ID["power"]
     assert mesure["unit"] == "hp" and mesure["sources"] == [{"s": "power_kw", "k": measures.KW_TO_METRIC_HP}]
     assert 66 * mesure["sources"][0]["k"] == pytest.approx(90, abs=0.5)  # engine data sheet: 66 kW, 90 hp
-    # Dashboard gauges: speed, engine speed, power, torque, in this order.
+    # Dashboard: power and torque each have their gauge, the torque one with the requested torque.
     dash = (webserver.STATIC_DIR / "dash.js").read_text(encoding="utf-8")
-    assert 'dialCard("speed"), dialCard("rpm"), dialCard("power"), dialCard("torque"), gCard(), pedalsCard()' in dash
+    assert 'gauge("power", "bipolar", "Power", { "data-m": "power" })' in dash
+    assert '"data-m": "torque", "data-ref": "requested_torque"' in dash
 
 
 def test_titre_de_la_page():
@@ -1068,7 +1111,8 @@ def test_titre_de_la_page():
 
 
 def test_polices_embarquees_avec_licence():
-    assert "SIL Open Font License" in (webserver.STATIC_DIR / "Barlow.LICENSE").read_text(encoding="utf-8")
+    for licence in ("B612.LICENSE", "DSEG7.LICENSE"):
+        assert "SIL Open Font License" in (webserver.STATIC_DIR / licence).read_text(encoding="utf-8")
     assert not list(webserver.STATIC_DIR.glob("uPlot*"))  # home-made canvas drawing: no more library
 
 
@@ -1302,16 +1346,12 @@ def test_telephone_jauges_lisibles_et_defilement():
     """Phone, portrait or landscape: gauges keep a fixed height and the page scrolls instead of squashing them."""
     feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
     portrait = feuille[feuille.index("@media (max-width: 600px) {\n") :].split("\n}", 1)[0]
-    assert (
-        ".a-cluster { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(3, 11em);"
-        in portrait
-    )
+    gauges = ".a-gauges { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(4, 10em);"
+    assert gauges in portrait
+    assert '.binnacle { grid-template-columns: 1fr 1fr; grid-template-areas: "speed speed" "tach lcd";' in portrait
     assert "grid-auto-rows: max-content; overflow-y: auto; }" in portrait
     paysage = feuille[feuille.index("@media (max-height: 500px) and (min-width: 601px) {\n") :].split("\n}", 1)[0]
-    assert (
-        ".a-cluster { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, 11em); }"
-        in paysage
-    )
+    assert ".a-gauges { grid-template-rows: repeat(2, 9em); }" in paysage
     for regle in (".a-grid {", ".meas {", ".all {"):
         bloc = paysage[paysage.index(regle) :].split("}", 1)[0]
         assert "overflow" in bloc, regle
@@ -1363,7 +1403,8 @@ def test_polices_embarquees(serveur):
         assert f'url("/{nom}.woff2")' in feuille
         status, body, kind = get(serveur, f"/{nom}.woff2")
         assert status == 200 and kind == "font/woff2" and body[:4] == b"wOF2"
-    assert "SIL Open Font License" in (webserver.STATIC_DIR / "Barlow.LICENSE").read_text(encoding="utf-8")
+    for licence in ("B612.LICENSE", "DSEG7.LICENSE"):
+        assert "SIL Open Font License" in (webserver.STATIC_DIR / licence).read_text(encoding="utf-8")
 
 
 def test_echelle_de_l_interface_selon_la_fenetre():
@@ -1397,7 +1438,11 @@ def test_actions_du_conducteur_sur_la_page_d_un_trajet_seulement():
     stats = (webserver.STATIC_DIR / "stats.js").read_text(encoding="utf-8")
     trajet = stats.split("async function renderTripStats", 1)[1].split("\nasync function", 1)[0]
     tous = stats.split("async function renderAll", 1)[1]
-    assert "splitCard(k), actionsCard(k)" in trajet and "actionsCard" not in tous and "daysCard" in tous
+    assert "barcodeCard(" in trajet and "ggCard(data.gg), actionsCard(k)" in trajet
+    assert not any(carte in tous for carte in ("actionsCard", "barcodeCard", "ggCard"))
+    assert all(carte in tous for carte in ("recordsRow(", "weekCard(", "tripsCard("))
+    # Speed: the continuous histogram in both, the bands of the other measures stay.
+    assert 'key === "speed" ? speedCard(' in stats
 
 
 def test_health_reports_the_build(serveur):
@@ -1414,3 +1459,107 @@ def test_client_hors_des_reseaux_permis_refuse_et_journalise(store, capsys):
         server.shutdown()
         server.server_close()
     assert "dash: client 127.0.0.1 refused" in capsys.readouterr().out
+
+
+def _dash_lamps():
+    dash = (webserver.STATIC_DIR / "dash.js").read_text(encoding="utf-8")
+    bloc = re.search(r"const LAMPS = \[\n(.*?)\n\];", dash, re.S).group(1)
+    motif = r'^  \{ k: "(\w+)", at: "(\w+)", g: "(info|warn)", c: .*?, ids: (\[[^\]]*\]|DOORS),'
+    return dash, re.findall(motif, bloc, re.M)
+
+
+def test_voyants_du_combine_dessines_et_relies_au_catalogue():
+    """Each telltale has its drawing, a slot in a pod, and reads measures of the catalogue."""
+    dash, lampes = _dash_lamps()
+    assert len(lampes) == 22
+    base = (webserver.STATIC_DIR / "base.js").read_text(encoding="utf-8")
+    dessinees = set(re.findall(r"^  (\w+): '<", re.search(r"const ICONS = \{(.*?)\n\};", base, re.S).group(1), re.M))
+    portes = re.findall(r'"(\w+)"', re.search(r"const DOORS = \[(.*?)\];", dash).group(1))
+    for nom, place, _, ids in lampes:
+        assert nom in dessinees, nom
+        assert f'lampSlot("{place}"' in dash, place
+        for ident in portes if ids == "DOORS" else re.findall(r'"(\w+)"', ids):
+            assert ident in measures.MEASURE_BY_ID, ident
+    # The multifunction lamp is a plain "!", amber for SERVICE and red for STOP.
+    assert ("bang", "tach", "warn") in {lampe[:3] for lampe in lampes}
+    assert "lamp_check" in measures.MEASURE_BY_ID
+
+
+def test_couloirs_de_voyants_relies_au_catalogue():
+    cluster = (webserver.STATIC_DIR / "cluster.js").read_text(encoding="utf-8")
+    couloirs = re.search(r"const LANES = \[\n(.*?)\n\];", cluster, re.S).group(1)
+    alertes = re.findall(r'"(\w+)"', re.search(r"const WARNING_LAMPS = \[(.*?)\];", cluster).group(1))
+    for ids in re.findall(r"ids: (\[[^\]]*\]|WARNING_LAMPS)", couloirs):
+        for ident in alertes if ids == "WARNING_LAMPS" else re.findall(r'"(\w+)"', ids):
+            assert ident in measures.MEASURE_BY_ID, ident
+
+
+def test_compte_tours_jusqu_a_7000_sans_zone_rouge():
+    cluster = (webserver.STATIC_DIR / "cluster.js").read_text(encoding="utf-8")
+    pods = re.search(r"const PODS = \{\n(.*?)\n\};", cluster, re.S).group(1)
+    assert "rpm: { max: 7000," in pods and "speed: { max: 220," in pods
+    assert "red" not in pods
+
+
+def test_bloc_du_combine_sombre_dans_les_deux_themes():
+    """The binnacle defines its own colours once, outside the theme blocks."""
+    feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
+    bloc = feuille[feuille.index(".binnacle {\n") :].split("\n}", 1)[0]
+    for jeton in ("--bn-face", "--bn-ink", "--bn-lcd", "--tt-green", "--tt-amber", "--tt-red", "--tt-blue"):
+        assert jeton in bloc, jeton
+    assert feuille.count(".binnacle {\n") == 1
+
+
+def test_formes_des_mesures():
+    """Each form is a known one; a setpoint shares the unit of its measure; a signed measure can go below zero."""
+    for mesure in measures.MEASURES:
+        forme = mesure.get("form")
+        assert forme is None or forme in measures.FORMS, mesure["id"]
+        assert ("ref" in mesure) == (forme == "ref"), mesure["id"]
+        if forme == "ref":
+            consigne = measures.MEASURE_BY_ID[mesure["ref"]]
+            assert consigne["unit"] == mesure["unit"] and not consigne.get("state"), mesure["id"]
+        if forme == "signed" and "range" in mesure:
+            assert mesure["range"][0] < 0 < mesure["range"][1], mesure["id"]
+    assert measures.MEASURE_BY_ID["boost"]["ref"] == "boost_sp"
+    assert measures.MEASURE_BY_ID["clutch"]["form"] == "switch"
+    trace = (webserver.STATIC_DIR / "plot.js").read_text(encoding="utf-8")
+    for forme in measures.FORMS:
+        assert f'"{forme}"' in trace, forme
+
+
+def test_chronogramme_des_etats_sur_la_page_measures():
+    """Measures ends with the timeline of the states: drawn by DRAW, click and drag like the tracks."""
+    dash = (webserver.STATIC_DIR / "dash.js").read_text(encoding="utf-8")
+    assert "...sections, timeline()" in dash and '"data-k": "chrono"' in dash
+    assert "chrono: drawChrono" in (webserver.STATIC_DIR / "gauges.js").read_text(encoding="utf-8")
+    pointeur = (webserver.STATIC_DIR / "pointer.js").read_text(encoding="utf-8")
+    assert '"chrono"' in re.search(r"const DRAGGABLE = (.*)", pointeur).group(1)
+    # The rest values drawn as a low line are labels of the catalogue.
+    trace = (webserver.STATIC_DIR / "plot.js").read_text(encoding="utf-8")
+    repos = re.findall(r'"(\w+)"', re.search(r"const CHRONO_REST = \[(.*?)\]", trace).group(1))
+    etiquettes = {t for m in measures.MEASURES if m.get("state") for t in m["labels"].values()}
+    assert repos and set(repos) <= etiquettes
+
+
+def test_forme_d_une_plage():
+    """Time per slice between the min and the max; a constant measure fills the first slice."""
+    assert shape_of([(0.0, 2.0), (5.0, 1.0), (10.0, 3.0)], 0.0, 10.0, slices=4) == [2.0, 0.0, 1.0, 3.0]
+    assert shape_of([(7.0, 1.5)], 7.0, 7.0, slices=3) == [1.5, 0.0, 0.0]
+
+
+def test_histogramme_continu_de_vitesse():
+    """Seconds per 5 km/h from 0; over all trips, the 1 km/h cells regrouped; negative cells left aside."""
+    assert speed_profile([0.0, 0.5, None, 4.9, 5.0, 12.0]) == [3.0, 1.0, 1.0]
+    assert speed_profile([None]) == []
+    assert profile_from_bins({0: 10.0, 4: 2.0, 7: 1.5, 12: 4.0, -1: 9.0}, 1.0) == [12.0, 1.5, 4.0]
+
+
+def test_nuage_g_g():
+    """Cells of 0.02 g counted in seconds, and the radius holding 95 % of the time."""
+    lat = [0.0] * 19 + [0.3, None]
+    long = [0.0] * 19 + [-0.4, 0.1]
+    gg = gg_cloud(lat, long)
+    assert gg["step"] == 0.02 and gg["cells"] == [[0, 0, 19], [15, -20, 1]]
+    assert gg["p95"] == pytest.approx(0.5)
+    assert gg_cloud([None], [0.1]) is None

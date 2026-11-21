@@ -4,7 +4,15 @@
 
 const BAND_KEYS = ["speed", "rpm", "pedal", "boost"];
 const RANGE_ROWS = ["speed", "rpm", "power", "torque", "pedal", "load", "brake", "boost", "rail", "fuel_lh", "fuel_l100", "coolant", "intake", "battery", "lat_g", "long_g"];
-const DAYS_SHOWN = 10;
+const RECORD_MIN_KM = 3;
+const STOP_NAMED_S = 30;
+const SPEED_STEP = 5; // km/h per column, as SPEED_STEP in distributions.py
+const PHASES = {
+  moving: "Moving",
+  idle: "Idling: stopped, engine running",
+  cut: "Injection cut (engine braking)",
+  off: "Engine off",
+};
 
 function kpi(name, text, unitText, tip) {
   return el("div", { class: "card kpi", "data-tip": tip }, icon(name), el("span", { class: "num big", text }), el("span", { class: "u", text: unitText }));
@@ -32,6 +40,62 @@ function bandsCard(key, histogram) {
   }
   return card;
 }
+/* Speed, continuous: one column per 5 km/h, the first one (stops and creeping) in grey; dashed, the mean when moving. */
+function speedCard(profile, meanMoving) {
+  const card = el("div", { class: "card panel speedp", "data-g": "speed" },
+    el("h4", {}, el("span", { class: "mi" }, icon("speed")), el("span", { class: "u", text: "km/h · time spent" }),
+      meanMoving ? el("span", { class: "u", text: `· ┆ ⌀ moving ${num(meanMoving, 0)}` }) : null));
+  const total = profile.reduce((a, b) => a + b, 0);
+  if (!total) { card.append(el("div", { class: "empty", text: "–" })); return card; }
+  const top = Math.max(...profile);
+  const span = profile.length * SPEED_STEP;
+  const cols = el("div", { class: "vh" }, ...profile.map((seconds, k) => el("span", { class: k ? "c" : "c stop", "data-tip": `${k * SPEED_STEP}–${(k + 1) * SPEED_STEP} km/h${k ? "" : " (stops and creeping)"} · ${duration(seconds)} · ${share(seconds, total)}` },
+    el("i", { style: `height:${((100 * seconds) / top).toFixed(1)}%` }))));
+  if (meanMoving) cols.append(el("b", { class: "avg", style: `left:${((100 * meanMoving) / span).toFixed(2)}%` }));
+  const step = span > 80 ? 20 : 10;
+  const axis = el("div", { class: "vx" });
+  for (let v = 0; v <= span; v += step) axis.append(el("span", { style: `left:${((100 * v) / span).toFixed(2)}%`, text: String(v) }));
+  card.append(cols, axis);
+  return card;
+}
+/* The trip in time: what the car does each second (moving, idling, engine braking, off); idling runs of
+   STOP_NAMED_S or more carry their length. Click: that moment on the Dashboard. */
+function barcodeCard(phases, from, to) {
+  const span = Math.max(to - from, 1);
+  const total = { moving: 0, idle: 0, cut: 0 };
+  const track = el("div", { class: "bc" });
+  const stops = el("div", { class: "bcs" });
+  let lastStop = -Infinity;
+  for (const [at, length, phase] of phases) {
+    if (phase in total) total[phase] += length;
+    if (!(phase in PHASES)) continue;
+    const t = from + at, left = (100 * at) / span, width = (100 * length) / span;
+    track.append(el("i", { class: `ph ${phase}`, style: `left:${left.toFixed(3)}%;width:${width.toFixed(3)}%`,
+      "data-tip": `${PHASES[phase]} · ${elapsed(t)}–${elapsed(t + length)} · ${duration(length)} · click: go there`,
+      onclick: () => openMoment(S.info.id, t) }));
+    if (phase === "idle" && length >= STOP_NAMED_S && left - lastStop > 9) {
+      stops.append(el("span", { style: `left:${(left + width / 2).toFixed(2)}%`, text: duration(length) }));
+      lastStop = left;
+    }
+  }
+  const axis = el("div", { class: "vx" });
+  const step = niceStep(span, 6);
+  for (let v = Math.ceil(from / step) * step; v <= to; v += step) axis.append(el("span", { style: `left:${((100 * (v - from)) / span).toFixed(2)}%`, text: elapsed(v) }));
+  const key = (phase, label) => el("span", { class: "bck", "data-tip": PHASES[phase] }, el("i", { class: `ph ${phase}` }), `${label} ${elapsed(total[phase])}`);
+  return el("div", { class: "card panel bcp" },
+    el("h4", {}, icon("clock"), el("span", { class: "u", text: "trip in time" }), key("moving", "moving"), key("idle", "idle"), key("cut", "fuel cut")),
+    stops, track, axis);
+}
+function ggCard(gg) {
+  const card = el("div", { class: "card panel ggp", "data-g": "neutral" },
+    el("h4", { "data-tip": "Lateral against longitudinal acceleration, time spent in each cell; dashed: the circle holding 95 % of the time" },
+      icon("lat"), el("span", { class: "u", text: gg ? `g-g · ┄ 95 % inside ${num(gg.p95, 2)} g` : "g-g" })));
+  if (!gg) { card.append(el("div", { class: "empty", text: "–" })); return card; }
+  const canvas = el("canvas", { "data-k": "ggc" });
+  canvas._gg = gg;
+  card.append(canvas);
+  return card;
+}
 function rangeBar(row, id) {
   const measure = S.measures[id] || {};
   let [low, high] = measure.range || [row.min, row.max];
@@ -40,7 +104,13 @@ function rangeBar(row, id) {
   if (!(high > low)) high = low + 1;
   const X = (v) => (((v - low) / (high - low)) * 100).toFixed(2);
   const bar = el("span", { class: "rbar" }, el("i", { class: "rail" }));
-  bar.append(el("i", { class: "span", style: `left:${X(row.min)}%;width:${(X(row.max) - X(row.min)).toFixed(2)}%` }));
+  const across = `left:${X(row.min)}%;width:${(X(row.max) - X(row.min)).toFixed(2)}%`;
+  const top = row.shape ? Math.max(...row.shape) : 0;
+  if (top > 0) {
+    bar.append(el("span", { class: "shape", style: across }, ...row.shape.map((v) => el("i", { style: `height:${(100 * Math.sqrt(v / top)).toFixed(1)}%` }))));
+  } else {
+    bar.append(el("i", { class: "span", style: across }));
+  }
   if (row.p05 !== null && row.p05 !== undefined && row.p95 !== null && row.p95 !== undefined) {
     bar.append(el("i", { class: "box", style: `left:${X(row.p05)}%;width:${(X(row.p95) - X(row.p05)).toFixed(2)}%` }));
   }
@@ -61,7 +131,7 @@ function extremeCell(row, kind, overall) {
 function rangesCard(table, overall, total) {
   const rows = new Map(table.map((r) => [r.id, r]));
   const card = el("div", { class: "card panel ranges" },
-    el("h4", {}, icon("all"), el("span", { class: "u", text: "range · " }), el("i", { class: "boxkey" }), el("span", { class: "u", text: " 5–95 % · | median" })),
+    el("h4", {}, icon("all"), el("span", { class: "u", text: "range · " }), el("i", { class: "boxkey" }), el("span", { class: "u", text: " 5–95 % · | median · shape: time spent" })),
     el("div", { class: "rg hd" }, el("span"), el("span"), el("span"), el("span", { class: "n", text: "↓" }), el("span", { class: "n", text: "~" }), el("span", { class: "n avg", text: "⌀" }), el("span", { class: "n", text: "↑" })));
   for (const id of RANGE_ROWS) {
     const row = rows.get(id);
@@ -90,18 +160,6 @@ function heatCard(heat) {
   card.append(canvas);
   return card;
 }
-function splitCard(k) {
-  const total = k.duration_s || 1;
-  const row = (name, seconds, type, tip) => el("div", { class: "hb split", "data-tip": tip, "data-g": type },
-    el("span", { class: "mi" }, icon(name)),
-    el("span", { class: "tr" }, el("i", { class: "fl", style: `width:${((100 * seconds) / total).toFixed(1)}%` })),
-    el("b", { text: elapsed(seconds) }));
-  return el("div", { class: "card panel dayp" },
-    el("h4", {}, icon("clock"), el("span", { class: "u", text: `time split · ${elapsed(k.duration_s)}` })),
-    row("speed", k.moving_s, "speed", "Moving"),
-    row("idle", k.idle_s, "neutral", "Idling: stopped, engine running"),
-    row("cut", k.cut_s, "fuel", "Injection cut (engine braking)"));
-}
 /* What the driver did: stops, clutch presses on the floor switch, reverse gear. */
 function actionsCard(k) {
   const km = k.distance_km >= 1 ? k.distance_km : null;
@@ -117,31 +175,116 @@ function actionsCard(k) {
       cell("clock", k.longest_idle_s ? elapsed(k.longest_idle_s) : "–", "longest idle", "Longest run stopped with the engine running", "neutral"),
       cell("clutch", known(k.clutch_presses), "clutch presses", k.clutch_presses === null ? noSwitch : `Clutch pressed to the floor${perKm(k.clutch_presses)}`, "pedal"),
       cell("clutch", k.clutch_s === null ? "–" : elapsed(k.clutch_s), "clutch down", k.clutch_s === null ? noSwitch : `Time with the clutch on the floor · ${share(k.clutch_s, k.duration_s)} of the time`, "pedal"),
-      cell("dist", k.stops && km ? num(km / k.stops, 1) : "–", "km between stops", "Distance ÷ number of stops", "speed"),
+      cell("dist", k.stops && km ? num(km / k.stops, 1) : "–", "km per stop", "Distance between stops: distance ÷ number of stops", "speed"),
       cell("left", known(k.reverse_count), "reverse", k.reverse_count === null ? "No reverse frame in this trip" : "Times reverse gear was engaged", "neutral")));
 }
-const DAY_KEY = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" });
-function daysCard(trips) {
-  const days = new Map();
+const WEEK_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const WEEK_HOURS_MIN = 8;
+/* When the car is driven: one row per weekday, one column per hour (browser time zone), disc area = km. */
+function weekCard(trips) {
+  const card = el("div", { class: "card panel weekp", "data-g": "speed" },
+    el("h4", { "data-tip": "Trips by weekday and starting hour, in this browser's time zone · disc area = km" }, icon("cal"), el("span", { class: "u", text: "week · area = km" })));
+  const cells = new Map();
+  let first = 23, last = 0;
   for (const trip of trips) {
-    const key = DAY_KEY.format(startOf(trip));
-    days.set(key, (days.get(key) || 0) + trip.distance_km);
+    const start = startOf(trip);
+    const day = (start.getDay() + 6) % 7, hour = start.getHours();
+    first = Math.min(first, hour);
+    last = Math.max(last, hour);
+    const cell = cells.get(`${day}:${hour}`) || { km: 0, trips: [] };
+    cell.km += trip.distance_km;
+    cell.trips.push(trip);
+    cells.set(`${day}:${hour}`, cell);
   }
-  const keys = [...days.keys()].sort().slice(-DAYS_SHOWN);
-  const top = Math.max(...keys.map((k) => days.get(k)), 0.1);
-  return el("div", { class: "card panel dayp" },
-    el("h4", {}, icon("dist"), el("span", { class: "u", text: "km per day" })),
-    el("div", { class: "days" }, ...keys.map((key) => el("div", { class: "d", "data-tip": `${num(days.get(key), 1)} km` },
-      el("b", { text: num(days.get(key), 0) }), el("i", { style: `height:${((days.get(key) / top) * 80).toFixed(0)}%` }),
-      el("span", { text: `${key.slice(8)}/${key.slice(5, 7)}` })))));
+  if (!cells.size) { card.append(el("div", { class: "empty", text: "–" })); return card; }
+  while (last - first + 1 < WEEK_HOURS_MIN) {
+    if (first > 0) first -= 1;
+    if (last - first + 1 < WEEK_HOURS_MIN && last < 23) last += 1;
+  }
+  const top = Math.max(...[...cells.values()].map((c) => c.km), 0.1);
+  const grid = el("div", { class: "wk", style: `grid-template-columns: 2.4em repeat(${last - first + 1}, minmax(0, 1fr))` });
+  WEEK_DAYS.forEach((name, day) => {
+    grid.append(el("span", { class: "wd", text: name }));
+    for (let hour = first; hour <= last; hour += 1) {
+      const cell = cells.get(`${day}:${hour}`);
+      if (!cell) { grid.append(el("span", { class: "wc" })); continue; }
+      const longest = cell.trips.reduce((a, b) => (b.distance_km > a.distance_km ? b : a));
+      const count = cell.trips.length;
+      const size = Math.max(Math.sqrt(cell.km / top), 0.25);
+      grid.append(el("button", { class: "wc on", type: "button", onclick: () => openMoment(longest.id, 0),
+        "data-tip": `${name} ${hour}h · ${count} trip${count > 1 ? "s" : ""} · ${num(cell.km, 1)} km · click: open ${count > 1 ? "the longest" : "it"}` },
+        el("i", { style: `--d:${size.toFixed(2)}` })));
+    }
+  });
+  grid.append(el("span"));
+  for (let hour = first; hour <= last; hour += 1) grid.append(el("span", { class: "wh", text: hour % 3 ? "" : `${hour}h` }));
+  card.append(grid);
+  return card;
 }
-function statsLayout(kpis, histograms, table, heat, side, overall, total) {
-  return el("div", { class: "all" },
+/* Each trip: distance across (square root, short trips spread out), consumption up; the darker, the colder the
+   engine at the start; the bigger, the longer. Above the scale: pinned to the top. */
+function tripsCard(trips, average) {
+  const card = el("div", { class: "card panel scp", "data-g": "temperature" },
+    el("h4", { "data-tip": "Each trip: L/100 km against distance · darker = colder engine at the start · bigger = longer · click: open the trip" },
+      icon("l100"), el("span", { class: "u", text: "trips · L/100 km" }),
+      el("span", { class: "bck" }, el("i", { class: "dot cold" }), "cold"), el("span", { class: "bck" }, el("i", { class: "dot warm" }), "warm")));
+  const points = trips.filter((t) => t.l100 !== null && t.l100 !== undefined && t.distance_km >= 0.3);
+  if (!points.length) { card.append(el("div", { class: "empty", text: "–" })); return card; }
+  const xHigh = Math.max(...points.map((t) => t.distance_km), 1);
+  const yHigh = Math.ceil(Math.min(Math.max(...points.map((t) => t.l100)), Math.max(2.5 * (average || 6), 12)) / 2) * 2;
+  const X = (km) => (100 * Math.sqrt(Math.min(km, xHigh) / xHigh)).toFixed(2);
+  const Y = (l) => ((100 * Math.min(l, yHigh)) / yHigh).toFixed(2);
+  const plot = el("div", { class: "sc" });
+  const yStep = yHigh > 20 ? 5 : 2;
+  for (let v = yStep; v <= yHigh + 1e-9; v += yStep) plot.append(el("span", { class: "gy", style: `bottom:${Y(v)}%` }, el("b", { text: num(v, 0) })));
+  for (const km of [1, 2, 5, 10, 20, 50, 100, 200].filter((k) => k <= xHigh)) plot.append(el("span", { class: "gx", style: `left:${X(km)}%` }, el("b", { text: km === xHigh || km * 2 > xHigh ? `${km} km` : String(km) })));
+  if (average) plot.append(el("span", { class: "avgl", style: `bottom:${Y(average)}%` }, el("b", { text: `all trips ${num(average, 1)}` })));
+  for (const trip of [...points].sort((a, b) => b.duration_s - a.duration_s)) {
+    const cold = trip.coolant_start === null || trip.coolant_start === undefined ? null : clamp((trip.coolant_start - 10) / 70, 0, 1);
+    const size = Math.min(0.5 + Math.sqrt(trip.duration_s / 60) * 0.12, 1.6);
+    const water = cold === null ? "water at start unknown" : `water ${num(trip.coolant_start, 0)} °C at the start`;
+    plot.append(el("button", { class: cold === null ? "pt unknown" : "pt", type: "button", onclick: () => openMoment(trip.id, 0),
+      style: `left:${X(trip.distance_km)}%;bottom:${Y(trip.l100)}%;--s:${size.toFixed(2)}em;--a:${cold === null ? 0 : (0.95 - 0.6 * cold).toFixed(2)}`,
+      "data-tip": `${tripName(trip)} · ${num(trip.distance_km, 1)} km · ${num(trip.l100, 1)} L/100 km${trip.l100 > yHigh ? " (above the scale)" : ""} · ${duration(trip.duration_s)} · ${water}` }));
+  }
+  card.append(plot);
+  return card;
+}
+/* The trips that stand out, one click away. */
+function recordsRow(trips, table) {
+  const longEnough = trips.filter((t) => t.l100 !== null && t.l100 !== undefined && t.distance_km >= RECORD_MIN_KM);
+  const warmed = trips.filter((t) => t.coolant_start !== null && t.coolant_start !== undefined);
+  const pick = (list, key, better) => (list.length ? list.reduce((a, b) => (better(b[key], a[key]) ? b : a)) : null);
+  const speed = table.find((r) => r.id === "speed");
+  const record = (name, trip, value, unitText, label, t = 0) => {
+    if (!trip) return null;
+    const where = S.sessions.find((s) => s.id === trip.id) || trips.find((t) => t.id === trip.id) || trip;
+    return el("button", { class: "card kpi rec", type: "button", "data-tip": `${label} · ${tripName(where)} · click: open it`, onclick: () => openMoment(trip.id, t) },
+      icon(name), el("span", { class: "num big", text: value }), el("span", { class: "u", text: unitText }));
+  };
+  const longest = pick(trips, "distance_km", (a, b) => a > b);
+  const lasting = pick(trips, "duration_s", (a, b) => a > b);
+  const frugal = pick(longEnough, "l100", (a, b) => a < b);
+  const thirsty = pick(longEnough, "l100", (a, b) => a > b);
+  const coldest = pick(warmed, "coolant_start", (a, b) => a < b);
+  return el("div", { class: "recs" },
+    record("dist", longest, longest && num(longest.distance_km, 1), "km · longest", "Longest trip"),
+    record("clock", lasting, lasting && duration(lasting.duration_s), "longest drive", "Longest drive"),
+    speed && speed.max_trip ? record("speed", { id: speed.max_trip }, num(speed.max, 0), "km/h · fastest", "Top speed", speed.max_t) : null,
+    record("l100", frugal, frugal && num(frugal.l100, 1), "L/100 · best", `Lowest consumption over ${RECORD_MIN_KM} km or more`),
+    record("fuel", thirsty, thirsty && num(thirsty.l100, 1), "L/100 · worst", `Highest consumption over ${RECORD_MIN_KM} km or more`),
+    record("coolant", coldest, coldest && num(coldest.coolant_start, 0), "°C · coldest start", "Coldest engine at the start"));
+}
+
+/* Same frame for a trip and for all trips; `top` (the trip in time, the records) and `cards` (beside the map) differ. */
+function statsLayout({ kpis, data, speeds, top, cards, overall, total }) {
+  return el("div", { class: "all tall" },
     el("div", { class: "kpis" }, ...kpis),
-    el("div", { class: "bands" }, ...BAND_KEYS.map((key) => bandsCard(key, histograms[key]))),
-    rangesCard(table, overall, total),
-    heatCard(heat),
-    side);
+    top,
+    el("div", { class: "bands" }, ...BAND_KEYS.map((key) => (key === "speed" ? speedCard(data.speed_hist || [], speeds) : bandsCard(key, data.histograms[key])))),
+    rangesCard(data.table, overall, total),
+    heatCard(data.heatmap),
+    ...cards);
 }
 
 /* ---------- the open trip ---------- */
@@ -165,7 +308,7 @@ async function renderTripStats(view) {
     kpis.unshift(el("button", { class: "card kpi selkpi", type: "button", "data-tip": "Statistics of the selection only. Click to clear.", onclick: clearSelection },
       icon("x"), el("span", { class: "num big", text: `${elapsed(S.sel[0])}–${elapsed(S.sel[1])}` }), el("span", { class: "u", text: "selection" })));
   }
-  view.replaceChildren(statsLayout(kpis, data.histograms, data.table, data.heatmap, el("div", { class: "sidep" }, splitCard(k), actionsCard(k)), false, 1));
+  view.replaceChildren(statsLayout({ kpis, data, speeds: k.avg_speed_moving, top: barcodeCard(data.phases || [], data.from, data.to), cards: [ggCard(data.gg), actionsCard(k)], overall: false, total: 1 }));
   afterRender();
 }
 
@@ -195,6 +338,6 @@ async function renderAll(view) {
     kpi("idle", share(k.idle_s, k.duration_s), "idling", `Stopped, engine running · ${hoursMinutes(k.idle_s)}`),
     kpi("cut", `${Math.round(k.cut_s / 60)} min`, "fuel cut", "Injection cut (engine braking)"),
   ];
-  view.replaceChildren(statsLayout(kpis, data.histograms, data.table, data.heatmap, daysCard(data.trips), true, k.trips));
+  view.replaceChildren(statsLayout({ kpis, data, speeds: k.avg_speed_moving, top: recordsRow(data.trips, data.table), cards: [weekCard(data.trips), tripsCard(data.trips, k.l100)], overall: true, total: k.trips }));
   afterRender();
 }

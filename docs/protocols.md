@@ -669,11 +669,11 @@ No deletion is propagated. Exit code 3: NAS unreachable, normal when off the net
 | `GET /` and UI files | page, scripts, styles |
 | `GET /api/sessions` | trips, catalogue of signals and measurements |
 | `GET /api/session/id/data` | measurements reduced to 20,000 points per signal |
-| `GET /api/session/id/stats?from=&to=` | indicators, histograms, measurement ranges and extreme instants, engine map |
+| `GET /api/session/id/stats?from=&to=` | indicators, phases (`[offset_s, length_s, phase]`), histograms and speed per 5 km/h, measurement ranges with their shape and extreme instants, engine map, g-g cells and 95 % radius |
 | `GET /api/session/id/events` | events, achieved rates |
 | `GET /api/session/id/counts` | misses, refusals, error frames (live link) |
 | `GET /api/session/id/live?after=` | SSE stream |
-| `GET /api/overall` | every finished trip added up: totals, bands, engine map, ranges and percentiles, extremes and their trip, one line per trip |
+| `GET /api/overall` | every finished trip added up: totals, bands, speed per 5 km/h, engine map, ranges with percentiles and shape, extremes and their trip, one line per trip |
 | `GET /api/board` | board status, NAS only |
 | `POST`, `DELETE` (any route) | 405: read-only server |
 

@@ -17,13 +17,15 @@ async function renderQuality(view) {
   if (S.page !== "diag" || S.scope === "all" || !S.info || S.info.id !== id) return;
   const info = S.info;
   const c = data.counts;
+  const defs = kpi("board", info.defs_version, "definitions", info.stale_defs ? `Current definitions: ${S.meta.defs_version}` : "Up to date");
+  defs.classList.add("text");
   const page = el("div", { class: "diag" },
     el("div", { class: "kpis" },
       kpi("stat", num(info.samples, 0), "samples", `${num(data.signals.length, 0)} signals`),
       kpi("link", num(c.miss || 0, 0), "missed", "Requests with no answer from the ECU"),
       kpi("x", num((c.refused || 0) + (c.negative_response || 0), 0), "refused", "Negative responses"),
       kpi("warn", num(c.error_frame || 0, 0), "error frames", "Error frames on the bus"),
-      kpi("board", info.defs_version, "definitions", info.stale_defs ? `Current definitions: ${S.meta.defs_version}` : "Up to date")));
+      defs));
   if (info.stale_defs && info.samples) {
     page.append(el("div", { class: "card note" }, "Decoded with older definitions. To recompute:",
       el("pre", { text: info.raw_path ? `logger/.venv/bin/dcipher redecode --overwrite "${info.raw_path}"` : "raw log not found" })));

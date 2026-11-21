@@ -9,8 +9,9 @@
   --c-fuel: #e8590c; --c-pressure: #0e8f83; --c-temperature: #d12c2c; --c-neutral: #58687d;
   --alert: #d12c2c;
   --shadow: 0 1px 2px rgba(15,23,32,.06);
-  --font: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --num: "Barlow Semi Condensed", "Barlow", system-ui, sans-serif;
+  --font: "B612", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --num: "B612", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --lcd: "DSEG7", "B612", system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -33,12 +34,11 @@
   --shadow: none;
 }
 
-/* Barlow, designed after road signage; embedded (OFL licence: Barlow.LICENSE). */
-@font-face { font-family: "Barlow"; font-weight: 400; font-display: swap; src: url("/barlow-400.woff2") format("woff2"); }
-@font-face { font-family: "Barlow"; font-weight: 500; font-display: swap; src: url("/barlow-500.woff2") format("woff2"); }
-@font-face { font-family: "Barlow"; font-weight: 600; font-display: swap; src: url("/barlow-600.woff2") format("woff2"); }
-@font-face { font-family: "Barlow Semi Condensed"; font-weight: 500; font-display: swap; src: url("/barlow-semi-condensed-500.woff2") format("woff2"); }
-@font-face { font-family: "Barlow Semi Condensed"; font-weight: 600; font-display: swap; src: url("/barlow-semi-condensed-600.woff2") format("woff2"); }
+/* B612, drawn for aircraft cockpit displays; its figures share one width, its punctuation stays narrow (OFL:
+   B612.LICENSE). DSEG7, seven segments, for the trip computer figures (OFL: DSEG7.LICENSE). Embedded: no network. */
+@font-face { font-family: "B612"; font-weight: 400; font-display: swap; src: url("/b612-400.woff2") format("woff2"); }
+@font-face { font-family: "B612"; font-weight: 700; font-display: swap; src: url("/b612-700.woff2") format("woff2"); }
+@font-face { font-family: "DSEG7"; font-weight: 700; font-display: swap; src: url("/dseg7-700.woff2") format("woff2"); }
 
 /* The whole interface follows the window: 1rem = 16 px at 1920×1080 and 1920×1200, 19 px at 2560×1440,
    14 px on phones. */
@@ -111,7 +111,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 #footsp { display: none; }
 
 /* ---------- tracks ---------- */
-.strip { display: grid; grid-template-columns: 10em 1fr 9.5em; align-items: stretch; min-height: 0; position: relative; }
+.strip { display: grid; grid-template-columns: 11em 1fr 10.5em; align-items: stretch; min-height: 0; position: relative; }
 .strip .sh { display: flex; flex-direction: column; justify-content: center; padding: .1em .8em .1em .9em; gap: .1em; min-width: 0; }
 .sh .l1 { display: flex; align-items: center; gap: .5em; }
 .sh .big { font-size: 2.1rem; line-height: 1; }
@@ -124,40 +124,80 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 .ss div span { color: var(--ink3); }
 .jump[data-t]:not([data-t=""]) { cursor: pointer; border-radius: .3em; }
 
-/* ---------- dashboard: three rows share the height ---------- */
-.a-grid { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1.15fr) auto minmax(0, 1fr); gap: .8em; padding: .8em 1em; }
-.a-cluster { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .8em; min-height: 0; }
-.a-cluster > .card { position: relative; display: flex; align-items: center; justify-content: center; min-height: 0; }
-.a-cluster canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.dial-c { position: relative; display: flex; flex-direction: column; align-items: center; gap: .05em; margin-top: .5em; pointer-events: none; }
-.dial-c .big { font-size: 3.9rem; line-height: 1; }
-.dial-c .ic { color: var(--c); width: 1.6em; height: 1.6em; }
-.gvals { position: absolute; left: 0; right: 0; bottom: .7em; display: flex; justify-content: center; align-items: center; gap: 1.2em; pointer-events: none; }
+/* ---------- dashboard: cluster and add-on gauges on top, then the telltale lanes and the tracks ---------- */
+.a-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "bn gauges" "strips strips"; gap: .8em; padding: .8em 1em; }
+/* The binnacle stays dark in both themes, like the real instrument; its colours are its own. */
+.binnacle {
+  grid-area: bn; min-width: 0; color: var(--bn-ink);
+  --bn-bg: #111517; --bn-face: #050708; --bn-ring: #78858b; --bn-ring2: #22292d; --bn-ink: #f1f4ef; --bn-ink2: #9aa6a0; --bn-mark: #4d8dff;
+  --bn-lcd: #0b171b; --bn-lcd-ink: #e6f1f4; --bn-ghost: rgba(230,241,244,.1);
+  --c-speed: #3987e5; --c-rpm: #a773e6; --tt-green: #3ccf5a; --tt-amber: #ff9f1a; --tt-red: #ff4d4d; --tt-blue: #4d8dff;
+  background: radial-gradient(120% 140% at 50% 0%, #1c2226 0%, var(--bn-bg) 62%); border-radius: 3em 3em 1.4em 1.4em; padding: 1em 1.1em .9em;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr); grid-template-areas: "tach speed lcd"; align-items: center; justify-items: center;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 0 0 1px #000;
+}
+.pod { position: relative; aspect-ratio: 1; container-type: inline-size; width: min(100%, 19rem); }
+.p-tach { grid-area: tach; } .p-speed { grid-area: speed; width: min(100%, 24rem); } .p-lcd { grid-area: lcd; }
+.pod canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.pod.pick.on { outline: none; }
+.pod.pick.on::after { content: ""; position: absolute; left: 42%; right: 42%; bottom: -.45em; height: 3px; border-radius: 2px; background: var(--bn-ink); }
+/* Telltales: off, barely visible as under the glass; on, info lamps glow as an outline, warnings are filled and red
+   ones get a double ring. Sizes follow the pod (container units). */
+.pl { position: absolute; display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start; gap: .8cqw; pointer-events: none; }
+.pl-bot { left: 28%; right: 28%; top: 64%; }
+.pl-top { left: 28%; right: 28%; top: 21%; }
+.pl-arrows { left: 32%; right: 32%; top: 29%; justify-content: space-between; }
+.pl-lcd { top: 69%; }
+.lamp { width: 8cqw; height: 8cqw; display: grid; place-items: center; border-radius: 1.8cqw; color: var(--bn-ink2); opacity: .12; pointer-events: auto; }
+.lamp .ic { width: 6.2cqw; height: 6.2cqw; }
+.lamp.nodata { opacity: .05; }
+.lamp.on { opacity: 1; }
+.lamp.info.on { color: var(--tt); filter: drop-shadow(0 0 1.2cqw var(--tt)); }
+.lamp.warn.on { background: var(--tt); color: var(--bn-face); }
+.lamp.warn.on.red { box-shadow: 0 0 0 .55cqw var(--bn-face), 0 0 0 1.1cqw var(--tt); }
+/* Trip computer: one page at a time, odometer and outside temperature below, fuel in blocks on the right. */
+.lcd { position: absolute; left: 18%; right: 18%; top: 34%; height: 31%; background: var(--bn-lcd); color: var(--bn-lcd-ink); border-radius: 2cqw; text-align: left;
+  box-shadow: inset 0 0 0 .4cqw #000; padding: 3cqw 3.4cqw; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2.6cqw; }
+.lcd .main { display: grid; align-content: space-between; min-width: 0; }
+.lrow { display: flex; justify-content: space-between; align-items: flex-end; gap: 1.6cqw; }
+.lrow.end { justify-content: flex-end; }
+.lnum { font-family: var(--lcd); font-weight: 700; line-height: 1; white-space: nowrap; }
+.l-big { font-size: 10.5cqw; } .l-sm { font-size: 4.6cqw; }
+.ltag { font-family: var(--num); font-size: 3.5cqw; letter-spacing: .06em; opacity: .8; white-space: nowrap; }
+.fuelcol { display: flex; flex-direction: column-reverse; gap: .65cqw; align-items: center; }
+.fuelcol i { width: 4.2cqw; height: 1.55cqw; background: var(--bn-ghost); }
+.fuelcol i.on { background: var(--bn-lcd-ink); }
+.fuelcol .ic { width: 4.6cqw; height: 4.6cqw; margin-top: .6cqw; }
+.gsi { display: inline-flex; gap: 1cqw; align-items: center; }
+.gsi span { width: 0; height: 0; border-left: 1.9cqw solid transparent; border-right: 1.9cqw solid transparent; opacity: .1; }
+.gsi .up { border-bottom: 2.4cqw solid var(--bn-lcd-ink); } .gsi .dn { border-top: 2.4cqw solid var(--bn-lcd-ink); }
+.gsi .on { opacity: 1; }
+/* Add-on gauges: what the car does not show, one form each. */
+.a-gauges { grid-area: gauges; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: .8em; min-height: 0; }
+.gauge { position: relative; display: flex; flex-direction: column; min-height: 0; padding: .5em .4em .2em; }
+.gh { display: flex; gap: .4em; align-items: center; color: var(--ink2); font-size: .82rem; padding: 0 .3em; min-width: 0; white-space: nowrap; }
+.gh .ic { color: var(--c); }
+.gauge canvas { flex: 1; min-height: 0; width: 100%; display: block; }
+.gvals { position: absolute; left: 0; right: 0; bottom: .5em; display: flex; justify-content: center; align-items: center; gap: 1.2em; pointer-events: none; }
 .dial-sub { display: flex; gap: .4em; align-items: center; color: var(--ink2); font-size: .95rem; }
 .dial-sub .num { color: var(--ink); }
 .pick { cursor: pointer; }
 .pick.on { outline: 2px solid var(--c); outline-offset: -2px; }
 .alertmark { color: var(--alert); display: inline-flex; align-self: center; }
 .alertmark.crit { animation: pulse 1s ease-in-out infinite; }
-.barcol { display: flex; gap: 1.2em; align-items: stretch; height: 84%; justify-content: center; }
-.vbar { padding: .3em .5em; border-radius: .6em; display: flex; flex-direction: column; align-items: center; gap: .4em; height: 100%; min-width: 3em; }
+.barcol { display: flex; gap: .5em; align-items: stretch; flex: 1; min-height: 0; justify-content: center; padding-top: .3em; }
+.vbar { padding: .2em .3em; border-radius: .6em; display: flex; flex-direction: column; align-items: center; gap: .3em; min-width: 2.6em; }
 .vbar .tr { flex: 1; width: 1.1em; background: var(--grid); border-radius: .6em; position: relative; overflow: hidden; }
 .vbar .tr.empty { background: none; border: 1.5px dashed var(--grid); }
 .vbar .fl { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: var(--c); border-radius: .6em; }
+.vbar .tr.load .fl { background: repeating-linear-gradient(135deg, var(--c) 0 3px, transparent 3px 6px); }
 .vbar .ic { color: var(--c); }
-.vbar .num { font-size: 1.6rem; }
-.a-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .8em; }
-.tile { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: .6em; align-items: center; padding: .6em .8em .5em; position: relative; overflow: hidden; text-align: left; }
-.tile.w2 { grid-column: span 2; }
-.tile > .ic { color: var(--c); width: 1.5em; height: 1.5em; }
-.tile .v { display: flex; align-items: baseline; gap: .3em; min-width: 0; }
-.tile .big { font-size: 1.9rem; line-height: 1; }
-.tile .v2 { display: flex; align-items: baseline; gap: .3em; color: var(--ink2); margin-left: .8em; }
-.tile .v2 .ic { width: 1.15em; height: 1.15em; align-self: center; }
-.tile canvas { grid-column: 1 / 3; width: 100%; height: 2.2em; margin-top: .35em; display: block; }
-.a-strips { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.vbar .num { font-size: 1.2rem; }
+.a-strips { grid-area: strips; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .a-strips .strip { flex: 1; border-top: 1px solid var(--line); min-height: 0; }
 .a-strips .strip:first-child { border-top: 0; }
+.a-strips .strip.lanes { flex: none; height: 9rem; }
+.lanes canvas { grid-column: 1 / 3; }
 
 /* ------------------ all measures: 25 cards, 5 × 5 ---------- */
 .meas { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: .7em; padding: .8em 1em; }
@@ -180,17 +220,21 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 .mc .nm { color: var(--ink2); font-size: .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .mc.grp .hd .big { font-size: 1.4rem; }
 .mc.grp.nodata .hd .big { color: var(--ink3); }
-.states { display: grid; grid-template-columns: repeat(auto-fill, minmax(12.5em, 1fr)); gap: .5em; }
+.states { display: grid; grid-template-columns: repeat(auto-fill, minmax(14em, 1fr)); gap: .5em; }
 .stc { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .15em .4em; padding: .4em .7em .4em .55em; }
 .stc > .mi { grid-row: 1 / 3; color: var(--ink3); }
 .stc > .mi .ic { width: 1.9em; height: 1.9em; }
 .stc.on > .mi { color: var(--ink); }
-.stc .nm { color: var(--ink3); font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.stc .num { grid-column: 2 / -1; font-size: 1.1rem; font-weight: 500; color: var(--ink2); }
+/* The name over the whole width, the badge beside the value. */
+.stc .nm { grid-column: 2 / -1; grid-row: 1; color: var(--ink3); font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stc .tag { grid-column: 3; grid-row: 2; justify-self: end; }
+.stc .num { grid-column: 2; grid-row: 2; font-size: 1.1rem; font-weight: 500; color: var(--ink2); }
 .stc.on { border-color: var(--ink2); }
 .stc.on .num { color: var(--ink); font-weight: 700; }
 .stc.on .num::before { content: "● "; }
 .stc.nodata { opacity: .6; }
+.chrono { padding: .4em .5em; }
+.chrono canvas { width: 100%; display: block; cursor: crosshair; touch-action: pan-y; }
 
 /* ---------- statistics: one trip, or all ---------- */
 .all { flex: 1; min-height: 0; overflow: hidden; padding: .8em 1em 1em; display: grid; gap: .8em; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr); }
@@ -198,50 +242,91 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 .kpi { padding: .7em .9em; display: grid; grid-template-columns: auto 1fr; column-gap: .7em; align-items: center; text-align: left; }
 .kpi .ic { color: var(--ink2); width: 1.7em; height: 1.7em; grid-row: 1 / 3; }
 .kpi .big { font-size: 1.9rem; line-height: 1; white-space: nowrap; }
+.kpi.text .big { font-size: 1.3rem; } /* a version, not a figure */
 .selkpi { outline: 2px solid var(--ink); outline-offset: -2px; }
 .selkpi .big { font-size: 1.4rem; }
 .panel { padding: .8em 1em; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 .panel h4 { margin: 0 0 .5em; display: flex; align-items: center; gap: .5em; font-weight: 500; color: var(--ink2); font-size: .95rem; flex: none; }
 .panel h4 .ic { color: var(--c, var(--ink2)); }
-.boxkey { display: inline-block; width: 1.4em; height: .7em; background: var(--ink3); opacity: .5; border-radius: 2px; }
+.boxkey { display: inline-block; width: 1.4em; height: .7em; border: 1px solid var(--ink3); border-radius: 2px; }
 .bands { grid-column: span 7; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: .8em; min-height: 0; }
 .hb { flex: 1 1 0; min-height: 0; max-height: 2em; display: grid; grid-template-columns: 5.8em 1fr 2.6em; gap: .5em; align-items: center; font-size: .8rem; color: var(--ink2); }
 .hb > span:first-child { white-space: nowrap; }
 .hb .tr { height: .8em; background: var(--grid); border-radius: .3em; overflow: hidden; }
 .hb .fl { display: block; height: 100%; background: var(--c); border-radius: .3em; }
 .hb b { font-family: var(--num); color: var(--ink); text-align: right; font-weight: 600; }
-.hb.split { grid-template-columns: 1.6em 1fr 3.4em; font-size: .9rem; max-height: 3em; }
 .ranges { grid-column: span 5; grid-row: span 2; }
+.all.tall { grid-template-rows: auto auto minmax(0, 1fr) minmax(0, 1fr); grid-auto-flow: row dense; }
+.all.tall .ranges { grid-row: span 3; }
+.all.tall .heatp { grid-column: span 3; }
+.ggp, .all.tall .actp, .weekp, .scp { grid-column: span 2; }
+.ggp canvas { flex: 1; min-height: 0; width: 100%; display: block; }
+/* Trip in time: one bar per run of the same phase; stops named above, time below. */
+.bcp { grid-column: span 7; }
+.bc { position: relative; height: 2.2em; }
+.bc .ph { position: absolute; top: 0; bottom: 0; cursor: pointer; }
+.ph.moving { background: var(--c-speed); }
+.ph.idle { background: var(--c-neutral); opacity: .7; }
+.ph.cut { background: repeating-linear-gradient(135deg, var(--c-fuel) 0 2px, transparent 2px 5px); }
+.bc .ph.off { top: auto; height: 2px; background: var(--ink3); }
+.bcs { position: relative; height: 1.1em; font-size: .75rem; color: var(--ink2); }
+.bcs span { position: absolute; transform: translateX(-50%); white-space: nowrap; font-family: var(--num); }
+.bck { display: inline-flex; align-items: center; gap: .35em; margin-left: .6em; font-size: .85rem; font-family: var(--num); }
+.bck .ph { display: inline-block; width: 1em; height: .8em; border-radius: 2px; }
+.vx { position: relative; height: 1.2em; font-size: .72rem; color: var(--ink3); flex: none; }
+.vx span { position: absolute; transform: translateX(-50%); top: .2em; white-space: nowrap; }
+/* Speed, continuous: columns of 5 km/h, the mean when moving dashed. */
+.speedp .vh { position: relative; flex: 1; min-height: 3em; display: flex; align-items: flex-end; gap: 2px; border-bottom: 1px solid var(--line); }
+.vh .c { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+.vh .c i { display: block; width: 100%; background: var(--c); border-radius: 3px 3px 0 0; }
+.vh .c.stop i { background: var(--c-neutral); opacity: .6; }
+.vh .avg { position: absolute; top: 0; bottom: 0; border-left: 1.5px dashed var(--ink); }
+/* All trips: records, week grid, trips cloud. */
+.recs { grid-column: span 7; display: grid; grid-template-columns: repeat(auto-fit, minmax(9em, 1fr)); gap: .8em; }
+.rec { cursor: pointer; font: inherit; color: inherit; border: 0; }
+.rec .big { font-size: 1.5rem; }
+.wk { flex: 1; min-height: 0; display: grid; grid-template-rows: repeat(7, minmax(0, 1fr)) auto; gap: 1px; font-size: .72rem; color: var(--ink3); }
+.wk .wd { align-self: center; }
+.wk .wh { text-align: left; white-space: nowrap; overflow: visible; }
+.wk .wc { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 0; border-top: 1px solid var(--grid); }
+.wk button.wc { padding: 0; background: none; border-left: 0; border-right: 0; border-bottom: 0; cursor: pointer; }
+.wk .wc { overflow: visible; }
+.wk .wc i { display: block; flex: none; width: calc(var(--d) * 1.7em); height: calc(var(--d) * 1.7em); border-radius: 50%; background: var(--c); border: 1.5px solid var(--surface); }
+.sc { position: relative; flex: 1; min-height: 8em; margin: .3em .9em 1.3em 1.6em; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: .72rem; color: var(--ink3); }
+.sc .gy { position: absolute; left: 0; right: 0; border-top: 1px solid var(--grid); }
+.sc .gx { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--grid); }
+.sc .gy b, .sc .gx b { position: absolute; font-weight: 400; white-space: nowrap; }
+.sc .gy b { right: calc(100% + .3em); transform: translateY(-50%); }
+.sc .gx b { top: calc(100% + .2em); transform: translateX(-50%); }
+.sc .avgl { position: absolute; left: 0; right: 0; border-top: 1.5px dashed var(--ink2); color: var(--ink2); }
+.sc .avgl b { position: absolute; right: 0; bottom: .2em; font-weight: 500; white-space: nowrap; }
+.sc .pt { position: absolute; width: var(--s); height: var(--s); margin: 0 0 calc(var(--s) / -2) calc(var(--s) / -2); padding: 0; border-radius: 50%; cursor: pointer;
+  border: 1.5px solid var(--surface); background: color-mix(in srgb, var(--c-temperature) calc(var(--a) * 100%), var(--surface)); }
+.sc .pt.unknown { background: none; border-color: var(--ink3); }
+.dot { display: inline-block; width: .8em; height: .8em; border-radius: 50%; background: var(--c-temperature); }
+.dot.warm { background: color-mix(in srgb, var(--c-temperature) 35%, var(--surface)); }
 .rg { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: 1.6em 4.6em minmax(5em, 1fr) 3.4em 3.4em 3.4em 3.4em; gap: .5em; align-items: center; white-space: nowrap; border-top: 1px solid var(--line); font-size: .88rem; }
 .rg.hd { flex: none; color: var(--ink3); font-size: .78rem; border-top: 0; padding-bottom: .3em; }
 .rg .ic { width: 1.2em; height: 1.2em; }
 .rg .u { overflow: hidden; text-overflow: ellipsis; }
-.rbar { position: relative; height: 1.1em; }
+.rbar { position: relative; height: 1.6em; }
 .rbar i { position: absolute; display: block; }
 .rbar .rail { left: 0; right: 0; top: calc(50% - 1px); height: 2px; background: var(--grid); }
 .rbar .span { top: calc(50% - 1px); height: 2px; background: var(--c); opacity: .55; }
-.rbar .box { top: 20%; height: 60%; background: var(--c); opacity: .35; border-radius: 2px; }
+.rbar .box { top: 15%; height: 70%; border: 1px solid var(--c); border-radius: 2px; }
+.rbar .shape { top: 0; bottom: 0; display: flex; align-items: center; position: absolute; }
+.rbar .shape i { position: static; flex: 1; background: var(--c); opacity: .45; }
 .rbar .med { width: 3px; top: 0; bottom: 0; background: var(--c); border-radius: 1px; }
 .rg .n { text-align: right; font-family: var(--num); font-variant-numeric: tabular-nums; font-weight: 500; color: var(--ink2); }
 .rg .n.m { color: var(--ink); font-weight: 600; }
 .heatp { grid-column: span 4; }
 .heatp canvas { flex: 1; min-height: 0; width: 100%; display: block; }
-.dayp { grid-column: span 3; }
-/* Trip page: time split at its own height, driver actions below it. */
-.sidep { grid-column: span 3; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: .8em; }
-.sidep .dayp { flex: none; gap: .3em; }
-.sidep .hb.split { flex: none; height: 2.4em; }
-.sidep .actp { flex: 1; }
 .acts { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: .6em; }
 .act { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: .6em; align-content: center; min-width: 0; }
 .act .mi { grid-row: 1 / 3; color: var(--c); }
 .act .mi .ic { width: 1.6em; height: 1.6em; }
 .act .num { font-size: 1.7rem; line-height: 1.1; }
 .act .u { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.days { flex: 1; min-height: 0; display: flex; align-items: flex-end; gap: .5em; }
-.days .d { flex: 1; display: flex; flex-direction: column; align-items: center; gap: .3em; height: 100%; justify-content: flex-end; color: var(--ink3); font-size: .78rem; min-width: 0; }
-.days .d i { display: block; width: 100%; background: var(--c-speed); border-radius: .3em .3em 0 0; }
-.days .d b { font-family: var(--num); color: var(--ink); font-weight: 600; }
 
 /* ---------- diagnostics ---------- */
 .diag { flex: 1; min-height: 0; overflow: auto; padding: .8em 1em 1em; display: flex; flex-direction: column; gap: .8em; }
@@ -287,7 +372,7 @@ dialog::backdrop { background: var(--shade); }
 .day { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; justify-content: space-between; gap: .1em .8em; background: var(--surface); padding: .7em .5em .3em; color: var(--ink3); font-size: .82rem; }
 .day b { color: var(--ink); font-weight: 600; }
 .day b::first-letter { text-transform: uppercase; }
-.trip { display: grid; grid-template-columns: 3.2em 4.4em 4.8em 4.6em 5em 4em 1fr; gap: .3em .6em; align-items: baseline; width: 100%; border-radius: .5em; padding: .5em; text-align: left; font-size: .92rem; }
+.trip { display: grid; grid-template-columns: 3.2em 4.4em 4.8em 4.6em 5.7em 4em 1fr; gap: .3em .6em; align-items: baseline; width: 100%; border-radius: .5em; padding: .5em; text-align: left; font-size: .92rem; }
 .trip[aria-current="true"] { background: var(--ink); color: var(--on-ink); }
 .trip[aria-current="true"] .fact, .trip[aria-current="true"] .last { color: inherit; opacity: .85; }
 .trip .hour { font-weight: 600; }
@@ -311,20 +396,25 @@ dialog::backdrop { background: var(--shade); }
 /* ---------- medium screens ---------- */
 @media (max-width: 1100px) and (min-width: 601px) {
   .brand { display: none; }
-  .a-cluster { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
-  .a-grid { grid-template-rows: minmax(0, 1.6fr) auto minmax(0, 1fr); }
-  .dial-c .big { font-size: 3rem; }
+  .a-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "bn" "gauges" "strips"; grid-template-rows: none; grid-auto-rows: max-content; overflow-y: auto; }
+  .a-gauges { grid-template-rows: repeat(2, 9.5em); }
+  .a-strips .strip { flex: none; height: 6.5em; }
   .meas { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 9.5em; overflow: auto; }
   .meas.sub { padding: 0; }
   .all { grid-template-rows: none; grid-auto-rows: max-content; overflow: auto; }
   .bands { grid-column: 1 / -1; grid-auto-rows: max-content; }
   .hb, .rg { flex: none; }
   .rg { padding: .4em 0; }
-  .ranges { grid-column: 1 / -1; grid-row: auto; }
-  .heatp, .dayp, .sidep { grid-column: span 6; }
+  .ranges, .all.tall .ranges { grid-column: 1 / -1; grid-row: auto; }
+  .all.tall { grid-template-rows: none; }
+  .bcp, .recs { grid-column: 1 / -1; }
+  .heatp, .all.tall .heatp, .ggp, .all.tall .actp, .weekp, .scp { grid-column: span 6; }
+  .ggp canvas { height: 16em; flex: none; }
+  .speedp .vh { height: 8em; flex: none; }
   .acts { grid-auto-rows: 4.2em; }
   .heatp canvas { height: 14em; flex: none; }
-  .days { height: 10em; flex: none; }
+  .wk { height: 14em; flex: none; }
+  .sc { height: 16em; flex: none; }
 }
 
 /* ---------- phone: every page scrolls, the gauges keep a readable size ---------- */
@@ -336,29 +426,32 @@ dialog::backdrop { background: var(--shade); }
   .tripnav .chip { flex: 1; justify-content: space-between; }
   #pickerfacts { display: none; }
   .a-grid { padding: .6em .7em; gap: .6em; grid-template-rows: none; grid-auto-rows: max-content; overflow-y: auto; }
-  .a-cluster { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(3, 11em); gap: .6em; }
-  .a-strips { height: 9em; }
-  .dial-c { margin-top: .3em; }
-  .dial-c .big { font-size: 2.3rem; }
-  .dial-c .ic { width: 1.2em; height: 1.2em; }
+  .a-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "bn" "gauges" "strips"; grid-auto-rows: max-content; overflow-y: auto; }
+  .binnacle { grid-template-columns: 1fr 1fr; grid-template-areas: "speed speed" "tach lcd"; gap: .4em; padding: .8em .5em .7em; border-radius: 2em 2em 1em 1em; }
+  .p-speed { width: min(100%, 17rem); }
+  .a-gauges { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(4, 10em); gap: .6em; }
   .dial-sub { font-size: .85rem; }
   .gvals { bottom: .3em; gap: .6em; }
-  .barcol { height: 92%; gap: .4em; }
-  .vbar { padding: .2em .3em; gap: .25em; min-width: 2.4em; }
-  .vbar .num { font-size: 1.15rem; }
-  .a-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6em; }
-  .tile { padding: .4em .6em .3em; }
-  .tile .big { font-size: 1.5rem; }
-  .tile canvas { height: 1.3em; margin-top: .2em; }
-  .a-strips .strip { display: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .a-strips .strip:last-child { display: grid; border-top: 0; }
+  .vbar { min-width: 2.2em; }
+  .vbar .num { font-size: 1.05rem; }
+  .a-strips .strip { display: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); flex: none; height: 9em; }
+  .a-strips .strip:last-child { display: grid; }
+  .a-strips .strip.lanes { display: grid; grid-template-rows: minmax(0, 1fr); }
+  .lanes canvas { grid-column: 1; }
   .strip .sh { flex-direction: row; align-items: center; justify-content: flex-start; gap: .6em; padding: .4em .6em 0; }
   .strip .sh .big { font-size: 1.8rem; }
   .strip .ss { display: none; }
   .meas { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 9.5em; overflow: auto; padding: .6em .7em; gap: .6em; }
+  .mc .mm { gap: .4em; font-size: .72rem; }
   .meas.sub { padding: 0; }
   .all { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: max-content; overflow: auto; padding: .6em .7em; }
-  .bands, .ranges, .heatp, .dayp, .sidep { grid-column: 1 / -1; grid-row: auto; }
+  .all.tall { grid-template-rows: none; }
+  .bands, .ranges, .heatp, .bcp, .ggp, .recs, .weekp, .scp, .all.tall .heatp, .all.tall .actp, .all.tall .ranges { grid-column: 1 / -1; grid-row: auto; }
+  .ggp canvas { height: 18em; flex: none; }
+  .speedp .vh { height: 8em; flex: none; }
+  .bck { margin-left: .3em; font-size: .78rem; }
+  .bcp h4 { flex-wrap: wrap; }
+  .bcp .vx span:nth-child(even) { display: none; }
   .acts { grid-auto-rows: 4.2em; }
   .bands { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; }
   .hb, .rg { flex: none; }
@@ -366,7 +459,8 @@ dialog::backdrop { background: var(--shade); }
   .rg .avg { display: none; }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .heatp canvas { height: 15em; flex: none; }
-  .days { height: 10em; flex: none; }
+  .wk { height: 14em; flex: none; }
+  .sc { height: 16em; flex: none; }
   .foot { padding: .5em .8em; padding-bottom: max(.8em, env(safe-area-inset-bottom, 0px)); gap: .5em; }
   .trip { grid-template-columns: 3em 4em 4.4em 1fr; }
   .trip .fact:nth-child(n+5), .trip .last { display: none; }
@@ -378,9 +472,7 @@ dialog::backdrop { background: var(--shade); }
   .topbar { padding: .4em 1em; gap: .6em; }
   .foot { padding: .4em 1em; padding-bottom: max(.4em, env(safe-area-inset-bottom, 0px)); }
   .a-grid { grid-template-rows: none; grid-auto-rows: max-content; overflow-y: auto; }
-  .a-cluster { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, 11em); }
-  .dial-c .big { font-size: 2.6rem; }
-  .a-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .a-gauges { grid-template-rows: repeat(2, 9em); }
   .a-strips .strip { flex: none; height: 8em; }
   .meas { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 9.5em; overflow: auto; }
   .meas.sub { padding: 0; }
@@ -388,9 +480,14 @@ dialog::backdrop { background: var(--shade); }
   .bands { grid-column: 1 / -1; grid-auto-rows: max-content; }
   .hb, .rg { flex: none; }
   .rg { padding: .4em 0; }
-  .ranges { grid-column: 1 / -1; grid-row: auto; }
-  .heatp, .dayp, .sidep { grid-column: span 6; }
+  .ranges, .all.tall .ranges { grid-column: 1 / -1; grid-row: auto; }
+  .all.tall { grid-template-rows: none; }
+  .bcp, .recs { grid-column: 1 / -1; }
+  .heatp, .all.tall .heatp, .ggp, .all.tall .actp, .weekp, .scp { grid-column: span 6; }
+  .ggp canvas { height: 16em; flex: none; }
+  .speedp .vh { height: 8em; flex: none; }
   .acts { grid-auto-rows: 4.2em; }
   .heatp canvas { height: 14em; flex: none; }
-  .days { height: 10em; flex: none; }
+  .wk { height: 14em; flex: none; }
+  .sc { height: 16em; flex: none; }
 }

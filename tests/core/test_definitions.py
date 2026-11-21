@@ -196,7 +196,31 @@ CONFORT_ETEINT = {
         ),
         (0x186, "00002F9320FA22", {"pedal_pct": 100.0, "rpm_can": 0.0, "torque_can": -19.5, "requested_torque": 0.0}),
         (0x186, "00002F93200022", {"pedal_pct": 0.0, "rpm_can": 0.0, "torque_can": -19.5, "requested_torque": 0.0}),
-        (0x66A, "05FE006363C00000", {"fuel_counter": 99.0, "shift_indicator": 3.0}),
+        (
+            0x66A,
+            "05FE006363C00000",
+            {
+                "fuel_counter": 99.0,
+                "shift_indicator": 3.0,
+                "mil_lamp": 0.0,
+                "preheat_lamp": 0.0,
+                "coolant_warning": 0.0,
+                "dpf_warning": 0.0,
+            },
+        ),
+        # Engine malfunction lamp lit at key-on.
+        (
+            0x66A,
+            "18FE000000C00000",
+            {
+                "fuel_counter": 0.0,
+                "shift_indicator": 3.0,
+                "mil_lamp": 3.0,
+                "preheat_lamp": 0.0,
+                "coolant_warning": 0.0,
+                "dpf_warning": 0.0,
+            },
+        ),
         # 12E in a right turn, then braking: lateral, longitudinal and yaw from the ESP sensor
         (0x12E, "B67F9B6A60FFFF00", {"lat_g": -101 * 0.00444, "long_g": -17 * 0.00474, "yaw_rate": -346 * 0.1119}),
         (0x12E, "8A80088100FFFF00", {"lat_g": 8 * 0.00444, "long_g": -61 * 0.00474, "yaw_rate": 16 * 0.1119}),
@@ -237,8 +261,12 @@ def test_trames_diffusees_comparees_a_la_voiture(can_id, trame, attendu):
         (0x29C, "4BF04B7FFFFF24D1", {"wheel_rl": 0x4BF0 * 0.0417, "wheel_rr": 0x4B7F * 0.0417}),
         (0x41D, "F120380000000000", {"alternator_current": 112.0}),
         (0x4AC, "83867820A0000000", {"battery_bcm": 14.04, "battery_soc": 97.0}),
-        (0x4F8, "661030FFFF03FF00", {"fuel_low": 1.0, "handbrake": 1.0}),
-        (0x4F8, "581030FFFF03FF00", {"fuel_low": 0.0, "handbrake": 2.0}),
+        (0x4F8, "661030FFFF03FF00", {"fuel_low": 1.0, "handbrake": 1.0, "lamp_check": 0.0, "airbag_lamp": 0.0}),
+        (0x4F8, "581030FFFF03FF00", {"fuel_low": 0.0, "handbrake": 2.0, "lamp_check": 0.0, "airbag_lamp": 0.0}),
+        # Cluster lamp check in progress.
+        (0x4F8, "481830FFFF03FF00", {"fuel_low": 0.0, "handbrake": 2.0, "lamp_check": 1.0, "airbag_lamp": 0.0}),
+        (0x41A, "10100000", {"oil_pressure_warning": 0.0}),
+        (0x666, "34000000", {"abs_fault": 0.0, "esp_fault": 0.0}),
         # Reverse with the clutch down, then neutral with the low beam on.
         (
             0x55D,
@@ -268,8 +296,8 @@ def test_trames_diffusees_comparees_a_la_voiture(can_id, trame, attendu):
         (0x648, "0000005FFC7EC606", {"eco_accel": 95.0, "eco_fluency": 126.0, "eco_gear": 126.0, "eco_meter": 99.0}),
         (0x653, "0050080000000000", {"belt_driver": 1.0, "belt_passenger": 1.0}),
         (0x65C, "66FE000000000000", {"engine_air_temp": 11.0, "alternator_load": 254 * 0.390625}),
-        (0x6FB, "0F03FF2000FF0036", {"fuel_level_l": 16.0}),
-        (0x6FB, "0F03FF1600FF0036", {"fuel_level_l": 11.0}),
+        (0x6FB, "0F03FF2000FF0036", {"fuel_level_l": 16.0, "battery_warning": 0.0, "vehicle_warning": 0.0}),
+        (0x6FB, "0F03FF1600FF0036", {"fuel_level_l": 11.0, "battery_warning": 0.0, "vehicle_warning": 0.0}),
         # Position lights on, eco mode off; fog lights off, indicators off.
         (
             0x5DE,
