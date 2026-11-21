@@ -122,7 +122,6 @@ const ICONS = {
   pulley: '<circle cx="7" cy="12" r="4.2"/><circle cx="7" cy="12" r="1.1"/><circle cx="18" cy="12" r="2.6"/><path d="M7 7.8l11 1.6M7 16.2l11-1.6"/>',
   fan: '<circle cx="12" cy="12" r="1.7"/><path d="M12 10.3c-1-2.7-.6-5.6 1.6-6.4 1.9.4 2 3.8-.3 6.6"/><path transform="rotate(120 12 12)" d="M12 10.3c-1-2.7-.6-5.6 1.6-6.4 1.9.4 2 3.8-.3 6.6"/><path transform="rotate(240 12 12)" d="M12 10.3c-1-2.7-.6-5.6 1.6-6.4 1.9.4 2 3.8-.3 6.6"/>',
   washer: '<path d="M3 5.5c6-2 12-2 18 0l-1.5 8c-5-1.2-10-1.2-15 0z"/><path d="M12 21v-3.5M10.3 17.5L8 15.3M13.7 17.5l2.3-2.2M12 15v-.2"/>',
-  rwiper: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M5.5 16.5a6.5 6.5 0 0 1 13 0M12 16.5L8 10.5"/>',
 };
 // Icon of each measure (identifiers from measures.py).
 const MEASURE_ICON = {
@@ -130,11 +129,11 @@ const MEASURE_ICON = {
   boost: "boost", boost_sp: "boost", rail: "rail", baro: "rail", maf: "wind", fuel_lh: "fuel", fuel_l100: "l100", fuel_qty: "inj",
   coolant: "coolant", intake: "intake", ambient: "amb", battery: "battery", odometer: "odo", soot: "soot", lat_g: "lat", long_g: "long", eco: "eco",
   reverse: "gearR", neutral_gear: "gearN", clutch_touch: "clutch", shift: "shift", brake_switch: "brake", handbrake: "park", kickdown: "kick",
-  abs: "abs", engine_status: "engine", vehicle_state: "key", blinker: "blink", low_beam: "lowbeam", high_beam: "highbeam",
+  abs: "abs", engine_status: "engine", vehicle_state: "key", blinker: "blink", indicator_lamps: "blink", low_beam: "lowbeam", high_beam: "highbeam",
   position_lights: "sidelight", front_fog: "fogfront", rear_fog: "fogrear", driver_door: "doorFL", passenger_door: "doorFR",
   rear_left_door: "doorRL", rear_right_door: "doorRR", tailgate: "tailgate", hood: "bonnet", locked_outside: "fob",
   driver_door_locked: "lock", belt_driver: "belt", belt_passenger: "belt", fuel_low: "fuel", rear_defrost: "defrostR",
-  front_defrost: "defrostF", ac_request: "snow", ac_compressor: "pulley", engine_fan: "fan", washer: "washer", rear_wiper: "rwiper",
+  front_defrost: "defrostF", ac_request: "snow", ac_compressor: "pulley", engine_fan: "fan", washer: "washer",
 };
 const iconCache = new Map();
 function icon(name, cls = "") {

@@ -9,7 +9,7 @@
 # (`GET /api/poll`), 48 at most.
 # OBD formulas: SAE J1979 / ISO 15031-5. Actually supported list: PID masks read at identification.
 
-version: "2026-11-18.1"
+version: "2026-11-21.1"
 
 ecu:
   tx_id: 0x7E0    # engine ECU, physical addressing
@@ -168,6 +168,7 @@ broadcast:
   - {name: front_fog, label: Front fog lights, can_id: 0x5DE, bytes: 1, formula: "(A>>3)&1", unit: "1=on", status: unseen}  # FrontFogLightsDisplay
   - {name: rear_fog, label: Rear fog light, can_id: 0x5DE, bytes: 1, formula: "(A>>4)&1", unit: "1=on", status: unseen}  # RearFogLightStateDisplay
   - {name: position_lights, label: Position lights, can_id: 0x5DE, bytes: 1, formula: "(A>>2)&1", unit: "1=on"}  # PositionLightsDisplay
-  - {name: rear_wiper, label: Rear wiper, can_id: 0x5DE, bytes: 8, formula: "H>>6", unit: "1=on requested 2=off requested", status: unverified}  # RearWiperStatus
+  - {name: blinker_lamps, label: Indicator lamps, can_id: 0x5DE, bytes: 1, formula: "(A>>5)&7", unit: "0=off 1=left 2=right 3=both"}  # FlashingIndicatorStatusDisplay
+  # RearWiperStatus (0x5DE byte 8) is not decoded: this car always sends 1 there, rear wiper running or not.
   - {name: ac_compressor, label: A/C compressor clutch, can_id: 0x1F6, bytes: 3, formula: "(C>>5)&1", unit: "1=engaged", status: unseen}  # ACCompClutchActivation
   - {name: engine_fan, label: Engine fan request, can_id: 0x1F6, bytes: 1, formula: "A>>6", unit: "0=off 1=low 2=mid 3=high", status: unseen}  # EngineFanSpeedRequest
