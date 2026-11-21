@@ -397,16 +397,26 @@ def test_trajet_complete_par_le_nas_repris_en_entier(nas, laptop, capsys):
     assert run_sync(config, laptop, now=NOW).pulled == 0
 
 
-@pytest.mark.parametrize("reecrit", ["bin", "log"])
-def test_trajet_reecrit_sur_le_nas_reste_en_conflit(nas, laptop, monkeypatch, reecrit):
+def test_trajet_reecrit_sur_le_nas_reste_en_conflit(nas, laptop, monkeypatch):
     store, config, _ = nas
     session_id = trajet_tire(nas, laptop)
     avant = contenus(laptop, session_id)
-    complete_sur_le_nas(store, session_id, reecrits=(reecrit,))
+    complete_sur_le_nas(store, session_id, reecrits=("bin",))
     monkeypatch.setattr(nas_client.Nas, "fetch", lambda *_: pytest.fail("rien ne doit être téléchargé"))
     rapport = run_sync(config, laptop, now=NOW)
     assert rapport.conflicts == [f"{session_id}.{kind}" for kind in ("bin", "log", "sqlite")]
     assert rapport.pulled == 0 and contenus(laptop, session_id) == avant
+
+
+def test_trajet_redate_sur_le_nas_repris_en_entier(nas, laptop, capsys):
+    """Same frames, `.log` re-dated by the NAS (time anchor arrived after the first publication): taken back."""
+    store, config, _ = nas
+    session_id = trajet_tire(nas, laptop)
+    complete_sur_le_nas(store, session_id, reecrits=("log",))
+    rapport = run_sync(config, laptop, now=NOW)
+    assert rapport.ok and rapport.pulled == 3 and rapport.conflicts == []
+    assert contenus(laptop, session_id) == contenus(store.sessions, session_id)
+    assert f"take {session_id}" in capsys.readouterr().out
 
 
 def test_trajet_complete_coupe_en_route_rien_de_remplace(nas, laptop, monkeypatch):

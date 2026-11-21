@@ -100,9 +100,10 @@ back to `INGEST_URL`) and `SYNC_TOKEN` (the NAS's `config/laptop-token`, distinc
   every transfer.
 - Trip completed by the NAS after it was pulled (closed because no data arrived for 150 s, then reopened when the board
   resumed sending): `.bin` or `.log` longer on the NAS, none longer on the laptop, nothing else different. The NAS
-  checks (`HEAD /api/session-file/<name>`) that its `.bin` and `.log` start with the laptop's; if so, the laptop takes
+  checks (`HEAD /api/session-file/<name>`) that its `.bin` starts with the laptop's; if so, the laptop takes
   `.bin`, `.log` and `.sqlite` from the NAS, all or none (downloaded then renamed together). Otherwise: conflict,
-  nothing is downloaded. A trip redated between two publications does not extend byte for byte and stays in conflict.
+  nothing is downloaded. The `.log` is not checked: it is rendered from the `.bin`, and re-dated when the trip's time
+  anchor arrives after a first publication.
 - The board's token opens none of these routes: a token read from the board does not give access to the trips.
 - `dcipher` alias in `~/.zshrc`: without arguments, records (`bench/record.sh`); with arguments, same as the
   `dcipher` command.

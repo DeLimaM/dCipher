@@ -239,11 +239,14 @@ def _transfer(
 def _take_completed(
     nas: Nas, folder: Path, plan: SyncPlan, sizes: tuple[dict[str, FileInfo], dict[str, FileInfo]], dry_run: bool
 ) -> tuple[int, list[str], list[str]]:
-    """The trips completed by the NAS, each one entirely or not at all: (files taken back, errors, conflicts)."""
+    """The trips completed by the NAS, each one entirely or not at all: (files taken back, errors, conflicts).
+
+    Only the board's `.bin` must extend: the `.log` and the database are rendered from it, and the NAS re-dates the
+    `.log` when the trip's time anchor arrives after a first publication."""
     local, remote = sizes
     taken, errors, conflicts = 0, [], []
     for stem, names in plan.completed.items():
-        if not all(nas.extends(folder / name) for name in names if not name.endswith(".sqlite")):
+        if not nas.extends(folder / f"{stem}.bin"):
             conflicts += [name for name in names if local[name].size != remote[name].size]
             continue
         print(f"{'would take' if dry_run else 'take'} {stem}: completed on the NAS since it was pulled", flush=True)
