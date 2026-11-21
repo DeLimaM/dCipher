@@ -1488,3 +1488,17 @@ def test_formes_des_mesures():
     trace = (webserver.STATIC_DIR / "plot.js").read_text(encoding="utf-8")
     for forme in measures.FORMS:
         assert f'"{forme}"' in trace, forme
+
+
+def test_chronogramme_des_etats_sur_la_page_measures():
+    """Measures ends with the timeline of the states: drawn by DRAW, click and drag like the tracks."""
+    dash = (webserver.STATIC_DIR / "dash.js").read_text(encoding="utf-8")
+    assert "...sections, timeline()" in dash and '"data-k": "chrono"' in dash
+    assert "chrono: drawChrono" in (webserver.STATIC_DIR / "gauges.js").read_text(encoding="utf-8")
+    pointeur = (webserver.STATIC_DIR / "pointer.js").read_text(encoding="utf-8")
+    assert '"chrono"' in re.search(r"const DRAGGABLE = (.*)", pointeur).group(1)
+    # The rest values drawn as a low line are labels of the catalogue.
+    trace = (webserver.STATIC_DIR / "plot.js").read_text(encoding="utf-8")
+    repos = re.findall(r'"(\w+)"', re.search(r"const CHRONO_REST = \[(.*?)\]", trace).group(1))
+    etiquettes = {t for m in measures.MEASURES if m.get("state") for t in m["labels"].values()}
+    assert repos and set(repos) <= etiquettes

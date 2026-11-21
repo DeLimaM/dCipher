@@ -231,6 +231,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 .stc.on .num { color: var(--ink); font-weight: 700; }
 .stc.on .num::before { content: "● "; }
 .stc.nodata { opacity: .6; }
+.chrono { padding: .4em .5em; }
+.chrono canvas { width: 100%; display: block; cursor: crosshair; touch-action: pan-y; }
 
 /* ---------- statistics: one trip, or all ---------- */
 .all { flex: 1; min-height: 0; overflow: hidden; padding: .8em 1em 1em; display: grid; gap: .8em; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr); }

@@ -422,29 +422,10 @@ function drawLanesBase(canvas, view, geo) {
 function drawLanes(canvas) {
   const size = sizes.get(canvas);
   if (!size || size.w < 2) return;
-  const view = currentView();
   if (!canvas._lanesGeo || canvas._lanesW !== size.w || canvas._lanesRem !== REM) {
     canvas._lanesGeo = lanesGeometry(canvas);
     canvas._lanesW = size.w;
     canvas._lanesRem = REM;
   }
-  const geo = canvas._lanesGeo;
-  const perSecond = (size.w - geo.padL - geo.padR) / (view[1] - view[0]);
-  const key = [size.w, size.h, devicePixelRatio, themeStamp, S.version, S.info && S.info.id, Math.round(view[0] * perSecond), Math.round(view[1] * perSecond), REM].join("|");
-  if (canvas._key !== key) { drawLanesBase(canvas, view, geo); canvas._key = key; }
-  const box = prep(canvas);
-  if (!box || !canvas._geo) return;
-  const { ctx, w, h } = box;
-  ctx.drawImage(canvas._base, 0, 0, w, h);
-  const { padL, padR, padT, padB, X } = canvas._geo;
-  if (S.sel) {
-    const a = clamp(X(S.sel[0]), padL, w - padR), b = clamp(X(S.sel[1]), padL, w - padR);
-    if (b > a) { ctx.fillStyle = C.ink; ctx.globalAlpha = 0.09; ctx.fillRect(a, padT, b - a, h - padT - padB); ctx.globalAlpha = 1; }
-  }
-  const t = cursorT();
-  if (t < view[0] || t > view[1]) return;
-  const x = Math.round(X(t)) + 0.5;
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, h - padB); ctx.stroke();
+  drawTimeLayers(canvas, canvas._lanesGeo, drawLanesBase);
 }

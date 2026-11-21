@@ -51,7 +51,7 @@ function openMoment(tripId, t) {
 
 /* Tracks and maps: hover = cursor, drag = selection, click = position. Overview: drag = zoom. */
 const drag = { canvas: null, x: 0, from: 0, moved: false, zoom: null };
-const DRAGGABLE = new Set(["strip", "card", "mini", "lanes"]);
+const DRAGGABLE = new Set(["strip", "card", "mini", "lanes", "chrono"]);
 function pointerCanvas(event) {
   const canvas = event.target.closest && event.target.closest("canvas[data-k]");
   return canvas && DRAGGABLE.has(canvas.dataset.k) ? canvas : null;

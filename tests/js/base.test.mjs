@@ -156,3 +156,14 @@ test("bucketMedians: median per column, at the column centre", () => {
   assert.deepEqual(JSON.parse(JSON.stringify(bucketMedians([0, 1, 2, 7, 8], [5, 1, 3, 4, 6], 6))), [3, 3, 9, 5]);
   assert.deepEqual(JSON.parse(JSON.stringify(bucketMedians([], [], 6))), []);
 });
+
+test("segmentsOf: spans of constant value, an invalid value ends the span", () => {
+  const segmentsOf = run("segmentsOf");
+  S.measures = { fan: { sources: [{ s: "fan", valid: [0, 1, 2, 3] }] } };
+  S.data = { fan: { t: [0, 2, 3, 5, 6], v: [0, 2, 2, 7, 1] } };
+  S.catalog = { fan: { source: "can:5DA" } };
+  S.duration = 8;
+  assert.deepEqual(JSON.parse(JSON.stringify(segmentsOf("fan", 0, 8))), [[0, 2, 0], [2, 5, 2], [6, 8, 1]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(segmentsOf("fan", 1, 4))), [[1, 2, 0], [2, 4, 2]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(segmentsOf("unknown", 0, 8))), []);
+});

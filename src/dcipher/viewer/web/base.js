@@ -259,25 +259,28 @@ function isLit(id, t) {
   const value = valueOf(id, t);
   return value !== null && ((S.measures[id] || {}).on || []).includes(value);
 }
-/* Spans [start, end] within [v0, v1] where `test(value)` holds. A frame seen on change holds until the next one;
-   a polled value holds HOLD_CAP seconds at most. */
-function runsWhere(id, v0, v1, test) {
+/* Spans [start, end, value] of constant value within [v0, v1]. A frame seen on change holds until the next one; a
+   polled value holds HOLD_CAP seconds at most; a value outside `valid` or in `skip` ends the span. */
+function segmentsOf(id, v0, v1) {
   const line = resolve(id);
   if (!line) return [];
   const { t, v } = S.data[line.s];
   const step = isOnChange(line.s);
-  const runs = [];
-  let start = null, lastLit = 0;
-  const close = (end) => { if (end > start) runs.push([start, end]); start = null; };
+  const out = [];
+  let cur = null, last = 0;
+  const close = (end) => { if (end > cur[0]) out.push([cur[0], end, cur[1]]); cur = null; };
   for (let i = Math.max(indexAt(t, v0), 0); i < t.length && t[i] <= v1; i++) {
     const value = scaledOf(line, v[i]);
-    const lit = value !== null && test(value);
-    if (start !== null && !step && t[i] - lastLit > HOLD_CAP) close(lastLit + HOLD_CAP);
-    if (lit) { if (start === null) start = Math.max(t[i], v0); lastLit = t[i]; }
-    else if (start !== null) close(t[i]);
+    if (cur && !step && t[i] - last > HOLD_CAP) close(last + HOLD_CAP);
+    if (cur && value !== cur[1]) close(t[i]);
+    if (value !== null) { if (!cur) cur = [Math.max(t[i], v0), value]; last = t[i]; }
   }
-  if (start !== null) close(Math.min(v1, step ? Math.max(S.duration, lastLit) : lastLit + HOLD_CAP));
-  return runs;
+  if (cur) close(Math.min(v1, step ? Math.max(S.duration, last) : last + HOLD_CAP));
+  return out;
+}
+/* Spans [start, end] within [v0, v1] where `test(value)` holds. */
+function runsWhere(id, v0, v1, test) {
+  return unionRuns([segmentsOf(id, v0, v1).filter((seg) => test(seg[2])).map(([a, b]) => [a, b])]);
 }
 /* Spans where a state stands out (value among the measure's `on` values). */
 function litRuns(id, v0, v1) {

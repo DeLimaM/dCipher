@@ -71,6 +71,11 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
   engine, preheating, oil, coolant, battery, airbag, ESC, particulate filter, SERVICE / STOP shown as "!"),
   otherwise the usual pictogram. A chip whose value stands out (pressed, open, on, `on` in the catalogue) gets a darker
   border, a darker icon and a "●" before the text; a value without a label shows "–"; the full name is in the tooltip.
+  Below, the **Timeline**: every state present in the trip on one time axis, one row each, like a timing diagram.
+  A two-value state is a square wave, high and lightly filled while it stands out; a state with more values shows
+  bus segments labelled when they fit (gear shift indicator, engine status, indicators, fan), its rest value
+  ("Off", "None") as a low line. Warning lamps are drawn in the alert colour. Click = go to that moment, drag =
+  select, as on the tracks.
 - **Stats**: key figures, time per band (rpm, speed, pedal, boost; empty leading and trailing bands hidden),
   measurement ranges (p05–p95 bar, median, clickable min and max), rpm × torque map, the **time split** (moving,
   idle, fuel cut-off) and, below it, **driver actions**: stops after moving (5 s still at least, `STOP_MIN_S`), longest idling run, km between stops,

@@ -249,5 +249,14 @@ function renderMeas(view) {
   const sections = [...groups].map(([name, ids]) => el("section", { class: "msec" },
     el("h4", { text: name }),
     el("div", { class: ids.every((id) => S.measures[id].state) ? "states" : "meas sub" }, ...ids.map(groupCard))));
-  view.append(el("div", { class: "measpage" }, ...sections));
+  view.append(el("div", { class: "measpage" }, ...sections, timeline()));
+}
+/* Every state of the trip on the time axis: click = go to that moment, drag = select. */
+function timeline() {
+  const rows = chronoIds().length;
+  if (!rows) return null;
+  return el("section", { class: "msec" },
+    el("h4", { text: "Timeline" }),
+    el("div", { class: "card chrono" },
+      el("canvas", { "data-k": "chrono", style: `height: ${(rows * CHRONO_ROW + 0.6).toFixed(2)}rem` })));
 }
