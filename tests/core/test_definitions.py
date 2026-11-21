@@ -270,11 +270,27 @@ def test_trames_diffusees_comparees_a_la_voiture(can_id, trame, attendu):
         (0x65C, "66FE000000000000", {"engine_air_temp": 11.0, "alternator_load": 254 * 0.390625}),
         (0x6FB, "0F03FF2000FF0036", {"fuel_level_l": 16.0}),
         (0x6FB, "0F03FF1600FF0036", {"fuel_level_l": 11.0}),
-        # Position lights on, eco mode off; fog lights off.
+        # Position lights on, eco mode off; fog lights off, indicators off.
         (
             0x5DE,
             "0400000000000042",
-            {"eco_mode": 2.0, "position_lights": 1.0, "front_fog": 0.0, "rear_fog": 0.0, "rear_wiper": 1.0},
+            {"eco_mode": 2.0, "position_lights": 1.0, "front_fog": 0.0, "rear_fog": 0.0, "blinker_lamps": 0.0},
+        ),
+        # Hazard lights flashing, lamps on; then left, then right only.
+        (
+            0x5DE,
+            "6000000000000042",
+            {"eco_mode": 2.0, "position_lights": 0.0, "front_fog": 0.0, "rear_fog": 0.0, "blinker_lamps": 3.0},
+        ),
+        (
+            0x5DE,
+            "2600000000000042",
+            {"eco_mode": 2.0, "position_lights": 1.0, "front_fog": 0.0, "rear_fog": 0.0, "blinker_lamps": 1.0},
+        ),
+        (
+            0x5DE,
+            "4000000000000042",
+            {"eco_mode": 2.0, "position_lights": 0.0, "front_fog": 0.0, "rear_fog": 0.0, "blinker_lamps": 2.0},
         ),
     ],
 )
@@ -312,6 +328,7 @@ RENAULT_TRUSTED = frozenset(
         "belt_driver",
         "belt_passenger",
         "blinker_command",
+        "blinker_lamps",
         "brake_vacuum_kpa",
         "driver_door",
         "engine_air_temp",
@@ -367,9 +384,7 @@ RENAULT_UNSEEN = frozenset(
 )
 
 # Label or value range in doubt: checked by hand.
-RENAULT_DOUBTFUL = frozenset(
-    ["eco_accel", "eco_fluency", "eco_gear", "eco_meter", "fuel_level_l", "fuel_low", "rear_wiper"]
-)
+RENAULT_DOUBTFUL = frozenset(["eco_accel", "eco_fluency", "eco_gear", "eco_meter", "fuel_level_l", "fuel_low"])
 
 RENAULT_LIST = frozenset(
     [
@@ -432,7 +447,7 @@ RENAULT_LIST = frozenset(
         "front_fog",
         "rear_fog",
         "position_lights",
-        "rear_wiper",
+        "blinker_lamps",
         "ac_compressor",
         "engine_fan",
     ]

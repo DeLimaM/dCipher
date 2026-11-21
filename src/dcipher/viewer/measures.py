@@ -110,6 +110,13 @@ STATES: tuple[dict[str, Any], ...] = (
         (6,),
     ),
     _s("blinker", "Indicator stalk", "blinker_command", {0: "Off", 1: "Left", 2: "Right"}, (1, 2)),
+    _s(
+        "indicator_lamps",
+        "Indicator lamps",
+        "blinker_lamps",
+        {0: "Off", 1: "Left", 2: "Right", 3: "Hazard"},
+        (1, 2, 3),
+    ),
     _s("low_beam", "Low beam", "low_beam", OFF_ON, (1,)),
     _s("high_beam", "High beam", "high_beam", OFF_ON, (1,)),
     _s("position_lights", "Position lights", "position_lights", OFF_ON, (1,)),
@@ -138,7 +145,6 @@ STATES: tuple[dict[str, Any], ...] = (
     _s("ac_compressor", "A/C compressor clutch", "ac_compressor", {0: "Off", 1: "Engaged"}, (1,)),
     _s("engine_fan", "Engine fan request", "engine_fan", {0: "Off", 1: "Low", 2: "Mid", 3: "High"}, (1, 2, 3)),
     _s("washer", "Windscreen washer", "washer", {1: "No", 2: "Washing"}, (2,)),
-    _s("rear_wiper", "Rear wiper", "rear_wiper", {1: "On", 2: "Off"}, (1,)),
 )
 
 
