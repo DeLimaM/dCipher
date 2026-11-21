@@ -133,7 +133,7 @@ def test_un_trajet_devient_une_session_lisible_par_le_tableau_de_bord(tmp_path):
     assert donnees["speed"]["v"] == [42.0]
     assert lecteur.session_events(info)["counts"]["rx_overrun"] == 1
     tableau = {r["id"]: r for r in lecteur.session_stats(info, info["t0"], info["t1"])["table"]}
-    assert tableau["speed"]["name"] == "speed"  # the PID takes precedence over the broadcast frame
+    assert tableau["speed"]["name"] == "speed_can"  # the broadcast frame takes precedence over the PID
 
 
 def test_session_en_ecoute_seule_sans_pid(tmp_path):

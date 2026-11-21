@@ -191,3 +191,18 @@ def test_broadcast_limite_en_cadence():
     assert [s.value for s in decodeur.decode_broadcast(0.0, 0x100, b"\x01")[0]] == [1.0]
     assert decodeur.decode_broadcast(0.2, 0x100, b"\x02")[0] == []  # too early
     assert [s.value for s in decodeur.decode_broadcast(0.6, 0x100, b"\x03")[0]] == [3.0]
+
+
+@pytest.mark.parametrize(
+    ("can_id", "name", "every", "rate"), [(0x186, "rpm_can", 0.010, 20), (0x354, "speed_can", 0.040, 25)]
+)
+def test_regime_et_vitesse_diffuses_a_20_et_25_hz(defs, can_id, name, every, rate):
+    """186 every 10 ms, 354 every 40 ms, with 1 ms of jitter and a value that keeps changing: one second gives the
+    gauges about 20 and 25 samples, none skipped by the jitter."""
+    decodeur = Decoder(defs)
+    kept = 0
+    for i in range(round(1 / every)):
+        ts = i * every + (0.001 if i % 2 else -0.001)
+        data = (8000 + 8 * i).to_bytes(2, "big") + bytes(6)
+        kept += sum(s.signal == name for s in decodeur.decode_broadcast(ts, can_id, data)[0])
+    assert rate - 2 <= kept <= rate

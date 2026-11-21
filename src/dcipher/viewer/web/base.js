@@ -4,6 +4,7 @@
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
 const WINDOWS = [60, 120, 300]; // s: live window
 const HOLD_CAP = 30; // s: a value is not extended beyond this, except for on-change frames (can:)
+const SMOOTH_GAP = 1; // s: two samples further apart are not interpolated, the first one is held
 const HASH_DELAY = 250;
 const TIP_DELAY = 300; // ms of hover before showing help: simply moving the mouse over does not show it
 const TRIPS_PAGE = 100;
@@ -226,6 +227,15 @@ function valueAt(name, t) {
   if (found < 0 || (t - series.t[found] > HOLD_CAP && !isOnChange(name))) return null;
   return series.v[found];
 }
+/* Like valueAt, but linear between the sample before t and the next one when they are at most SMOOTH_GAP apart: a
+   gauge then moves at the display rate instead of jumping at the sample rate. After the last sample (live), held. */
+function smoothAt(name, t) {
+  const held = valueAt(name, t);
+  if (held === null) return null;
+  const series = S.data[name], found = indexAt(series.t, t), t0 = series.t[found], t1 = series.t[found + 1];
+  if (t1 === undefined || t1 - t0 > SMOOTH_GAP || t1 <= t0) return held;
+  return held + ((series.v[found + 1] - held) * (t - t0)) / (t1 - t0);
+}
 /* The source of this measure in the open session: the first one present. */
 function resolve(id) {
   const measure = S.measures[id];
@@ -240,9 +250,13 @@ function scaledOf(line, raw) {
   const value = raw * line.k + line.b;
   return line.measure.cap !== undefined && value > line.measure.cap ? line.measure.cap : value;
 }
+/* Value of a measure at t; interpolated for a `smooth` measure, unless its source filters raw values (`valid`, `skip`):
+   a value between two raw states means nothing. */
 function valueOf(id, t) {
   const line = resolve(id);
-  return line ? scaledOf(line, valueAt(line.s, t)) : null;
+  if (!line) return null;
+  const smooth = line.measure.smooth && !line.valid && !line.skip.length;
+  return scaledOf(line, (smooth ? smoothAt : valueAt)(line.s, t));
 }
 /* First value of the session in the measure's unit, skipped raw values left aside. */
 function firstValue(id) {

@@ -9,7 +9,7 @@
 # (`GET /api/poll`), 48 at most.
 # OBD formulas: SAE J1979 / ISO 15031-5. Actually supported list: PID masks read at identification.
 
-version: "2026-11-21.1"
+version: "2026-11-21.2"
 
 ecu:
   tx_id: 0x7E0    # engine ECU, physical addressing
@@ -65,16 +65,18 @@ derived:
   - {name: fuel_inj_lh, label: Calculated fuel flow, formula: "fuel_qty_mg * rpm * 120 / 1000000 / 0.83", unit: L/h}
   - {name: fuel_inj_l100, label: Calculated consumption, formula: "fuel_qty_mg * rpm * 120 / 1000000 / 0.83 * 100 / max(speed, 1)", unit: L/100km}
   # P (kW) = torque (Nm) × speed (rpm) × 2π / 60 000, i.e. / 9549. Torque and speed come from the same 0x186 frame:
-  # aligned, 5 Hz, also present in listen-only mode. Negative under engine braking.
+  # aligned, 20 Hz, also present in listen-only mode. Negative under engine braking.
   - {name: power_kw, label: Engine power, formula: "torque_can * rpm_can / 9549", unit: kW}
 
 # Broadcast frames: read without a request, including in listen-only mode. Sample on each change.
 broadcast:
   # 1 = eco, 2 = normal. Also in 350 byte 7 bits 7-6 and 5DF byte 1 bits 7-6.
   # Read without a request: the only source in listen-only mode.
-  - {name: rpm_can, label: Engine speed (CAN), can_id: 0x186, bytes: 2, formula: "(A*256+B)/8", unit: rpm, min_period: 0.2}
-  - {name: torque_can, label: Engine torque (CAN), can_id: 0x186, bytes: 4, formula: "(C*16+(D>>4)-800)*0.5", unit: Nm, min_period: 0.2}
-  - {name: speed_can, label: Vehicle speed (CAN), can_id: 0x354, bytes: 2, formula: "(A*256+B)*0.01", unit: km/h, min_period: 0.2}
+  # 186 arrives every 10 ms and 354 every 40 ms: about 20 Hz and 25 Hz kept for a smooth speedometer and tachometer.
+  # The minimum periods sit a little below 50 ms and 40 ms so that timestamp jitter does not skip a frame.
+  - {name: rpm_can, label: Engine speed (CAN), can_id: 0x186, bytes: 2, formula: "(A*256+B)/8", unit: rpm, min_period: 0.045}
+  - {name: torque_can, label: Engine torque (CAN), can_id: 0x186, bytes: 4, formula: "(C*16+(D>>4)-800)*0.5", unit: Nm, min_period: 0.045}
+  - {name: speed_can, label: Vehicle speed (CAN), can_id: 0x354, bytes: 2, formula: "(A*256+B)*0.01", unit: km/h, min_period: 0.035}
   - {name: coolant_can, label: Coolant temperature (CAN), can_id: 0x5DA, bytes: 1, formula: "A-40", unit: °C}
   - {name: ambient_can, label: Ambient temperature (CAN), can_id: 0x3B7, bytes: 1, formula: "A-40", unit: °C}
   - {name: eco_mode, label: Eco mode, can_id: 0x5DE, bytes: 8, formula: "H & 3", unit: "1=eco 2=normal"}

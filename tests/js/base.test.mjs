@@ -63,6 +63,34 @@ test("valueAt: a value is held 30 s at most, without limit for frames seen on ch
   assert.equal(valueAt("rpm", 50), 900);
 });
 
+test("smoothAt: linear between close samples, held across a gap, after the last sample and before the first", () => {
+  const smoothAt = run("smoothAt");
+  S.data = { rpm: { t: [0, 0.05, 0.1, 5], v: [800, 900, 1000, 2000] } };
+  S.catalog = { rpm: { source: "can:186" } };
+  assert.equal(smoothAt("rpm", 0.025), 850);
+  assert.equal(smoothAt("rpm", 0.05), 900);
+  assert.equal(smoothAt("rpm", 2), 1000); // 4.9 s to the next sample: the value held, no ramp
+  assert.equal(smoothAt("rpm", 6), 2000); // after the last sample (live): held
+  assert.equal(smoothAt("rpm", -1), null);
+  assert.equal(smoothAt("absent", 1), null);
+});
+
+test("valueOf: interpolated for a smooth measure only, never across filtered raw values", () => {
+  const valueOf = run("valueOf");
+  S.data = { spd: { t: [0, 0.04], v: [50, 51] }, sw: { t: [0, 0.04], v: [1, 2] } };
+  S.catalog = { spd: { source: "can:354" }, sw: { source: "can:55D" } };
+  S.measures = {
+    speed: { smooth: true, sources: [{ s: "spd" }] },
+    held: { sources: [{ s: "spd" }] },
+    state: { smooth: true, sources: [{ s: "sw", valid: [1, 2] }] },
+    skipped: { smooth: true, sources: [{ s: "sw", skip: [255] }] },
+  };
+  assert.equal(valueOf("speed", 0.02), 50.5);
+  assert.equal(valueOf("held", 0.02), 50);
+  assert.equal(valueOf("state", 0.02), 1);
+  assert.equal(valueOf("skipped", 0.02), 1);
+});
+
 test("scaledOf: factor, offset, cap and valid states", () => {
   const scaledOf = run("scaledOf");
   const line = { measure: { cap: 100 }, k: 2, b: 1, valid: null };
