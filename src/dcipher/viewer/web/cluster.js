@@ -144,6 +144,11 @@ function figure(ctx, text, x, y, align = "left") {
   ctx.textAlign = align;
   ctx.textBaseline = "alphabetic";
   ctx.fillText(text, x, y);
+  return ctx.measureText(text).width;
+}
+/* Whether a note of width noteW fits on the figure's line, right-aligned at right, a gap after the figure. */
+function fitsBeside(figureRight, noteW, right, gap) {
+  return figureRight + gap + noteW <= right;
 }
 function note(ctx, text, x, y, align = "left") {
   ctx.fillStyle = C.ink2;
@@ -365,9 +370,12 @@ function drawBipolar(canvas) {
       ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(x, y0 - 0.25 * REM); ctx.lineTo(x, y0 + bh + 0.25 * REM); ctx.stroke();
     }
-    figure(ctx, fmt(id, value), 0.7 * REM, 2 * REM);
+    const fw = figure(ctx, fmt(id, value), 0.7 * REM, 2 * REM);
     const unit = (S.measures[id] || {}).unit || "";
-    note(ctx, value !== null && value < -0.5 ? "engine braking" : ref && wanted !== null ? `| requested ${fmt(ref, wanted)}` : "", w - 0.7 * REM, 1.9 * REM, "right");
+    const side = value !== null && value < -0.5 ? "engine braking" : ref && wanted !== null ? `requested ${fmt(ref, wanted)}` : "";
+    ctx.font = small();
+    if (fitsBeside(0.7 * REM + fw, ctx.measureText(side).width, w - 0.7 * REM, 0.8 * REM)) note(ctx, side, w - 0.7 * REM, 1.9 * REM, "right");
+    else note(ctx, side, 0.7 * REM, 3.1 * REM);
     note(ctx, stats ? `↑ ${fmt(id, stats.max)} ${unit} at ${elapsed(stats.maxT)}` : "", 0.7 * REM, h - 0.5 * REM);
   };
   layered(canvas, `${id}|${low}|${high}`, base, [quantize(value, low, high), quantize(wanted, low, high), stats ? Math.round(stats.max) : "-", stats ? Math.round(stats.maxT) : "-"].join("|"), dyn);

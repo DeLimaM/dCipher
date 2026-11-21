@@ -175,7 +175,7 @@ function actionsCard(k) {
       cell("clock", k.longest_idle_s ? elapsed(k.longest_idle_s) : "–", "longest idle", "Longest run stopped with the engine running", "neutral"),
       cell("clutch", known(k.clutch_presses), "clutch presses", k.clutch_presses === null ? noSwitch : `Clutch pressed to the floor${perKm(k.clutch_presses)}`, "pedal"),
       cell("clutch", k.clutch_s === null ? "–" : elapsed(k.clutch_s), "clutch down", k.clutch_s === null ? noSwitch : `Time with the clutch on the floor · ${share(k.clutch_s, k.duration_s)} of the time`, "pedal"),
-      cell("dist", k.stops && km ? num(km / k.stops, 1) : "–", "km between stops", "Distance ÷ number of stops", "speed"),
+      cell("dist", k.stops && km ? num(km / k.stops, 1) : "–", "km per stop", "Distance between stops: distance ÷ number of stops", "speed"),
       cell("left", known(k.reverse_count), "reverse", k.reverse_count === null ? "No reverse frame in this trip" : "Times reverse gear was engaged", "neutral")));
 }
 const WEEK_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -226,7 +226,7 @@ function weekCard(trips) {
 function tripsCard(trips, average) {
   const card = el("div", { class: "card panel scp", "data-g": "temperature" },
     el("h4", { "data-tip": "Each trip: L/100 km against distance · darker = colder engine at the start · bigger = longer · click: open the trip" },
-      icon("l100"), el("span", { class: "u", text: "trips · L/100 km × km" }),
+      icon("l100"), el("span", { class: "u", text: "trips · L/100 km" }),
       el("span", { class: "bck" }, el("i", { class: "dot cold" }), "cold"), el("span", { class: "bck" }, el("i", { class: "dot warm" }), "warm")));
   const points = trips.filter((t) => t.l100 !== null && t.l100 !== undefined && t.distance_km >= 0.3);
   if (!points.length) { card.append(el("div", { class: "empty", text: "–" })); return card; }
@@ -270,7 +270,7 @@ function recordsRow(trips, table) {
   return el("div", { class: "recs" },
     record("dist", longest, longest && num(longest.distance_km, 1), "km · longest", "Longest trip"),
     record("clock", lasting, lasting && duration(lasting.duration_s), "longest drive", "Longest drive"),
-    speed && speed.max_trip ? record("speed", { id: speed.max_trip }, num(speed.max, 0), "km/h · top speed", "Top speed", speed.max_t) : null,
+    speed && speed.max_trip ? record("speed", { id: speed.max_trip }, num(speed.max, 0), "km/h · fastest", "Top speed", speed.max_t) : null,
     record("l100", frugal, frugal && num(frugal.l100, 1), "L/100 · best", `Lowest consumption over ${RECORD_MIN_KM} km or more`),
     record("fuel", thirsty, thirsty && num(thirsty.l100, 1), "L/100 · worst", `Highest consumption over ${RECORD_MIN_KM} km or more`),
     record("coolant", coldest, coldest && num(coldest.coolant_start, 0), "°C · coldest start", "Coldest engine at the start"));

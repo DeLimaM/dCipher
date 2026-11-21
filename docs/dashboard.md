@@ -135,8 +135,10 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
   highlighted button behind. On tracks and Measures curves, a horizontal drag selects and a vertical swipe scrolls the
   page (`touch-action: pan-y`); a gesture taken over by scrolling neither selects nor moves the cursor. No text
   inflation in landscape on iOS (`-webkit-text-size-adjust`).
-- **Font**: Barlow and Barlow Semi Condensed (figures), embedded as woff2 (OFL licence, `Barlow.LICENSE`), tabular
-  figures.
+- **Fonts**: B612 (drawn for aircraft cockpit displays) for text, figures and canvas labels: its figures share one
+  width, so live values do not jitter, and its point, comma and colon stay narrow. DSEG7 (seven segments) for the trip
+  computer figures. Embedded as woff2 (OFL licences, `B612.LICENSE`, `DSEG7.LICENSE`); a glyph missing from DSEG7
+  falls back to B612.
 
 ## Tooltips
 

@@ -9,8 +9,9 @@
   --c-fuel: #e8590c; --c-pressure: #0e8f83; --c-temperature: #d12c2c; --c-neutral: #58687d;
   --alert: #d12c2c;
   --shadow: 0 1px 2px rgba(15,23,32,.06);
-  --font: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --num: "Barlow Semi Condensed", "Barlow", system-ui, sans-serif;
+  --font: "B612", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --num: "B612", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --lcd: "DSEG7", "B612", system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -33,12 +34,11 @@
   --shadow: none;
 }
 
-/* Barlow, designed after road signage; embedded (OFL licence: Barlow.LICENSE). */
-@font-face { font-family: "Barlow"; font-weight: 400; font-display: swap; src: url("/barlow-400.woff2") format("woff2"); }
-@font-face { font-family: "Barlow"; font-weight: 500; font-display: swap; src: url("/barlow-500.woff2") format("woff2"); }
-@font-face { font-family: "Barlow"; font-weight: 600; font-display: swap; src: url("/barlow-600.woff2") format("woff2"); }
-@font-face { font-family: "Barlow Semi Condensed"; font-weight: 500; font-display: swap; src: url("/barlow-semi-condensed-500.woff2") format("woff2"); }
-@font-face { font-family: "Barlow Semi Condensed"; font-weight: 600; font-display: swap; src: url("/barlow-semi-condensed-600.woff2") format("woff2"); }
+/* B612, drawn for aircraft cockpit displays; its figures share one width, its punctuation stays narrow (OFL:
+   B612.LICENSE). DSEG7, seven segments, for the trip computer figures (OFL: DSEG7.LICENSE). Embedded: no network. */
+@font-face { font-family: "B612"; font-weight: 400; font-display: swap; src: url("/b612-400.woff2") format("woff2"); }
+@font-face { font-family: "B612"; font-weight: 700; font-display: swap; src: url("/b612-700.woff2") format("woff2"); }
+@font-face { font-family: "DSEG7"; font-weight: 700; font-display: swap; src: url("/dseg7-700.woff2") format("woff2"); }
 
 /* The whole interface follows the window: 1rem = 16 px at 1920×1080 and 1920×1200, 19 px at 2560×1440,
    14 px on phones. */
@@ -111,7 +111,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 #footsp { display: none; }
 
 /* ---------- tracks ---------- */
-.strip { display: grid; grid-template-columns: 10em 1fr 9.5em; align-items: stretch; min-height: 0; position: relative; }
+.strip { display: grid; grid-template-columns: 11em 1fr 10.5em; align-items: stretch; min-height: 0; position: relative; }
 .strip .sh { display: flex; flex-direction: column; justify-content: center; padding: .1em .8em .1em .9em; gap: .1em; min-width: 0; }
 .sh .l1 { display: flex; align-items: center; gap: .5em; }
 .sh .big { font-size: 2.1rem; line-height: 1; }
@@ -161,7 +161,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 .lcd .main { display: grid; align-content: space-between; min-width: 0; }
 .lrow { display: flex; justify-content: space-between; align-items: flex-end; gap: 1.6cqw; }
 .lrow.end { justify-content: flex-end; }
-.lnum { font-family: var(--num); font-variant-numeric: tabular-nums; font-weight: 600; line-height: 1; white-space: nowrap; }
+.lnum { font-family: var(--lcd); font-weight: 700; line-height: 1; white-space: nowrap; }
 .l-big { font-size: 10.5cqw; } .l-sm { font-size: 4.6cqw; }
 .ltag { font-family: var(--num); font-size: 3.5cqw; letter-spacing: .06em; opacity: .8; white-space: nowrap; }
 .fuelcol { display: flex; flex-direction: column-reverse; gap: .65cqw; align-items: center; }

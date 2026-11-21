@@ -17,7 +17,7 @@ function readColors() {
 }
 function typeColor(type) { return C[`c-${type}`] || C.ink; }
 function colorOf(id) { return typeColor(typeOf(id)); }
-const font = (px, weight = 500) => `${weight} ${px}px "Barlow Semi Condensed", Barlow, system-ui, sans-serif`;
+const font = (px, weight = 400) => `${weight} ${px}px B612, system-ui, sans-serif`;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 /* Diagonal hatching: the second state of a mark (lag, engine braking, negative part, alert zone) without a second colour. */
 const hatchTiles = new Map();

@@ -7,7 +7,7 @@ import vm from "node:vm";
 const web = new URL("../../src/dcipher/viewer/web/", import.meta.url);
 const listeners = { addEventListener() {} };
 const context = vm.createContext({ document: { ...listeners, getElementById: () => null }, ...listeners, Intl, Date });
-for (const name of ["base.js", "dash.js"]) vm.runInContext(readFileSync(new URL(name, web), "utf8"), context, { filename: name });
+for (const name of ["base.js", "dash.js", "cluster.js"]) vm.runInContext(readFileSync(new URL(name, web), "utf8"), context, { filename: name });
 const run = (expression) => vm.runInContext(expression, context);
 const S = run("S");
 run("var clamp = (v, a, b) => (v < a ? a : v > b ? b : v);"); // from plot.js
@@ -80,4 +80,11 @@ test("telltales: lit from the bus, all of them during the lamp check, dim withou
   S.data.chk.v = [1]; // lamp check: everything lit, even without a signal
   run("paintLamps")(nodes, 0);
   assert.ok(park.classes.has("on") && airbag.classes.has("on"));
+});
+
+test("gauge note: beside the figure when it fits, under it otherwise", () => {
+  const fitsBeside = run("fitsBeside");
+  assert.equal(fitsBeside(60, 100, 200, 13), true);
+  assert.equal(fitsBeside(60, 128, 200, 13), false);
+  assert.equal(fitsBeside(60, 127, 200, 13), true);
 });

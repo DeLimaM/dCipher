@@ -1111,7 +1111,8 @@ def test_titre_de_la_page():
 
 
 def test_polices_embarquees_avec_licence():
-    assert "SIL Open Font License" in (webserver.STATIC_DIR / "Barlow.LICENSE").read_text(encoding="utf-8")
+    for licence in ("B612.LICENSE", "DSEG7.LICENSE"):
+        assert "SIL Open Font License" in (webserver.STATIC_DIR / licence).read_text(encoding="utf-8")
     assert not list(webserver.STATIC_DIR.glob("uPlot*"))  # home-made canvas drawing: no more library
 
 
@@ -1402,7 +1403,8 @@ def test_polices_embarquees(serveur):
         assert f'url("/{nom}.woff2")' in feuille
         status, body, kind = get(serveur, f"/{nom}.woff2")
         assert status == 200 and kind == "font/woff2" and body[:4] == b"wOF2"
-    assert "SIL Open Font License" in (webserver.STATIC_DIR / "Barlow.LICENSE").read_text(encoding="utf-8")
+    for licence in ("B612.LICENSE", "DSEG7.LICENSE"):
+        assert "SIL Open Font License" in (webserver.STATIC_DIR / licence).read_text(encoding="utf-8")
 
 
 def test_echelle_de_l_interface_selon_la_fenetre():
