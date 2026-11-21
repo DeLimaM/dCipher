@@ -36,7 +36,8 @@ on canvas by `viewer/web/plot.js` and `gauges.js`. Databases opened with `mode=r
   pedals, engine, fuel, temperatures, chassis, electrical, trip computer, eco coaching): one card each, named in full
   with its icon and badge, one curve, clickable min and max. The page scrolls inside the view. Last, the **States**
   section, one text chip per state (gear, pedal switches, lights, doors, A/C...), led by a large icon over both lines:
-  the Sandero 2 cluster telltale when there is one (lights, indicators, (!) handbrake, ABS, seatbelt, low fuel),
+  the Sandero 2 cluster telltale when there is one (lights, indicators, (!) handbrake, ABS, seatbelt, low fuel,
+  engine, preheating, oil, coolant, battery, airbag, ESC, particulate filter, SERVICE / STOP shown as "!"),
   otherwise the usual pictogram. A chip whose value stands out (pressed, open, on, `on` in the catalogue) gets a darker
   border, a darker icon and a "●" before the text; a value without a label shows "–"; the full name is in the tooltip.
 - **Stats**: key figures, time per band (rpm, speed, pedal, boost; empty leading and trailing bands hidden),

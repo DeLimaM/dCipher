@@ -170,5 +170,17 @@ broadcast:
   - {name: position_lights, label: Position lights, can_id: 0x5DE, bytes: 1, formula: "(A>>2)&1", unit: "1=on"}  # PositionLightsDisplay
   - {name: blinker_lamps, label: Indicator lamps, can_id: 0x5DE, bytes: 1, formula: "(A>>5)&7", unit: "0=off 1=left 2=right 3=both"}  # FlashingIndicatorStatusDisplay
   # RearWiperStatus (0x5DE byte 8) is not decoded: this car always sends 1 there, rear wiper running or not.
+  # Cluster telltales as sent on the bus, read by the dashboard.
+  - {name: mil_lamp, label: Engine malfunction lamp, can_id: 0x66A, bytes: 1, formula: "(A>>3)&15", unit: "0=off 3=on", status: unseen}  # MILLamp
+  - {name: preheat_lamp, label: Diesel preheating lamp, can_id: 0x66A, bytes: 1, formula: "A>>7", unit: "1=on", status: unseen}  # DieselPreHeating
+  - {name: coolant_warning, label: Coolant temperature warning, can_id: 0x66A, bytes: 3, formula: "(C>>4)&1", unit: "1=on", status: unseen}  # WarningWaterTemp
+  - {name: dpf_warning, label: Particulate filter warning, can_id: 0x66A, bytes: 3, formula: "(C>>2)&1", unit: "1=clogged", status: unseen}  # ParticulateFilterState
+  - {name: oil_pressure_warning, label: Oil pressure warning, can_id: 0x41A, bytes: 3, formula: "C>>7", unit: "1=on", status: unseen}  # OilPressureWarning_ECM
+  - {name: lamp_check, label: Cluster lamp check, can_id: 0x4F8, bytes: 2, formula: "(B>>3)&1", unit: "1=in progress", status: unseen}  # ClusterDrivenLampsAutoCheck
+  - {name: airbag_lamp, label: Airbag fault lamp, can_id: 0x4F8, bytes: 2, formula: "B>>6", unit: "0=off 1-2=fault 3=not used", status: unseen}  # AIRBAGMalfunctionLampState
+  - {name: abs_fault, label: ABS fault display, can_id: 0x666, bytes: 1, formula: "(A>>3)&1", unit: "1=fault", status: unseen}  # ABSInDefaultDisplayRequest
+  - {name: esp_fault, label: ESC fault display, can_id: 0x666, bytes: 1, formula: "(A>>6)&1", unit: "1=fault", status: unseen}  # ESPInDefaultDisplayRequest
+  - {name: battery_warning, label: Battery warning, can_id: 0x6FB, bytes: 2, formula: "(B>>3)&3", unit: "0=off 1=check 2=red alert 3=both", status: unseen}  # BatteryWarningState
+  - {name: vehicle_warning, label: Vehicle warning (SERVICE / STOP), can_id: 0x6FB, bytes: 2, formula: "B>>6", unit: "0=off 1=service 2=stop 3=both", status: unseen}  # GlobalVehicleWarningState
   - {name: ac_compressor, label: A/C compressor clutch, can_id: 0x1F6, bytes: 3, formula: "(C>>5)&1", unit: "1=engaged", status: unseen}  # ACCompClutchActivation
   - {name: engine_fan, label: Engine fan request, can_id: 0x1F6, bytes: 1, formula: "A>>6", unit: "0=off 1=low 2=mid 3=high", status: unseen}  # EngineFanSpeedRequest

@@ -145,6 +145,30 @@ STATES: tuple[dict[str, Any], ...] = (
     _s("ac_compressor", "A/C compressor clutch", "ac_compressor", {0: "Off", 1: "Engaged"}, (1,)),
     _s("engine_fan", "Engine fan request", "engine_fan", {0: "Off", 1: "Low", 2: "Mid", 3: "High"}, (1, 2, 3)),
     _s("washer", "Windscreen washer", "washer", {1: "No", 2: "Washing"}, (2,)),
+    # Cluster telltales.
+    _s("mil", "Engine malfunction lamp", "mil_lamp", {0: "Off", 3: "On"}, (3,)),
+    _s("preheat", "Diesel preheating lamp", "preheat_lamp", OFF_ON, (1,)),
+    _s("coolant_warning", "Coolant temperature warning", "coolant_warning", OFF_ON, (1,)),
+    _s("dpf_warning", "Particulate filter warning", "dpf_warning", {0: "Off", 1: "Clogged"}, (1,)),
+    _s("oil_warning", "Oil pressure warning", "oil_pressure_warning", OFF_ON, (1,)),
+    _s("lamp_check", "Cluster lamp check", "lamp_check", {0: "No", 1: "In progress"}, (1,)),
+    _s("airbag", "Airbag fault lamp", "airbag_lamp", {0: "Off", 1: "Fault", 2: "Fault"}, (1, 2)),
+    _s("abs_fault", "ABS fault", "abs_fault", {0: "No", 1: "Fault"}, (1,)),
+    _s("esp_fault", "ESC fault", "esp_fault", {0: "No", 1: "Fault"}, (1,)),
+    _s(
+        "battery_warning",
+        "Battery warning",
+        "battery_warning",
+        {0: "Off", 1: "Check", 2: "Red alert", 3: "Check + red"},
+        (1, 2, 3),
+    ),
+    _s(
+        "vehicle_warning",
+        "Vehicle warning",
+        "vehicle_warning",
+        {0: "Off", 1: "Service", 2: "Stop", 3: "Service + stop"},
+        (1, 2, 3),
+    ),
 )
 
 
