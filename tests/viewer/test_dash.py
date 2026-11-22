@@ -606,17 +606,17 @@ def test_chaque_mesure_a_un_type_connu_et_une_echelle_valide():
 
 def test_statuts_apres_les_trajets_du_07_11(defs):
     statuts = defs.statuses()
-    assert statuts["soot_g"] == "unverified" and statuts["regen_ok"] == "unverified" and statuts["oil_pid"] == "refuted"
-    assert statuts["oil_temp"] == "refuted"
+    assert statuts["soot_g"] == "unverified" and statuts["regen_ok"] == "unverified"
     valides = ("fuel_qty_mg", "fuel_inj_lh", "torque_nm", "boost_mbar", "fuel_counter", "speed", "lat_g", "long_g")
     for valide in (*valides, "brake_pressure"):  # brake pressure: follows the pedal, labelled test at standstill
         assert valide not in statuts
 
 
-def test_aucune_temperature_d_huile_presentee():
-    """DID 2007 and PID 0x5C both follow the coolant: diagnostics only."""
+def test_aucune_temperature_d_huile_ni_presentee_ni_interrogee(defs):
+    """DID 2007 and PID 0x5C both follow the coolant: neither polled nor shown."""
     assert "oil" not in measures.MEASURE_BY_ID
-    assert {"oil_pid", "oil_temp"} <= measures.DIAGNOSTIC_ONLY
+    assert not {"oil_pid", "oil_temp"} & measures.DIAGNOSTIC_ONLY
+    assert not {s.ident for s in defs.signals} & {0x5C, 0x2007}
     sources = {s["s"] for m in measures.MEASURES for s in m["sources"]}
     assert not sources & {"oil_pid", "oil_temp"}
 
@@ -703,9 +703,8 @@ def test_frein_plafonne_dans_les_statistiques():
     assert lignes["brake"]["median"] == 100 and lignes["brake"]["mean"] == 100
 
 
-def test_22bd_n_est_plus_interroge_et_5c_l_est(defs):
+def test_22bd_n_est_plus_interroge(defs):
     assert "eco_request" not in {s.name for s in defs.signals}
-    assert defs.signal_for(0x01, 0x5C).name == "oil_pid"
 
 
 def test_debit_du_compteur_converti_en_litres_par_heure():

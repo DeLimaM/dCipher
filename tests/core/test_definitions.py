@@ -103,6 +103,7 @@ def test_definitions_reelles_lisent_le_maximum_de_pression_collecteur():
     assert signal.ident == 0x4F
     assert signal.nbytes == 4
     assert signal.formula(byte_variables(bytes([0, 0, 0, 255]))) == 2550
+    assert signal.period == 65.535  # a constant: the longest period the board accepts
 
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
@@ -503,7 +504,6 @@ def test_min_period_de_broadcast():
         (0x2401, "boost_mbar", "03F2", 1010.0),
         (0x2402, "boost_sp_hpa", "0406", 1030.0),
         (0x240B, "map_mbar", "03F2", 1010.0),
-        (0x2007, "oil_temp", "0DC0", 79.0),
         (0x242C, "soot_g", "04D2", 12.34),
         (0x2481, "regen_ok", "07", 7.0),
     ],
