@@ -1602,7 +1602,7 @@ def test_trames_diffusees_avant_le_pid_et_mesures_continues_lissees():
     premieres = {m["id"]: m["sources"][0]["s"] for m in measures.MEASURES}
     assert premieres["speed"] == "speed_can" and premieres["rpm"] == "rpm_can" and premieres["torque"] == "torque_can"
     lisses = {m["id"] for m in measures.MEASURES if m.get("smooth")}
-    assert lisses == {"speed", "rpm", "power", "torque"}
+    assert lisses == {"speed", "rpm", "power", "torque", "boost", "boost_sp"}
     for mesure in measures.MEASURES:
         if mesure.get("smooth"):
             assert not mesure.get("state") and not any("valid" in s or "skip" in s for s in mesure["sources"])

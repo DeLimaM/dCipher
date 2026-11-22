@@ -304,6 +304,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "digits": 2,
         "range": (-0.2, 1.6),
         "sources": [{"s": "boost_rel_bar"}, {"s": "boost_kpa", "k": 0.01}],
+        "smooth": True,
     },
     {
         "id": "boost_sp",
@@ -315,6 +316,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "digits": 2,
         "range": (-0.2, 1.6),
         "sources": [{"s": "boost_sp_rel_bar"}],
+        "smooth": True,
     },
     {
         "id": "rail",

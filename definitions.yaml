@@ -12,7 +12,7 @@
 # A quantity that a broadcast frame already carries is not polled: engine speed, vehicle speed, coolant, ambient
 # temperature, pedal, torque and fuel level come from the bus (section `broadcast`), more often and without a request.
 
-version: "2026-11-22.1"
+version: "2026-11-22.2"
 
 ecu:
   tx_id: 0x7E0    # engine ECU, physical addressing
@@ -41,8 +41,8 @@ signals:
   # DDT database, closest file EDC17C84_170B_700_7D0…; version 7H00 missing from every database:
   # a reading keeps its status until it has been checked against a reference on the car.
   - {name: fuel_qty_mg,  label: Total injected fuel,   uds_did: 0x2806, bytes: 2, formula: "(A*256+B)*0.01", unit: mg/stroke, period: 1.0}
-  - {name: boost_mbar,   label: Boost pressure (DDT), uds_did: 0x2401, bytes: 2, formula: "A*256+B",  unit: mbar,   period: 1.0}
-  - {name: boost_sp_hpa, label: Boost setpoint, uds_did: 0x2402, bytes: 2, formula: "A*256+B",     unit: hPa,    period: 1.0}
+  - {name: boost_mbar,   label: Boost pressure (DDT), uds_did: 0x2401, bytes: 2, formula: "A*256+B",  unit: mbar,   period: 0.2}
+  - {name: boost_sp_hpa, label: Boost setpoint, uds_did: 0x2402, bytes: 2, formula: "A*256+B",     unit: hPa,    period: 0.5}
   - {name: map_mbar,     label: Manifold pressure (DDT),    uds_did: 0x240B, bytes: 2, formula: "A*256+B",      unit: mbar,   period: 5.0}
   # "Oil temperature" for the database, but follows the coolant: not an oil measurement.
   - {name: oil_temp,     label: "DID 2007 temperature (tracks coolant, not oil)", uds_did: 0x2007, bytes: 2, formula: "(A*256+B-2730)/10", unit: °C, period: 5.0, status: refuted}
