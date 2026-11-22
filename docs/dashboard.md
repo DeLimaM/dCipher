@@ -90,7 +90,10 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
   same frame: records instead of the trip in time, the week and the trips cloud instead of the g-g diagram and
   driver actions ([all-trips.md](all-trips.md)).
 - **Diagnostics** (link icon, second click = back): samples, misses, refusals, error frames, definitions version (and
-  the `redecode` command if it changed), every raw signal in its original unit, events.
+  the `redecode` command if it changed), every raw signal in its original unit, events. The signals table sorts by a
+  click on a column header (names A to Z first, figures largest first, a second click reverses; missing values stay
+  last) and keeps the rows whose label, name, unit, source or status hold every word of the filter field (Esc clears
+  it). Sort and filter carry over from one trip to the next.
 - **Clutch**: the car only has two on/off switches. The clutch bar and card read the floor switch `clutch_full`:
   0 % released, 100 % pressed to the floor, nothing in between (title "floor switch"). `clutch_touch` is a state.
 

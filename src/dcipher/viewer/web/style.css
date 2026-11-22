@@ -336,11 +336,20 @@ th:first-child, td:first-child, td.left, th.left { text-align: left; }
 td.muted { color: var(--ink3); }
 td.wrap { white-space: normal; min-width: 18em; }
 .tag { font-size: .75rem; color: var(--ink3); border: 1px solid var(--line); border-radius: .4em; padding: 0 .35em; margin-left: .4em; }
+/* Signals table: sort by a column header, filter field at the right of the title. */
+.panel h4 .count { color: var(--ink3); font-size: .85rem; white-space: nowrap; }
+.panel h4 .filter { margin-left: auto; width: min(18em, 50%); min-width: 0; font: inherit; font-size: .88rem; color: var(--ink); background: var(--surface2);
+  border: 1px solid var(--line); border-radius: .55em; padding: .3em .6em; }
+.panel h4 .filter:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+table.sortable th button { font-weight: 500; color: inherit; display: inline-flex; align-items: center; gap: .3em; white-space: nowrap; }
+table.sortable th[aria-sort="ascending"] button, table.sortable th[aria-sort="descending"] button { color: var(--ink); font-weight: 600; }
+.sortmark { font-size: .7em; min-width: 1em; }
 
 /* Hover styles only with a real pointer: on a touch screen they would stay after a tap. */
 @media (hover: hover) {
   .scope button:not([aria-pressed="true"]):not(:disabled):hover, button.chip:hover, .trip:not([aria-current="true"]):hover { background: var(--surface2); }
   .iconbtn:not(:disabled):hover { background: var(--surface2); border-color: var(--line); }
+  table.sortable th button:hover { color: var(--ink); text-decoration: underline dotted; text-underline-offset: .2em; }
   .jump[data-t]:not([data-t=""]):hover b, button.jump:hover { text-decoration: underline dotted; text-underline-offset: .2em; }
 }
 
