@@ -37,8 +37,8 @@ from .timeseries import CounterRate
 STATIC_DIR = Path(__file__).resolve().parent / "web"
 
 
-# Embedded fonts (B612, DSEG7; OFL licences: B612.LICENSE, DSEG7.LICENSE): no network in the car.
-FONTS = ("b612-400", "b612-700", "dseg7-700")
+# Embedded fonts (B612; OFL licence: B612.LICENSE): no network in the car.
+FONTS = ("b612-400", "b612-700")
 SCRIPTS = (
     "theme",
     "base",

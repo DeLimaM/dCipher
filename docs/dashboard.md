@@ -26,32 +26,32 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
 
 ## Pages
 
-- **Dashboard** (`dash.js`, `cluster.js`): on the left, the **instrument cluster** drawn after the Sandero 2 one, dark
-  in both themes like the real binnacle (its colours are its own, on `.binnacle`): rev counter 0 to 7000 rpm without a
-  red zone, speedometer 0 to 220 km/h labelled on the odd tens, trip computer face. Each needle carries a notch at the
-  maximum of the window or selection.
-  - **Telltales** (`LAMPS`) sit in the pods, warnings in the rev counter, lights and indicators in the speedometer, ESC
-    and fuel around the trip computer. Off, they are barely visible; info lamps glow as an outline, warnings are
-    filled, red ones get a double ring, so the severity never rests on the hue alone. Their symbols follow the
-    owner's handbook. The multifunction lamp is the framed trace, amber for SERVICE and red for STOP
-    (`vehicle_warning`); the door lamp lights for any door, the
-    tailgate or the bonnet. While the cluster runs its lamp check (`lamp_check`), every lamp lights up and the
-    display shows 88.8, as in the car. A lamp whose signal is missing from the trip stays dimmer and says so in its
-    tooltip (older trips: `redecode`).
-  - **Trip computer**: one page at a time, a click on the display (or Enter) goes to the next one, like the button at
-    the end of the stalk (`LCD_PAGES`): instant consumption (shown above 30 km/h), average consumption, range,
-    distance, fuel used, average speed, distance to the oil change. Averages, distance and fuel are the car's own,
-    since its trip computer was last reset, not the open trip's. The range is computed (fuel in the tank over that
-    average): the car's own figure is not on the bus. Always shown: odometer, outside temperature, gear shift
-    arrows and the fuel level in 10 blocks for the 50 L tank.
+- **Dashboard** (`dash.js`, `cluster.js`): on the left, the car's own instruments as cards, like the rest of the
+  interface and in both themes: rev counter 0 to 7000 rpm without a red zone and speedometer 0 to 220 km/h, each a
+  240° dial whose arc fills up to the value, a notch at the maximum of the window or selection (`DIALS`).
+  - **Telltales** (`LAMPS`) in three fixed groups, Stop, Check and Lights (`LAMP_GROUPS`), each with its name. Off,
+    they are faint; a red warning is filled and ringed, an orange one filled, a light drawn as an outline in its
+    colour, so the severity never rests on the hue alone. The indicators sit in the speedometer's header, the gear
+    shift arrows in the rev counter's. Their symbols follow the owner's handbook. The multifunction lamp is the framed
+    trace, amber and named SERVICE, or red and named STOP (`vehicle_warning`); the door lamp lights for any door, the
+    tailgate or the bonnet. While the cluster runs its lamp check (`lamp_check`), every lamp lights up, as in the
+    car. A lamp whose signal is missing from the trip stays dimmer and says so in its tooltip (older trips:
+    `redecode`).
+  - **Trip computer**: all the pages of the car's one at once (`TRIP_ROWS`): instant consumption (shown above
+    30 km/h), average consumption, range, distance, fuel used, average speed, distance to the oil change. Averages,
+    distance and fuel are the car's own, since its trip computer was last reset, not the open trip's. The range is
+    computed (fuel in the tank over that average): the car's own figure is not on the bus. Below them, the fuel level
+    in 10 blocks for the 50 L tank (the last one hatched), the odometer and the outside temperature.
   - On the right, the **add-on gauges**, what the car does not show, one form each: boost manometer with the target
     as a hollow triangle (gap hatched while the turbo lags), coolant thermometer with the catalogue's warning and
     critical thresholds and the temperature at the start, voltmeter with the low threshold hatched and the battery
     current, consumption bar with the trip computer average as a notch and the flow in L/h, power and torque either
-    side of zero (engine braking hatched, requested torque as a notch, peak of the window with its instant),
+    side of zero (engine braking hatched, requested torque as a notch, peak of the window with its instant). Above
+    each of these four bars, the last 60 s of the measure up to the cursor, on the bar's scale (`drawRecent`), so the
+    card shows the trend and not only the value. Then the
     acceleration ball (lateral, longitudinal, ±0.6 g), clutch, brake and accelerator pedals and the engine load
     (hatched).
-  - Below, **up to 4 tracks** picked by clicking (or Enter) on a pod or a gauge, remembered by the browser
+  - Below, **up to 4 tracks** picked by clicking (or Enter) on a dial or a gauge, remembered by the browser
     (`dcipher-picked`); a track can overlay two measurements with the same unit (solid then dashed line, `PICK`).
     Each track gives min, median, mean and max of the window or selection; clicking min or max jumps to that
     instant.
@@ -140,9 +140,8 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
   page (`touch-action: pan-y`); a gesture taken over by scrolling neither selects nor moves the cursor. No text
   inflation in landscape on iOS (`-webkit-text-size-adjust`).
 - **Fonts**: B612 (drawn for aircraft cockpit displays) for text, figures and canvas labels: its figures share one
-  width, so live values do not jitter, and its point, comma and colon stay narrow. DSEG7 (seven segments) for the trip
-  computer figures. Embedded as woff2 (OFL licences, `B612.LICENSE`, `DSEG7.LICENSE`); a glyph missing from DSEG7
-  falls back to B612.
+  width, so live values do not jitter, and its point, comma and colon stay narrow. Embedded as woff2 (OFL licence,
+  `B612.LICENSE`).
 
 ## Tooltips
 

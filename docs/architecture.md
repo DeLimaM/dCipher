@@ -476,7 +476,7 @@ Classic scripts, no library and no build step, loaded in this order and sharing 
 ```mermaid
 flowchart LR
     T["theme.js<br/>theme, before the stylesheet"] --> B["base.js<br/>state, formats, measurements, icons, tooltips"]
-    B --> P["plot.js, cluster.js, gauges.js<br/>canvas drawing: tracks;<br/>cluster, gauges, overview, engine map"]
+    B --> P["plot.js, cluster.js, gauges.js<br/>canvas drawing: tracks;<br/>dials, gauges, overview, engine map"]
     P --> C["dash.js, stats.js,<br/>diagnostics.js<br/>page building"]
     C --> V["trips.js, view.js, pointer.js<br/>trips, page registry, rendering,<br/>link, live; pointer, selection"]
     V --> A["app.js<br/>startup"]
