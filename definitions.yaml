@@ -12,7 +12,7 @@
 # A quantity that a broadcast frame already carries is not polled: engine speed, vehicle speed, coolant, ambient
 # temperature, pedal, torque and fuel level come from the bus (section `broadcast`), more often and without a request.
 
-version: "2026-11-22.2"
+version: "2026-11-22.3"
 
 ecu:
   tx_id: 0x7E0    # engine ECU, physical addressing
@@ -26,16 +26,15 @@ poll:
   engine: {can_id: 0x186, first_byte: 0, bytes: 2, min_raw: 2400}
 
 signals:
-  # Non-standard scale: 0x4F byte D = 255, i.e. 2550 kPa at most, so 10 kPa per step.
+  # Non-standard scale: 0x4F byte D = 255, i.e. 2550 kPa at most, so 10 kPa per step. A constant: read when polling
+  # starts, then at the longest period the board accepts.
   - {name: map_kpa,      label: Manifold pressure,        obd_pid: 0x0B, bytes: 1, formula: "A*10",           unit: kPa,    period: 0.5}
-  - {name: map_max_kpa,  label: Manifold pressure, advertised maximum, obd_pid: 0x4F, bytes: 4, formula: "D*10",  unit: kPa,    period: 10.0}
+  - {name: map_max_kpa,  label: Manifold pressure, advertised maximum, obd_pid: 0x4F, bytes: 4, formula: "D*10",  unit: kPa,    period: 65.535}
   - {name: maf,          label: Air flow,                obd_pid: 0x10, bytes: 2, formula: "(A*256+B)/100",  unit: g/s,    period: 0.5}
   - {name: fuel_rate,    label: Fuel rate,            obd_pid: 0x5E, bytes: 2, formula: "(A*256+B)/20",   unit: L/h,    period: 0.5}
   - {name: load,         label: Calculated load,            obd_pid: 0x04, bytes: 1, formula: "A*100/255",      unit: "%",    period: 1.0}
   - {name: rail_kpa,     label: Rail pressure,           obd_pid: 0x23, bytes: 2, formula: "(A*256+B)*10",   unit: kPa,    period: 1.0}
   - {name: intake_temp,  label: Intake air temperature, obd_pid: 0x0F, bytes: 1, formula: "A-40",          unit: °C,     period: 2.0}
-  # Reported by the car as oil temperature, but follows the coolant: not an oil measurement.
-  - {name: oil_pid,      label: "PID 5C temperature (tracks coolant, not oil)", obd_pid: 0x5C, bytes: 1, formula: "A-40", unit: °C, period: 5.0, status: refuted}
   - {name: baro_kpa,     label: Barometric pressure,     obd_pid: 0x33, bytes: 1, formula: "A",              unit: kPa,    period: 10.0}
   - {name: battery,      label: ECU voltage,        obd_pid: 0x42, bytes: 2, formula: "(A*256+B)/1000", unit: V,      period: 5.0}
   # DDT database, closest file EDC17C84_170B_700_7D0…; version 7H00 missing from every database:
@@ -44,8 +43,6 @@ signals:
   - {name: boost_mbar,   label: Boost pressure (DDT), uds_did: 0x2401, bytes: 2, formula: "A*256+B",  unit: mbar,   period: 0.2}
   - {name: boost_sp_hpa, label: Boost setpoint, uds_did: 0x2402, bytes: 2, formula: "A*256+B",     unit: hPa,    period: 0.5}
   - {name: map_mbar,     label: Manifold pressure (DDT),    uds_did: 0x240B, bytes: 2, formula: "A*256+B",      unit: mbar,   period: 5.0}
-  # "Oil temperature" for the database, but follows the coolant: not an oil measurement.
-  - {name: oil_temp,     label: "DID 2007 temperature (tracks coolant, not oil)", uds_did: 0x2007, bytes: 2, formula: "(A*256+B-2730)/10", unit: °C, period: 5.0, status: refuted}
   - {name: soot_g,       label: DPF soot mass,  uds_did: 0x242C, bytes: 2, formula: "(A*256+B)/100", unit: g,     period: 10.0, status: unverified}
   - {name: regen_ok,     label: Successful DPF regenerations,     uds_did: 0x2481, bytes: 1, formula: "A",            unit: "",     period: 10.0, status: unverified}
 

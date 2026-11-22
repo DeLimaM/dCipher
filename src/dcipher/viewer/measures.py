@@ -527,8 +527,6 @@ DIAGNOSTIC_ONLY = frozenset(
         "map_kpa",
         "map_max_kpa",
         "map_mbar",
-        "oil_pid",
-        "oil_temp",
         "regen_ok",
         "vehicle_minutes",
     }
