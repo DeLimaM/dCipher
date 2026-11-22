@@ -5,8 +5,8 @@
  * the board uses it as long as it has not received one. */
 #define TC_POLL_PLAN_DEFAULT \
     "dcipher-poll 1\n" \
-    "etag 35f545cedac39f96\n" \
-    "version 2026-11-22.1\n" \
+    "etag 1f78d69bd758195f\n" \
+    "version 2026-11-22.2\n" \
     "ecu 7E0 7E8 55\n" \
     "timing 50 200\n" \
     "engine 186 0 2 2400\n" \
@@ -21,8 +21,8 @@
     "req 01 33 10000\n" \
     "req 01 42 5000\n" \
     "req 22 2806 1000\n" \
-    "req 22 2401 1000\n" \
-    "req 22 2402 1000\n" \
+    "req 22 2401 200\n" \
+    "req 22 2402 500\n" \
     "req 22 240B 5000\n" \
     "req 22 2007 5000\n" \
     "req 22 242C 10000\n" \

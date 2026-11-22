@@ -43,6 +43,16 @@ def test_liste_des_definitions_du_projet():
     assert re.fullmatch(r"[0-9a-f]{16}", plan["etag"])
 
 
+def test_charge_des_definitions_du_projet_sous_le_plafond_de_la_carte():
+    """Requests per second asked by the project's list: below what min_interval lets the board send, so every
+    request keeps its period; boost polled at 5 Hz for the dashboard's gauge."""
+    plan = poll_plan(load(ROOT / "definitions.yaml"))
+    rate = sum(1000 / r["period_ms"] for r in plan["requests"])
+    assert rate < 1000 / plan["min_interval_ms"]
+    periods = {r["name"]: r["period_ms"] for r in plan["requests"]}
+    assert periods["boost_mbar"] == 200 and periods["boost_sp_hpa"] == 500
+
+
 def test_requetes_et_periodes():
     plan = poll_plan(parse(BASE + SIGNALS))
     assert plan["requests"] == [
