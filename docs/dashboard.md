@@ -47,8 +47,8 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
     critical thresholds and the temperature at the start, voltmeter with the low threshold hatched and the battery
     current, consumption bar with the trip computer average as a notch and the flow in L/h, power and torque either
     side of zero (engine braking hatched, requested torque as a notch, peak of the window with its instant). Above
-    each of these four bars, the last 60 s of the measure up to the cursor, on the bar's scale (`drawRecent`), so the
-    card shows the trend and not only the value. Then the
+    each of these four bars, an unlabelled curve of the last 60 s of the measure up to the cursor, on the bar's scale
+    (`drawRecent`), so the card shows the trend and not only the value. Then the
     acceleration ball (lateral, longitudinal, ±0.6 g), clutch, brake and accelerator pedals and the engine load
     (hatched).
   - Below, **up to 4 tracks** picked by clicking (or Enter) on a dial or a gauge, remembered by the browser
