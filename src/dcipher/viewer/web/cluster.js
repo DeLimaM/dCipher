@@ -256,9 +256,12 @@ function drawRecent(ctx, id, w, y0, labelY, [low, high], side) {
   note(ctx, side, x1, labelY, "right");
   const line = resolve(id);
   if (!line || bottom - top < 1.5 * REM) return;
-  ctx.fillStyle = C.ink3;
-  ctx.textAlign = "left";
-  ctx.fillText(`last ${RECENT_S} s`, x0, labelY);
+  const label = `last ${RECENT_S} s`; // left out when the note needs the whole line
+  if (!side || fitsBeside(x0 + ctx.measureText(label).width, ctx.measureText(side).width, x1, 0.8 * REM)) {
+    ctx.fillStyle = C.ink3;
+    ctx.textAlign = "left";
+    ctx.fillText(label, x0, labelY);
+  }
   const t1 = cursorT(), t0 = t1 - RECENT_S;
   const X = (t) => x0 + ((t - t0) / RECENT_S) * (x1 - x0);
   const Y = (v) => bottom - ((clamp(v, low, high) - low) / (high - low)) * (bottom - top);

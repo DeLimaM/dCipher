@@ -136,6 +136,25 @@ test("bar gauges: the bar and its scale at the bottom, the recent curve above th
   assert.equal(geo.X(500), geo.X(90)); // held at the end of the scale
 });
 
+test("recent curve: its label only when the note leaves room for it", () => {
+  // plot.js helpers the curve relies on, reduced to what this test looks at
+  run("var C = {}; var cursorT = () => 100; var tracePoints = () => []; var strokeSegments = () => {}; var drawZones = () => {}; var font = () => ''; var colorOf = () => '';");
+  trip({ v: 14 }, { battery: measure("v") });
+  const texts = [];
+  const ctx = {
+    fillText: (text) => texts.push(text), measureText: (text) => ({ width: text.length * 6 }), fillRect() {}, beginPath() {}, rect() {}, clip() {}, save() {}, restore() {},
+  };
+  const drawRecent = run("drawRecent");
+  drawRecent(ctx, "battery", 200, 150, 50, [11, 15.5], "low 11.8");
+  assert.deepEqual(texts, ["low 11.8", "last 60 s"]);
+  texts.length = 0;
+  drawRecent(ctx, "battery", 200, 150, 50, [11, 15.5], "↑ 152 Nm at 09:34 and more");
+  assert.deepEqual(texts, ["↑ 152 Nm at 09:34 and more"]);
+  texts.length = 0;
+  drawRecent(ctx, "battery", 200, 80, 50, [11, 15.5], "low 11.8"); // too short for a curve: the note only
+  assert.deepEqual(texts, ["low 11.8"]);
+});
+
 test("gauge note: beside the figure when it fits, under it otherwise", () => {
   const fitsBeside = run("fitsBeside");
   assert.equal(fitsBeside(60, 100, 200, 13), true);
