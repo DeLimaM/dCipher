@@ -8,10 +8,10 @@
   --c-speed: #1a6ae0; --c-rpm: #8c3fd6; --c-power: #2d8a34; --c-pedal: #d6336c;
   --c-fuel: #e8590c; --c-pressure: #0e8f83; --c-temperature: #d12c2c; --c-neutral: #58687d;
   --alert: #d12c2c;
+  --tt-red: #d12c2c; --tt-amber: #e9a100; --tt-green: #2d8a34; --tt-blue: #1a6ae0; --tt-on-amber: #1d1400;
   --shadow: 0 1px 2px rgba(15,23,32,.06);
   --font: "B612", system-ui, -apple-system, "Segoe UI", sans-serif;
   --num: "B612", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --lcd: "DSEG7", "B612", system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -21,6 +21,7 @@
     --c-speed: #3987e5; --c-rpm: #a773e6; --c-power: #2faa3c; --c-pedal: #d55181;
     --c-fuel: #d95926; --c-pressure: #199e8a; --c-temperature: #e66767; --c-neutral: #8fa1b6;
     --alert: #e66767;
+    --tt-red: #e14b4b; --tt-amber: #f0b429; --tt-green: #35b345; --tt-blue: #4a93f0; --tt-on-amber: #1d1400;
     --shadow: none;
   }
 }
@@ -31,14 +32,14 @@
   --c-speed: #3987e5; --c-rpm: #a773e6; --c-power: #2faa3c; --c-pedal: #d55181;
   --c-fuel: #d95926; --c-pressure: #199e8a; --c-temperature: #e66767; --c-neutral: #8fa1b6;
   --alert: #e66767;
+  --tt-red: #e14b4b; --tt-amber: #f0b429; --tt-green: #35b345; --tt-blue: #4a93f0; --tt-on-amber: #1d1400;
   --shadow: none;
 }
 
 /* B612, drawn for aircraft cockpit displays; its figures share one width, its punctuation stays narrow (OFL:
-   B612.LICENSE). DSEG7, seven segments, for the trip computer figures (OFL: DSEG7.LICENSE). Embedded: no network. */
+   B612.LICENSE). Embedded: no network. */
 @font-face { font-family: "B612"; font-weight: 400; font-display: swap; src: url("/b612-400.woff2") format("woff2"); }
 @font-face { font-family: "B612"; font-weight: 700; font-display: swap; src: url("/b612-700.woff2") format("woff2"); }
-@font-face { font-family: "DSEG7"; font-weight: 700; font-display: swap; src: url("/dseg7-700.woff2") format("woff2"); }
 
 /* The whole interface follows the window: 1rem = 16 px at 1920×1080 and 1920×1200, 19 px at 2560×1440,
    14 px on phones. */
@@ -126,52 +127,48 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 
 /* ---------- dashboard: cluster and add-on gauges on top, then the tracks ---------- */
 .a-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "bn gauges" "strips strips"; gap: .8em; padding: .8em 1em; }
-/* The binnacle stays dark in both themes, like the real instrument; its colours are its own. */
-.binnacle {
-  grid-area: bn; min-width: 0; color: var(--bn-ink);
-  --bn-bg: #111517; --bn-face: #050708; --bn-ring: #78858b; --bn-ring2: #22292d; --bn-ink: #f1f4ef; --bn-ink2: #9aa6a0; --bn-mark: #4d8dff;
-  --bn-lcd: #0b171b; --bn-lcd-ink: #e6f1f4; --bn-ghost: rgba(230,241,244,.1);
-  --c-speed: #3987e5; --c-rpm: #a773e6; --tt-green: #3ccf5a; --tt-amber: #ff9f1a; --tt-red: #ff4d4d; --tt-blue: #4d8dff;
-  background: radial-gradient(120% 140% at 50% 0%, #1c2226 0%, var(--bn-bg) 62%); border-radius: 3em 3em 1.4em 1.4em; padding: 1em 1.1em .9em;
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr); grid-template-areas: "tach speed lcd"; align-items: center; justify-items: center;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 0 0 1px #000;
-}
-.pod { position: relative; aspect-ratio: 1; container-type: inline-size; width: min(100%, 19rem); }
-.p-tach { grid-area: tach; } .p-speed { grid-area: speed; width: min(100%, 24rem); } .p-lcd { grid-area: lcd; }
-.pod canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.pod.pick.on { outline: none; }
-.pod.pick.on::after { content: ""; position: absolute; left: 42%; right: 42%; bottom: -.45em; height: 3px; border-radius: 2px; background: var(--bn-ink); }
-/* Telltales: off, barely visible as under the glass; on, info lamps glow as an outline, warnings are filled and red
-   ones get a double ring. Sizes follow the pod (container units). */
-.pl { position: absolute; display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start; gap: .8cqw; pointer-events: none; }
-.pl-bot { left: 28%; right: 28%; top: 64%; }
-.pl-top { left: 28%; right: 28%; top: 21%; }
-.pl-arrows { left: 32%; right: 32%; top: 29%; justify-content: space-between; }
-.pl-lcd { top: 69%; }
-.lamp { width: 8cqw; height: 8cqw; display: grid; place-items: center; border-radius: 1.8cqw; color: var(--bn-ink2); opacity: .12; pointer-events: auto; }
-.lamp .ic { width: 6.2cqw; height: 6.2cqw; }
-.lamp.nodata { opacity: .05; }
-.lamp.on { opacity: 1; }
-.lamp.info.on { color: var(--tt); filter: drop-shadow(0 0 1.2cqw var(--tt)); }
-.lamp.warn.on { background: var(--tt); color: var(--bn-face); }
-.lamp.warn.on.red { box-shadow: 0 0 0 .55cqw var(--bn-face), 0 0 0 1.1cqw var(--tt); }
-/* Trip computer: one page at a time, odometer and outside temperature below, fuel in blocks on the right. */
-.lcd { position: absolute; left: 18%; right: 18%; top: 34%; height: 31%; background: var(--bn-lcd); color: var(--bn-lcd-ink); border-radius: 2cqw; text-align: left;
-  box-shadow: inset 0 0 0 .4cqw #000; padding: 3cqw 3.4cqw; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2.6cqw; }
-.lcd .main { display: grid; align-content: space-between; min-width: 0; }
-.lrow { display: flex; justify-content: space-between; align-items: flex-end; gap: 1.6cqw; }
-.lrow.end { justify-content: flex-end; }
-.lnum { font-family: var(--lcd); font-weight: 700; line-height: 1; white-space: nowrap; }
-.l-big { font-size: 10.5cqw; } .l-sm { font-size: 4.6cqw; }
-.ltag { font-family: var(--num); font-size: 3.5cqw; letter-spacing: .06em; opacity: .8; white-space: nowrap; }
-.fuelcol { display: flex; flex-direction: column-reverse; gap: .65cqw; align-items: center; }
-.fuelcol i { width: 4.2cqw; height: 1.55cqw; background: var(--bn-ghost); }
-.fuelcol i.on { background: var(--bn-lcd-ink); }
-.fuelcol .ic { width: 4.6cqw; height: 4.6cqw; margin-top: .6cqw; }
-.gsi { display: inline-flex; gap: 1cqw; align-items: center; }
-.gsi > span { display: grid; color: var(--bn-lcd-ink); opacity: .1; }
-.gsi .ic { width: 4.4cqw; height: 4.4cqw; }
-.gsi .on { opacity: 1; }
+/* Dials, trip computer and telltales: cards like the rest of the interface, in both themes. */
+.a-cluster { grid-area: bn; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .92fr); grid-template-rows: auto auto; gap: .8em; }
+.dialcard { display: flex; flex-direction: column; padding: .5em .6em .3em; }
+.dialcard canvas { width: 100%; aspect-ratio: 220 / 196; max-height: 15em; display: block; margin: auto; }
+.syms { margin-left: auto; display: flex; gap: .3em; }
+/* Telltales: off, faint; on, a red warning filled and ringed, an orange one filled, a light as an outline in its
+   colour. The tile's look carries the severity, not the hue alone. */
+.lamp.sym { display: grid; color: var(--ink3); opacity: .2; }
+.lamp.sym .ic { width: 1.5em; height: 1.5em; }
+.lamp.sym.on { opacity: 1; color: var(--tt); }
+.lamp.sym.nodata { opacity: .08; }
+.a-tt { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 7fr) 1px minmax(0, 7fr) 1px minmax(0, 6fr); gap: 0 .9em; padding: .45em .8em .3em; }
+.ttg { display: grid; gap: .3em; min-width: 0; align-content: start; }
+.ttn { font-size: .66rem; letter-spacing: .08em; text-transform: uppercase; color: var(--ink3); }
+.ttsep { background: var(--line); }
+.lamps { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .15em; }
+.lamp:not(.sym) { min-width: 0; display: grid; justify-items: center; gap: .2em; }
+.lamp .tile { width: 2.2em; height: 2.2em; border-radius: .5em; display: grid; place-items: center; color: var(--ink3); opacity: .22; border: 1.5px solid transparent; }
+.lamp .tile .ic { width: 1.55em; height: 1.55em; }
+.lamp .nm { font-size: .58rem; color: var(--ink3); text-align: center; line-height: 1.15; min-height: 2.3em; }
+.lamp.on .tile { opacity: 1; }
+.lamp.on .nm { color: var(--ink); font-weight: 700; }
+.lamp.warn.on .tile { background: var(--tt); color: var(--tt-on-amber); }
+.lamp.warn.red.on .tile { color: #fff; box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--tt); }
+.lamp.info.on .tile { color: var(--tt); border-color: var(--tt); background: color-mix(in srgb, var(--tt) 10%, transparent); }
+.lamp.nodata .tile { opacity: .08; }
+/* Trip computer: all its values at once, the fuel in blocks as in the car. */
+.a-trip { display: grid; grid-template-rows: auto 1fr auto auto; gap: .45em; padding: .5em .8em .6em; }
+.tcgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .35em .8em; align-content: start; }
+.tcgrid > div { display: grid; gap: .1em; padding-bottom: .3em; border-bottom: 1px solid var(--grid); min-width: 0; }
+.tcgrid > div > span { font-size: .64rem; letter-spacing: .06em; color: var(--ink3); white-space: nowrap; }
+.tcgrid b { font-family: var(--num); font-weight: 700; font-size: 1.1rem; white-space: nowrap; }
+.tcgrid b small { font-size: .66rem; color: var(--ink3); font-weight: 400; margin-left: .25em; }
+.tcgrid .hero { grid-column: 1 / 3; }
+.tcgrid .hero b { font-size: 1.6rem; }
+.fuelbar { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .5em; color: var(--c-fuel); }
+.blocks { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; height: .85em; }
+.blocks i { background: var(--grid); border-radius: 2px; }
+.blocks i.on { background: var(--c-fuel); }
+.blocks i.low { background: repeating-linear-gradient(135deg, var(--c-fuel) 0 3px, transparent 3px 6px); box-shadow: inset 0 0 0 1px var(--c-fuel); }
+.fuelbar b { color: var(--ink); font-size: .9rem; white-space: nowrap; }
+.tcfoot { display: flex; justify-content: space-between; gap: .6em; font-size: .8rem; color: var(--ink2); white-space: nowrap; }
 /* Add-on gauges: what the car does not show, one form each. */
 .a-gauges { grid-area: gauges; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: .8em; min-height: 0; }
 .gauge { position: relative; display: flex; flex-direction: column; min-height: 0; padding: .5em .4em .2em; }
@@ -395,7 +392,7 @@ dialog::backdrop { background: var(--shade); }
 @media (max-width: 1100px) and (min-width: 601px) {
   .brand { display: none; }
   .a-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "bn" "gauges" "strips"; grid-template-rows: none; grid-auto-rows: max-content; overflow-y: auto; }
-  .a-gauges { grid-template-rows: repeat(2, 9.5em); }
+  .a-gauges { grid-template-rows: repeat(2, 12em); }
   .a-strips .strip { flex: none; height: 6.5em; }
   .meas { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 9.5em; overflow: auto; }
   .meas.sub { padding: 0; }
@@ -425,9 +422,11 @@ dialog::backdrop { background: var(--shade); }
   #pickerfacts { display: none; }
   .a-grid { padding: .6em .7em; gap: .6em; grid-template-rows: none; grid-auto-rows: max-content; overflow-y: auto; }
   .a-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "bn" "gauges" "strips"; grid-auto-rows: max-content; overflow-y: auto; }
-  .binnacle { grid-template-columns: 1fr 1fr; grid-template-areas: "speed speed" "tach lcd"; gap: .4em; padding: .8em .5em .7em; border-radius: 2em 2em 1em 1em; }
-  .p-speed { width: min(100%, 17rem); }
-  .a-gauges { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(4, 10em); gap: .6em; }
+  .a-cluster { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .6em; }
+  .a-trip, .a-tt { grid-column: 1 / -1; }
+  .a-tt { grid-template-columns: minmax(0, 1fr); gap: .4em; }
+  .ttsep { height: 1px; }
+  .a-gauges { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(4, 12em); gap: .6em; }
   .dial-sub { font-size: .85rem; }
   .gvals { bottom: .3em; gap: .6em; }
   .vbar { min-width: 2.2em; }
@@ -468,7 +467,7 @@ dialog::backdrop { background: var(--shade); }
   .topbar { padding: .4em 1em; gap: .6em; }
   .foot { padding: .4em 1em; padding-bottom: max(.4em, env(safe-area-inset-bottom, 0px)); }
   .a-grid { grid-template-rows: none; grid-auto-rows: max-content; overflow-y: auto; }
-  .a-gauges { grid-template-rows: repeat(2, 9em); }
+  .a-gauges { grid-template-rows: repeat(2, 11.5em); }
   .a-strips .strip { flex: none; height: 8em; }
   .meas { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 9.5em; overflow: auto; }
   .meas.sub { padding: 0; }

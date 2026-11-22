@@ -119,7 +119,6 @@ function onPointerLeave(event) {
 function onViewClick(event) {
   const jump = event.target.closest(".jump[data-t]");
   if (jump && jump.dataset.t !== "") { S.playing = false; seek(Number(jump.dataset.t)); if (S.scope === "live") S.follow = false; return; }
-  if (event.target.closest("[data-lcd]")) { nextLcdPage(); return; }
   const pick = event.target.closest("[data-pick]");
   if (pick && !event.target.closest("button")) togglePick(pick.dataset.pick);
 }

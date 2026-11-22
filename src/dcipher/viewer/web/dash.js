@@ -1,6 +1,6 @@
-/* The dashboard (instrument cluster, telltales, add-on gauges, chosen tracks) and the page of all the trip's measures.
-   Here, things are only built: values are set on each frame by paintFrame (view.js), from the
-   data-val, data-bar, data-st, data-state and data-alert attributes. */
+/* The dashboard (dials, trip computer, telltales, add-on gauges, chosen tracks) and the page of all the trip's
+   measures. Here, things are only built: values are set on each frame by paintFrame (view.js), from the
+   data-val, data-bar, data-st, data-state, data-alert, data-lamp and data-trip attributes. */
 "use strict";
 
 // A dashboard entry can overlay several measures with the same unit (solid line, then dashes).
@@ -46,44 +46,52 @@ function alertMark(id) {
 }
 
 /* ---------------- dashboard ---------- */
-/* Telltales, inside the pods roughly where the Sandero 2 cluster has them: warnings in the rev counter, lights and
-   indicators in the speedometer, ESC and fuel around the trip computer. Info lamps glow as an outline, warnings are
-   filled, red ones get a double ring: the severity never rests on the hue alone. While the cluster runs its lamp
-   check, all of them light up, as in the car. */
+/* Telltales with the car's own symbols, in three fixed groups: Stop (red), Check (orange), Lights. A red warning is
+   filled and ringed, an orange one filled, a light drawn as an outline in its colour: the severity never rests on the
+   hue alone, and each telltale carries its name. The indicators sit in the speedometer's header, the gear shift
+   arrows in the rev counter's. While the cluster runs its lamp check, all of them light up, as in the car. */
 const lit = (id) => (t) => isLit(id, t);
 const valueIn = (id, values) => (t) => values.includes(valueOf(id, t));
 const DOORS = ["driver_door", "passenger_door", "rear_left_door", "rear_right_door", "tailgate", "hood"];
+const LAMP_GROUPS = [["stop", "Stop"], ["check", "Check"], ["lights", "Lights"]];
 const LAMPS = [
-  { k: "blinkL", at: "arrows", g: "info", c: "tt-green", ids: ["indicator_lamps"], on: valueIn("indicator_lamps", [1, 3]), tip: "Left indicator" },
-  { k: "blinkR", at: "arrows", g: "info", c: "tt-green", ids: ["indicator_lamps"], on: valueIn("indicator_lamps", [2, 3]), tip: "Right indicator" },
-  { k: "sidelight", at: "speed", g: "info", c: "tt-green", ids: ["position_lights"], on: lit("position_lights"), tip: "Position lights" },
-  { k: "lowbeam", at: "speed", g: "info", c: "tt-green", ids: ["low_beam"], on: lit("low_beam"), tip: "Low beam" },
-  { k: "highbeam", at: "speed", g: "info", c: "tt-blue", ids: ["high_beam"], on: lit("high_beam"), tip: "High beam" },
-  { k: "fogfront", at: "speed", g: "info", c: "tt-green", ids: ["front_fog"], on: lit("front_fog"), tip: "Front fog lights" },
-  { k: "fogrear", at: "speed", g: "info", c: "tt-amber", ids: ["rear_fog"], on: lit("rear_fog"), tip: "Rear fog light" },
-  { k: "eco", at: "speed", g: "info", c: "tt-green", ids: ["eco"], on: valueIn("eco", [1]), tip: "Eco mode" },
-  { k: "battlamp", at: "speed", g: "warn", c: "tt-red", ids: ["battery_warning"], on: lit("battery_warning"), tip: "Battery charge warning" },
-  { k: "oil", at: "speed", g: "warn", c: "tt-red", ids: ["oil_warning"], on: lit("oil_warning"), tip: "Oil pressure warning" },
-  { k: "multi", at: "tach", g: "warn", c: (t) => (valueOf("vehicle_warning", t) >= 2 ? "tt-red" : "tt-amber"), ids: ["vehicle_warning"], on: lit("vehicle_warning"), tip: "Vehicle warning: red STOP, orange SERVICE" },
-  { k: "airbag", at: "tach", g: "warn", c: "tt-red", ids: ["airbag"], on: lit("airbag"), tip: "Airbag fault" },
-  { k: "park", at: "tach", g: "warn", c: "tt-red", ids: ["handbrake"], on: lit("handbrake"), tip: "Handbrake applied" },
-  { k: "coolantw", at: "tach", g: "warn", c: "tt-red", ids: ["coolant_warning"], on: lit("coolant_warning"), tip: "Coolant temperature warning" },
-  { k: "glow", at: "tach", g: "warn", c: "tt-amber", ids: ["preheat"], on: lit("preheat"), tip: "Diesel preheating" },
-  { k: "engine", at: "tach", g: "warn", c: "tt-amber", ids: ["mil"], on: lit("mil"), tip: "Engine malfunction" },
-  { k: "abs", at: "tach", g: "warn", c: "tt-amber", ids: ["abs_fault"], on: lit("abs_fault"), tip: "ABS fault" },
-  { k: "dpf", at: "tach", g: "warn", c: "tt-amber", ids: ["dpf_warning"], on: lit("dpf_warning"), tip: "Particulate filter clogged" },
-  { k: "esp", at: "lcdtop", g: "warn", c: "tt-amber", ids: ["esp_fault"], on: lit("esp_fault"), tip: "ESC fault" },
-  { k: "fuel", at: "lcd", g: "warn", c: "tt-amber", ids: ["fuel_low"], on: lit("fuel_low"), tip: "Low fuel" },
-  { k: "door", at: "lcd", g: "warn", c: "tt-red", ids: DOORS, on: (t) => DOORS.some((id) => isLit(id, t)), tip: "Door, tailgate or bonnet open" },
-  { k: "belt", at: "lcd", g: "warn", c: "tt-red", ids: ["belt_driver", "belt_passenger"], on: (t) => isLit("belt_driver", t) || isLit("belt_passenger", t), tip: "Seatbelt reminder (on the centre console in the car)" },
+  { k: "shiftUp", at: "rpm", g: "sym", c: "ink", ids: ["shift"], on: valueIn("shift", [1]), nm: "Shift up", tip: "Gear shift indicator: shift up" },
+  { k: "shiftDown", at: "rpm", g: "sym", c: "ink", ids: ["shift"], on: valueIn("shift", [2]), nm: "Shift down", tip: "Gear shift indicator: shift down" },
+  { k: "blinkL", at: "speed", g: "sym", c: "tt-green", ids: ["indicator_lamps"], on: valueIn("indicator_lamps", [1, 3]), nm: "Left", tip: "Left indicator" },
+  { k: "blinkR", at: "speed", g: "sym", c: "tt-green", ids: ["indicator_lamps"], on: valueIn("indicator_lamps", [2, 3]), nm: "Right", tip: "Right indicator" },
+  { k: "park", at: "stop", g: "warn", c: "tt-red", ids: ["handbrake"], on: lit("handbrake"), nm: "Handbrake", tip: "Handbrake applied" },
+  { k: "battlamp", at: "stop", g: "warn", c: "tt-red", ids: ["battery_warning"], on: lit("battery_warning"), nm: "Charging", tip: "Battery charge warning" },
+  { k: "oil", at: "stop", g: "warn", c: "tt-red", ids: ["oil_warning"], on: lit("oil_warning"), nm: "Oil pressure", tip: "Oil pressure warning" },
+  { k: "coolantw", at: "stop", g: "warn", c: "tt-red", ids: ["coolant_warning"], on: lit("coolant_warning"), nm: "Coolant", tip: "Coolant temperature warning" },
+  { k: "airbag", at: "stop", g: "warn", c: "tt-red", ids: ["airbag"], on: lit("airbag"), nm: "Airbag", tip: "Airbag fault" },
+  { k: "door", at: "stop", g: "warn", c: "tt-red", ids: DOORS, on: (t) => DOORS.some((id) => isLit(id, t)), nm: "Door open", tip: "Door, tailgate or bonnet open" },
+  { k: "belt", at: "stop", g: "warn", c: "tt-red", ids: ["belt_driver", "belt_passenger"], on: (t) => isLit("belt_driver", t) || isLit("belt_passenger", t), nm: "Seatbelt", tip: "Seatbelt reminder (on the centre console in the car)" },
+  { k: "multi", at: "check", g: "warn", c: (t) => (valueOf("vehicle_warning", t) >= 2 ? "tt-red" : "tt-amber"), ids: ["vehicle_warning"], on: lit("vehicle_warning"), nm: "Warning", tip: "Vehicle warning: red STOP, orange SERVICE" },
+  { k: "engine", at: "check", g: "warn", c: "tt-amber", ids: ["mil"], on: lit("mil"), nm: "Engine", tip: "Engine malfunction" },
+  { k: "glow", at: "check", g: "warn", c: "tt-amber", ids: ["preheat"], on: lit("preheat"), nm: "Preheating", tip: "Diesel preheating" },
+  { k: "dpf", at: "check", g: "warn", c: "tt-amber", ids: ["dpf_warning"], on: lit("dpf_warning"), nm: "Particulate filter", tip: "Particulate filter clogged" },
+  { k: "abs", at: "check", g: "warn", c: "tt-amber", ids: ["abs_fault"], on: lit("abs_fault"), nm: "ABS", tip: "ABS fault" },
+  { k: "esp", at: "check", g: "warn", c: "tt-amber", ids: ["esp_fault"], on: lit("esp_fault"), nm: "ESC", tip: "ESC fault" },
+  { k: "fuel", at: "check", g: "warn", c: "tt-amber", ids: ["fuel_low"], on: lit("fuel_low"), nm: "Low fuel", tip: "Low fuel" },
+  { k: "sidelight", at: "lights", g: "info", c: "tt-green", ids: ["position_lights"], on: lit("position_lights"), nm: "Position", tip: "Position lights" },
+  { k: "lowbeam", at: "lights", g: "info", c: "tt-green", ids: ["low_beam"], on: lit("low_beam"), nm: "Low beam", tip: "Low beam" },
+  { k: "highbeam", at: "lights", g: "info", c: "tt-blue", ids: ["high_beam"], on: lit("high_beam"), nm: "High beam", tip: "High beam" },
+  { k: "fogfront", at: "lights", g: "info", c: "tt-green", ids: ["front_fog"], on: lit("front_fog"), nm: "Front fog", tip: "Front fog lights" },
+  { k: "fogrear", at: "lights", g: "info", c: "tt-amber", ids: ["rear_fog"], on: lit("rear_fog"), nm: "Rear fog", tip: "Rear fog light" },
+  { k: "eco", at: "lights", g: "info", c: "tt-green", ids: ["eco"], on: valueIn("eco", [1]), nm: "Eco mode", tip: "Eco mode" },
 ];
+/* The multifunction lamp's name follows its colour, as on the car's display. */
+function lampName(lamp, on, color) {
+  if (lamp.k !== "multi" || !on) return lamp.nm;
+  return color === "tt-red" ? "STOP" : "SERVICE";
+}
 function lampNode(lamp, index) {
   const color = typeof lamp.c === "function" ? "tt-amber" : lamp.c;
-  return el("span", { class: `lamp ${lamp.g}${color === "tt-red" ? " red" : ""}`, "data-lamp": index, style: `--tt: var(--${color})`, "data-tip": lamp.tip }, icon(lamp.k));
+  const attrs = { class: `lamp ${lamp.g}${color === "tt-red" ? " red" : ""}`, "data-lamp": index, style: `--tt: var(--${color})`, "data-tip": lamp.tip };
+  if (lamp.g === "sym") return el("span", attrs, icon(lamp.k));
+  return el("span", attrs, el("span", { class: "tile" }, icon(lamp.k)), el("span", { class: "nm", text: lamp.nm }));
 }
-function lampSlot(at, cls) {
-  return el("div", { class: `pl ${cls}` }, ...LAMPS.map((lamp, i) => (lamp.at === at ? lampNode(lamp, i) : null)));
-}
+function lampsAt(at) { return LAMPS.map((lamp, i) => (lamp.at === at ? lampNode(lamp, i) : null)); }
 function paintLamps(nodes, t) {
   const check = isLit("lamp_check", t);
   for (const [node, index] of nodes) {
@@ -100,68 +108,65 @@ function paintLamps(nodes, t) {
       const style = `var(--${color})`;
       if (node.style.getPropertyValue("--tt") !== style) node.style.setProperty("--tt", style);
       if (node.classList.contains("red") !== (color === "tt-red")) node.classList.toggle("red", color === "tt-red");
+      const name = node.querySelector(".nm");
+      if (name) setText(name, lampName(lamp, on, color));
     }
   }
 }
+function telltales() {
+  const groups = LAMP_GROUPS.flatMap(([at, title], i) => [
+    i ? el("span", { class: "ttsep" }) : null,
+    el("div", { class: "ttg" }, el("span", { class: "ttn", text: title }), el("div", { class: "lamps" }, ...lampsAt(at)))]);
+  return el("div", { class: "card a-tt" }, ...groups);
+}
 
-/* Trip computer pages, in the handbook order; a click is the press of the button at the end of the stalk. Averages,
-   distance and fuel are the car's own, since the trip computer was last reset. */
+/* Trip computer: every page of the car's one at once, in the handbook order. Averages, distance and fuel are the
+   car's own, since the trip computer was last reset; the range is computed. */
 const TANK_L = 50, FUEL_BLOCKS = 10; // usable tank capacity, from the handbook
 function range(litres, l100) { return litres === null || !l100 ? null : (litres / l100) * 100; }
 function fuelBlocks(litres) { return litres === null ? 0 : clamp(Math.round((litres / TANK_L) * FUEL_BLOCKS), 0, FUEL_BLOCKS); }
-const LCD_PAGES = [
-  { tag: "INST", unit: "L/100", tip: "Instant consumption, shown above 30 km/h as in the car", val: (t) => ((valueOf("speed", t) ?? 0) < 30 ? "--.-" : fmt("fuel_l100", valueOf("fuel_l100", t))) },
-  { tag: "AVG", unit: "L/100", tip: "Average consumption since the trip computer was reset", val: (t) => fmt("trip_l100", valueOf("trip_l100", t)) },
+const TRIP_ROWS = [
+  { tag: "INST", unit: "L/100 km", tip: "Instant consumption, shown above 30 km/h as in the car", val: (t) => ((valueOf("speed", t) ?? 0) < 30 ? "--.-" : fmt("fuel_l100", valueOf("fuel_l100", t))) },
+  { tag: "AVG", unit: "L/100 km", tip: "Average consumption since the trip computer was reset", val: (t) => fmt("trip_l100", valueOf("trip_l100", t)) },
   { tag: "RANGE", unit: "km", tip: "Range: fuel in the tank over the trip computer average (computed: the car's own figure is not on the bus)", val: (t) => num(range(valueOf("fuel_tank", t), valueOf("trip_l100", t)), 0) },
   { tag: "TRIP", unit: "km", tip: "Distance since the trip computer was reset", val: (t) => fmt("trip_km", valueOf("trip_km", t)) },
-  { tag: "FUEL", unit: "L", tip: "Fuel used since the trip computer was reset", val: (t) => fmt("trip_fuel", valueOf("trip_fuel", t)) },
-  { tag: "AVG", unit: "km/h", tip: "Average speed since the trip computer was reset", val: (t) => num(valueOf("trip_avg_speed", t), 0) },
-  { tag: "OIL", unit: "km", tip: "Distance to the next oil change", val: (t) => fmt("oil_drain", valueOf("oil_drain", t)) },
+  { tag: "FUEL USED", unit: "L", tip: "Fuel used since the trip computer was reset", val: (t) => fmt("trip_fuel", valueOf("trip_fuel", t)) },
+  { tag: "AVG SPEED", unit: "km/h", tip: "Average speed since the trip computer was reset", val: (t) => num(valueOf("trip_avg_speed", t), 0) },
+  { tag: "OIL CHANGE", unit: "km", tip: "Distance to the next oil change", val: (t) => fmt("oil_drain", valueOf("oil_drain", t)) },
 ];
-function nextLcdPage() {
-  S.lcdPage = (S.lcdPage + 1) % LCD_PAGES.length;
-  S.dirty = true;
+function tripCard() {
+  const rows = TRIP_ROWS.map((row, i) => el("div", { class: i ? "" : "hero", "data-tip": row.tip },
+    el("span", { text: row.tag }), el("b", {}, el("span", { "data-l": `r${i}`, text: "–" }), el("small", { text: row.unit }))));
+  return el("div", { class: "card a-trip", "data-trip": "1", "data-g": "fuel" },
+    el("span", { class: "gh" }, icon("dist"), el("span", { text: "Trip computer" })),
+    el("div", { class: "tcgrid" }, ...rows),
+    el("div", { class: "fuelbar", "data-tip": `Fuel in the tank, in blocks as in the car (${TANK_L} L tank)` },
+      icon("fuel"), el("span", { class: "blocks" }, ...Array.from({ length: FUEL_BLOCKS }, (_, i) => el("i", { "data-l": `b${i}` }))), el("b", { "data-l": "tank", text: "–" })),
+    el("div", { class: "tcfoot" },
+      el("span", { "data-tip": "Odometer" }, el("span", { "data-l": "odo", text: "–" }), " km"),
+      el("span", { "data-tip": "Outside temperature" }, "Outside ", el("span", { "data-l": "out", text: "–" }), " °C")));
 }
-function lcdNode() {
-  const part = (key, cls = "") => el("span", { class: cls, "data-l": key });
-  return el("button", { class: "lcd", "data-lcd": "1", type: "button" },
-    el("span", { class: "main" },
-      el("span", { class: "lrow end" }, part("val", "lnum l-big")),
-      el("span", { class: "lrow" },
-        el("span", { class: "gsi" }, el("span", { "data-l": "up" }, icon("shiftUp")), el("span", { "data-l": "down" }, icon("shiftDown"))),
-        el("span", { class: "ltag" }, part("tag"), " ", part("unit"))),
-      el("span", { class: "lrow" },
-        el("span", {}, part("odo", "lnum l-sm"), el("span", { class: "ltag", text: " km" })),
-        el("span", {}, part("out", "lnum l-sm"), el("span", { class: "ltag", text: "°C" })))),
-    el("span", { class: "fuelcol" }, ...Array.from({ length: FUEL_BLOCKS }, (_, i) => el("i", { "data-l": `b${i}` })), icon("fuel")));
-}
-function paintLcd(node, t) {
+function paintTripComputer(node, t) {
   if (!node) return;
   if (!node._parts) node._parts = Object.fromEntries([...node.querySelectorAll("[data-l]")].map((n) => [n.dataset.l, n]));
-  const p = node._parts, page = LCD_PAGES[S.lcdPage] || LCD_PAGES[0];
-  const check = isLit("lamp_check", t);
-  setText(p.tag, page.tag);
-  setText(p.unit, page.unit);
-  setText(p.val, check ? "88.8" : page.val(t));
-  const tip = `${page.tip} · odometer, outside temperature, gear shift arrows, fuel blocks (50 L tank) · click: next page`;
-  if (node.dataset.tip !== tip) node.dataset.tip = tip;
-  const odo = valueOf("odometer", t);
-  setText(p.odo, odo === null ? "------" : num(odo, 0));
+  const p = node._parts;
+  TRIP_ROWS.forEach((row, i) => setText(p[`r${i}`], row.val(t)));
+  const odo = valueOf("odometer", t), tank = valueOf("fuel_tank", t);
+  setText(p.odo, odo === null ? "–" : num(odo, 0));
   setText(p.out, fmt("ambient", valueOf("ambient", t)));
-  const shift = valueOf("shift", t), blocks = check ? FUEL_BLOCKS : fuelBlocks(valueOf("fuel_tank", t));
-  p.up.classList.toggle("on", check || shift === 1);
-  p.down.classList.toggle("on", check || shift === 2);
-  for (let i = 0; i < FUEL_BLOCKS; i++) p[`b${i}`].classList.toggle("on", i < blocks);
+  setText(p.tank, tank === null ? "–" : `${num(tank, 0)} L`);
+  const blocks = fuelBlocks(tank);
+  for (let i = 0; i < FUEL_BLOCKS; i++) {
+    const cls = i >= blocks ? "" : blocks <= 1 ? "low" : "on";
+    if (p[`b${i}`].className !== cls) p[`b${i}`].className = cls;
+  }
 }
 
-function podAttrs(key, cls) {
-  return { ...pickAttrs(key, ` pod ${cls}`), "data-tip": `${titleOf(key)} · click: add or remove its track` };
-}
-function binnacle() {
-  return el("div", { class: "binnacle" },
-    el("div", podAttrs("rpm", "p-tach"), el("canvas", { "data-k": "pod", "data-m": "rpm" }), lampSlot("tach", "pl-bot")),
-    el("div", podAttrs("speed", "p-speed"), el("canvas", { "data-k": "pod", "data-m": "speed" }), lampSlot("arrows", "pl-arrows"), lampSlot("speed", "pl-bot")),
-    el("div", { class: "pod p-lcd" }, el("canvas", { "data-k": "face" }), lampSlot("lcdtop", "pl-top"), lcdNode(), lampSlot("lcd", "pl-bot pl-lcd")));
+/* Rev counter and speedometer: a click on the card adds or removes its track. */
+function dialCard(key, title) {
+  return el("div", { ...pickAttrs(key, " card dialcard"), "data-g": typeOf(key), "data-tip": `${titleOf(key)} · click: add or remove its track` },
+    el("span", { class: "gh" }, icon(MEASURE_ICON[key]), el("span", { text: title }), el("span", { class: "syms" }, ...lampsAt(key))),
+    el("canvas", { "data-k": "dial", "data-m": key }));
 }
 function gauge(key, kind, title, extra = {}) {
   const id = PICK[key][0];
@@ -207,7 +212,7 @@ function stripRow(key, axis) {
 function renderDash(view) {
   const strips = S.picked.map((key, i) => stripRow(key, i === S.picked.length - 1));
   view.append(el("div", { class: "a-grid" },
-    binnacle(),
+    el("div", { class: "a-cluster" }, dialCard("rpm", "Engine speed"), dialCard("speed", "Speed"), tripCard(), telltales()),
     el("div", { class: "a-gauges" },
       gauge("boost", "boost", "Boost and target"), gauge("coolant", "coolant", "Coolant"),
       gauge("battery", "battery", "Battery"), gauge("fuel_l100", "fuel", "Consumption"),

@@ -23,7 +23,7 @@ const S = {
   t: 0, hoverT: null, sel: null, zoom: null, win: 120, follow: false, playing: false, speed: 1,
   picked: ["speed", "rpm", "power", "pedal"], counts: null, countsTimer: null, statsTimer: null, lastSampleAt: 0,
   source: null, cache: new Map(), sessionsKey: "", openCount: 0, hashTimer: null, dirty: true, lastFrame: 0,
-  extents: new Map(), nodes: null, lastTransport: 0, lastLayout: 0, relayout: false, lcdPage: 0,
+  extents: new Map(), nodes: null, lastTransport: 0, lastLayout: 0, relayout: false,
 };
 
 const $ = (id) => document.getElementById(id);

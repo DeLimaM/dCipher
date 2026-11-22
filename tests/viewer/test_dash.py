@@ -1126,8 +1126,7 @@ def test_titre_de_la_page():
 
 
 def test_polices_embarquees_avec_licence():
-    for licence in ("B612.LICENSE", "DSEG7.LICENSE"):
-        assert "SIL Open Font License" in (webserver.STATIC_DIR / licence).read_text(encoding="utf-8")
+    assert "SIL Open Font License" in (webserver.STATIC_DIR / "B612.LICENSE").read_text(encoding="utf-8")
     assert not list(webserver.STATIC_DIR.glob("uPlot*"))  # home-made canvas drawing: no more library
 
 
@@ -1364,12 +1363,13 @@ def test_telephone_jauges_lisibles_et_defilement():
     """Phone, portrait or landscape: gauges keep a fixed height and the page scrolls instead of squashing them."""
     feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
     portrait = feuille[feuille.index("@media (max-width: 600px) {\n") :].split("\n}", 1)[0]
-    gauges = ".a-gauges { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(4, 10em);"
+    gauges = ".a-gauges { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(4, 12em);"
     assert gauges in portrait
-    assert '.binnacle { grid-template-columns: 1fr 1fr; grid-template-areas: "speed speed" "tach lcd";' in portrait
+    assert ".a-cluster { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);" in portrait
+    assert ".a-trip, .a-tt { grid-column: 1 / -1; }" in portrait
     assert "grid-auto-rows: max-content; overflow-y: auto; }" in portrait
     paysage = feuille[feuille.index("@media (max-height: 500px) and (min-width: 601px) {\n") :].split("\n}", 1)[0]
-    assert ".a-gauges { grid-template-rows: repeat(2, 9em); }" in paysage
+    assert ".a-gauges { grid-template-rows: repeat(2, 11.5em); }" in paysage
     for regle in (".a-grid {", ".meas {", ".all {"):
         bloc = paysage[paysage.index(regle) :].split("}", 1)[0]
         assert "overflow" in bloc, regle
@@ -1421,8 +1421,7 @@ def test_polices_embarquees(serveur):
         assert f'url("/{nom}.woff2")' in feuille
         status, body, kind = get(serveur, f"/{nom}.woff2")
         assert status == 200 and kind == "font/woff2" and body[:4] == b"wOF2"
-    for licence in ("B612.LICENSE", "DSEG7.LICENSE"):
-        assert "SIL Open Font License" in (webserver.STATIC_DIR / licence).read_text(encoding="utf-8")
+    assert "SIL Open Font License" in (webserver.STATIC_DIR / "B612.LICENSE").read_text(encoding="utf-8")
 
 
 def test_echelle_de_l_interface_selon_la_fenetre():
@@ -1482,24 +1481,27 @@ def test_client_hors_des_reseaux_permis_refuse_et_journalise(store, capsys):
 def _dash_lamps():
     dash = (webserver.STATIC_DIR / "dash.js").read_text(encoding="utf-8")
     bloc = re.search(r"const LAMPS = \[\n(.*?)\n\];", dash, re.S).group(1)
-    motif = r'^  \{ k: "(\w+)", at: "(\w+)", g: "(info|warn)", c: .*?, ids: (\[[^\]]*\]|DOORS),'
+    motif = r'^  \{ k: "(\w+)", at: "(\w+)", g: "(info|warn|sym)", c: .*?, ids: (\[[^\]]*\]|DOORS), .*?nm: "([^"]+)"'
     return dash, re.findall(motif, bloc, re.M)
 
 
 def test_voyants_du_combine_dessines_et_relies_au_catalogue():
-    """Each telltale has its drawing, a slot in a pod, and reads measures of the catalogue."""
+    """Each telltale has its drawing, a name, a place (a group or a dial's header), and reads the catalogue."""
     dash, lampes = _dash_lamps()
-    assert len(lampes) == 22
+    assert len(lampes) == 24
     base = (webserver.STATIC_DIR / "base.js").read_text(encoding="utf-8")
     dessinees = set(re.findall(r"^  (\w+): '<", re.search(r"const ICONS = \{(.*?)\n\};", base, re.S).group(1), re.M))
     portes = re.findall(r'"(\w+)"', re.search(r"const DOORS = \[(.*?)\];", dash).group(1))
-    for nom, place, _, ids in lampes:
+    groupes = re.findall(r'\["(\w+)", "\w+"\]', re.search(r"const LAMP_GROUPS = \[(.*?)\];", dash).group(1))
+    assert groupes == ["stop", "check", "lights"]
+    assert "lampsAt(key)" in dash and 'dialCard("rpm", ' in dash and 'dialCard("speed", ' in dash
+    for nom, place, _, ids, _ in lampes:
         assert nom in dessinees, nom
-        assert f'lampSlot("{place}"' in dash, place
+        assert place in (*groupes, "rpm", "speed"), place
         for ident in portes if ids == "DOORS" else re.findall(r'"(\w+)"', ids):
             assert ident in measures.MEASURE_BY_ID, ident
     # The multifunction lamp is the car's framed trace, amber for SERVICE and red for STOP.
-    assert ("multi", "tach", "warn") in {lampe[:3] for lampe in lampes}
+    assert ("multi", "check", "warn") in {lampe[:3] for lampe in lampes}
     assert "lamp_check" in measures.MEASURE_BY_ID
     # The ECO telltale is the word, as on the cluster; the eco-mode share on Stats keeps a leaf.
     assert "ECO</text>" in base and 'kpi("leaf", ' in (webserver.STATIC_DIR / "stats.js").read_text(encoding="utf-8")
@@ -1517,18 +1519,27 @@ def test_pas_de_couloirs_sous_le_combine_et_alertes_du_chronogramme_au_catalogue
 
 def test_compte_tours_jusqu_a_7000_sans_zone_rouge():
     cluster = (webserver.STATIC_DIR / "cluster.js").read_text(encoding="utf-8")
-    pods = re.search(r"const PODS = \{\n(.*?)\n\};", cluster, re.S).group(1)
-    assert "rpm: { max: 7000," in pods and "speed: { max: 220," in pods
-    assert "red" not in pods
+    cadrans = re.search(r"const DIALS = \{\n(.*?)\n\};", cluster, re.S).group(1)
+    assert "rpm: { max: 7000," in cadrans and "speed: { max: 220," in cadrans
+    assert "red" not in cadrans
 
 
-def test_bloc_du_combine_sombre_dans_les_deux_themes():
-    """The binnacle defines its own colours once, outside the theme blocks."""
+def test_cadrans_et_temoins_en_cartes_dans_les_deux_themes():
+    """No dark binnacle any more: the telltale colours follow the theme, defined in each of its three blocks."""
     feuille = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
-    bloc = feuille[feuille.index(".binnacle {\n") :].split("\n}", 1)[0]
-    for jeton in ("--bn-face", "--bn-ink", "--bn-lcd", "--tt-green", "--tt-amber", "--tt-red", "--tt-blue"):
-        assert jeton in bloc, jeton
-    assert feuille.count(".binnacle {\n") == 1
+    assert ".binnacle" not in feuille and "--bn-" not in feuille and "DSEG7" not in feuille
+    clair = feuille[feuille.index(":root {\n") :].split("\n}", 1)[0]
+    sombre = feuille[feuille.index('  :root:not([data-theme="light"]) {\n') :].split("\n  }", 1)[0]
+    force = feuille[feuille.index(':root[data-theme="dark"] {\n') :].split("\n}", 1)[0]
+    for jeton in ("--tt-green", "--tt-amber", "--tt-red", "--tt-blue"):
+        assert jeton in clair and jeton in sombre and jeton in force, jeton
+    assert "--tt-on-amber" in clair
+    dash = (webserver.STATIC_DIR / "dash.js").read_text(encoding="utf-8")
+    assert "LCD_PAGES" not in dash and "nextLcdPage" not in dash and "data-lcd" not in dash
+    cluster = (webserver.STATIC_DIR / "cluster.js").read_text(encoding="utf-8")
+    for jauge in ("drawBattery", "drawFuel", "drawBipolar"):
+        corps = cluster[cluster.index(f"function {jauge}(") :].split("\n}\n", 1)[0]
+        assert "drawRecent(ctx, " in corps and "recentKey()" in corps, jauge
 
 
 def test_formes_des_mesures():

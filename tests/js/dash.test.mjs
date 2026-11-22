@@ -36,20 +36,40 @@ test("range: fuel in the tank over the trip average", () => {
   assert.equal(range(10, null), null);
 });
 
-test("trip computer: instant consumption only above 30 km/h, pages in a loop", () => {
-  const pages = run("LCD_PAGES");
+test("trip computer: every value at once, instant consumption only above 30 km/h", () => {
+  const rows = run("TRIP_ROWS");
+  assert.deepEqual(Array.from(rows, (row) => row.tag), ["INST", "AVG", "RANGE", "TRIP", "FUEL USED", "AVG SPEED", "OIL CHANGE"]);
   trip({ spd: 20, l100: 6.4, tank: 12, avg: 6 }, {
     speed: measure("spd", 0), fuel_l100: measure("l100"), fuel_tank: measure("tank", 0), trip_l100: measure("avg"),
   });
-  assert.equal(pages[0].val(0), "--.-");
+  assert.equal(rows[0].val(0), "--.-");
   S.data.spd.v = [50];
-  assert.equal(pages[0].val(0), "6.4");
-  assert.equal(pages[2].tag, "RANGE");
-  assert.equal(pages[2].val(0), "200");
-  assert.equal(pages[3].val(0), "–"); // no trip distance in this trip
-  S.lcdPage = pages.length - 1;
-  run("nextLcdPage()");
-  assert.equal(S.lcdPage, 0);
+  assert.equal(rows[0].val(0), "6.4");
+  assert.equal(rows[2].val(0), "200");
+  assert.equal(rows[3].val(0), "–"); // no trip distance in this trip
+});
+
+test("trip computer card: values, tank in blocks, the last block hatched", () => {
+  const part = (l) => ({ dataset: { l }, textContent: "", className: "" });
+  const names = [...run("TRIP_ROWS").map((_, i) => `r${i}`), "odo", "out", "tank", ...Array.from({ length: 10 }, (_, i) => `b${i}`)];
+  const parts = names.map(part);
+  const node = { querySelectorAll: () => parts };
+  const by = (l) => parts.find((p) => p.dataset.l === l);
+  trip({ spd: 50, l100: 6.4, tank: 22, avg: 5.5, odo: 122388 }, {
+    speed: measure("spd", 0), fuel_l100: measure("l100"), fuel_tank: measure("tank", 0), trip_l100: measure("avg"), odometer: measure("odo", 0),
+  });
+  run("paintTripComputer")(node, 0);
+  assert.equal(by("r0").textContent, "6.4");
+  assert.equal(by("r2").textContent, "400");
+  assert.equal(by("odo").textContent, "122,388");
+  assert.equal(by("out").textContent, "–");
+  assert.equal(by("tank").textContent, "22 L");
+  assert.deepEqual(names.filter((l) => l.startsWith("b")).map((l) => by(l).className), ["on", "on", "on", "on", "", "", "", "", "", ""]);
+  S.data.tank.v = [3];
+  run("paintTripComputer")(node, 0);
+  assert.equal(by("b0").className, "low");
+  assert.equal(by("b1").className, "");
+  run("paintTripComputer")(null, 0); // no trip computer on this page
 });
 
 test("telltales: lit from the bus, all of them during the lamp check, dim without a signal", () => {
@@ -59,6 +79,7 @@ test("telltales: lit from the bus, all of them during the lamp check, dim withou
     return {
       classList: { contains: (c) => classes.has(c), toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) },
       dataset: {}, style: { value: "", getPropertyValue() { return this.value; }, setProperty(_, v) { this.value = v; } }, classes,
+      name: { textContent: "" }, querySelector() { return this.name; },
     };
   };
   const state = (s, on, valid) => ({ sources: [{ s, valid }], on, state: true });
@@ -70,16 +91,49 @@ test("telltales: lit from the bus, all of them during the lamp check, dim withou
   run("paintLamps")(nodes, 0);
   const [park, multi, airbag] = nodes.map(([n]) => n);
   assert.ok(park.classes.has("on"));
-  assert.ok(multi.classes.has("on") && !multi.classes.has("red") && multi.style.value === "var(--tt-amber)"); // SERVICE
+  assert.ok(multi.classes.has("on") && !multi.classes.has("red") && multi.style.value === "var(--tt-amber)");
+  assert.equal(multi.name.textContent, "SERVICE");
   assert.ok(!airbag.classes.has("on") && airbag.classes.has("nodata"));
   assert.match(airbag.dataset.tip, /no signal/);
   S.data.vw.v = [2]; // STOP
   run("paintLamps")(nodes, 0);
   assert.ok(multi.classes.has("red") && multi.style.value === "var(--tt-red)");
+  assert.equal(multi.name.textContent, "STOP");
   S.data.hb.v = [1];
   S.data.chk.v = [1]; // lamp check: everything lit, even without a signal
   run("paintLamps")(nodes, 0);
   assert.ok(park.classes.has("on") && airbag.classes.has("on"));
+  S.data.chk.v = [0];
+  S.data.vw.v = [0];
+  run("paintLamps")(nodes, 0);
+  assert.equal(multi.name.textContent, "Warning"); // off: its plain name
+});
+
+test("telltales: three groups in the cards, the indicators and shift arrows in the dials' headers", () => {
+  const lamps = run("LAMPS");
+  const groups = Array.from(run("LAMP_GROUPS"), ([at]) => at);
+  assert.deepEqual(groups, ["stop", "check", "lights"]);
+  for (const lamp of lamps) assert.ok([...groups, "rpm", "speed"].includes(lamp.at), lamp.k);
+  assert.ok(lamps.filter((lamp) => lamp.at === "stop").every((lamp) => lamp.c === "tt-red" && lamp.g === "warn"));
+  assert.ok(lamps.filter((lamp) => lamp.at === "lights").every((lamp) => lamp.g === "info"));
+  assert.deepEqual(Array.from(lamps.filter((lamp) => lamp.at === "rpm"), (lamp) => lamp.k), ["shiftUp", "shiftDown"]);
+  assert.deepEqual(Array.from(lamps.filter((lamp) => lamp.at === "speed"), (lamp) => lamp.k), ["blinkL", "blinkR"]);
+  trip({ sh: 2 }, { shift: { sources: [{ s: "sh" }], on: [1, 2], state: true } });
+  const at = (k) => lamps.find((lamp) => lamp.k === k);
+  assert.equal(at("shiftUp").on(0), false);
+  assert.equal(at("shiftDown").on(0), true);
+  const lampName = run("lampName");
+  assert.equal(lampName(at("multi"), false, "tt-red"), "Warning");
+  assert.equal(lampName(at("park"), true, "tt-red"), "Handbrake");
+});
+
+test("bar gauges: the bar and its scale at the bottom, the recent curve above them", () => {
+  run("REM = 16");
+  const geo = run("barGeo")(-20, 90)(200, 180);
+  assert.equal(geo.y0, 180 - 1.1 * 16 - 1.45 * 16);
+  assert.equal(geo.X(-20), 0.7 * 16);
+  assert.equal(geo.X(90), 200 - 0.7 * 16);
+  assert.equal(geo.X(500), geo.X(90)); // held at the end of the scale
 });
 
 test("gauge note: beside the figure when it fits, under it otherwise", () => {

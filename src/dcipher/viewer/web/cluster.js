@@ -1,7 +1,6 @@
-/* The dashboard's instrument cluster, drawn after the Sandero 2 one: rev counter and speedometer pods, trip
-   computer face, and the gauges the car does not show (boost, coolant, battery, consumption, power, torque). Each
-   canvas keeps a static layer (face, scale) in an off-screen
-   canvas and redraws only the needle and the figures when its value moves. */
+/* The dashboard's dials (rev counter, speedometer) and the gauges the car does not show (boost, coolant, battery,
+   consumption, power, torque). Each canvas keeps a static layer (scale) in an off-screen canvas and redraws only the
+   needle and the figures when its value moves. */
 "use strict";
 
 /* Static layer redrawn when the size, the theme or `baseKey` change; the rest on each change of `dynKey`. */
@@ -27,112 +26,82 @@ function layered(canvas, baseKey, base, dynKey, dyn) {
 }
 const quantize = (value, low, high, steps = 600) => (value === null ? "-" : Math.round(((value - low) / (high - low)) * steps));
 
-/* ---------- binnacle: always dark, its colours read on its own element ---------- */
-const BN = { stamp: -1 };
-function binnacleColors(canvas) {
-  if (BN.stamp !== themeStamp) {
-    const style = getComputedStyle(canvas.closest(".binnacle") || document.documentElement);
-    for (const name of ["bn-face", "bn-ring", "bn-ring2", "bn-ink", "bn-ink2", "bn-mark", "c-speed", "c-rpm"]) {
-      BN[name] = style.getPropertyValue(`--${name}`).trim();
-    }
-    BN.stamp = themeStamp;
-  }
-  return BN;
-}
+/* ---------- dials: rev counter and speedometer, on the cards' own colours ---------- */
 const A0 = (Math.PI * 5) / 6, SWEEP = (Math.PI * 4) / 3; // 240 degrees, zero at eight o'clock
-// Scales of the Sandero 2 cluster: speedometer labelled on the odd tens, rev counter 0 to 7000 without a red zone.
-const PODS = {
-  speed: { max: 220, minor: 5, mid: 10, label: (x) => (x % 20 === 10 ? String(x) : null), unit: "km/h", size: 0.1 },
-  rpm: { max: 7000, minor: 250, mid: 500, label: (x) => (x % 1000 === 0 ? String(x / 1000) : null), unit: "rpm × 1000", size: 0.13 },
+// Scales of the Sandero 2 cluster: rev counter 0 to 7000 rpm without a red zone, speedometer 0 to 220 km/h.
+const DIALS = {
+  rpm: { max: 7000, minor: 250, major: 1000, label: 1000, text: (x) => String(x / 1000), unit: "rpm × 1000" },
+  speed: { max: 220, minor: 10, major: 20, label: 40, text: (x) => String(x), unit: "km/h" },
 };
-const podGeom = (w, h) => ({ cx: w / 2, cy: h / 2, R: Math.min(w, h) / 2 - 2 });
-function podFace(ctx, w, h, B) {
-  const { cx, cy, R } = podGeom(w, h);
-  ctx.fillStyle = B["bn-ring2"];
-  ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
-  const ring = ctx.createLinearGradient(0, cy - R, 0, cy + R);
-  ring.addColorStop(0, B["bn-ring"]); ring.addColorStop(0.45, B["bn-ring2"]); ring.addColorStop(0.8, B["bn-ring"]); ring.addColorStop(1, B["bn-ring2"]);
-  ctx.strokeStyle = ring;
-  ctx.lineWidth = Math.max(2, R * 0.04);
-  ctx.beginPath(); ctx.arc(cx, cy, R - ctx.lineWidth / 2, 0, 7); ctx.stroke();
-  ctx.fillStyle = B["bn-face"];
-  ctx.beginPath(); ctx.arc(cx, cy, R * 0.92, 0, 7); ctx.fill();
+// Drawn in a 220 × 196 box scaled to the canvas: arc of radius 86 around (110, 100), the figure below the hub.
+const DIAL_W = 220, DIAL_H = 196, DIAL_CX = 110, DIAL_CY = 100, DIAL_R = 86;
+const onStep = (x, step) => Math.abs(x / step - Math.round(x / step)) < 1e-6;
+function dialFrame(ctx, w, h) {
+  const s = Math.min(w / DIAL_W, h / DIAL_H);
+  ctx.translate((w - DIAL_W * s) / 2, (h - DIAL_H * s) / 2);
+  ctx.scale(s, s);
 }
-function drawFace(canvas) {
-  const B = binnacleColors(canvas);
-  layered(canvas, "", (ctx, w, h) => podFace(ctx, w, h, B), "", () => {});
-}
-function drawPod(canvas) {
+function drawDial(canvas) {
   const id = canvas.dataset.m;
-  const pod = PODS[id];
-  const B = binnacleColors(canvas);
+  const dial = DIALS[id];
   const value = valueOf(id, cursorT());
   const [a, b] = statsRange();
   const stats = rangeStats(id, a, b);
-  const angle = (x) => A0 + clamp(x / pod.max, 0, 1.01) * SWEEP;
+  const angle = (x) => A0 + clamp(x / dial.max, 0, 1.01) * SWEEP;
+  const at = (r, m) => [DIAL_CX + Math.cos(m) * r, DIAL_CY + Math.sin(m) * r];
   const base = (ctx, w, h) => {
-    podFace(ctx, w, h, B);
-    const { cx, cy, R } = podGeom(w, h), r0 = R * 0.86;
+    dialFrame(ctx, w, h);
+    ctx.lineCap = "round";
+    ctx.strokeStyle = C.grid;
+    ctx.lineWidth = 9;
+    ctx.beginPath(); ctx.arc(DIAL_CX, DIAL_CY, DIAL_R, A0, A0 + SWEEP); ctx.stroke();
+    ctx.lineCap = "butt";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    for (let x = 0; x <= pod.max + 0.1; x += pod.minor) {
-      const m = angle(x), label = pod.label(x), mid = x % pod.mid === 0;
-      const len = R * (label ? 0.11 : mid ? 0.07 : 0.035);
-      ctx.strokeStyle = label || mid ? B["bn-ink"] : B["bn-ink2"];
-      ctx.lineWidth = label ? 2.4 : mid ? 1.6 : 1;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(m) * r0, cy + Math.sin(m) * r0);
-      ctx.lineTo(cx + Math.cos(m) * (r0 - len), cy + Math.sin(m) * (r0 - len));
-      ctx.stroke();
-      if (label) {
-        ctx.fillStyle = B["bn-ink"];
-        ctx.font = font(R * pod.size, 600);
-        ctx.fillText(label, cx + Math.cos(m) * R * 0.63, cy + Math.sin(m) * R * 0.63);
-      }
+    ctx.font = font(11);
+    for (let x = 0; x <= dial.max + 1e-9; x += dial.minor) {
+      const m = angle(x), major = onStep(x, dial.major);
+      ctx.strokeStyle = major ? C.ink2 : C.ink3;
+      ctx.lineWidth = major ? 1.6 : 1;
+      ctx.beginPath(); ctx.moveTo(...at(DIAL_R - 9, m)); ctx.lineTo(...at(DIAL_R - (major ? 17 : 13), m)); ctx.stroke();
+      if (major && onStep(x, dial.label)) { ctx.fillStyle = C.ink2; ctx.fillText(dial.text(x), ...at(DIAL_R - 28, m)); }
     }
-    ctx.fillStyle = B["bn-ink2"];
-    ctx.font = font(R * 0.065);
-    ctx.fillText(pod.unit, cx, cy + R * 0.2);
-    if (!resolve(id)) ctx.fillText("no signal", cx, cy + R * 0.32);
+    ctx.fillStyle = C.ink3;
+    ctx.fillText(resolve(id) ? dial.unit : "no signal", DIAL_CX, DIAL_CY + 91);
   };
   const dyn = (ctx, w, h) => {
-    const { cx, cy, R } = podGeom(w, h);
+    dialFrame(ctx, w, h);
+    const color = colorOf(id);
+    if (value !== null) {
+      ctx.lineCap = "round";
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 9;
+      ctx.beginPath(); ctx.arc(DIAL_CX, DIAL_CY, DIAL_R, A0, Math.max(A0 + 0.001, angle(value))); ctx.stroke();
+    }
     if (stats) { // maximum of the window or the selection, as a notch outside the scale
       const m = angle(stats.max);
       ctx.save();
-      ctx.translate(cx + Math.cos(m) * R * 0.9, cy + Math.sin(m) * R * 0.9);
+      ctx.translate(...at(DIAL_R + 6, m));
       ctx.rotate(m + Math.PI / 2);
-      ctx.fillStyle = B["bn-mark"];
-      ctx.beginPath(); ctx.moveTo(0, R * 0.035); ctx.lineTo(-R * 0.03, -R * 0.02); ctx.lineTo(R * 0.03, -R * 0.02); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = C.ink;
+      ctx.beginPath(); ctx.moveTo(0, 2.5); ctx.lineTo(-3.5, -4); ctx.lineTo(3.5, -4); ctx.closePath(); ctx.fill();
       ctx.restore();
     }
-    ctx.fillStyle = B["bn-ink"];
-    ctx.font = font(R * 0.15, 600);
+    ctx.fillStyle = C.ink;
+    ctx.font = font(38, 700);
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
-    ctx.fillText(fmt(id, value), cx, cy - R * 0.3);
+    ctx.fillText(fmt(id, value), DIAL_CX, DIAL_CY + 74);
     if (value === null) return;
-    const m = angle(value);
     ctx.lineCap = "round";
-    ctx.strokeStyle = B["bn-ink"];
-    ctx.lineWidth = Math.max(2.5, R * 0.022);
-    ctx.beginPath();
-    ctx.moveTo(cx - Math.cos(m) * R * 0.14, cy - Math.sin(m) * R * 0.14);
-    ctx.lineTo(cx + Math.cos(m) * R * 0.56, cy + Math.sin(m) * R * 0.56);
-    ctx.stroke();
-    ctx.strokeStyle = B[`c-${id}`];
-    ctx.lineWidth = Math.max(3, R * 0.028);
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(m) * R * 0.56, cy + Math.sin(m) * R * 0.56);
-    ctx.lineTo(cx + Math.cos(m) * R * 0.84, cy + Math.sin(m) * R * 0.84);
-    ctx.stroke();
-    ctx.lineCap = "butt";
-    ctx.fillStyle = B["bn-ring"];
-    ctx.beginPath(); ctx.arc(cx, cy, R * 0.065, 0, 7); ctx.fill();
-    ctx.fillStyle = B["bn-face"];
-    ctx.beginPath(); ctx.arc(cx, cy, R * 0.025, 0, 7); ctx.fill();
+    ctx.strokeStyle = C.ink;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(DIAL_CX, DIAL_CY); ctx.lineTo(...at(DIAL_R - 6, angle(value))); ctx.stroke();
+    ctx.fillStyle = C.surface;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(DIAL_CX, DIAL_CY, 5, 0, 7); ctx.fill(); ctx.stroke();
   };
-  layered(canvas, String(!!resolve(id)), base, [quantize(value, 0, pod.max, 1000), stats ? quantize(stats.max, 0, pod.max, 400) : "-"].join("|"), dyn);
+  layered(canvas, String(!!resolve(id)), base, [quantize(value, 0, dial.max, 1000), stats ? quantize(stats.max, 0, dial.max, 400) : "-"].join("|"), dyn);
 }
 
 /* ---------- add-on gauges, one form each ---------- */
@@ -264,15 +233,51 @@ function drawCoolant(canvas) {
   };
   layered(canvas, String(start), base, quantize(c, COOLANT[0], COOLANT[1], 200), dyn);
 }
+/* Bar gauges (battery, consumption, power, torque): the figure on top, the bar and its scale at the bottom, and in
+   between the last minute of the measure up to the cursor, on the bar's own scale, so the card shows the trend and
+   not only the value. Each one's note (threshold, average, peak) sits on the line above that curve. */
+const RECENT_S = 60;
+const recentKey = () => `${Math.round(cursorT() * 4)}|${S.version}`;
+function barGeo(low, high) {
+  return (w, h) => {
+    const L = 0.7 * REM, Rr = 0.7 * REM, bh = 1.1 * REM;
+    return { y0: h - bh - 1.45 * REM, bh, X: (x) => L + ((clamp(x, low, high) - low) / (high - low)) * (w - L - Rr) };
+  };
+}
+function barTicks(ctx, X, y0, bh, ticks) {
+  ctx.fillStyle = C.ink3;
+  ctx.font = small();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  for (const x of ticks) ctx.fillText(String(x), X(x), y0 + bh + 1 * REM);
+}
+function drawRecent(ctx, id, w, y0, labelY, [low, high], side) {
+  const x0 = 0.7 * REM, x1 = w - 0.7 * REM, top = labelY + 0.45 * REM, bottom = y0 - 0.6 * REM;
+  note(ctx, side, x1, labelY, "right");
+  const line = resolve(id);
+  if (!line || bottom - top < 1.5 * REM) return;
+  ctx.fillStyle = C.ink3;
+  ctx.textAlign = "left";
+  ctx.fillText(`last ${RECENT_S} s`, x0, labelY);
+  const t1 = cursorT(), t0 = t1 - RECENT_S;
+  const X = (t) => x0 + ((t - t0) / RECENT_S) * (x1 - x0);
+  const Y = (v) => bottom - ((clamp(v, low, high) - low) / (high - low)) * (bottom - top);
+  const signed = low < 0 && high > 0;
+  const baseY = Y(signed ? 0 : low);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(x0, top - 2, x1 - x0, bottom - top + 4); ctx.clip();
+  drawZones(ctx, id, Y, x0, x1);
+  ctx.fillStyle = C.line;
+  ctx.fillRect(x0, Math.round(baseY), x1 - x0, 1);
+  strokeSegments(ctx, tracePoints(line, t0, t1, X, Y), colorOf(id), signed ? "signed" : "area", baseY, [x0, top, x1, bottom]);
+  ctx.restore();
+}
 /* Battery: a voltmeter, the catalogue's low threshold hatched; the current beside it. */
 const VOLTS = [11, 15.5];
 function drawBattery(canvas) {
   const low = (S.measures.battery || {}).low;
   const v = valueOf("battery", cursorT()), amps = valueOf("battery_current", cursorT());
-  const geo = (w, h) => {
-    const L = 0.7 * REM, Rr = 0.7 * REM, y0 = h * 0.52;
-    return { y0, bh: 1.3 * REM, X: (x) => L + ((clamp(x, VOLTS[0], VOLTS[1]) - VOLTS[0]) / (VOLTS[1] - VOLTS[0])) * (w - L - Rr) };
-  };
+  const geo = barGeo(...VOLTS);
   const base = (ctx, w, h) => {
     const { y0, bh, X } = geo(w, h);
     ctx.fillStyle = C.grid;
@@ -280,12 +285,8 @@ function drawBattery(canvas) {
     if (low !== undefined) {
       ctx.fillStyle = hatch(ctx, C.alert, 4, 1.2);
       ctx.fillRect(X(VOLTS[0]), y0, X(low) - X(VOLTS[0]), bh);
-      note(ctx, `low ${low}`, X(VOLTS[0]), y0 - 0.35 * REM);
     }
-    ctx.fillStyle = C.ink3;
-    ctx.font = small();
-    ctx.textAlign = "center";
-    for (const x of [11, 12, 13, 14, 15]) ctx.fillText(String(x), X(x), y0 + bh + 1 * REM);
+    barTicks(ctx, X, y0, bh, [11, 12, 13, 14, 15]);
   };
   const dyn = (ctx, w, h) => {
     const { y0, bh, X } = geo(w, h);
@@ -296,25 +297,21 @@ function drawBattery(canvas) {
     }
     figure(ctx, fmt("battery", v), 0.7 * REM, 2 * REM);
     note(ctx, amps === null ? "" : `${amps > 0 ? "+" : ""}${fmt("battery_current", amps)} A`, w - 0.7 * REM, 1.9 * REM, "right");
+    drawRecent(ctx, "battery", w, y0, 3.1 * REM, VOLTS, low === undefined ? "" : `low ${low}`);
   };
-  layered(canvas, String(low), base, [quantize(v, VOLTS[0], VOLTS[1]), Math.round(amps ?? 0)].join("|"), dyn);
+  layered(canvas, String(low), base, [quantize(v, VOLTS[0], VOLTS[1]), Math.round(amps ?? 0), recentKey()].join("|"), dyn);
 }
 /* Consumption: instant figure as a bar, the trip computer average as a notch, the flow in L/h beside it. */
 function drawFuel(canvas) {
-  const [low, high] = (S.measures.fuel_l100 || {}).range || [0, 20];
+  const scale = (S.measures.fuel_l100 || {}).range || [0, 20];
+  const [low, high] = scale;
   const l100 = valueOf("fuel_l100", cursorT()), avg = valueOf("trip_l100", cursorT()), lh = valueOf("fuel_lh", cursorT());
-  const geo = (w, h) => {
-    const L = 0.7 * REM, Rr = 0.7 * REM, y0 = h * 0.52;
-    return { y0, bh: 1.3 * REM, X: (x) => L + ((clamp(x, low, high) - low) / (high - low)) * (w - L - Rr) };
-  };
+  const geo = barGeo(low, high);
   const base = (ctx, w, h) => {
     const { y0, bh, X } = geo(w, h);
     ctx.fillStyle = C.grid;
     ctx.fillRect(X(low), y0, X(high) - X(low), bh);
-    ctx.fillStyle = C.ink3;
-    ctx.font = small();
-    ctx.textAlign = "center";
-    for (let x = low; x <= high; x += 5) ctx.fillText(String(x), X(x), y0 + bh + 1 * REM);
+    barTicks(ctx, X, y0, bh, niceTicks(low, high, 4));
   };
   const dyn = (ctx, w, h) => {
     const { y0, bh, X } = geo(w, h);
@@ -322,39 +319,34 @@ function drawFuel(canvas) {
     if (avg !== null) {
       const x = X(avg);
       ctx.fillStyle = C.ink;
-      ctx.beginPath(); ctx.moveTo(x, y0 - 1); ctx.lineTo(x - 0.35 * REM, y0 - 0.6 * REM); ctx.lineTo(x + 0.35 * REM, y0 - 0.6 * REM); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(x, y0 - 1); ctx.lineTo(x - 0.3 * REM, y0 - 0.5 * REM); ctx.lineTo(x + 0.3 * REM, y0 - 0.5 * REM); ctx.closePath(); ctx.fill();
       ctx.fillRect(x - 1, y0, 2, bh);
     }
     figure(ctx, fmt("fuel_l100", l100), 0.7 * REM, 2 * REM);
     note(ctx, lh === null ? "" : `${fmt("fuel_lh", lh)} L/h`, w - 0.7 * REM, 1.9 * REM, "right");
-    note(ctx, avg === null ? "" : `▼ average ${fmt("trip_l100", avg)}`, w - 0.7 * REM, h - 0.5 * REM, "right");
+    drawRecent(ctx, "fuel_l100", w, y0, 3.1 * REM, scale, avg === null ? "" : `▼ average ${fmt("trip_l100", avg)}`);
   };
-  layered(canvas, `${low}|${high}`, base, [quantize(l100, low, high), quantize(avg, low, high), quantize(lh, 0, 20, 200)].join("|"), dyn);
+  layered(canvas, `${low}|${high}`, base, [quantize(l100, low, high), quantize(avg, low, high), quantize(lh, 0, 20, 200), recentKey()].join("|"), dyn);
 }
 /* Power or torque: a bar either side of zero, engine braking hatched; for torque, the requested torque as a notch.
-   Below, the peak of the window or the selection. */
+   Above the curve, the peak of the window or the selection. */
 function drawBipolar(canvas) {
   const id = canvas.dataset.m, ref = canvas.dataset.ref || null;
-  const [low, high] = (S.measures[id] || {}).range || [0, 100];
+  const scale = (S.measures[id] || {}).range || [0, 100];
+  const [low, high] = scale;
   const t = cursorT();
   const value = valueOf(id, t), wanted = ref ? valueOf(ref, t) : null;
   const [a, b] = statsRange();
   const stats = rangeStats(id, a, b);
-  const geo = (w, h) => {
-    const L = 0.7 * REM, Rr = 0.7 * REM, y0 = h * 0.48;
-    return { y0, bh: 1.3 * REM, X: (x) => L + ((clamp(x, low, high) - low) / (high - low)) * (w - L - Rr) };
-  };
+  const geo = barGeo(low, high);
   const base = (ctx, w, h) => {
     const { y0, bh, X } = geo(w, h);
     ctx.fillStyle = C.grid;
     ctx.fillRect(X(low), y0, X(high) - X(low), bh);
     ctx.strokeStyle = C.ink2;
     ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(Math.round(X(0)) + 0.5, y0 - 0.3 * REM); ctx.lineTo(Math.round(X(0)) + 0.5, y0 + bh + 0.3 * REM); ctx.stroke();
-    ctx.fillStyle = C.ink3;
-    ctx.font = small();
-    ctx.textAlign = "center";
-    for (const x of niceTicks(low, high, 4)) ctx.fillText(String(x), X(x), y0 + bh + 1 * REM);
+    ctx.beginPath(); ctx.moveTo(Math.round(X(0)) + 0.5, y0 - 0.3 * REM); ctx.lineTo(Math.round(X(0)) + 0.5, y0 + bh + 0.2 * REM); ctx.stroke();
+    barTicks(ctx, X, y0, bh, niceTicks(low, high, 4));
   };
   const dyn = (ctx, w, h) => {
     const { y0, bh, X } = geo(w, h);
@@ -374,9 +366,11 @@ function drawBipolar(canvas) {
     const unit = (S.measures[id] || {}).unit || "";
     const side = value !== null && value < -0.5 ? "engine braking" : ref && wanted !== null ? `requested ${fmt(ref, wanted)}` : "";
     ctx.font = small();
-    if (fitsBeside(0.7 * REM + fw, ctx.measureText(side).width, w - 0.7 * REM, 0.8 * REM)) note(ctx, side, w - 0.7 * REM, 1.9 * REM, "right");
+    const beside = fitsBeside(0.7 * REM + fw, ctx.measureText(side).width, w - 0.7 * REM, 0.8 * REM);
+    if (beside) note(ctx, side, w - 0.7 * REM, 1.9 * REM, "right");
     else note(ctx, side, 0.7 * REM, 3.1 * REM);
-    note(ctx, stats ? `↑ ${fmt(id, stats.max)} ${unit} at ${elapsed(stats.maxT)}` : "", 0.7 * REM, h - 0.5 * REM);
+    const peak = stats ? `↑ ${fmt(id, stats.max)} ${unit} at ${elapsed(stats.maxT)}` : "";
+    drawRecent(ctx, id, w, y0, (beside || !side ? 3.1 : 4.2) * REM, scale, peak);
   };
-  layered(canvas, `${id}|${low}|${high}`, base, [quantize(value, low, high), quantize(wanted, low, high), stats ? Math.round(stats.max) : "-", stats ? Math.round(stats.maxT) : "-"].join("|"), dyn);
+  layered(canvas, `${id}|${low}|${high}`, base, [quantize(value, low, high), quantize(wanted, low, high), stats ? Math.round(stats.max) : "-", stats ? Math.round(stats.maxT) : "-", recentKey()].join("|"), dyn);
 }
