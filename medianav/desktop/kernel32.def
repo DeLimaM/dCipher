@@ -25,3 +25,4 @@ CreateMutexW
 SetLastError
 GetFileAttributesW
 DeleteFileW
+SetCommTimeouts

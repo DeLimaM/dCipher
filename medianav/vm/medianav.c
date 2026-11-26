@@ -9,7 +9,8 @@
  * CPU: 24Kf with the Au1300 PRId and 32 TLB entries. Memory: RAM, and the memory pools above it. Devices: UARTs
  * (interrupts, receive FIFO), system block (clock registers, 32 kHz RTC and TOY counters with their match
  * registers), GPINT interrupt controller, LCD controller shown as a graphic console, SD0 controller with the eMMC
- * card (raw image given with -drive if=none,id=emmc) and the DDMA controller that feeds it. Register layouts:
+ * card (raw image given with -drive if=none,id=emmc) and the DDMA controller that feeds it; with micom=on, a MICOM
+ * on UART1 that answers MicomManager.exe from a table of items (micom-table). Register layouts:
  * Alchemy Au13xx BSP for Windows CE (au1x00.h, au1x00.s, OAL sources and drivers) and Linux arch/mips/alchemy.
  *
  * This file is meant to be built inside the QEMU source tree (hw/mips/medianav.c), hence its licence.
@@ -86,6 +87,24 @@
 #define CHANNEL_UART2 25
 #define CHANNEL_UART3 27
 #define UART_REGS (0x110 / 4)
+
+/* MICOM link (MicomManager.exe, CProtocol): UART1, frames 0xAA, (manager << 4) | group, command, length, payload,
+ * XOR of the previous bytes; 0xA6 alone acknowledges. */
+#define MICOM_UART 1
+#define MICOM_SYNC 0xaa
+#define MICOM_ACK 0xa6
+#define MICOM_GROUP_COMMAND 1
+#define MICOM_GROUP_NOTIFY 2
+#define MICOM_GROUP_READ 5
+#define MICOM_GROUP_WRITE 6
+#define MICOM_GROUP_READ_DATA 0xd
+#define MICOM_FRAME_MAX (4 + 255 + 1)
+/* SetReadData keeps at most 0x88 payload bytes of a read answer. */
+#define MICOM_READ_MAX 0x88
+#define MICOM_ITEMS 256
+#define MICOM_OUT 2048
+/* Time from the end of a frame to the start of the answer. */
+#define MICOM_DELAY_NS (500 * SCALE_US)
 
 #define GPINT_BASE 0x10200000
 #define GPINT_SIZE 0x2000
@@ -306,7 +325,33 @@ typedef struct {
     unsigned rx_head;
     unsigned rx_count;
     bool thre; /* transmitter-empty interrupt pending */
+    struct Micom *micom; /* the MICOM responder on this UART, or NULL */
 } AuUart;
+
+/* One item of the MICOM's memory, as MicomManager reads and writes it: manager, item number, bytes. */
+typedef struct {
+    uint8_t manager;
+    uint32_t number;
+    uint8_t length;
+    uint8_t data[255];
+} MicomItem;
+
+typedef struct Micom {
+    bool enabled;
+    char *table;
+    AuUart *uart;
+    QEMUTimer *timer;
+    uint8_t frame[MICOM_FRAME_MAX]; /* frame being received from the guest */
+    unsigned frame_length;
+    uint8_t answer[MICOM_OUT]; /* answers waiting for the timer */
+    unsigned answer_length;
+    uint8_t out[MICOM_OUT]; /* bytes on their way to the guest's receive FIFO */
+    unsigned out_head;
+    unsigned out_count;
+    MicomItem items[MICOM_ITEMS];
+    unsigned item_count;
+    uint16_t boot_flags;
+} Micom;
 
 /* One 32 kHz counter: value = base + ticks elapsed since ref_ns at the current rate. */
 typedef struct {
@@ -412,6 +457,7 @@ typedef struct {
     AuLcd lcd;
     AuSd sd0;
     AuDdma ddma;
+    Micom micom;
 } MediaNavState;
 
 static MediaNavState medianav;
@@ -487,6 +533,8 @@ static const MemoryRegionOps soc_ops = {
  */
 
 static void gpint_set_input(AuGpint *g, int ch, bool level);
+static void micom_from_guest(Micom *m, uint8_t byte);
+static void micom_pump(Micom *m);
 
 static const unsigned uart_rx_trigger[4] = {1, 4, 8, 14};
 
@@ -537,6 +585,9 @@ static uint64_t uart_read(void *opaque, hwaddr addr, unsigned size)
         value = uart->rx[uart->rx_head];
         uart->rx_head = (uart->rx_head + 1) % UART_FIFO;
         uart->rx_count--;
+        if (uart->micom) {
+            micom_pump(uart->micom);
+        }
         uart_update_irq(uart);
         qemu_chr_fe_accept_input(&uart->chr);
         return value;
@@ -563,6 +614,9 @@ static void uart_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
     case UART_TXDATA: {
         uint8_t ch = value;
         qemu_chr_fe_write_all(&uart->chr, &ch, 1);
+        if (uart->micom) {
+            micom_from_guest(uart->micom, ch);
+        }
         uart->thre = true;
         break;
     }
@@ -615,6 +669,225 @@ static void uart_init(AuUart *uart, int index, AuGpint *gpint, MemoryRegion *sys
     g_autofree char *name = g_strdup_printf("au1300.uart%d", index);
     memory_region_init_io(&uart->mmio, NULL, &uart_ops, uart, name, UART_STRIDE);
     memory_region_add_subregion(sysmem, UART_BASE + index * UART_STRIDE, &uart->mmio);
+}
+
+/*
+ * MICOM responder (machine option micom=on): stands in for the unit's microcontroller on UART1, which
+ * MicomManager.exe opens as COM2: at 300 000 baud. The guest gives each answer 100 to 200 ms of virtual time, and
+ * under -icount sleep=off virtual time jumps ahead while the guest idles, so the answers come from here, on the
+ * virtual clock, and not from a process behind the character backend (which still receives what the guest sends).
+ * Answers, as MicomManager reads them (CProtocol::ReadCommand and the CCmd senders):
+ * - read (group 5: command = length wanted, payload = 32-bit item number): a group 0xD frame with the item's
+ *   bytes, and no acknowledgement before it, which would release the caller with the previous answer's data;
+ * - write (group 6: command = length, payload = item number then the bytes): the item is stored, then acknowledged;
+ * - any other frame: the acknowledgement 0xA6. Manager 1, group 1, command 0, which MicomManager repeats once a
+ *   second after restoring the DTC table, is also answered with the boot frame (group 2, command 0, two bytes of
+ *   flags), after which it reads the unit's configuration and starts AppMain.
+ * Items start from the table given with micom-table (format in micom.py); an absent item reads as zeros and is
+ * reported once under -d unimp. A frame with a wrong XOR gets no answer and is reported under -d guest_errors.
+ */
+
+static void micom_put(Micom *m, const uint8_t *bytes, unsigned length)
+{
+    if (m->answer_length + length > MICOM_OUT) {
+        qemu_log_mask(LOG_GUEST_ERROR, "medianav: MICOM answer queue full\n");
+        return;
+    }
+    memcpy(m->answer + m->answer_length, bytes, length);
+    m->answer_length += length;
+}
+
+static void micom_put_frame(Micom *m, uint8_t address, uint8_t command, const uint8_t *payload, unsigned length)
+{
+    uint8_t frame[MICOM_FRAME_MAX] = {MICOM_SYNC, address, command, length};
+    memcpy(frame + 4, payload, length);
+    uint8_t sum = 0;
+    for (unsigned i = 0; i < 4 + length; i++) {
+        sum ^= frame[i];
+    }
+    frame[4 + length] = sum;
+    micom_put(m, frame, 5 + length);
+}
+
+static MicomItem *micom_item(Micom *m, uint8_t manager, uint32_t number, bool create)
+{
+    for (unsigned i = 0; i < m->item_count; i++) {
+        if (m->items[i].manager == manager && m->items[i].number == number) {
+            return &m->items[i];
+        }
+    }
+    if (!create || m->item_count == MICOM_ITEMS) {
+        return NULL;
+    }
+    MicomItem *item = &m->items[m->item_count++];
+    memset(item, 0, sizeof(*item));
+    item->manager = manager;
+    item->number = number;
+    return item;
+}
+
+static void micom_frame(Micom *m)
+{
+    const uint8_t *f = m->frame;
+    unsigned length = f[3];
+    uint8_t sum = 0;
+    for (unsigned i = 0; i < 4 + length; i++) {
+        sum ^= f[i];
+    }
+    if (sum != f[4 + length]) {
+        qemu_log_mask(LOG_GUEST_ERROR, "medianav: MICOM frame %02x %02x %02x with XOR %02x, expected %02x\n", f[1],
+                      f[2], f[3], f[4 + length], sum);
+        return;
+    }
+    uint8_t manager = f[1] >> 4, group = f[1] & 0xf, command = f[2];
+    uint32_t number = length >= 4 ? ldl_le_p(f + 4) : 0;
+    if (group == MICOM_GROUP_READ && length >= 4) {
+        uint8_t data[MICOM_READ_MAX] = {0};
+        unsigned wanted = MIN(command, MICOM_READ_MAX);
+        MicomItem *item = micom_item(m, manager, number, false);
+        if (item) {
+            memcpy(data, item->data, MIN(item->length, wanted));
+        } else {
+            qemu_log_mask(LOG_UNIMP, "medianav: MICOM item %u:0x%x (%u bytes) not in the table, read as zeros\n",
+                          manager, number, wanted);
+            item = micom_item(m, manager, number, true);
+            if (item) {
+                item->length = wanted;
+            }
+        }
+        micom_put_frame(m, (manager << 4) | MICOM_GROUP_READ_DATA, wanted, data, wanted);
+        return;
+    }
+    if (group == MICOM_GROUP_WRITE && length >= 4) {
+        MicomItem *item = micom_item(m, manager, number, true);
+        if (item) {
+            item->length = length - 4;
+            memcpy(item->data, f + 8, length - 4);
+        } else {
+            qemu_log_mask(LOG_GUEST_ERROR, "medianav: MICOM table full, item %u:0x%x not stored\n", manager, number);
+        }
+    }
+    static const uint8_t ack = MICOM_ACK;
+    micom_put(m, &ack, 1);
+    if (group == MICOM_GROUP_COMMAND && manager == 1 && command == 0) {
+        uint8_t flags[2];
+        stw_le_p(flags, m->boot_flags);
+        micom_put_frame(m, (1 << 4) | MICOM_GROUP_NOTIFY, 0, flags, sizeof(flags));
+    }
+}
+
+static void micom_from_guest(Micom *m, uint8_t byte)
+{
+    if (!m->frame_length && byte != MICOM_SYNC) {
+        qemu_log_mask(LOG_GUEST_ERROR, "medianav: MICOM byte 0x%02x outside a frame\n", byte);
+        return;
+    }
+    m->frame[m->frame_length++] = byte;
+    if (m->frame_length >= 4 && m->frame_length == 5u + m->frame[3]) {
+        micom_frame(m);
+        m->frame_length = 0;
+        if (m->answer_length && !timer_pending(m->timer)) {
+            timer_mod(m->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + MICOM_DELAY_NS);
+        }
+    }
+}
+
+/* Moves bytes from the outgoing queue into the receive FIFO while it has room. */
+static void micom_pump(Micom *m)
+{
+    AuUart *uart = m->uart;
+    while (m->out_count && uart->rx_count < UART_FIFO) {
+        uart->rx[(uart->rx_head + uart->rx_count++) % UART_FIFO] = m->out[m->out_head];
+        m->out_head = (m->out_head + 1) % MICOM_OUT;
+        m->out_count--;
+    }
+}
+
+static void micom_send(void *opaque)
+{
+    Micom *m = opaque;
+    for (unsigned i = 0; i < m->answer_length && m->out_count < MICOM_OUT; i++) {
+        m->out[(m->out_head + m->out_count++) % MICOM_OUT] = m->answer[i];
+    }
+    m->answer_length = 0;
+    micom_pump(m);
+    uart_update_irq(m->uart);
+}
+
+static void micom_reset(Micom *m)
+{
+    if (m->timer) {
+        timer_del(m->timer);
+    }
+    m->frame_length = m->answer_length = m->out_head = m->out_count = 0;
+}
+
+/*
+ * Table lines: "boot FLAGS" (hex) and "item MANAGER NUMBER BYTES" (decimal, hex, hex digits or "-" for none);
+ * "#" starts a comment.
+ */
+static void micom_load(Micom *m, const char *path)
+{
+    g_autofree char *text = NULL;
+    g_autoptr(GError) error = NULL;
+    if (!g_file_get_contents(path, &text, NULL, &error)) {
+        error_report("micom-table: %s", error->message);
+        exit(1);
+    }
+    g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
+    for (int n = 0; lines[n]; n++) {
+        char *line = g_strstrip(lines[n]);
+        unsigned manager, number, flags;
+        char hex[2 * 255 + 2];
+        if (!*line || *line == '#') {
+            continue;
+        }
+        if (sscanf(line, "boot %x", &flags) == 1 && flags <= 0xffff) {
+            m->boot_flags = flags;
+            continue;
+        }
+        size_t digits;
+        if (sscanf(line, "item %u %x %511s", &manager, &number, hex) != 3 || manager > 15 ||
+            (strcmp(hex, "-") && ((digits = strlen(hex)) % 2 || digits > 2 * 255))) {
+            error_report("micom-table %s:%d: cannot read \"%s\"", path, n + 1, line);
+            exit(1);
+        }
+        MicomItem *item = micom_item(m, manager, number, true);
+        if (!item) {
+            error_report("micom-table %s: more than %d items", path, MICOM_ITEMS);
+            exit(1);
+        }
+        item->length = 0;
+        for (const char *p = hex; strcmp(hex, "-") && *p; p += 2) {
+            unsigned value;
+            if (!g_ascii_isxdigit(p[0]) || !g_ascii_isxdigit(p[1]) || sscanf(p, "%2x", &value) != 1) {
+                error_report("micom-table %s:%d: bad hex \"%s\"", path, n + 1, hex);
+                exit(1);
+            }
+            item->data[item->length++] = value;
+        }
+    }
+}
+
+static bool micom_get_enabled(Object *obj, Error **errp)
+{
+    return medianav.micom.enabled;
+}
+
+static void micom_set_enabled(Object *obj, bool value, Error **errp)
+{
+    medianav.micom.enabled = value;
+}
+
+static char *micom_get_table(Object *obj, Error **errp)
+{
+    return g_strdup(medianav.micom.table ? medianav.micom.table : "");
+}
+
+static void micom_set_table(Object *obj, const char *value, Error **errp)
+{
+    g_free(medianav.micom.table);
+    medianav.micom.table = g_strdup(value);
 }
 
 /*
@@ -1813,6 +2086,7 @@ static void medianav_reset(void *opaque)
     for (int i = 0; i < UART_COUNT; i++) {
         uart_reset(&s->uart[i]);
     }
+    micom_reset(&s->micom);
     AuGpint *g = &s->gpint;
     memset(g->pin_val, 0, sizeof(g->pin_val));
     memset(g->pend, 0, sizeof(g->pend));
@@ -1881,6 +2155,18 @@ static void medianav_init(MachineState *machine)
     for (int i = 0; i < UART_COUNT; i++) {
         uart_init(&s->uart[i], i, &s->gpint, sysmem);
     }
+    if (s->micom.table && *s->micom.table) {
+        if (!s->micom.enabled) {
+            error_report("micom-table needs micom=on");
+            exit(1);
+        }
+        micom_load(&s->micom, s->micom.table);
+    }
+    if (s->micom.enabled) {
+        s->micom.uart = &s->uart[MICOM_UART];
+        s->micom.timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, micom_send, &s->micom);
+        s->uart[MICOM_UART].micom = &s->micom;
+    }
 
     for (int i = 0; i < 4; i++) {
         s->gpint.cpu_irq[i] = s->cpu->env.irq[GPINT_CPU_IRQ_BASE + i];
@@ -1932,6 +2218,12 @@ static void medianav_machine_init(MachineClass *mc)
     mc->default_cpu_type = MIPS_CPU_TYPE_NAME("24Kf");
     mc->default_ram_size = RAM_SIZE;
     mc->default_ram_id = "medianav.ram";
+
+    ObjectClass *oc = OBJECT_CLASS(mc);
+    object_class_property_add_bool(oc, "micom", micom_get_enabled, micom_set_enabled);
+    object_class_property_set_description(oc, "micom", "Answer MicomManager on UART1 in place of the MICOM");
+    object_class_property_add_str(oc, "micom-table", micom_get_table, micom_set_table);
+    object_class_property_set_description(oc, "micom-table", "Items and boot flags of the MICOM (needs micom=on)");
 }
 
 DEFINE_MACHINE("medianav", medianav_machine_init)

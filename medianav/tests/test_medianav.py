@@ -382,6 +382,19 @@ def built(tmp_path_factory):
     return build
 
 
+@pytest.mark.skipif(not shutil.which("make"), reason="make missing")
+def test_key_leaves_out_the_virtual_unit_programs(tmp_path):
+    """micomtest writes MICOM items: it must never reach the USB key, not even as the hook."""
+    dry = ["make", "-n", "-C", str(MEDIANAV), f"BUILD={tmp_path}", "key"]
+    output = subprocess.run(dry, check=True, capture_output=True, text=True).stdout
+    copies = [line for line in output.splitlines() if line.startswith("cp ")]
+    assert copies and all("micomtest" not in line for line in copies)
+    assert any("winprobe.exe" in line for line in copies)
+    refused = subprocess.run([*dry, "HOOK=micomtest"], check=False, capture_output=True, text=True)
+    assert refused.returncode != 0
+    assert "HOOK=micomtest is not one of UNIT_PROGRAMS" in refused.stderr
+
+
 @pytest.mark.parametrize("program", ["hello", "selftest", "probe", "dump", "winprobe"])
 def test_real_program_links_against_the_unit_coredll(built, program):
     image = (built / "mips" / f"{program}.exe").read_bytes()

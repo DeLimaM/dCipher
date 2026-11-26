@@ -3,7 +3,8 @@
 #   make run-hello       hello.exe for MIPS, run in QEMU with emulated imports (tools/cerun.py); same for the others
 #   make key             programs and probe.dat gathered in BUILD/key, ready to copy to the root of the USB key;
 #                        the program named by HOOK (default dump) is also copied as ULC2_recovery.exe, the name
-#                        the unit's launcher starts: make key HOOK=winprobe
+#                        the unit's launcher starts: make key HOOK=winprobe; the programs of VM_PROGRAMS never go
+#                        on the key
 # Output goes outside the synced tree: BUILD (default ~/.cache/voiture-ecu/medianav-build).
 # DEFINES adds compiler options, for a build with other constants (tests): make DEFINES=-DRUN_TICKS=30
 
@@ -13,7 +14,10 @@ LLD_LINK ?= lld-link-20
 DLLTOOL ?= llvm-dlltool-20
 PYTHON ?= python3
 
-PROGRAMS := hello selftest probe dump winprobe
+UNIT_PROGRAMS := hello selftest probe dump winprobe
+# For the virtual unit only: micomtest writes MICOM items, which on the unit would reach the real microcontroller.
+VM_PROGRAMS := micomtest
+PROGRAMS := $(UNIT_PROGRAMS) $(VM_PROGRAMS)
 HOOK ?= dump
 # Objects linked into every program, and extra objects of one program (EXTRA_<program>).
 COMMON := log
@@ -68,8 +72,9 @@ $(BUILD)/probe.dat: | $(BUILD)/mips
 	$(PYTHON) -I -c 'import struct,sys; sys.stdout.buffer.write(b"".join(struct.pack("<I", i) + bytes([0xA5]) * 508 for i in range(4096)))' > $@
 
 key: mips $(BUILD)/probe.dat
+	$(if $(filter $(HOOK),$(UNIT_PROGRAMS)),,$(error HOOK=$(HOOK) is not one of UNIT_PROGRAMS))
 	mkdir -p $(BUILD)/key
-	cp $(PROGRAMS:%=$(BUILD)/mips/%.exe) $(BUILD)/probe.dat $(BUILD)/key/
+	cp $(UNIT_PROGRAMS:%=$(BUILD)/mips/%.exe) $(BUILD)/probe.dat $(BUILD)/key/
 	cp $(BUILD)/mips/$(HOOK).exe $(BUILD)/key/ULC2_recovery.exe
 
 clean:

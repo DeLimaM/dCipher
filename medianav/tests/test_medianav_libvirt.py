@@ -51,6 +51,7 @@ def test_command_line_keeps_the_image_read_only_and_the_uarts_in_order(tmp_path)
     root = ET.fromstring(libvirt_domain.domain_xml("nav", tmp_path / "e.img", work=tmp_path))
     args = _args(root)
     assert args[args.index("-icount") + 1] == libvirt_domain.ICOUNT
+    assert args[args.index("-machine") + 1] == f"micom=on,micom-table={tmp_path / 'micom-table.txt'}"
     drive = args[args.index("-drive") + 1]
     assert f"file={tmp_path / 'e.img'}" in drive
     assert "id=emmc" in drive
@@ -59,12 +60,15 @@ def test_command_line_keeps_the_image_read_only_and_the_uarts_in_order(tmp_path)
     assert serials == ["null", f"file:{tmp_path / 'virt-uart1.bin'}", f"file:{tmp_path / 'virt-uart2.txt'}"]
 
 
-def test_print_writes_the_xml_without_calling_virsh(tmp_path, capsys):
+def test_print_writes_the_xml_without_calling_virsh(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(libvirt_domain, "WORK", tmp_path / "work")
     calls = []
     assert libvirt_domain.main(["--print", "--image", str(tmp_path / "e.img")], run=calls.append) == 0
     assert calls == []
     root = ET.fromstring(capsys.readouterr().out)
-    assert f"file={tmp_path / 'e.img'}" in _args(root)[3]
+    args = _args(root)
+    assert f"file={tmp_path / 'e.img'}" in args[args.index("-drive") + 1]
+    assert not (tmp_path / "work").exists()  # the table is written only when the domain is defined
 
 
 def test_define_refuses_when_a_file_is_missing(tmp_path, capsys):
@@ -80,6 +84,8 @@ def test_define_passes_the_xml_to_virsh_in_the_session(tmp_path, monkeypatch, re
         path = tmp_path / name
         path.touch()
         monkeypatch.setattr(libvirt_domain, name, path)
+    work = tmp_path / "work"
+    monkeypatch.setattr(libvirt_domain, "WORK", work)
     image = tmp_path / "e.img"
     image.touch()
     calls = []
@@ -96,3 +102,7 @@ def test_define_passes_the_xml_to_virsh_in_the_session(tmp_path, monkeypatch, re
     root = ET.fromstring(kwargs["input"])
     assert root.findtext("name") == "nav"
     assert root.findtext("uuid") == uuid
+    args = _args(root)
+    assert args[args.index("-machine") + 1] == f"micom=on,micom-table={work / 'micom-table.txt'}"
+    table = (work / "micom-table.txt").read_text().splitlines()
+    assert [line for line in table if not line.startswith("#")] == ["boot 0004"]
