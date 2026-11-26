@@ -2,7 +2,7 @@
 PY := .venv/bin/python
 RUFF := .venv/bin/ruff
 
-.PHONY: check check-fast lint test test-firmware test-js deploy deploy-rollback flash
+.PHONY: check check-fast check-medianav lint test test-firmware test-js deploy deploy-rollback flash
 
 check: lint test test-firmware test-js
 
@@ -18,6 +18,12 @@ lint:
 
 test:
 	$(PY) -m pytest -q
+
+# MediaNav programs, linker and virtual unit (medianav/): outside `check`, the QEMU boots alone take about 30 s.
+check-medianav:
+	$(RUFF) check medianav
+	$(RUFF) format --check medianav
+	$(PY) -m pytest -q --no-cov medianav/tests
 
 test-firmware:
 	$(MAKE) -s -C firmware/test/host

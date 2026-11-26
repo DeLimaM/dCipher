@@ -1,0 +1,27 @@
+LIBRARY kernel32.dll
+EXPORTS
+CreateFileW
+WriteFile
+SetFilePointer
+FlushFileBuffers
+CloseHandle
+GetModuleFileNameW
+GetTickCount
+GetLastError
+GetModuleHandleW
+ExitProcess
+ReadFile
+GetFileSize
+FindFirstFileW
+FindNextFileW
+FindClose
+VirtualAlloc
+VirtualFree
+GetVersionExW
+GlobalMemoryStatus
+CreateDirectoryW
+GetDiskFreeSpaceExW
+CreateMutexW
+SetLastError
+GetFileAttributesW
+DeleteFileW

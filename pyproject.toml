@@ -47,9 +47,11 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Fakes keep the signature of what they replace; fixtures are requested for their effect.
 "tests/**" = ["ARG", "D1"]
+"medianav/tests/**" = ["ARG", "D1"]
 # Tools run by hand: their module docstring is the documentation.
 "bench/**" = ["D1"]
 "firmware/tools/**" = ["D1"]
+"medianav/tools/**" = ["D1"]
 
 [tool.vulture]
 paths = ["src", "tools/vulture_allow.py"]
