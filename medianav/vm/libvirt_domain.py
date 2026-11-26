@@ -7,9 +7,10 @@ kernel, the eMMC image and the emulator from ~/.cache. Without --print, the doma
 virsh, keeping the UUID of a domain of the same name. Libvirt has no element for -icount, for a drive the
 machine looks up by id nor for the machine's own options, so these and the UARTs go through <qemu:commandline>; QEMU
 merges that second -machine with the one libvirt writes. The MICOM responder is on, so that MicomManager.exe gets its
-answers and starts AppMain. The eMMC is always opened with
-snapshot=on: the guest never writes to the image. UART1 (the MICOM link) and UART2 (the debug trace) are written
-to files next to the image.
+answers and starts AppMain; its table (written next to the UART files when the domain is defined) sets the code
+flag of the boot frame, without which MicomManager arms its anti-theft timer and locks the unit after a minute.
+The eMMC is always opened with snapshot=on: the guest never writes to the image. UART1 (the MICOM link) and UART2
+(the debug trace) are written to files in the work folder.
 """
 
 import argparse
@@ -27,15 +28,19 @@ KERNEL = WORK / "nk528.flat"
 IMAGE = WORK / "emmc-528.img"
 RAM_MIB = 256
 ICOUNT = "shift=1,align=off,sleep=off"
+TABLE = "micom-table.txt"
+# Boot flags as MicomManager.exe prints them: bit 0 factory, bit 2 code, bit 4 power state.
+TABLE_TEXT = "# Code flag set: MicomManager.exe arms no anti-theft timer, AppMain shows its home screen.\nboot 0004\n"
 
 
 def qemu_args(image, work):
-    """Arguments libvirt cannot express: deterministic clock, MICOM responder, eMMC drive, the three UARTs in order."""
+    """Arguments libvirt cannot express: deterministic clock, MICOM responder and its table, eMMC drive, the three
+    UARTs in order."""
     return [
         "-icount",
         ICOUNT,
         "-machine",
-        "micom=on",
+        f"micom=on,micom-table={work / TABLE}",
         "-drive",
         f"if=none,id=emmc,format=raw,file={image},snapshot=on",
         "-serial",
@@ -103,13 +108,15 @@ def main(argv=None, run=subprocess.run):
     args = parser.parse_args(argv)
     image = args.image.resolve()
     if args.print:
-        sys.stdout.write(domain_xml(args.name, image))
+        sys.stdout.write(domain_xml(args.name, image, work=WORK))
         return 0
     absent = missing([EMULATOR, KERNEL, image])
     if absent:
         print("missing: " + ", ".join(absent), file=sys.stderr)
         return 1
-    define(domain_xml(args.name, image, uuid=existing_uuid(args.name, run=run)), run=run)
+    WORK.mkdir(parents=True, exist_ok=True)
+    (WORK / TABLE).write_text(TABLE_TEXT)
+    define(domain_xml(args.name, image, work=WORK, uuid=existing_uuid(args.name, run=run)), run=run)
     return 0
 
 

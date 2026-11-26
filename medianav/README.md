@@ -233,7 +233,16 @@ bytes; `0xA6` alone acknowledges. The responder:
 
 Items come from the text file given with `micom-table=FILE` (format in `vm/micom.py`); an item missing from it reads
 as zeros and is logged once under `-d unimp`. Without a table, every item reads as zeros and the boot flags are 0:
-`MicomManager.exe` then reads the configuration and starts `AppMain.exe`. A table made from the unit's own values
+`MicomManager.exe` then reads the configuration and starts `AppMain.exe`, which draws its home screen. The boot
+flags decide what follows (bit names as `MicomManager.exe` prints them):
+
+| Boot flags | `MicomManager.exe` |
+|---|---|
+| bit 2 (code) set | no anti-theft timer: the unit stays unlocked |
+| bit 0 (factory) set, bit 2 clear | locks the unit at once: AppMain shows its radio code screen |
+| neither | arms the anti-theft timer (60 s with `\Storage Card2\Antitheft.cfg` at 0); when it fires, the lock message it sends to AppMain with `SendMessage` never returns, and its window thread stays blocked (no more heartbeat) |
+
+With `boot 0004`, the unit stays unlocked and `MicomManager.exe` keeps running. A table made from the unit's own values
 holds personal data (VIN, radio code) and stays outside the repository. `python3 -I vm/micom.py decode CAPTURE`
 lists the frames of a UART1 capture.
 
@@ -255,8 +264,8 @@ with mtools (`mtype -i emmc.img@@1048576 ::/PATH` for the first volume).
 Live view: `-display vnc=127.0.0.1:1` instead of `-display none`, then a VNC viewer on `127.0.0.1:5901`.
 
 virt-manager: `python3 -I vm/libvirt_domain.py [--image emmc.img]` defines the domain `medianav` in the user's
-libvirt session (`qemu:///session`, to add as a connection in virt-manager), with the same options as above and
-`micom=on`, the LCD
+libvirt session (`qemu:///session`, to add as a connection in virt-manager), with the same options as above,
+`micom=on` and a table with `boot 0004` (`micom-table.txt`, written next to the UART files), the LCD
 over VNC and UART1 and UART2 written to `virt-uart1.bin` and `virt-uart2.txt` in `~/.cache/voiture-ecu/medianav-vm/`.
 On Ubuntu, the AppArmor profile of `libvirtd` only lets it run emulators from `/usr/bin`; the QEMU build needs a line
 in `/etc/apparmor.d/local/usr.sbin.libvirtd`, then a reload of the profile:
@@ -270,7 +279,8 @@ Tests: `tests/test_medianav_vm.py` boots the kernel until the launcher starts an
 then boots with a small eMMC image that carries `hello.exe` as `System\UpgradeManager.exe` and checks its log and
 its window on the LCD; with `micom=on`, `micomtest.exe` in the same place sends reads, writes, the boot poll and a
 spoiled frame over `COM2:` and logs the answers; with the image of the unit's own files (`MEDIANAV_UNIT_EMMC`),
-`MicomManager.exe` reaches `AppMain` with no command timing out. They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
+`MicomManager.exe` reaches `AppMain` with no command timing out and, with `boot 0004`, AppMain's home screen
+reaches the LCD (colours of the six tiles). They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
 `~/.cache/voiture-ecu/`) exist; the eMMC boot also needs the MIPS build of `hello.exe` (`MEDIANAV_HELLO`) and mtools, the MICOM test that of
 `micomtest.exe` (`MEDIANAV_MICOMTEST`). `tests/test_medianav_emmc.py` covers the image builder,
 `tests/test_medianav_micom.py` the frames and tables of `vm/micom.py`, `tests/test_medianav_libvirt.py` the domain.

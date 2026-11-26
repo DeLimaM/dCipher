@@ -10,7 +10,8 @@ payload = 32-bit item number), 6 write (command = length, payload = item number 
 The responder of the `medianav` machine (micom=on) takes its items from a table given with micom-table:
 
     # comment
-    boot 0000                   boot flags, hex (bit 0 code, bit 2 factory, bit 4 power state)
+    boot 0004                   boot flags, hex, named as MicomManager.exe prints them: bit 0 factory,
+                                bit 2 code, bit 4 power state
     item 1 0x08 01              manager, item number, bytes in hex ("-" for none)
 """
 

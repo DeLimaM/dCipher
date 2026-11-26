@@ -289,16 +289,61 @@ def test_micom_responder_leaves_the_uart_capture_whole(micom_exchange):
     assert "MICOM item 2:0x10" not in unimp
 
 
+# Centres of the label bands of the home screen's six tiles (two rows of three), on the 800 x 480 LCD.
+HOME_TILES = [(x, y) for y in (220, 368) for x in (110, 330, 550)]
+
+
+def home_tile_colours(frame):
+    """Colours at the centres of the home screen's tile labels, None without a full 800 x 480 frame."""
+    if not frame or frame[:2] != (800, 480):
+        return None
+    pixels = frame[2]
+    return [tuple(pixels[(y * 800 + x) * 3 : (y * 800 + x) * 3 + 3]) for x, y in HOME_TILES]
+
+
+def is_home_screen(colours):
+    """The six tile bands are coloured and mostly different; the radio code screen has grey keys there."""
+    return bool(colours) and all(max(c) - min(c) > 20 for c in colours) and len(set(colours)) >= 5
+
+
+def test_home_screen_check_tells_the_tiles_from_the_code_screen():
+    tiles = [(82, 69, 0), (90, 28, 0), (90, 0, 66), (0, 85, 82), (0, 81, 90), (0, 32, 90)]
+    assert is_home_screen(tiles)
+    assert not is_home_screen([(57, 56, 57)] * 6)  # keypad of the radio code screen
+    assert not is_home_screen([(0, 0, 0)] * 6)
+    assert not is_home_screen(None)
+    frame = bytearray(800 * 480 * 3)
+    for (x, y), colour in zip(HOME_TILES, tiles, strict=True):
+        frame[(y * 800 + x) * 3 : (y * 800 + x) * 3 + 3] = bytes(colour)
+    assert home_tile_colours((800, 480, bytes(frame))) == tiles
+    assert home_tile_colours((640, 480, bytes(frame))) is None
+
+
 @pytest.mark.skipif(not UNIT_EMMC.is_file(), reason="eMMC image of the unit's files missing")
 def test_micom_manager_starts_appmain_with_the_responder(tmp_path):
     """The unit's own files: MicomManager restores the DTC table, polls the MICOM until the boot frame, reads the
-    configuration and starts AppMain, with no command left unanswered."""
+    configuration and starts AppMain, with no command left unanswered. With the code flag set, the anti-theft
+    timer is not armed, the unit stays unlocked and AppMain draws its home screen."""
+    table = tmp_path / "micom.txt"
+    load_tool("micom").write_table(table, {}, boot_flags=0x4)
+    screen = tmp_path / "screen.ppm"
     command = qemu_command(
-        tmp_path, "-drive", f"if=none,id=emmc,format=raw,file={UNIT_EMMC},snapshot=on", machine="medianav,micom=on"
+        tmp_path,
+        "-drive",
+        f"if=none,id=emmc,format=raw,file={UNIT_EMMC},snapshot=on",
+        machine=f"medianav,micom=on,micom-table={table}",
     )
+
+    def home_shown():
+        monitor(qemu, f"screendump {screen}")
+        time.sleep(1)
+        unlocked = "m_bIsLocked-0" in serial_text(tmp_path)
+        return unlocked and is_home_screen(home_tile_colours(read_ppm(screen)))
+
     qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
         wait_for(qemu, lambda: "[AppMain]" in serial_text(tmp_path), BOOT_TIMEOUT + PROGRAM_TIMEOUT)
+        wait_for(qemu, home_shown, PROGRAM_TIMEOUT)
     finally:
         stderr = stop(qemu)
     lines = serial_text(tmp_path).replace("\r", "").splitlines()
@@ -307,6 +352,10 @@ def test_micom_manager_starts_appmain_with_the_responder(tmp_path):
     assert None not in steps, f"steps {steps}; qemu: {stderr}; serial tail: {lines[-5:]}"
     assert steps == sorted(steps)
     assert not any("TIMEOUT!!!" in line for line in lines)
+    assert not any("FCODE TIMEOUT" in line for line in lines)
+    assert any("m_bIsLocked-0" in line for line in lines)
+    colours = home_tile_colours(read_ppm(screen))
+    assert is_home_screen(colours), f"tile colours {colours}"
 
 
 @pytest.mark.parametrize(
