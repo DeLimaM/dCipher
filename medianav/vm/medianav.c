@@ -9,7 +9,8 @@
  * CPU: 24Kf with the Au1300 PRId and 32 TLB entries. Memory: RAM, and the memory pools above it. Devices: UARTs
  * (interrupts, receive FIFO), system block (clock registers, 32 kHz RTC and TOY counters with their match
  * registers), GPINT interrupt controller, LCD controller shown as a graphic console, SD0 controller with the eMMC
- * card (raw image given with -drive if=none,id=emmc) and the DDMA controller that feeds it; with micom=on, a MICOM
+ * card (raw image given with -drive if=none,id=emmc) and the DDMA controller that feeds it, PSC3 as SMBus master
+ * with the touch panel controller on it (absolute pointer input: the left button is the pen); with micom=on, a MICOM
  * on UART1 that answers MicomManager.exe from a table of items (micom-table). Register layouts:
  * Alchemy Au13xx BSP for Windows CE (au1x00.h, au1x00.s, OAL sources and drivers) and Linux arch/mips/alchemy.
  *
@@ -35,6 +36,7 @@
 #include "sysemu/reset.h"
 #include "sysemu/sysemu.h"
 #include "ui/console.h"
+#include "ui/input.h"
 #include "cpu.h"
 #include "target/mips/internal.h"
 
@@ -306,6 +308,71 @@
 #define DDMA_ID_ALWAYS_HIGH 31
 #define CHANNEL_DDMA 75
 
+/*
+ * PSC3 as SMBus master (PSC_SMB in au1x00.h), as the unit's psc_smbus.dll drives it: transmit words queued in
+ * TXRX, started by PCR.MS, completion seen in EVNT.MD, received bytes read back from TXRX. PSC0 to PSC2 (I2S, SPI)
+ * stay unmodelled.
+ */
+#define PSC3_BASE 0x10a03000
+#define PSC_SIZE 0x1000
+#define PSC_SEL 0x00
+#define PSC_CTL 0x04
+#define SMB_CFG 0x08
+#define SMB_MSK 0x0c
+#define SMB_PCR 0x10
+#define SMB_STS 0x14
+#define SMB_EVNT 0x18
+#define SMB_TXRX 0x1c
+#define SMB_TMR 0x20
+#define PSC_CTL_ENABLE 0x3 /* CE | EN */
+#define SMB_CFG_DE (1u << 26)
+#define SMB_PCR_MS (1u << 0)
+#define SMB_PCR_DC (1u << 2)
+#define SMB_PCR_RC (1u << 6)
+#define SMB_STS_SR (1u << 0)
+#define SMB_STS_DR (1u << 1)
+#define SMB_STS_TE (1u << 9)
+#define SMB_STS_RE (1u << 12)
+#define SMB_EVNT_MD (1u << 4)
+#define SMB_EVNT_AN (1u << 29)
+/* End of a segment: stop, or restart (bit 28 where the unit's driver puts it, bit 30 in the BSP's au1x00.h). */
+#define SMB_TXRX_RSR_UNIT (1u << 28)
+#define SMB_TXRX_STP (1u << 29)
+#define SMB_TXRX_RSR_BSP (1u << 30)
+#define SMB_TXRX_END (SMB_TXRX_RSR_UNIT | SMB_TXRX_STP | SMB_TXRX_RSR_BSP)
+#define SMB_FIFO 16
+
+/*
+ * Touch panel controller on the SMBus, as TouchI2C.dll uses it. A two-byte write sets a register, a one-byte
+ * write selects what the next read returns; a read gives 12 bits, left-aligned in two bytes, the two low bits of
+ * the second byte clear (set, the driver retries). The driver turns the value read after selecting 0xa9 into its
+ * uncalibrated X (0xfff - value) and the one after 0xa5 into its uncalibrated Y. GPINT 67 (falling edge, its
+ * interrupt) and 35 both read high while the pen is up; the driver samples while either is low, every 2 ms on an
+ * RTC match timer.
+ */
+#define TOUCH_I2C_ADDR 0x48
+#define TOUCH_SELECT_Y 0x52 /* select byte 0xa5 shifted right */
+#define TOUCH_SELECT_X 0x54 /* select byte 0xa9 shifted right */
+#define TOUCH_RAW_MAX 0xffe
+#define TOUCH_PEN_IRQ 67
+#define TOUCH_PEN_LEVEL 35
+#define TOUCH_WIDTH 800
+#define TOUCH_HEIGHT 480
+/* A press lasts at least this long in guest time, so that a click between two monitor commands is seen. */
+#define TOUCH_HOLD_NS (100 * SCALE_MS)
+/*
+ * Uncalibrated coordinates of a screen point: least-squares fit (thousandths) to the calibration TouchI2C.dll
+ * writes to HKLM\HARDWARE\DEVICEMAP\TOUCH\CalibrationData at each start, "2043,2034 3185,3074 3185,1003 891,993
+ * 900,3095", for the points its TouchPanelGetDeviceCaps gives: centre, then (20 %, 20 %), (20 %, 80 %),
+ * (80 %, 80 %), (80 %, 20 %) of 800 x 480.
+ */
+#define TOUCH_CAL_X0 2041
+#define TOUCH_CAL_XX (-4770)
+#define TOUCH_CAL_XY (-16)
+#define TOUCH_CAL_Y0 2040
+#define TOUCH_CAL_YX 11
+#define TOUCH_CAL_YY (-7245)
+
 /* An address and PC pair is logged this many times; polling loops would flood the log otherwise. */
 #define UNIMP_LOG_REPEAT 3
 
@@ -453,6 +520,36 @@ struct AuDdma {
     uint32_t unsupported_logged; /* channels whose device IDs were already reported */
 };
 
+/* Touch panel controller and the pen, as the input handler and the guest see them. */
+typedef struct {
+    AuGpint *gpint;
+    QEMUTimer *release;
+    QemuInputHandlerState *input;
+    int x, y;     /* pen position, pixels of the 800 x 480 panel */
+    bool button;  /* left button held, as the last input events left it */
+    bool down;    /* pen on the panel, as the controller reports it */
+    int64_t down_since;
+    uint8_t select;     /* byte of the last one-byte write: what reads return */
+    unsigned read_pos;  /* bytes already read since that write */
+    uint8_t regs[256];  /* registers set by two-byte writes, kept for inspection only */
+} Touch;
+
+typedef struct {
+    MemoryRegion mmio;
+    Touch *touch;
+    uint32_t sel;
+    uint32_t ctl;
+    uint32_t cfg;
+    uint32_t msk;
+    uint32_t evnt; /* latched events, write one to clear */
+    uint32_t tmr;
+    uint32_t tx[SMB_FIFO];
+    unsigned tx_count;
+    uint8_t rx[SMB_FIFO];
+    unsigned rx_head;
+    unsigned rx_count;
+} AuSmb;
+
 typedef struct {
     MIPSCPU *cpu;
     MemoryRegion boot;
@@ -465,6 +562,8 @@ typedef struct {
     AuLcd lcd;
     AuSd sd0;
     AuDdma ddma;
+    AuSmb smb;
+    Touch touch;
     Micom micom;
 } MediaNavState;
 
@@ -2116,6 +2215,263 @@ static void ddma_reset(AuDdma *d)
     d->config = d->throttle = d->inten = 0;
 }
 
+/* Touch panel controller. */
+
+static int touch_raw(int base, int per_x, int per_y, int x, int y)
+{
+    int raw = base + (per_x * (x - TOUCH_WIDTH / 2) + per_y * (y - TOUCH_HEIGHT / 2)) / 1000;
+    return MIN(MAX(raw, 0), TOUCH_RAW_MAX);
+}
+
+/* 12-bit value for a select byte; 0xfff, which the driver rejects, while the pen is up. */
+static uint16_t touch_value(Touch *t, uint8_t select)
+{
+    if (!t->down) {
+        return 0xfff;
+    }
+    switch (select >> 1) {
+    case TOUCH_SELECT_X:
+        return 0xfff - touch_raw(TOUCH_CAL_X0, TOUCH_CAL_XX, TOUCH_CAL_XY, t->x, t->y);
+    case TOUCH_SELECT_Y:
+        return 0xfff - touch_raw(TOUCH_CAL_Y0, TOUCH_CAL_YX, TOUCH_CAL_YY, t->x, t->y);
+    }
+    return 0;
+}
+
+static void touch_write(Touch *t, const uint8_t *data, unsigned length)
+{
+    if (length == 1) {
+        t->select = data[0];
+        t->read_pos = 0;
+    } else if (length >= 2) {
+        t->regs[data[0]] = data[1];
+    }
+}
+
+static uint8_t touch_read(Touch *t)
+{
+    uint16_t value = touch_value(t, t->select);
+    unsigned pos = t->read_pos++;
+    if (pos == 0) {
+        return value >> 4;
+    }
+    return pos == 1 ? (value & 0xf) << 4 : 0;
+}
+
+static void touch_set_pen(Touch *t, bool down)
+{
+    t->down = down;
+    if (down) {
+        t->down_since = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    }
+    /* The level line first: the driver reads both once the interrupt line has fallen. */
+    gpint_set_input(t->gpint, TOUCH_PEN_LEVEL, !down);
+    gpint_set_input(t->gpint, TOUCH_PEN_IRQ, !down);
+}
+
+static void touch_release(void *opaque)
+{
+    Touch *t = opaque;
+    if (t->down && !t->button) {
+        touch_set_pen(t, false);
+    }
+}
+
+static void touch_event(DeviceState *dev, QemuConsole *src, InputEvent *evt)
+{
+    Touch *t = &medianav.touch;
+    if (evt->type == INPUT_EVENT_KIND_ABS) {
+        InputMoveEvent *move = evt->u.abs.data;
+        if (move->axis == INPUT_AXIS_X) {
+            t->x = qemu_input_scale_axis(move->value, INPUT_EVENT_ABS_MIN, INPUT_EVENT_ABS_MAX, 0, TOUCH_WIDTH - 1);
+        } else if (move->axis == INPUT_AXIS_Y) {
+            t->y = qemu_input_scale_axis(move->value, INPUT_EVENT_ABS_MIN, INPUT_EVENT_ABS_MAX, 0, TOUCH_HEIGHT - 1);
+        }
+    } else if (evt->type == INPUT_EVENT_KIND_BTN) {
+        InputBtnEvent *btn = evt->u.btn.data;
+        if (btn->button == INPUT_BUTTON_LEFT) {
+            t->button = btn->down;
+        }
+    }
+}
+
+/* A press puts the pen down at once; a release lifts it no sooner than TOUCH_HOLD_NS after the press. */
+static void touch_sync(DeviceState *dev)
+{
+    Touch *t = &medianav.touch;
+    if (t->button) {
+        timer_del(t->release);
+        if (!t->down) {
+            touch_set_pen(t, true);
+        }
+    } else if (t->down) {
+        int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        timer_mod(t->release, MAX(t->down_since + TOUCH_HOLD_NS, now));
+    }
+}
+
+static const QemuInputHandler touch_handler = {
+    .name = "MediaNav touch panel",
+    .mask = INPUT_EVENT_MASK_BTN | INPUT_EVENT_MASK_ABS,
+    .event = touch_event,
+    .sync = touch_sync,
+};
+
+/* After the GPINT reset: pen up, both lines high. */
+static void touch_reset(Touch *t)
+{
+    timer_del(t->release);
+    t->button = false;
+    t->select = 0;
+    t->read_pos = 0;
+    memset(t->regs, 0, sizeof(t->regs));
+    touch_set_pen(t, false);
+}
+
+/*
+ * PSC3 SMBus master. Transmit words queue until PCR.MS; the whole transfer then runs at once: each segment is an
+ * address byte (bit 0 set for a read) followed by one word per byte, and ends on a word carrying stop or restart.
+ * Read segments put their bytes in the receive FIFO. Completion sets EVNT.MD; an address no device answers sets
+ * EVNT.AN. Status: SR while the PSC is enabled, DR while the SMBus is (CFG.DE), and the FIFO empty bits.
+ */
+
+static void smb_run(AuSmb *s)
+{
+    unsigned i = 0;
+    while (i < s->tx_count) {
+        uint8_t address = s->tx[i] & 0xff;
+        bool end = s->tx[i++] & SMB_TXRX_END;
+        bool read = address & 1;
+        Touch *device = (address >> 1) == TOUCH_I2C_ADDR ? s->touch : NULL;
+        if (!device) {
+            s->evnt |= SMB_EVNT_AN;
+            break;
+        }
+        uint8_t data[SMB_FIFO];
+        unsigned length = 0;
+        while (!end && i < s->tx_count) {
+            uint32_t word = s->tx[i++];
+            end = word & SMB_TXRX_END;
+            if (!read) {
+                data[length++] = word & 0xff;
+            } else if (s->rx_count < SMB_FIFO) {
+                s->rx[(s->rx_head + s->rx_count++) % SMB_FIFO] = touch_read(device);
+            }
+        }
+        if (!read) {
+            touch_write(device, data, length);
+        }
+    }
+    s->tx_count = 0;
+    s->evnt |= SMB_EVNT_MD;
+}
+
+static uint64_t smb_read(void *opaque, hwaddr addr, unsigned size)
+{
+    AuSmb *s = opaque;
+    switch (addr) {
+    case PSC_SEL:
+        return s->sel;
+    case PSC_CTL:
+        return s->ctl;
+    case SMB_CFG:
+        return s->cfg;
+    case SMB_MSK:
+        return s->msk;
+    case SMB_PCR:
+        return 0;
+    case SMB_STS: {
+        uint32_t sts = 0;
+        if ((s->ctl & PSC_CTL_ENABLE) == PSC_CTL_ENABLE) {
+            sts |= SMB_STS_SR;
+            if (s->cfg & SMB_CFG_DE) {
+                sts |= SMB_STS_DR;
+            }
+        }
+        if (!s->tx_count) {
+            sts |= SMB_STS_TE;
+        }
+        if (!s->rx_count) {
+            sts |= SMB_STS_RE;
+        }
+        return sts;
+    }
+    case SMB_EVNT:
+        return s->evnt;
+    case SMB_TXRX: {
+        if (!s->rx_count) {
+            qemu_log_mask(LOG_GUEST_ERROR, "medianav: SMBus receive FIFO read while empty\n");
+            return 0;
+        }
+        uint8_t byte = s->rx[s->rx_head];
+        s->rx_head = (s->rx_head + 1) % SMB_FIFO;
+        s->rx_count--;
+        return byte;
+    }
+    case SMB_TMR:
+        return s->tmr;
+    }
+    unimp_log("read ", PSC3_BASE + addr, size, 0);
+    return 0;
+}
+
+static void smb_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    AuSmb *s = opaque;
+    switch (addr) {
+    case PSC_SEL:
+        s->sel = value;
+        return;
+    case PSC_CTL:
+        s->ctl = value;
+        return;
+    case SMB_CFG:
+        s->cfg = value;
+        return;
+    case SMB_MSK:
+        s->msk = value;
+        return;
+    case SMB_PCR:
+        if (value & SMB_PCR_DC) {
+            s->tx_count = 0;
+        }
+        if (value & SMB_PCR_RC) {
+            s->rx_head = s->rx_count = 0;
+        }
+        if (value & SMB_PCR_MS) {
+            smb_run(s);
+        }
+        return;
+    case SMB_EVNT:
+        s->evnt &= ~value;
+        return;
+    case SMB_TXRX:
+        if (s->tx_count < SMB_FIFO) {
+            s->tx[s->tx_count++] = value;
+        } else {
+            qemu_log_mask(LOG_GUEST_ERROR, "medianav: SMBus transmit FIFO overflow\n");
+        }
+        return;
+    case SMB_TMR:
+        s->tmr = value;
+        return;
+    }
+    unimp_log("write", PSC3_BASE + addr, size, value);
+}
+
+static const MemoryRegionOps smb_ops = {
+    .read = smb_read,
+    .write = smb_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {.min_access_size = 4, .max_access_size = 4},
+};
+
+static void smb_reset(AuSmb *s)
+{
+    s->sel = s->ctl = s->cfg = s->msk = s->evnt = s->tmr = 0;
+    s->tx_count = s->rx_head = s->rx_count = 0;
+}
+
 static void medianav_reset(void *opaque)
 {
     MediaNavState *s = opaque;
@@ -2136,6 +2492,8 @@ static void medianav_reset(void *opaque)
     memset(g->cfg, 0, sizeof(g->cfg));
     memset(g->input, 0, sizeof(g->input));
     g->dma_sel = 0;
+    smb_reset(&s->smb);
+    touch_reset(&s->touch);
 }
 
 static void medianav_init(MachineState *machine)
@@ -2249,6 +2607,14 @@ static void medianav_init(MachineState *machine)
     }
     memory_region_init_io(&s->sd0.mmio, NULL, &sd_ops, &s->sd0, "au1300.sd0", SD_SIZE);
     memory_region_add_subregion(sysmem, SD0_BASE, &s->sd0.mmio);
+
+    s->touch.gpint = &s->gpint;
+    s->touch.release = timer_new_ns(QEMU_CLOCK_VIRTUAL, touch_release, &s->touch);
+    s->touch.input = qemu_input_handler_register(NULL, &touch_handler);
+    qemu_input_handler_activate(s->touch.input);
+    s->smb.touch = &s->touch;
+    memory_region_init_io(&s->smb.mmio, NULL, &smb_ops, &s->smb, "au1300.psc3-smbus", PSC_SIZE);
+    memory_region_add_subregion(sysmem, PSC3_BASE, &s->smb.mmio);
 
     qemu_register_reset(medianav_reset, s);
 }
