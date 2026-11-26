@@ -39,6 +39,7 @@ Requirements: `clang-20`, `lld-20` (for `lld-link-20` and `llvm-dlltool-20`), `q
 | `src/log.c` | Line log `NAME.log` next to the executable (fallback path when the module path is unknown), or under a name given by the program; each line is flushed and the file closed; blocks of lines written in one go |
 | `src/out.c` | Buffered text file next to the executable (UTF-8), for long outputs; size limit |
 | `src/hello.c` | Full-screen window with a text; closes on a tap or after 60 s; logs each step |
+| `src/micomtest.c` | Virtual unit only (writes a MICOM item; `make key` leaves it out): exchanges frames with the MICOM on `COM2:` and logs the answers in hex |
 | `src/probe.c`, `src/probe_registry.c` | Probe: system, folders, live registry, read and drawing timings (below) |
 | `src/dump.c` | Dump: inventory and copy of the unit's files to the USB key, live registry (below) |
 | `src/winprobe.c` | Window probe: the other programs' windows, the foreground, screen captures, a banner kept on top (below) |
@@ -50,6 +51,7 @@ Requirements: `clang-20`, `lld-20` (for `lld-link-20` and `llvm-dlltool-20`), `q
 | `vm/medianav.c` | QEMU machine `medianav` that boots the unit's kernel (GPL-2.0-or-later, built inside QEMU) |
 | `vm/build.sh` | Adds the machine to a QEMU 8.2 source tree and builds `qemu-system-mipsel` |
 | `vm/make_emmc.py` | Raw eMMC image for the machine: MBR, four FAT32 volumes filled from a folder |
+| `vm/micom.py` | MICOM frames: encoding, decoding of a UART1 capture, tables for the machine's responder |
 | `vm/libvirt_domain.py` | Libvirt session domain `medianav`, to start the machine and watch its LCD in virt-manager |
 
 ## Probe (`probe.exe`)
@@ -213,8 +215,27 @@ The eMMC is a raw image given as the drive whose id is `emmc`. The SD bus driver
 addressing, capacity from the image size), switches it to 8 bits, and the storage driver mounts its four FAT volumes
 as `\Storage Card` to `\Storage Card4`. When `\Storage Card` arrives, the launcher starts
 `\Storage Card\System\UpgradeManager.exe`; on the unit's own volumes, that program then starts `MicomManager.exe`,
-which sends its commands to the MICOM on `COM2:` (UART1, second `-serial`); nothing answers them. `vm/make_emmc.py` builds the image from a folder holding
+which sends its commands to the MICOM on `COM2:` (UART1, second `-serial`). `vm/make_emmc.py` builds the image from a folder holding
 `Storage Card`, `Storage Card2`... (a copy of the unit's files, or one program of ours as `System\UpgradeManager.exe`).
+
+MICOM: the unit's microcontroller talks to `MicomManager.exe` over UART1 at 300 000 baud. With
+`-M medianav,micom=on`, the machine answers in its place, on the virtual clock, so that the answers stay within
+`MicomManager.exe`'s timeouts under `-icount ... sleep=off`; what the guest sends still goes to the second `-serial`
+backend. Frames: `0xAA`, `(manager << 4) | group`, command, payload length, payload, XOR of the previous
+bytes; `0xA6` alone acknowledges. The responder:
+
+| From the guest | Answer |
+|---|---|
+| group 5 (read): command = length, payload = 32-bit item number | group `0xD` frame with the item's bytes, zero-padded or cut to the length (136 bytes at most, MicomManager's buffer) |
+| group 6 (write): command = length, payload = item number, bytes | stores the bytes, `0xA6` |
+| any other frame | `0xA6`; command 0 of manager 1 group 1 (the boot poll) also gets the boot frame: manager 1, group 2, command 0, the 16-bit boot flags little-endian |
+| frame with a wrong XOR | nothing (logged under `-d guest_errors`) |
+
+Items come from the text file given with `micom-table=FILE` (format in `vm/micom.py`); an item missing from it reads
+as zeros and is logged once under `-d unimp`. Without a table, every item reads as zeros and the boot flags are 0:
+`MicomManager.exe` then reads the configuration and starts `AppMain.exe`. A table made from the unit's own values
+holds personal data (VIN, radio code) and stays outside the repository. `python3 -I vm/micom.py decode CAPTURE`
+lists the frames of a UART1 capture.
 
 Run it with `-icount`: the boot is then the same on every run, with or without `-d unimp`, and reaches the launcher
 in about 15 s. Without it, how far the boot gets depends on host timing.
@@ -234,7 +255,8 @@ with mtools (`mtype -i emmc.img@@1048576 ::/PATH` for the first volume).
 Live view: `-display vnc=127.0.0.1:1` instead of `-display none`, then a VNC viewer on `127.0.0.1:5901`.
 
 virt-manager: `python3 -I vm/libvirt_domain.py [--image emmc.img]` defines the domain `medianav` in the user's
-libvirt session (`qemu:///session`, to add as a connection in virt-manager), with the same options as above, the LCD
+libvirt session (`qemu:///session`, to add as a connection in virt-manager), with the same options as above and
+`micom=on`, the LCD
 over VNC and UART1 and UART2 written to `virt-uart1.bin` and `virt-uart2.txt` in `~/.cache/voiture-ecu/medianav-vm/`.
 On Ubuntu, the AppArmor profile of `libvirtd` only lets it run emulators from `/usr/bin`; the QEMU build needs a line
 in `/etc/apparmor.d/local/usr.sbin.libvirtd`, then a reload of the profile:
@@ -246,6 +268,9 @@ sudo apparmor_parser -r /etc/apparmor.d/usr.sbin.libvirtd
 
 Tests: `tests/test_medianav_vm.py` boots the kernel until the launcher starts and checks the LCD dump size,
 then boots with a small eMMC image that carries `hello.exe` as `System\UpgradeManager.exe` and checks its log and
-its window on the LCD. They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
-`~/.cache/voiture-ecu/`) exist; the eMMC boot also needs the MIPS build of `hello.exe` (`MEDIANAV_HELLO`) and mtools.
-`tests/test_medianav_emmc.py` covers the image builder, `tests/test_medianav_libvirt.py` the domain.
+its window on the LCD; with `micom=on`, `micomtest.exe` in the same place sends reads, writes, the boot poll and a
+spoiled frame over `COM2:` and logs the answers; with the image of the unit's own files (`MEDIANAV_UNIT_EMMC`),
+`MicomManager.exe` reaches `AppMain` with no command timing out. They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
+`~/.cache/voiture-ecu/`) exist; the eMMC boot also needs the MIPS build of `hello.exe` (`MEDIANAV_HELLO`) and mtools, the MICOM test that of
+`micomtest.exe` (`MEDIANAV_MICOMTEST`). `tests/test_medianav_emmc.py` covers the image builder,
+`tests/test_medianav_micom.py` the frames and tables of `vm/micom.py`, `tests/test_medianav_libvirt.py` the domain.

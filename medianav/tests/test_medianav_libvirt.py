@@ -51,6 +51,7 @@ def test_command_line_keeps_the_image_read_only_and_the_uarts_in_order(tmp_path)
     root = ET.fromstring(libvirt_domain.domain_xml("nav", tmp_path / "e.img", work=tmp_path))
     args = _args(root)
     assert args[args.index("-icount") + 1] == libvirt_domain.ICOUNT
+    assert args[args.index("-machine") + 1] == "micom=on"
     drive = args[args.index("-drive") + 1]
     assert f"file={tmp_path / 'e.img'}" in drive
     assert "id=emmc" in drive
@@ -64,7 +65,8 @@ def test_print_writes_the_xml_without_calling_virsh(tmp_path, capsys):
     assert libvirt_domain.main(["--print", "--image", str(tmp_path / "e.img")], run=calls.append) == 0
     assert calls == []
     root = ET.fromstring(capsys.readouterr().out)
-    assert f"file={tmp_path / 'e.img'}" in _args(root)[3]
+    args = _args(root)
+    assert f"file={tmp_path / 'e.img'}" in args[args.index("-drive") + 1]
 
 
 def test_define_refuses_when_a_file_is_missing(tmp_path, capsys):

@@ -3,7 +3,10 @@ with an eMMC image the launcher runs the program it finds on \\Storage Card.
 
 Needs a QEMU built by medianav/vm/build.sh and the unit's kernel as a flat image; both stay outside the repository,
 so the tests are skipped when either is missing. The machine runs with -icount, which makes the boot deterministic.
-The eMMC boot also needs the MIPS build of hello.exe (`make` in medianav/) and the tools of make_emmc.py.
+The eMMC boot also needs the MIPS build of hello.exe (`make` in medianav/) and the tools of make_emmc.py; the MICOM
+responder test needs micomtest.exe. The boot of the unit's own files with the responder needs their eMMC image
+(make_emmc.py from a copy of the unit, MEDIANAV_UNIT_EMMC), which stays outside the repository: it holds the unit's
+personal data.
 """
 
 import importlib.util
@@ -21,7 +24,10 @@ CACHE = Path.home() / ".cache" / "voiture-ecu"
 QEMU = Path(os.environ.get("MEDIANAV_QEMU", CACHE / "qemu-build" / "qemu-system-mipsel"))
 KERNEL = Path(os.environ.get("MEDIANAV_KERNEL", CACHE / "medianav-vm" / "nk528.flat"))
 HELLO = Path(os.environ.get("MEDIANAV_HELLO", CACHE / "medianav-build" / "mips" / "hello.exe"))
-MAKE_EMMC = Path(__file__).resolve().parents[1] / "vm" / "make_emmc.py"
+MICOMTEST = Path(os.environ.get("MEDIANAV_MICOMTEST", CACHE / "medianav-build" / "mips" / "micomtest.exe"))
+UNIT_EMMC = Path(os.environ.get("MEDIANAV_UNIT_EMMC", CACHE / "medianav-vm" / "emmc-528.img"))
+VM = Path(__file__).resolve().parents[1] / "vm"
+MAKE_EMMC = VM / "make_emmc.py"
 EMMC_TOOLS = all(shutil.which(tool) for tool in ("sfdisk", "mkfs.fat", "mcopy", "mtype"))
 BOOT_TIMEOUT = 90
 PROGRAM_TIMEOUT = 60
@@ -43,12 +49,12 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def qemu_command(work, *extra):
+def qemu_command(work, *extra, machine="medianav"):
     """The machine with the unit's kernel; UART2 (the kernel's debug output) goes to work/uart2.txt."""
     return [
         str(QEMU),
         "-M",
-        "medianav",
+        machine,
         "-kernel",
         str(KERNEL),
         "-icount",
@@ -134,15 +140,19 @@ def boot(tmp_path_factory):
     return lines, (work / "unimp.log").read_text(), screen, stderr
 
 
-def load_make_emmc():
-    spec = importlib.util.spec_from_file_location("make_emmc", MAKE_EMMC)
+def load_tool(name):
+    spec = importlib.util.spec_from_file_location(name, VM / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
+def load_make_emmc():
+    return load_tool("make_emmc")
+
+
 def program_log(image, start):
-    """Log that hello.exe, started as \\Storage Card\\System\\UpgradeManager.exe, writes next to itself."""
+    """Log that our program, started as \\Storage Card\\System\\UpgradeManager.exe, writes next to itself."""
     env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
     result = subprocess.run(
         ["mtype", "-i", f"{image}@@{start * 512}", "::/System/UpgradeManager.log"],
@@ -216,3 +226,103 @@ def test_our_program_window_reaches_the_lcd(emmc_boot):
     width, height, pixels = frame
     assert (width, height) == (800, 480)
     assert len(set(pixels)) > 1  # not the black screen of the boot
+
+
+@pytest.fixture(scope="module")
+def micom_exchange(tmp_path_factory):
+    """Boots with micom=on and a table, and micomtest.exe as \\Storage Card\\System\\UpgradeManager.exe; returns its
+    log, the frames the guest sent on UART1, the unimp log and QEMU's error output."""
+    if not (MICOMTEST.is_file() and EMMC_TOOLS):
+        pytest.skip("micomtest.exe MIPS build or eMMC image tools missing")
+    micom = load_tool("micom")
+    work = tmp_path_factory.mktemp("medianav-micom")
+    system = work / "unit" / "Storage Card" / "System"
+    system.mkdir(parents=True)
+    shutil.copyfile(MICOMTEST, system / "UpgradeManager.exe")
+    image, table = work / "emmc.img", work / "micom.txt"
+    start = load_make_emmc().build(work / "unit", image, [33, 33, 33, 33])[0][0]
+    micom.write_table(table, {(2, 0x10): bytes.fromhex("c0ffee"), (3, 0x30): bytes(range(40))}, boot_flags=0x14)
+    command = qemu_command(
+        work,
+        "-drive",
+        f"if=none,id=emmc,format=raw,file={image}",
+        machine=f"medianav,micom=on,micom-table={table}",
+    )
+    command[command.index(f"file:{work / 'uart2.txt'}") - 2] = f"file:{work / 'uart1.bin'}"
+    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        wait_for(qemu, lambda: "Start launcher" in serial_text(work), BOOT_TIMEOUT)
+        wait_for(qemu, lambda: "exit" in program_log(image, start), PROGRAM_TIMEOUT)
+    finally:
+        stderr = stop(qemu)
+    log = {}
+    for line in program_log(image, start).replace("\r", "").splitlines():
+        name, _, value = line.partition(" ")[2].partition(":")
+        if _:
+            log[name] = bytes.fromhex(value)
+    sent = micom.decode((work / "uart1.bin").read_bytes())
+    return log, sent, (work / "unimp.log").read_text(), stderr
+
+
+def test_micom_responder_answers_as_micom_manager_expects(micom_exchange):
+    micom = load_tool("micom")
+    log, _, _, stderr = micom_exchange
+    assert log, f"micomtest.exe wrote no answer; qemu: {stderr}"
+    answer = lambda manager, group, command, payload: micom.encode(micom.Frame(manager, group, command, payload))  # noqa: E731
+    assert log["ack"] == b"\xa6"
+    assert log["read"] == answer(2, 0xD, 3, bytes.fromhex("c0ffee"))
+    assert log["short"] == answer(2, 0xD, 6, bytes.fromhex("c0ffee000000"))  # padded to the length asked
+    assert log["missing"] == log["again"] == answer(2, 0xD, 4, bytes(4))
+    assert log["long"] == answer(3, 0xD, 40, bytes(range(40)))  # more than the 16-byte receive FIFO
+    assert log["write"] == b"\xa6"
+    assert log["readback"] == answer(2, 0xD, 2, b"\x12\x34")  # the write was stored
+    assert log["boot"] == b"\xa6" + answer(1, 2, 0, b"\x14\x00")  # boot flags of the table, little-endian
+    assert log["badxor"] == b""
+
+
+def test_micom_responder_leaves_the_uart_capture_whole(micom_exchange):
+    _, sent, unimp, _ = micom_exchange
+    kinds = [kind for kind, _ in sent]
+    assert kinds.count("frame") == 9 and kinds.count("bad") == 1, sent  # every exchange but badxor
+    assert "MICOM frame 11 ff 00 with XOR" in unimp  # -d guest_errors reports the spoiled frame
+    assert unimp.count("MICOM item 2:0x40 (4 bytes) not in the table") == 1  # logged once, not on the second read
+    assert "MICOM item 2:0x10" not in unimp
+
+
+@pytest.mark.skipif(not UNIT_EMMC.is_file(), reason="eMMC image of the unit's files missing")
+def test_micom_manager_starts_appmain_with_the_responder(tmp_path):
+    """The unit's own files: MicomManager restores the DTC table, polls the MICOM until the boot frame, reads the
+    configuration and starts AppMain, with no command left unanswered."""
+    command = qemu_command(
+        tmp_path, "-drive", f"if=none,id=emmc,format=raw,file={UNIT_EMMC},snapshot=on", machine="medianav,micom=on"
+    )
+    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        wait_for(qemu, lambda: "[AppMain]" in serial_text(tmp_path), BOOT_TIMEOUT + PROGRAM_TIMEOUT)
+    finally:
+        stderr = stop(qemu)
+    lines = serial_text(tmp_path).replace("\r", "").splitlines()
+    first = lambda text: next((i for i, line in enumerate(lines) if text in line), None)  # noqa: E731
+    steps = [first(text) for text in ("Restore DTC table to MICOM", "OK Read boot logo type from Micom", "[AppMain]")]
+    assert None not in steps, f"steps {steps}; qemu: {stderr}; serial tail: {lines[-5:]}"
+    assert steps == sorted(steps)
+    assert not any("TIMEOUT!!!" in line for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("table", "machine", "message"),
+    [
+        ("item 16 0x01 00", "medianav,micom=on", ':1: cannot read "item 16 0x01 00"'),
+        ("item 1 0x01 0", "medianav,micom=on", ':1: cannot read "item 1 0x01 0"'),
+        ("item 1 0x01 zz", "medianav,micom=on", ':1: bad hex "zz"'),
+        ("boot 10000", "medianav,micom=on", ':1: cannot read "boot 10000"'),
+        ("boot 0014", "medianav", "micom-table needs micom=on"),
+    ],
+)
+def test_machine_refuses_a_bad_micom_table(tmp_path, table, machine, message):
+    path = tmp_path / "micom.txt"
+    path.write_text(f"{table}\n")
+    command = qemu_command(tmp_path, machine=f"{machine},micom-table={path}")
+    result = subprocess.run(command, check=False, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    assert result.returncode != 0
+    assert message in result.stderr.decode(errors="replace")

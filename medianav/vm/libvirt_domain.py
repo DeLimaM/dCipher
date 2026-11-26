@@ -4,8 +4,10 @@
 
 The domain lives in the user's libvirt session (qemu:///session): QEMU then runs as the user and reads the
 kernel, the eMMC image and the emulator from ~/.cache. Without --print, the domain is defined (or redefined) with
-virsh, keeping the UUID of a domain of the same name. Libvirt has no element for -icount nor for a drive the
-machine looks up by id, so these and the UARTs go through <qemu:commandline>. The eMMC is always opened with
+virsh, keeping the UUID of a domain of the same name. Libvirt has no element for -icount, for a drive the
+machine looks up by id nor for the machine's own options, so these and the UARTs go through <qemu:commandline>; QEMU
+merges that second -machine with the one libvirt writes. The MICOM responder is on, so that MicomManager.exe gets its
+answers and starts AppMain. The eMMC is always opened with
 snapshot=on: the guest never writes to the image. UART1 (the MICOM link) and UART2 (the debug trace) are written
 to files next to the image.
 """
@@ -28,10 +30,12 @@ ICOUNT = "shift=1,align=off,sleep=off"
 
 
 def qemu_args(image, work):
-    """Arguments libvirt cannot express: deterministic clock, eMMC drive, the three UARTs in order."""
+    """Arguments libvirt cannot express: deterministic clock, MICOM responder, eMMC drive, the three UARTs in order."""
     return [
         "-icount",
         ICOUNT,
+        "-machine",
+        "micom=on",
         "-drive",
         f"if=none,id=emmc,format=raw,file={image},snapshot=on",
         "-serial",

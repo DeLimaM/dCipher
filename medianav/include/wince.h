@@ -49,6 +49,15 @@ typedef struct {
     LONG left, top, right, bottom;
 } RECT;
 
+/* Serial port timeouts, in milliseconds: the same layout on CE and the desktop. */
+typedef struct {
+    DWORD ReadIntervalTimeout;
+    DWORD ReadTotalTimeoutMultiplier;
+    DWORD ReadTotalTimeoutConstant;
+    DWORD WriteTotalTimeoutMultiplier;
+    DWORD WriteTotalTimeoutConstant;
+} COMMTIMEOUTS;
+
 typedef struct {
     DWORD dwLowDateTime;
     DWORD dwHighDateTime;
@@ -287,6 +296,7 @@ DWORD WINAPI GetModuleFileNameW(HINSTANCE, LPWSTR, DWORD);
 DWORD WINAPI GetTickCount(void);
 DWORD WINAPI GetLastError(void);
 BOOL WINAPI ReadFile(HANDLE, void *, DWORD, DWORD *, void *);
+BOOL WINAPI SetCommTimeouts(HANDLE, COMMTIMEOUTS *);
 DWORD WINAPI GetFileSize(HANDLE, DWORD *);
 HANDLE WINAPI FindFirstFileW(LPCWSTR, WIN32_FIND_DATAW *);
 BOOL WINAPI FindNextFileW(HANDLE, WIN32_FIND_DATAW *);
