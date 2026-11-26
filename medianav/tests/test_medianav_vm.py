@@ -499,6 +499,80 @@ def free_port():
         return sock.getsockname()[1]
 
 
+RICH_CURSOR = -239
+ALPHA_CURSOR = -314
+
+
+class Rfb:
+    """Minimal VNC client: no security, the server's pixel format (32 bits per pixel), no framebuffer requests."""
+
+    def __init__(self, path, encodings):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.connect(str(path))
+        self.sock.settimeout(PROGRAM_TIMEOUT)
+        self.read(12)
+        self.sock.sendall(b"RFB 003.008\n")
+        assert 1 in self.read(self.read(1)[0]), "no 'None' security type"
+        self.sock.sendall(b"\x01")
+        assert self.read(4) == bytes(4)
+        self.sock.sendall(b"\x01")  # shared
+        self.read(20)
+        self.read(struct.unpack(">I", self.read(4))[0])
+        self.sock.sendall(struct.pack(f">BBH{len(encodings)}i", 2, 0, len(encodings), *encodings))
+
+    def read(self, size):
+        data = b""
+        while len(data) < size:
+            chunk = self.sock.recv(size - len(data))
+            assert chunk, "server closed the connection"
+            data += chunk
+        return data
+
+    def cursor(self):
+        """Waits for the first cursor rectangle: (encoding, hot spot, size, number of opaque pixels)."""
+        while True:
+            kind = self.read(1)[0]
+            assert kind == 0, f"unexpected server message {kind}"
+            self.read(1)
+            for _ in range(struct.unpack(">H", self.read(2))[0]):
+                hot_x, hot_y, width, height, encoding = struct.unpack(">HHHHi", self.read(12))
+                if encoding == RICH_CURSOR:
+                    self.read(width * height * 4)
+                    mask = self.read((width + 7) // 8 * height)
+                    return encoding, (hot_x, hot_y), (width, height), sum(bin(b).count("1") for b in mask)
+                if encoding == ALPHA_CURSOR:
+                    self.read(4)  # pixel encoding, raw
+                    pixels = self.read(width * height * 4)
+                    opaque = sum(1 for i in range(3, len(pixels), 4) if pixels[i])
+                    return encoding, (hot_x, hot_y), (width, height), opaque
+                raise AssertionError(f"unexpected rectangle encoding {encoding}")
+
+    def close(self):
+        self.sock.close()
+
+
+def test_vnc_clients_get_a_host_side_pointer(tmp_path):
+    """The machine defines a pointer for display clients from the first display refresh, so a VNC viewer shows
+    where a click lands; it is the client that draws it, in either cursor encoding."""
+    vnc = tmp_path / "vnc.sock"
+    command = qemu_command(tmp_path)
+    command[command.index("-display") + 1] = f"vnc=unix:{vnc}"
+    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        assert wait_for(qemu, vnc.exists, 10), "no VNC socket"
+        for encoding in (RICH_CURSOR, ALPHA_CURSOR):
+            client = Rfb(vnc, [0, encoding])
+            try:
+                got, hot, size, opaque = client.cursor()
+            finally:
+                client.close()
+            assert got == encoding
+            assert size == (32, 32) and hot[0] < 4 and hot[1] < 4  # arrow, hot spot at its tip
+            assert 20 < opaque < 32 * 32 // 2
+    finally:
+        stop(qemu)
+
+
 @pytest.mark.skipif(not UNIT_EMMC.is_file(), reason="eMMC image of the unit's files missing")
 def test_touch_closes_the_nav_error_box_then_opens_the_settings(tmp_path):
     """Taps through QMP reach AppMain as the unit's touch panel would: OK closes the "Nav / System Error" box that

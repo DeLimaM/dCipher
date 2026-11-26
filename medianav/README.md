@@ -275,7 +275,8 @@ qemu-system-mipsel -M medianav -kernel nk.flat -icount shift=1,align=off,sleep=o
 with mtools (`mtype -i emmc.img@@1048576 ::/PATH` for the first volume).
 
 Live view: `-display vnc=127.0.0.1:1` instead of `-display none`, then a VNC viewer on `127.0.0.1:5901`; clicks
-in the viewer are touches.
+in the viewer are touches. The machine gives VNC clients a pointer (an arrow, hot spot at its tip) that the client
+draws over the picture: the guest has no cursor and never sees it, and it is not in a `screendump`.
 
 virt-manager: `python3 -I vm/libvirt_domain.py [--image emmc.img]` defines the domain `medianav` in the user's
 libvirt session (`qemu:///session`, to add as a connection in virt-manager), with the same options as above,
@@ -299,7 +300,7 @@ ln -s "$HOME/.cache/voiture-ecu/qemu-build/qemu-system-mipsel" ~/.local/bin/qemu
 ```
 
 Tests: `tests/test_medianav_vm.py` boots the kernel until the launcher starts and checks the LCD dump size and
-that the SMBus and the touch driver start, then boots with a small eMMC image that carries `hello.exe` as
+that the SMBus and the touch driver start, that a VNC client gets the pointer in both cursor encodings, then boots with a small eMMC image that carries `hello.exe` as
 `System\UpgradeManager.exe` and checks its log and its window on the LCD; with `micom=on`, `micomtest.exe` in the same place sends reads, writes, the boot poll and a
 spoiled frame over `COM2:` and logs the answers; with the image of the unit's own files (`MEDIANAV_UNIT_EMMC`),
 `MicomManager.exe` reaches `AppMain` with no command timing out and, with `boot 0004`, AppMain's home screen
