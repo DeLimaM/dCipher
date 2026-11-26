@@ -451,6 +451,7 @@ typedef struct {
     AuGpint *gpint;
     uint32_t regs[LCD_SIZE / 4];
     uint32_t status; /* latched interrupt status, write one to clear */
+    bool cursor_defined;
 } AuLcd;
 
 /* eMMC card on SD0, backed by the drive whose id is "emmc" (-drive if=none,id=emmc,...). */
@@ -1436,6 +1437,17 @@ static void lcd_gfx_update(void *opaque)
     if (surface_width(surface) != width || surface_height(surface) != height) {
         qemu_console_resize(l->con, width, height);
         surface = qemu_console_surface(l->con);
+    }
+    if (!l->cursor_defined) {
+        /*
+         * Host-side pointer for display clients (VNC): the client draws it where the pointer is, over the picture.
+         * The guest has no cursor hardware and never sees it; it is not in the surface, so not in a screendump.
+         * Defined at the first refresh, when the display listeners exist (VNC builds its cursor mask then).
+         */
+        QEMUCursor *cursor = cursor_builtin_left_ptr();
+        dpy_cursor_define(l->con, cursor);
+        cursor_unref(cursor);
+        l->cursor_defined = true;
     }
     uint8_t *dst = surface_data(surface);
     int stride = surface_stride(surface);
