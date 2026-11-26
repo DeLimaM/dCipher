@@ -1,0 +1,16 @@
+LIBRARY gdi32.dll
+EXPORTS
+CreateSolidBrush
+CreateFontIndirectW
+SelectObject
+DeleteObject
+SetTextColor
+SetBkMode
+GetDeviceCaps
+CreateCompatibleDC
+CreateCompatibleBitmap
+DeleteDC
+BitBlt
+ExtTextOutW
+GetPixel
+CreateDIBSection

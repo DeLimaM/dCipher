@@ -1,0 +1,1937 @@
+/*
+ * MediaNav machine: the parts of an Alchemy Au1300 board that the unit's Windows CE 6 kernel touches.
+ *
+ * The kernel image (NK.BIN unfolded to a flat file, built for 0x80100000) is loaded at physical 0x00100000 and
+ * started by a stub at the reset vector. Every access to the SoC range that no device model claims goes to a
+ * catch-all region that reads as zero and logs the address, size, value and guest PC (-d unimp), so that the
+ * kernel itself shows which peripheral it needs next.
+ *
+ * CPU: 24Kf with the Au1300 PRId and 32 TLB entries. Memory: RAM, and the memory pools above it. Devices: UARTs
+ * (interrupts, receive FIFO), system block (clock registers, 32 kHz RTC and TOY counters with their match
+ * registers), GPINT interrupt controller, LCD controller shown as a graphic console, SD0 controller with the eMMC
+ * card (raw image given with -drive if=none,id=emmc) and the DDMA controller that feeds it. Register layouts:
+ * Alchemy Au13xx BSP for Windows CE (au1x00.h, au1x00.s, OAL sources and drivers) and Linux arch/mips/alchemy.
+ *
+ * This file is meant to be built inside the QEMU source tree (hw/mips/medianav.c), hence its licence.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+
+#include "qemu/osdep.h"
+#include "qemu/units.h"
+#include "qemu/log.h"
+#include "qemu/timer.h"
+#include "qemu/error-report.h"
+#include "qapi/error.h"
+#include "hw/boards.h"
+#include "hw/clock.h"
+#include "hw/irq.h"
+#include "hw/loader.h"
+#include "hw/mips/mips.h"
+#include "chardev/char-fe.h"
+#include "exec/address-spaces.h"
+#include "exec/cpu-common.h"
+#include "sysemu/block-backend.h"
+#include "sysemu/reset.h"
+#include "sysemu/sysemu.h"
+#include "ui/console.h"
+#include "cpu.h"
+#include "target/mips/internal.h"
+
+/* ROMHDR of the 5.2.8 kernel: RAM from 0x81066000 to 0x90000000, so 256 MiB of physical RAM from 0. */
+#define RAM_SIZE (256 * MiB)
+#define KERNEL_PHYS 0x00100000
+#define KERNEL_ENTRY 0x80100004
+/* CPU frequency is 12 MHz times cpupll; 32 is the BSP's normal setting (384 MHz). */
+#define CPUPLL_DEFAULT 32
+#define CPU_HZ (12000000 * CPUPLL_DEFAULT)
+
+/*
+ * CPU: QEMU's 24Kf with the Alchemy core's identity and TLB size. The OAL of the unit writes 32 TLB entries from a
+ * table (loop bound 32 at 0x80109388 in the 5.2.8 kernel); 24Kf has 16. PRId 0x800C8000 is "Au13xx AA", revision 0.
+ */
+#define AU1300_PRID 0x800c8000
+#define AU1300_TLB_ENTRIES 32
+
+#define BOOT_PHYS 0x1fc00000
+#define BOOT_SIZE (4 * KiB)
+
+/* Everything from the end of RAM to the top of the 512 MiB window: SoC registers and static bus (boot ROM above). */
+#define SOC_BASE 0x10000000
+#define SOC_SIZE 0x10000000
+
+#define UART_BASE 0x10100000
+#define UART_STRIDE 0x1000
+#define UART_COUNT 4
+#define UART_RXDATA 0x00
+#define UART_TXDATA 0x04
+#define UART_INTEN 0x08
+#define UART_INTCAUSE 0x0c
+#define UART_FIFOCTRL 0x10
+#define UART_LINESTAT 0x1c
+#define UART_MDMSTAT 0x20
+#define UART_LINESTAT_TE (1 << 6)
+#define UART_LINESTAT_TT (1 << 5)
+#define UART_LINESTAT_DR (1 << 0)
+#define UART_INTEN_TIE (1 << 1)
+#define UART_INTEN_RIE (1 << 0)
+#define UART_INTCAUSE_IP (1 << 0)
+#define UART_INTCAUSE_IID_TBA (1 << 1)
+#define UART_INTCAUSE_IID_RDA (2 << 1)
+#define UART_INTCAUSE_IID_CTO (6 << 1)
+#define UART_FIFOCTRL_RR (1 << 1)
+#define UART_MDMSTAT_LINES 0xb0 /* DCD, DSR and CTS asserted */
+#define UART_FIFO 16
+#define CHANNEL_UART0 88
+#define CHANNEL_UART1 17
+#define CHANNEL_UART2 25
+#define CHANNEL_UART3 27
+#define UART_REGS (0x110 / 4)
+
+#define GPINT_BASE 0x10200000
+#define GPINT_SIZE 0x2000
+#define GPINT_BANKS 4
+#define GPINT_CHANNELS (32 * GPINT_BANKS)
+#define GPINT_PIN_VAL 0x00
+#define GPINT_PIN_VALCLR 0x10
+#define GPINT_INT_PEND 0x20
+#define GPINT_PRI_ENC 0x30
+#define GPINT_INT_MASK 0x40
+#define GPINT_INT_MASKCLR 0x50
+#define GPINT_DMA_SEL 0x60
+#define GPINT_DEV_SEL 0x80
+#define GPINT_DEV_SELCLR 0x90
+#define GPINT_RESET_VAL 0xa0
+#define GPINT_CFG 0x1000
+#define GPINT_NONE 127
+#define GPINT_CFG_LINE(cfg) (((cfg) >> 2) & 3)
+#define GPINT_CFG_MODE(cfg) (((cfg) >> 4) & 7)
+#define GPINT_MODE_LOW 1
+#define GPINT_MODE_HIGH 2
+#define GPINT_MODE_FALL 5
+#define GPINT_MODE_RISE 6
+#define GPINT_MODE_CHANGE 7
+/* GPINT request line n is CPU interrupt n + 2 (Cause.IP2 to IP5). */
+#define GPINT_CPU_IRQ_BASE 2
+
+/* Interrupt channels of the system block (au1x00.s, CPU_AU13XX). */
+#define CHANNEL_TOYTICK 80
+#define CHANNEL_TOYMATCH0 81
+#define CHANNEL_RTCTICK 84
+#define CHANNEL_RTCMATCH0 85
+
+#define SYS_BASE 0x10900000
+#define SYS_SIZE 0x1000
+#define SYS_TOYTRIM 0x00
+#define SYS_TOYWRITE 0x04
+#define SYS_TOYMATCH0 0x08
+#define SYS_TOYMATCH2 0x10
+#define SYS_CNTRCTRL 0x14
+#define SYS_TOYREAD 0x40
+#define SYS_RTCTRIM 0x44
+#define SYS_RTCWRITE 0x48
+#define SYS_RTCMATCH0 0x4c
+#define SYS_RTCMATCH2 0x54
+#define SYS_RTCREAD 0x58
+#define SYS_CPUPLL 0x60
+#define SYS_REGS (0x114 / 4)
+/* Control bits kept as written; the write-pending status bits always read 0 (writes complete at once). */
+#define CNTRCTRL_BP (1 << 14)
+#define CNTRCTRL_REN (1 << 13)
+#define CNTRCTRL_BRT (1 << 12)
+#define CNTRCTRL_TEN (1 << 11)
+#define CNTRCTRL_BTT (1 << 10)
+#define CNTRCTRL_EO (1 << 8)
+#define CNTRCTRL_32S (1 << 5)
+#define CNTRCTRL_WRITABLE (CNTRCTRL_BP | CNTRCTRL_REN | CNTRCTRL_BRT | CNTRCTRL_TEN | CNTRCTRL_BTT | CNTRCTRL_EO)
+#define OSC_HZ 32768
+
+/*
+ * Memory pools that the kernel's MEMPOOL driver reserves above RAM (MAE, LCD, ITE, EXT regions, printed at boot):
+ * physical 0x30000000 to 0x37FFFFFF.
+ */
+#define POOL_BASE 0x30000000
+#define POOL_SIZE (128 * MiB)
+
+/* LCD controller, Au1200 layout (AU1200_LCD in au1x00.h): four windows composed over a background colour. */
+#define LCD_BASE 0x15000000
+#define LCD_SIZE 0x1000
+#define LCD_SCREEN 0x04
+#define LCD_BACKCOLOR 0x08
+#define LCD_WINENABLE 0x24
+#define LCD_INTSTATUS 0x48
+#define LCD_INTENABLE 0x4c
+#define LCD_WINDOW0 0x100
+#define LCD_WINDOW_STRIDE 0x20
+#define LCD_WINCTRL0 0x00
+#define LCD_WINCTRL1 0x04
+#define LCD_WINCTRL2 0x08
+#define LCD_WINBUF0 0x0c
+#define LCD_WINBUF1 0x10
+#define LCD_WINBUFCTRL 0x14
+#define LCD_WINDOWS 4
+#define LCD_SCREEN_SEN (1u << 31)
+#define LCD_INT_SD (1u << 2) /* screen disabled */
+#define LCD_INT_SA (1u << 1) /* screen activated */
+#define LCD_INT_SS (1u << 0) /* start of frame */
+#define LCD_WINBUFCTRL_DB (1u << 1)
+#define LCD_WINBUFCTRL_DBN (1u << 0)
+#define LCD_FRM_RGB565 6
+#define LCD_FRM_24BPP 12
+#define LCD_FRM_32BPP 13
+#define LCD_FRAME_NS (NANOSECONDS_PER_SECOND / 60)
+#define CHANNEL_LCD 91
+
+/* SD0 controller (Au1100 SD layout, au1x00.h), the unit's eMMC slot. */
+#define SD0_BASE 0x10600000
+#define SD_SIZE 0x1000
+#define SD_TXPORT 0x00
+#define SD_RXPORT 0x04
+#define SD_CONFIG 0x08
+#define SD_ENABLE 0x0c
+#define SD_CONFIG2 0x10
+#define SD_BLKSIZE 0x14
+#define SD_STATUS 0x18
+#define SD_DEBUG 0x1c
+#define SD_CMD 0x20
+#define SD_CMDARG 0x24
+#define SD_RESP3 0x28
+#define SD_RESP0 0x34
+#define SD_TIMEOUT 0x38
+#define SD_ENABLE_R (1u << 1)
+#define SD_CONFIG_I (1u << 15)
+/* Status bits that can raise the interrupt, each enabled by the config bit at the same position. */
+#define SD_INT_SOURCES 0xffff7c00u
+#define SD_ST_RF (1u << 29)
+#define SD_ST_RA (1u << 28)
+#define SD_ST_RH (1u << 27)
+#define SD_ST_TA (1u << 26)
+#define SD_ST_TE (1u << 25)
+#define SD_ST_TH (1u << 24)
+#define SD_ST_DT (1u << 19)
+#define SD_ST_DD (1u << 18)
+#define SD_ST_RAT (1u << 17)
+#define SD_ST_CR (1u << 16)
+#define SD_ST_NE (1u << 10)
+#define SD_ST_DB (1u << 5)
+#define SD_ST_CB (1u << 4)
+#define SD_ST_DCRCW_NONE 2u
+#define SD_CONFIG2_DP (1u << 10)
+#define SD_CMD_GO (1u << 0)
+#define SD_CMD_RY (1u << 1)
+#define SD_CMD_CT(cmd) (((cmd) >> 4) & 0xf)
+#define SD_CMD_CI(cmd) (((cmd) >> 8) & 0xff)
+#define SD_CT_SBW 1
+#define SD_CT_SBR 2
+#define SD_CT_MBW 3
+#define SD_CT_MBR 4
+#define SD_MAX_BLOCK 1024
+/* Time from writing the command register to the response, in guest (virtual) time. */
+#define SD_CMD_NS 20000
+#define CHANNEL_SD0 89
+
+/* eMMC card states (JEDEC), as reported in bits 12:9 of the R1 card status. */
+#define EMMC_IDLE 0
+#define EMMC_READY 1
+#define EMMC_IDENT 2
+#define EMMC_STBY 3
+#define EMMC_TRAN 4
+#define EMMC_DATA 5
+#define EMMC_RCV 6
+#define EMMC_PRG 7
+#define EMMC_R1_READY_FOR_DATA (1u << 8)
+#define EMMC_R1_OUT_OF_RANGE (1u << 31)
+#define EMMC_R1_ILLEGAL_COMMAND (1u << 22)
+/* OCR: ready (power-up done), sector addressing, 2.7-3.6 V and 1.70-1.95 V. */
+#define EMMC_OCR 0xc0ff8080u
+#define EXT_CSD_BUS_WIDTH 183
+#define EXT_CSD_HS_TIMING 185
+#define EXT_CSD_REV 192
+#define EXT_CSD_STRUCTURE 194
+#define EXT_CSD_CARD_TYPE 196
+#define EXT_CSD_SEC_COUNT 212
+#define EXT_CSD_S_CMD_SET 504
+
+/* Descriptor-based DMA controller (DDMA, AU1X00_DDMA in au1x00.h): 16 channels, then the global registers. */
+#define DDMA_BASE 0x14002000
+#define DDMA_SIZE 0x1010
+#define DDMA_CHANNELS 16
+#define DDMA_CH_STRIDE 0x100
+#define DDMA_CH_CFG 0x00
+#define DDMA_CH_DES_PTR 0x04
+#define DDMA_CH_STAT_PTR 0x08
+#define DDMA_CH_DBELL 0x0c
+#define DDMA_CH_IRQ 0x10
+#define DDMA_CH_STAT 0x14
+#define DDMA_CH_BYTECNT 0x18
+#define DDMA_CONFIG 0x1000
+#define DDMA_INTSTAT 0x1004
+#define DDMA_THROTTLE 0x1008
+#define DDMA_INTEN 0x100c
+#define DDMA_CHANCFG_EN (1u << 0)
+#define DDMA_CHANSTATUS_H (1u << 0)
+#define DDMA_DESC_V (1u << 31)
+#define DDMA_DESC_IE (1u << 8)
+#define DDMA_DESC_SID(cmd0) (((cmd0) >> 25) & 0x1f)
+#define DDMA_DESC_DID(cmd0) (((cmd0) >> 20) & 0x1f)
+#define DDMA_DESC_BC(cmd1) ((cmd1) & 0x1ffff)
+#define DDMA_DESC_NXT(ptr) (((ptr) & 0x7ffffff) << 5)
+/* Device IDs of the Au13xx DDMA (DDMA_*_ID in au1x00.h). */
+#define DDMA_ID_SD0_TX 8
+#define DDMA_ID_SD0_RX 9
+#define DDMA_ID_ALWAYS_HIGH 31
+#define CHANNEL_DDMA 75
+
+/* An address and PC pair is logged this many times; polling loops would flood the log otherwise. */
+#define UNIMP_LOG_REPEAT 3
+
+typedef struct {
+    MemoryRegion mmio;
+    qemu_irq cpu_irq[4];
+    uint32_t pin_val[GPINT_BANKS];
+    uint32_t pend[GPINT_BANKS];
+    uint32_t mask[GPINT_BANKS];
+    uint32_t dev_sel[GPINT_BANKS];
+    uint32_t dma_sel;
+    uint32_t cfg[GPINT_CHANNELS];
+    bool input[GPINT_CHANNELS];
+} AuGpint;
+
+typedef struct {
+    MemoryRegion mmio;
+    CharBackend chr;
+    AuGpint *gpint;
+    int channel;
+    uint32_t regs[UART_REGS];
+    uint8_t rx[UART_FIFO];
+    unsigned rx_head;
+    unsigned rx_count;
+    bool thre; /* transmitter-empty interrupt pending */
+} AuUart;
+
+/* One 32 kHz counter: value = base + ticks elapsed since ref_ns at the current rate. */
+typedef struct {
+    uint32_t base;
+    int64_t ref_ns;
+    uint32_t match[3];
+    uint32_t last; /* value at the last tick check */
+} AuCounter;
+
+typedef struct {
+    MemoryRegion mmio;
+    QEMUTimer *timer;
+    AuGpint *gpint;
+    uint32_t regs[SYS_REGS];
+    uint32_t cntrctrl;
+    AuCounter toy;
+    AuCounter rtc;
+} AuSys;
+
+typedef struct {
+    MemoryRegion mmio;
+    QEMUTimer *frame;
+    QemuConsole *con;
+    AuGpint *gpint;
+    uint32_t regs[LCD_SIZE / 4];
+    uint32_t status; /* latched interrupt status, write one to clear */
+} AuLcd;
+
+/* eMMC card on SD0, backed by the drive whose id is "emmc" (-drive if=none,id=emmc,...). */
+typedef struct {
+    BlockBackend *blk;
+    uint64_t sectors;
+    int state;
+    uint16_t rca;
+    uint8_t cid[16];
+    uint8_t csd[16];
+    uint8_t ext_csd[512];
+    uint32_t erase_start;
+    uint32_t erase_end;
+} Emmc;
+
+typedef struct AuDdma AuDdma;
+
+enum { SD_DATA_NONE, SD_DATA_READ, SD_DATA_WRITE };
+enum { SD_SRC_IMAGE, SD_SRC_EXT_CSD };
+
+typedef struct {
+    MemoryRegion mmio;
+    QEMUTimer *cmd_timer;
+    AuGpint *gpint;
+    AuDdma *ddma;
+    Emmc card;
+    uint32_t config;
+    uint32_t enable;
+    uint32_t config2;
+    uint32_t blksize;
+    uint32_t status; /* latched bits, write one to clear */
+    uint32_t debug;
+    uint32_t cmd;
+    uint32_t cmdarg;
+    uint32_t resp[4]; /* resp[0] is SD_RESP0 */
+    uint32_t timeout;
+    /* Data phase: blocks still to move after the one in buf, and where the next one comes from or goes to. */
+    int dir;
+    int source;
+    uint32_t block_size;
+    uint64_t blocks_left;
+    uint64_t next_sector;
+    uint8_t buf[SD_MAX_BLOCK];
+    uint32_t buf_pos;
+    uint32_t buf_len;
+} AuSd;
+
+typedef struct {
+    uint32_t cfg;
+    uint32_t des_ptr;
+    uint32_t stat_ptr;
+    uint32_t irq;
+    uint32_t bytecnt;
+    uint32_t done; /* bytes already moved for the current descriptor */
+} DdmaChannel;
+
+struct AuDdma {
+    MemoryRegion mmio;
+    AuGpint *gpint;
+    AuSd *sd;
+    DdmaChannel ch[DDMA_CHANNELS];
+    uint32_t config;
+    uint32_t throttle;
+    uint32_t inten;
+    uint32_t unsupported_logged; /* channels whose device IDs were already reported */
+};
+
+typedef struct {
+    MIPSCPU *cpu;
+    MemoryRegion boot;
+    MemoryRegion pool;
+    MemoryRegion soc;
+    GHashTable *unimp_seen;
+    AuUart uart[UART_COUNT];
+    AuGpint gpint;
+    AuSys sys;
+    AuLcd lcd;
+    AuSd sd0;
+    AuDdma ddma;
+} MediaNavState;
+
+static MediaNavState medianav;
+
+/*
+ * Guest PC of the instruction doing the current device access. cpu_restore_state() is meant for an access that
+ * aborts the block: it rewinds the icount budget and overwrites PC, the branch flags and btarget with their
+ * translation-time values. Here the access goes on, so all of them are put back; left changed, they derail the
+ * guest.
+ */
+static uint32_t access_pc(void)
+{
+    if (!current_cpu) {
+        return 0;
+    }
+    CPUMIPSState *env = &MIPS_CPU(current_cpu)->env;
+    target_ulong pc = env->active_tc.PC, btarget = env->btarget;
+    uint32_t hflags = env->hflags;
+    uint16_t icount_low = current_cpu->neg.icount_decr.u16.low;
+    cpu_restore_state(current_cpu, current_cpu->mem_io_pc);
+    uint32_t access = (uint32_t)env->active_tc.PC;
+    env->active_tc.PC = pc;
+    env->btarget = btarget;
+    env->hflags = hflags;
+    current_cpu->neg.icount_decr.u16.low = icount_low;
+    return access;
+}
+
+static void unimp_log(const char *kind, hwaddr phys, unsigned size, uint64_t value)
+{
+    if (!qemu_loglevel_mask(LOG_UNIMP)) {
+        return;
+    }
+    uint32_t pc = access_pc();
+    uint64_t key = ((uint64_t)pc << 32) | (uint32_t)phys | (kind[0] == 'w');
+    unsigned seen = GPOINTER_TO_UINT(g_hash_table_lookup(medianav.unimp_seen, &key));
+    if (seen >= UNIMP_LOG_REPEAT) {
+        return;
+    }
+    uint64_t *stored = g_new(uint64_t, 1);
+    *stored = key;
+    g_hash_table_replace(medianav.unimp_seen, stored, GUINT_TO_POINTER(seen + 1));
+    qemu_log("medianav: %s 0x%08" PRIx64 " size %u value 0x%08" PRIx64 " pc 0x%08x\n", kind, (uint64_t)phys,
+             size, value, pc);
+}
+
+/* Catch-all for the SoC range. */
+
+static uint64_t soc_read(void *opaque, hwaddr addr, unsigned size)
+{
+    unimp_log("read ", SOC_BASE + addr, size, 0);
+    return 0;
+}
+
+static void soc_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    unimp_log("write", SOC_BASE + addr, size, value);
+}
+
+static const MemoryRegionOps soc_ops = {
+    .read = soc_read,
+    .write = soc_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {.min_access_size = 1, .max_access_size = 4},
+};
+
+/*
+ * UART: 16550-style, transmitter always empty (characters go out at once), 16-byte receive FIFO fed by the
+ * character backend. Interrupts as the BSP serial driver uses them: receive data (RDA once the FIFO reaches its
+ * trigger level, character timeout below it) and transmitter empty, which reading INTCAUSE clears and which comes
+ * back after each character written or when TIE is enabled. INTCAUSE bit 0 set means nothing pending. Modem lines
+ * read as asserted.
+ */
+
+static void gpint_set_input(AuGpint *g, int ch, bool level);
+
+static const unsigned uart_rx_trigger[4] = {1, 4, 8, 14};
+
+static uint32_t uart_intcause(AuUart *uart)
+{
+    uint32_t inten = uart->regs[UART_INTEN / 4];
+    if ((inten & UART_INTEN_RIE) && uart->rx_count) {
+        unsigned trigger = uart_rx_trigger[(uart->regs[UART_FIFOCTRL / 4] >> 6) & 3];
+        return uart->rx_count >= trigger ? UART_INTCAUSE_IID_RDA : UART_INTCAUSE_IID_CTO;
+    }
+    if ((inten & UART_INTEN_TIE) && uart->thre) {
+        return UART_INTCAUSE_IID_TBA;
+    }
+    return UART_INTCAUSE_IP;
+}
+
+static void uart_update_irq(AuUart *uart)
+{
+    if (uart->gpint) {
+        gpint_set_input(uart->gpint, uart->channel, !(uart_intcause(uart) & UART_INTCAUSE_IP));
+    }
+}
+
+static int uart_can_receive(void *opaque)
+{
+    AuUart *uart = opaque;
+    return UART_FIFO - uart->rx_count;
+}
+
+static void uart_receive(void *opaque, const uint8_t *buf, int size)
+{
+    AuUart *uart = opaque;
+    for (int i = 0; i < size && uart->rx_count < UART_FIFO; i++) {
+        uart->rx[(uart->rx_head + uart->rx_count++) % UART_FIFO] = buf[i];
+    }
+    uart_update_irq(uart);
+}
+
+static uint64_t uart_read(void *opaque, hwaddr addr, unsigned size)
+{
+    AuUart *uart = opaque;
+    uint32_t value;
+    switch (addr) {
+    case UART_RXDATA:
+        if (!uart->rx_count) {
+            return 0;
+        }
+        value = uart->rx[uart->rx_head];
+        uart->rx_head = (uart->rx_head + 1) % UART_FIFO;
+        uart->rx_count--;
+        uart_update_irq(uart);
+        qemu_chr_fe_accept_input(&uart->chr);
+        return value;
+    case UART_LINESTAT:
+        return UART_LINESTAT_TE | UART_LINESTAT_TT | (uart->rx_count ? UART_LINESTAT_DR : 0);
+    case UART_INTCAUSE:
+        value = uart_intcause(uart);
+        if (value == UART_INTCAUSE_IID_TBA) {
+            uart->thre = false;
+            uart_update_irq(uart);
+        }
+        return value;
+    case UART_MDMSTAT:
+        return UART_MDMSTAT_LINES;
+    default:
+        return addr / 4 < UART_REGS ? uart->regs[addr / 4] : 0;
+    }
+}
+
+static void uart_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    AuUart *uart = opaque;
+    switch (addr) {
+    case UART_TXDATA: {
+        uint8_t ch = value;
+        qemu_chr_fe_write_all(&uart->chr, &ch, 1);
+        uart->thre = true;
+        break;
+    }
+    case UART_INTEN:
+        if ((value & UART_INTEN_TIE) && !(uart->regs[UART_INTEN / 4] & UART_INTEN_TIE)) {
+            uart->thre = true;
+        }
+        uart->regs[UART_INTEN / 4] = value;
+        break;
+    case UART_FIFOCTRL:
+        if (value & UART_FIFOCTRL_RR) {
+            uart->rx_head = uart->rx_count = 0;
+            qemu_chr_fe_accept_input(&uart->chr);
+        }
+        uart->regs[UART_FIFOCTRL / 4] = value & ~(uint32_t)UART_FIFOCTRL_RR;
+        break;
+    default:
+        if (addr / 4 < UART_REGS) {
+            uart->regs[addr / 4] = value;
+        }
+        break;
+    }
+    uart_update_irq(uart);
+}
+
+static const MemoryRegionOps uart_ops = {
+    .read = uart_read,
+    .write = uart_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {.min_access_size = 1, .max_access_size = 4},
+};
+
+static void uart_reset(AuUart *uart)
+{
+    memset(uart->regs, 0, sizeof(uart->regs));
+    uart->rx_head = uart->rx_count = 0;
+    uart->thre = false;
+}
+
+static void uart_init(AuUart *uart, int index, AuGpint *gpint, MemoryRegion *sysmem)
+{
+    static const int channels[UART_COUNT] = {CHANNEL_UART0, CHANNEL_UART1, CHANNEL_UART2, CHANNEL_UART3};
+    Chardev *chr = serial_hd(index);
+    uart->gpint = gpint;
+    uart->channel = channels[index];
+    if (chr) {
+        qemu_chr_fe_init(&uart->chr, chr, &error_fatal);
+        qemu_chr_fe_set_handlers(&uart->chr, uart_can_receive, uart_receive, NULL, NULL, uart, NULL, true);
+    }
+    g_autofree char *name = g_strdup_printf("au1300.uart%d", index);
+    memory_region_init_io(&uart->mmio, NULL, &uart_ops, uart, name, UART_STRIDE);
+    memory_region_add_subregion(sysmem, UART_BASE + index * UART_STRIDE, &uart->mmio);
+}
+
+/*
+ * GPINT: 128 channels in 4 banks of 32. An edge channel latches into int_pend until written one to clear; a level
+ * channel's int_pend bit follows its input, so a source that drops while masked leaves nothing pending (the OAL's
+ * DDMA dispatch reads the DDMA status in its ISR and has no case for an empty one). A pending and unmasked channel
+ * drives the CPU line its configuration names.
+ * pri_enc returns the lowest-numbered pending and unmasked channel, or 127.
+ */
+
+static void gpint_update(AuGpint *g)
+{
+    bool line[4] = {false};
+    for (int ch = 0; ch < GPINT_CHANNELS; ch++) {
+        uint32_t bit = 1u << (ch % 32);
+        int mode = GPINT_CFG_MODE(g->cfg[ch]);
+        if (mode == GPINT_MODE_HIGH || mode == GPINT_MODE_LOW) {
+            if (g->input[ch] == (mode == GPINT_MODE_HIGH)) {
+                g->pend[ch / 32] |= bit;
+            } else {
+                g->pend[ch / 32] &= ~bit;
+            }
+        }
+        if (g->pend[ch / 32] & g->mask[ch / 32] & bit) {
+            line[GPINT_CFG_LINE(g->cfg[ch])] = true;
+        }
+    }
+    for (int i = 0; i < 4; i++) {
+        qemu_set_irq(g->cpu_irq[i], line[i]);
+    }
+}
+
+static void gpint_set_input(AuGpint *g, int ch, bool level)
+{
+    bool old = g->input[ch];
+    int mode = GPINT_CFG_MODE(g->cfg[ch]);
+    uint32_t bit = 1u << (ch % 32);
+    g->input[ch] = level;
+    if (level) {
+        g->pin_val[ch / 32] |= bit;
+    } else {
+        g->pin_val[ch / 32] &= ~bit;
+    }
+    if ((mode == GPINT_MODE_RISE && !old && level) || (mode == GPINT_MODE_FALL && old && !level) ||
+        (mode == GPINT_MODE_CHANGE && old != level)) {
+        g->pend[ch / 32] |= bit;
+    }
+    gpint_update(g);
+}
+
+static void gpint_pulse(AuGpint *g, int ch)
+{
+    gpint_set_input(g, ch, true);
+    gpint_set_input(g, ch, false);
+}
+
+static int gpint_priority(AuGpint *g)
+{
+    for (int bank = 0; bank < GPINT_BANKS; bank++) {
+        uint32_t active = g->pend[bank] & g->mask[bank];
+        if (active) {
+            return bank * 32 + ctz32(active);
+        }
+    }
+    return GPINT_NONE;
+}
+
+static uint64_t gpint_read(void *opaque, hwaddr addr, unsigned size)
+{
+    AuGpint *g = opaque;
+    int bank = (addr & 0xf) / 4;
+    if (addr >= GPINT_CFG && addr < GPINT_CFG + 4 * GPINT_CHANNELS) {
+        return g->cfg[(addr - GPINT_CFG) / 4];
+    }
+    switch (addr & ~0xf) {
+    case GPINT_PIN_VAL:
+        return g->pin_val[bank];
+    case GPINT_INT_PEND:
+        return g->pend[bank];
+    case GPINT_INT_MASK:
+    case GPINT_INT_MASKCLR:
+        return g->mask[bank];
+    case GPINT_RESET_VAL:
+        return 0;
+    }
+    if (addr == GPINT_PRI_ENC) {
+        return gpint_priority(g);
+    }
+    if (addr == GPINT_DMA_SEL) {
+        return g->dma_sel;
+    }
+    unimp_log("read ", GPINT_BASE + addr, size, 0);
+    return 0;
+}
+
+static void gpint_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    AuGpint *g = opaque;
+    int bank = (addr & 0xf) / 4;
+    if (addr >= GPINT_CFG && addr < GPINT_CFG + 4 * GPINT_CHANNELS) {
+        g->cfg[(addr - GPINT_CFG) / 4] = value;
+        gpint_update(g);
+        return;
+    }
+    switch (addr & ~0xf) {
+    case GPINT_PIN_VAL:
+        g->pin_val[bank] |= value;
+        return;
+    case GPINT_PIN_VALCLR:
+        g->pin_val[bank] &= ~value;
+        return;
+    case GPINT_INT_PEND:
+        g->pend[bank] &= ~value;
+        gpint_update(g);
+        return;
+    case GPINT_INT_MASK:
+        g->mask[bank] |= value;
+        gpint_update(g);
+        return;
+    case GPINT_INT_MASKCLR:
+        g->mask[bank] &= ~value;
+        gpint_update(g);
+        return;
+    case GPINT_DEV_SEL:
+        g->dev_sel[bank] |= value;
+        return;
+    case GPINT_DEV_SELCLR:
+        g->dev_sel[bank] &= ~value;
+        return;
+    }
+    if (addr == GPINT_DMA_SEL) {
+        g->dma_sel = value;
+        return;
+    }
+    unimp_log("write", GPINT_BASE + addr, size, value);
+}
+
+static const MemoryRegionOps gpint_ops = {
+    .read = gpint_read,
+    .write = gpint_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {.min_access_size = 4, .max_access_size = 4},
+};
+
+/*
+ * System block. The RTC and TOY counters run from the 32.768 kHz oscillator, divided by trim + 1 unless the
+ * bypass bit is set, and only while their enable bit is set. Every increment raises the tick channel; reaching
+ * a match register raises the match channel.
+ */
+
+static uint64_t counter_period_ns(AuSys *s, bool rtc)
+{
+    uint32_t enable = rtc ? CNTRCTRL_REN : CNTRCTRL_TEN;
+    uint32_t bypass = rtc ? CNTRCTRL_BRT : CNTRCTRL_BTT;
+    if (!(s->cntrctrl & enable) || !(s->cntrctrl & CNTRCTRL_EO)) {
+        return 0;
+    }
+    uint64_t divisor = (s->cntrctrl & bypass) ? 1 : (uint64_t)s->regs[(rtc ? SYS_RTCTRIM : SYS_TOYTRIM) / 4] + 1;
+    return muldiv64(divisor, NANOSECONDS_PER_SECOND, OSC_HZ);
+}
+
+static uint32_t counter_value(AuSys *s, AuCounter *c, bool rtc, int64_t now)
+{
+    uint64_t period = counter_period_ns(s, rtc);
+    if (!period) {
+        return c->base;
+    }
+    return c->base + (uint32_t)((now - c->ref_ns) / period);
+}
+
+/* Fixes the current value as the new base, before the rate or the value changes. */
+static void counter_rebase(AuSys *s, AuCounter *c, bool rtc, int64_t now)
+{
+    c->base = counter_value(s, c, rtc, now);
+    c->ref_ns = now;
+}
+
+static void sys_schedule(AuSys *s)
+{
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    int64_t next = INT64_MAX;
+    for (int rtc = 0; rtc < 2; rtc++) {
+        AuCounter *c = rtc ? &s->rtc : &s->toy;
+        uint64_t period = counter_period_ns(s, rtc);
+        if (period) {
+            int64_t elapsed = now - c->ref_ns;
+            next = MIN(next, c->ref_ns + (elapsed / period + 1) * period);
+        }
+    }
+    if (next == INT64_MAX) {
+        timer_del(s->timer);
+    } else {
+        timer_mod(s->timer, next);
+    }
+}
+
+static void counter_advance(AuSys *s, AuCounter *c, bool rtc, uint32_t before, uint32_t after)
+{
+    if (before == after) {
+        return;
+    }
+    gpint_pulse(s->gpint, rtc ? CHANNEL_RTCTICK : CHANNEL_TOYTICK);
+    for (int i = 0; i < 3; i++) {
+        /* Match when the counter passed the value since the last check (unsigned distance). */
+        if (c->match[i] - before - 1 < after - before) {
+            gpint_pulse(s->gpint, (rtc ? CHANNEL_RTCMATCH0 : CHANNEL_TOYMATCH0) + i);
+        }
+    }
+}
+
+static void sys_tick(void *opaque)
+{
+    AuSys *s = opaque;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    for (int rtc = 0; rtc < 2; rtc++) {
+        AuCounter *c = rtc ? &s->rtc : &s->toy;
+        uint32_t value = counter_value(s, c, rtc, now);
+        counter_advance(s, c, rtc, c->last, value);
+        c->last = value;
+    }
+    sys_schedule(s);
+}
+
+static uint64_t sys_read(void *opaque, hwaddr addr, unsigned size)
+{
+    AuSys *s = opaque;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    switch (addr) {
+    case SYS_CNTRCTRL:
+        /* The oscillator is stable as soon as it is enabled. */
+        return s->cntrctrl | ((s->cntrctrl & CNTRCTRL_EO) ? CNTRCTRL_32S : 0);
+    case SYS_TOYREAD:
+        return counter_value(s, &s->toy, false, now);
+    case SYS_RTCREAD:
+        return counter_value(s, &s->rtc, true, now);
+    case SYS_TOYMATCH0 ... SYS_TOYMATCH2:
+        return s->toy.match[(addr - SYS_TOYMATCH0) / 4];
+    case SYS_RTCMATCH0 ... SYS_RTCMATCH2:
+        return s->rtc.match[(addr - SYS_RTCMATCH0) / 4];
+    }
+    if (addr / 4 < SYS_REGS) {
+        return s->regs[addr / 4];
+    }
+    unimp_log("read ", SYS_BASE + addr, size, 0);
+    return 0;
+}
+
+static void sys_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    AuSys *s = opaque;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    switch (addr) {
+    case SYS_CNTRCTRL:
+    case SYS_TOYTRIM:
+    case SYS_RTCTRIM:
+        counter_rebase(s, &s->toy, false, now);
+        counter_rebase(s, &s->rtc, true, now);
+        if (addr == SYS_CNTRCTRL) {
+            s->cntrctrl = value & CNTRCTRL_WRITABLE;
+        } else {
+            s->regs[addr / 4] = value;
+        }
+        break;
+    case SYS_TOYWRITE:
+        s->toy.base = s->toy.last = value;
+        s->toy.ref_ns = now;
+        break;
+    case SYS_RTCWRITE:
+        s->rtc.base = s->rtc.last = value;
+        s->rtc.ref_ns = now;
+        break;
+    case SYS_TOYMATCH0 ... SYS_TOYMATCH2:
+        s->toy.match[(addr - SYS_TOYMATCH0) / 4] = value;
+        break;
+    case SYS_RTCMATCH0 ... SYS_RTCMATCH2:
+        s->rtc.match[(addr - SYS_RTCMATCH0) / 4] = value;
+        break;
+    case SYS_TOYREAD:
+    case SYS_RTCREAD:
+        unimp_log("write", SYS_BASE + addr, size, value);
+        return;
+    default:
+        if (addr / 4 < SYS_REGS) {
+            s->regs[addr / 4] = value;
+        } else {
+            unimp_log("write", SYS_BASE + addr, size, value);
+        }
+        return;
+    }
+    sys_schedule(s);
+}
+
+static const MemoryRegionOps sys_ops = {
+    .read = sys_read,
+    .write = sys_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {.min_access_size = 4, .max_access_size = 4},
+};
+
+static void sys_reset(AuSys *s)
+{
+    memset(s->regs, 0, sizeof(s->regs));
+    s->regs[SYS_CPUPLL / 4] = CPUPLL_DEFAULT;
+    s->cntrctrl = 0;
+    memset(&s->toy, 0, sizeof(s->toy));
+    memset(&s->rtc, 0, sizeof(s->rtc));
+    timer_del(s->timer);
+}
+
+/*
+ * LCD. Registers keep what is written, in any access size: the driver uses lwl/lwr and swl/swr, which QEMU
+ * performs as one word read and byte writes. Interrupt status: SA latches when SEN rises, SD when it falls, SS once
+ * per 60 Hz frame while the screen is on; SD also reads as 1 for as long as the screen is off, because the driver
+ * clears the status and then waits for SD after clearing SEN, even when SEN was already clear. That level behaviour
+ * and the frame rate are a model choice, not taken from a datasheet.
+ *
+ * Display: the enabled windows are drawn over the background colour in ascending priority (higher priority on
+ * top), each from its buffer in physical memory (winbuf1 when double buffering selects it), with the line length in
+ * bytes from winctrl2. Formats: the 16-bit ones (all read as RGB565) and 24/32 bits (xRGB); palette formats are
+ * not drawn.
+ */
+
+static uint32_t lcd_status(AuLcd *l)
+{
+    return l->status | ((l->regs[LCD_SCREEN / 4] & LCD_SCREEN_SEN) ? 0 : LCD_INT_SD);
+}
+
+static void lcd_update_irq(AuLcd *l)
+{
+    gpint_set_input(l->gpint, CHANNEL_LCD, (l->status & l->regs[LCD_INTENABLE / 4]) != 0);
+}
+
+static void lcd_frame(void *opaque)
+{
+    AuLcd *l = opaque;
+    l->status |= LCD_INT_SS;
+    lcd_update_irq(l);
+    timer_mod(l->frame, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + LCD_FRAME_NS);
+}
+
+static uint64_t lcd_read(void *opaque, hwaddr addr, unsigned size)
+{
+    AuLcd *l = opaque;
+    hwaddr reg = addr & ~3;
+    uint32_t value = reg == LCD_INTSTATUS ? lcd_status(l) : l->regs[reg / 4];
+    return extract32(value, (addr & 3) * 8, size * 8);
+}
+
+static void lcd_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    AuLcd *l = opaque;
+    hwaddr reg = addr & ~3;
+    unsigned shift = (addr & 3) * 8;
+    uint32_t mask = (size == 4 ? UINT32_MAX : (1u << (size * 8)) - 1) << shift;
+    uint32_t bits = ((uint32_t)value << shift) & mask;
+    if (reg == LCD_INTSTATUS) {
+        l->status &= ~bits;
+        lcd_update_irq(l);
+        return;
+    }
+    uint32_t old = l->regs[reg / 4];
+    uint32_t new = (old & ~mask) | bits;
+    l->regs[reg / 4] = new;
+    if (reg == LCD_SCREEN && ((old ^ new) & LCD_SCREEN_SEN)) {
+        if (new & LCD_SCREEN_SEN) {
+            l->status |= LCD_INT_SA;
+            timer_mod(l->frame, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + LCD_FRAME_NS);
+        } else {
+            l->status |= LCD_INT_SD;
+            timer_del(l->frame);
+        }
+        lcd_update_irq(l);
+    } else if (reg == LCD_INTENABLE) {
+        lcd_update_irq(l);
+    }
+}
+
+static const MemoryRegionOps lcd_ops = {
+    .read = lcd_read,
+    .write = lcd_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {.min_access_size = 1, .max_access_size = 4},
+    .impl = {.min_access_size = 1, .max_access_size = 4},
+};
+
+/* Bytes per pixel of a window format, 0 for the palette formats that are not drawn. */
+static unsigned lcd_bytes_per_pixel(unsigned frm)
+{
+    if (frm == LCD_FRM_24BPP || frm == LCD_FRM_32BPP) {
+        return 4;
+    }
+    return frm >= 5 && frm <= 11 ? 2 : 0;
+}
+
+static uint32_t lcd_pixel(const uint8_t *p, unsigned bytes)
+{
+    if (bytes == 4) {
+        return ldl_le_p(p) & 0xffffff;
+    }
+    uint32_t v = lduw_le_p(p);
+    uint32_t r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
+    return ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+}
+
+static void lcd_draw_window(AuLcd *l, int win, uint8_t *dst, int stride, int width, int height)
+{
+    const uint32_t *w = &l->regs[(LCD_WINDOW0 + win * LCD_WINDOW_STRIDE) / 4];
+    uint32_t ctrl0 = w[LCD_WINCTRL0 / 4], ctrl1 = w[LCD_WINCTRL1 / 4], ctrl2 = w[LCD_WINCTRL2 / 4];
+    unsigned bytes = lcd_bytes_per_pixel((ctrl1 >> 25) & 0xf);
+    if (!bytes) {
+        qemu_log_mask(LOG_UNIMP, "medianav: LCD window %d format %u not drawn\n", win, (ctrl1 >> 25) & 0xf);
+        return;
+    }
+    int ox = (ctrl0 >> 21) & 0x7ff, oy = (ctrl0 >> 10) & 0x7ff;
+    int cols = MIN((int)((ctrl1 >> 11) & 0x7ff) + 1, width - ox);
+    int rows = MIN((int)(ctrl1 & 0x7ff) + 1, height - oy);
+    uint32_t line = (ctrl2 >> 8) & 0x1fff;
+    bool second = (w[LCD_WINBUFCTRL / 4] & LCD_WINBUFCTRL_DB) && (w[LCD_WINBUFCTRL / 4] & LCD_WINBUFCTRL_DBN);
+    hwaddr buf = w[second ? LCD_WINBUF1 / 4 : LCD_WINBUF0 / 4];
+    if (cols <= 0 || rows <= 0) {
+        return;
+    }
+    g_autofree uint8_t *src = g_malloc(cols * bytes);
+    for (int y = 0; y < rows; y++) {
+        cpu_physical_memory_read(buf + (hwaddr)y * line, src, cols * bytes);
+        uint32_t *out = (uint32_t *)(dst + (oy + y) * stride) + ox;
+        for (int x = 0; x < cols; x++) {
+            out[x] = lcd_pixel(src + x * bytes, bytes);
+        }
+    }
+}
+
+static void lcd_gfx_update(void *opaque)
+{
+    AuLcd *l = opaque;
+    uint32_t screen = l->regs[LCD_SCREEN / 4];
+    int width = ((screen >> 19) & 0x7ff) + 1, height = ((screen >> 8) & 0x7ff) + 1;
+    DisplaySurface *surface = qemu_console_surface(l->con);
+    if (surface_width(surface) != width || surface_height(surface) != height) {
+        qemu_console_resize(l->con, width, height);
+        surface = qemu_console_surface(l->con);
+    }
+    uint8_t *dst = surface_data(surface);
+    int stride = surface_stride(surface);
+    bool on = screen & LCD_SCREEN_SEN;
+    uint32_t back = on ? l->regs[LCD_BACKCOLOR / 4] & 0xffffff : 0;
+    for (int y = 0; y < height; y++) {
+        uint32_t *row = (uint32_t *)(dst + y * stride);
+        for (int x = 0; x < width; x++) {
+            row[x] = back;
+        }
+    }
+    uint32_t enabled = l->regs[LCD_WINENABLE / 4];
+    for (int pri = 0; on && pri < 4; pri++) {
+        for (int win = 0; win < LCD_WINDOWS; win++) {
+            uint32_t ctrl1 = l->regs[(LCD_WINDOW0 + win * LCD_WINDOW_STRIDE + LCD_WINCTRL1) / 4];
+            if ((enabled & (1u << win)) && (ctrl1 >> 30) == pri) {
+                lcd_draw_window(l, win, dst, stride, width, height);
+            }
+        }
+    }
+    dpy_gfx_update_full(l->con);
+}
+
+static const GraphicHwOps lcd_gfx_ops = {
+    .gfx_update = lcd_gfx_update,
+};
+
+static void lcd_reset(AuLcd *l)
+{
+    memset(l->regs, 0, sizeof(l->regs));
+    l->status = 0;
+    timer_del(l->frame);
+}
+
+/*
+ * eMMC card. Identification as the SD bus driver of the BSP runs it: CMD5 and CMD8 in idle state go unanswered,
+ * CMD1 returns a ready OCR with sector addressing, then CMD2, CMD3, CMD9, CMD7; in transfer state CMD8 sends the
+ * EXT_CSD, whose SEC_COUNT gives the capacity, and CMD6 writes one EXT_CSD byte. Manufacturer ID 0xFE is the value
+ * of HKLM\LGE\SystemInfo\eMMCID in the unit's registry; the other CID, CSD and EXT_CSD fields are plausible values
+ * for an eMMC 4.41 part, not the unit's. Multiple block transfers are open-ended and run until CMD12.
+ */
+
+static uint8_t crc7(const uint8_t *data, size_t len)
+{
+    uint8_t crc = 0;
+    for (size_t i = 0; i < len; i++) {
+        for (int bit = 7; bit >= 0; bit--) {
+            bool in = ((data[i] >> bit) & 1) ^ ((crc >> 6) & 1);
+            crc = (crc << 1) & 0x7f;
+            if (in) {
+                crc ^= 0x09;
+            }
+        }
+    }
+    return crc;
+}
+
+/* Stores value into the big-endian register reg at bit position lsb (bit 0 is the last bit of byte 15). */
+static void reg_set_bits(uint8_t *reg, int lsb, int width, uint32_t value)
+{
+    for (int i = 0; i < width; i++) {
+        int bit = lsb + i, byte = 15 - bit / 8;
+        if ((value >> i) & 1) {
+            reg[byte] |= 1u << (bit % 8);
+        } else {
+            reg[byte] &= ~(1u << (bit % 8));
+        }
+    }
+}
+
+static void emmc_init_registers(Emmc *c)
+{
+    memset(c->cid, 0, sizeof(c->cid));
+    reg_set_bits(c->cid, 120, 8, 0xfe);       /* MID */
+    reg_set_bits(c->cid, 112, 2, 1);          /* CBX: BGA */
+    reg_set_bits(c->cid, 104, 8, 0);          /* OID */
+    static const char pnm[] = "MNAV4G";
+    for (int i = 0; i < 6; i++) {
+        reg_set_bits(c->cid, 96 - 8 * i, 8, (uint8_t)pnm[i]);
+    }
+    reg_set_bits(c->cid, 48, 8, 0x10);        /* PRV */
+    reg_set_bits(c->cid, 16, 32, 0x4d4e4156); /* PSN */
+    reg_set_bits(c->cid, 8, 8, 0x3d);         /* MDT */
+    c->cid[15] = crc7(c->cid, 15) << 1 | 1;
+
+    memset(c->csd, 0, sizeof(c->csd));
+    reg_set_bits(c->csd, 126, 2, 2);     /* CSD_STRUCTURE 1.2 */
+    reg_set_bits(c->csd, 122, 4, 4);     /* SPEC_VERS 4.x */
+    reg_set_bits(c->csd, 112, 8, 0x27);  /* TAAC */
+    reg_set_bits(c->csd, 104, 8, 0x01);  /* NSAC */
+    reg_set_bits(c->csd, 96, 8, 0x32);   /* TRAN_SPEED 26 MHz */
+    reg_set_bits(c->csd, 84, 12, 0x0f5); /* CCC: classes 0, 2, 4, 5, 6, 7 */
+    reg_set_bits(c->csd, 80, 4, 9);      /* READ_BL_LEN 512 */
+    reg_set_bits(c->csd, 62, 12, 0xfff); /* C_SIZE: capacity in EXT_CSD */
+    reg_set_bits(c->csd, 59, 3, 7);
+    reg_set_bits(c->csd, 56, 3, 7);
+    reg_set_bits(c->csd, 53, 3, 7);
+    reg_set_bits(c->csd, 50, 3, 7);
+    reg_set_bits(c->csd, 47, 3, 7);      /* C_SIZE_MULT */
+    reg_set_bits(c->csd, 42, 5, 0x1f);   /* ERASE_GRP_SIZE */
+    reg_set_bits(c->csd, 37, 5, 0x1f);   /* ERASE_GRP_MULT */
+    reg_set_bits(c->csd, 31, 1, 1);      /* WP_GRP_ENABLE */
+    reg_set_bits(c->csd, 26, 3, 2);      /* R2W_FACTOR */
+    reg_set_bits(c->csd, 22, 4, 9);      /* WRITE_BL_LEN 512 */
+    reg_set_bits(c->csd, 14, 1, 1);      /* COPY; FILE_FORMAT_GRP and FILE_FORMAT 0: FAT with partition table */
+    c->csd[15] = crc7(c->csd, 15) << 1 | 1;
+
+    memset(c->ext_csd, 0, sizeof(c->ext_csd));
+    c->ext_csd[EXT_CSD_REV] = 5;
+    c->ext_csd[EXT_CSD_STRUCTURE] = 2;
+    c->ext_csd[EXT_CSD_CARD_TYPE] = 3; /* 26 and 52 MHz */
+    stl_le_p(&c->ext_csd[EXT_CSD_SEC_COUNT], (uint32_t)c->sectors);
+    c->ext_csd[EXT_CSD_S_CMD_SET] = 1;
+}
+
+static void emmc_reset(Emmc *c)
+{
+    c->state = EMMC_IDLE;
+    c->rca = 0;
+    c->erase_start = c->erase_end = 0;
+    emmc_init_registers(c);
+}
+
+/* The 128-bit register reg as the SD controller presents an R2 response: SD_RESP0 holds bits 39:8. */
+static void sd_r2(uint32_t *resp, const uint8_t *reg)
+{
+    resp[0] = ldl_be_p(reg + 11);
+    resp[1] = ldl_be_p(reg + 7);
+    resp[2] = ldl_be_p(reg + 3);
+    resp[3] = 0x3f000000u | reg[0] << 16 | reg[1] << 8 | reg[2];
+}
+
+static uint32_t emmc_r1(Emmc *c)
+{
+    return (uint32_t)c->state << 9 | EMMC_R1_READY_FOR_DATA;
+}
+
+static void sd_update_irq(AuSd *s);
+static void ddma_kick(AuDdma *d);
+
+static uint32_t sd_status(AuSd *s)
+{
+    uint32_t st = s->status | SD_ST_DCRCW_NONE;
+    if (s->dir == SD_DATA_READ) {
+        st |= SD_ST_DB;
+        if (s->buf_pos < s->buf_len || s->blocks_left) {
+            st |= SD_ST_NE | SD_ST_RH;
+        }
+    } else {
+        st |= SD_ST_TE | SD_ST_TA | SD_ST_TH;
+        if (s->dir == SD_DATA_WRITE) {
+            st |= SD_ST_DB;
+        }
+    }
+    if (s->cmd & SD_CMD_GO) {
+        st |= SD_ST_CB;
+    }
+    return st;
+}
+
+static void sd_update_irq(AuSd *s)
+{
+    bool level = (s->config & SD_CONFIG_I) && (sd_status(s) & s->config & SD_INT_SOURCES);
+    gpint_set_input(s->gpint, CHANNEL_SD0, level);
+}
+
+static void sd_end_data(AuSd *s)
+{
+    s->dir = SD_DATA_NONE;
+    s->blocks_left = 0;
+    s->buf_pos = s->buf_len = 0;
+    s->status |= SD_ST_DD;
+    if (s->card.state == EMMC_DATA || s->card.state == EMMC_RCV) {
+        s->card.state = EMMC_TRAN;
+    }
+}
+
+/* Loads the next block of a read into buf; false when the read cannot go on. */
+static bool sd_load_block(AuSd *s)
+{
+    s->buf_pos = 0;
+    s->buf_len = s->block_size;
+    s->blocks_left--;
+    if (s->source == SD_SRC_EXT_CSD) {
+        memcpy(s->buf, s->card.ext_csd, MIN(s->block_size, sizeof(s->card.ext_csd)));
+        return true;
+    }
+    if (!s->card.blk || s->next_sector >= s->card.sectors ||
+        blk_pread(s->card.blk, s->next_sector * 512, s->block_size, s->buf, 0) < 0) {
+        qemu_log_mask(LOG_GUEST_ERROR, "medianav: eMMC read of sector %" PRIu64 " failed\n", s->next_sector);
+        memset(s->buf, 0, s->block_size);
+    }
+    s->next_sector += s->block_size / 512;
+    return true;
+}
+
+/* Bytes of the read data phase still to come out of the receive port. */
+static uint32_t sd_rx_avail(AuSd *s)
+{
+    if (s->dir != SD_DATA_READ) {
+        return 0;
+    }
+    return MIN(s->buf_len - s->buf_pos + s->blocks_left * s->block_size, UINT32_MAX);
+}
+
+static void sd_rx_pop(AuSd *s, uint8_t *dst, uint32_t len)
+{
+    while (len && s->dir == SD_DATA_READ) {
+        if (s->buf_pos == s->buf_len) {
+            if (!s->blocks_left) {
+                break;
+            }
+            sd_load_block(s);
+        }
+        uint32_t n = MIN(len, s->buf_len - s->buf_pos);
+        memcpy(dst, s->buf + s->buf_pos, n);
+        s->buf_pos += n;
+        dst += n;
+        len -= n;
+        if (s->buf_pos == s->buf_len && !s->blocks_left) {
+            sd_end_data(s);
+        }
+    }
+    memset(dst, 0, len);
+}
+
+static uint32_t sd_tx_space(AuSd *s)
+{
+    if (s->dir != SD_DATA_WRITE) {
+        return 0;
+    }
+    return MIN(s->block_size - s->buf_len + s->blocks_left * s->block_size, UINT32_MAX);
+}
+
+static void sd_tx_push(AuSd *s, const uint8_t *src, uint32_t len)
+{
+    while (len && s->dir == SD_DATA_WRITE) {
+        uint32_t n = MIN(len, s->block_size - s->buf_len);
+        memcpy(s->buf + s->buf_len, src, n);
+        s->buf_len += n;
+        src += n;
+        len -= n;
+        if (s->buf_len < s->block_size) {
+            continue;
+        }
+        if (!s->card.blk || s->next_sector >= s->card.sectors ||
+            blk_pwrite(s->card.blk, s->next_sector * 512, s->block_size, s->buf, 0) < 0) {
+            qemu_log_mask(LOG_GUEST_ERROR, "medianav: eMMC write of sector %" PRIu64 " failed\n", s->next_sector);
+        }
+        s->next_sector += s->block_size / 512;
+        s->buf_len = 0;
+        if (!s->blocks_left) {
+            sd_end_data(s);
+        } else {
+            s->blocks_left--;
+        }
+    }
+}
+
+/*
+ * Runs the command in SD_CMD/SD_CMDARG on the card. Returns false when the card does not answer. A data command
+ * sets up the data phase from the controller's transfer type and SD_BLKSIZE.
+ */
+static bool emmc_command(AuSd *s, uint32_t *resp)
+{
+    Emmc *c = &s->card;
+    unsigned index = SD_CMD_CI(s->cmd), ct = SD_CMD_CT(s->cmd);
+    uint32_t arg = s->cmdarg;
+    bool write = false;
+    int source = SD_SRC_IMAGE;
+
+    if (!c->blk) {
+        return false;
+    }
+    memset(resp, 0, 4 * sizeof(*resp));
+    switch (index) {
+    case 0:
+        emmc_reset(c);
+        return true;
+    case 5:
+    case 55:
+        return false; /* SDIO and SD application commands: an eMMC stays silent */
+    case 1:
+        if (c->state != EMMC_IDLE && c->state != EMMC_READY) {
+            return false;
+        }
+        c->state = EMMC_READY;
+        resp[0] = EMMC_OCR;
+        return true;
+    case 2:
+        if (c->state != EMMC_READY) {
+            return false;
+        }
+        c->state = EMMC_IDENT;
+        sd_r2(resp, c->cid);
+        return true;
+    case 3:
+        if (c->state != EMMC_IDENT) {
+            return false;
+        }
+        resp[0] = emmc_r1(c);
+        c->rca = arg >> 16;
+        c->state = EMMC_STBY;
+        return true;
+    case 7:
+        resp[0] = emmc_r1(c);
+        if ((arg >> 16) == c->rca && c->state == EMMC_STBY) {
+            c->state = EMMC_TRAN;
+        } else if ((arg >> 16) != c->rca && c->state == EMMC_TRAN) {
+            c->state = EMMC_STBY;
+            return false; /* a deselected card does not answer */
+        }
+        return true;
+    case 9:
+    case 10:
+        if (c->state != EMMC_STBY || (arg >> 16) != c->rca) {
+            return false;
+        }
+        sd_r2(resp, index == 9 ? c->csd : c->cid);
+        return true;
+    case 6:
+        if (c->state != EMMC_TRAN) {
+            return false;
+        }
+        resp[0] = emmc_r1(c);
+        if (((arg >> 24) & 3) == 3) { /* write byte */
+            unsigned idx = (arg >> 16) & 0xff;
+            if (idx == EXT_CSD_BUS_WIDTH || idx == EXT_CSD_HS_TIMING) {
+                c->ext_csd[idx] = (arg >> 8) & 0xff;
+            }
+        }
+        return true;
+    case 8:
+        if (c->state != EMMC_TRAN) {
+            return false; /* SEND_IF_COND of SD cards: an eMMC stays silent */
+        }
+        source = SD_SRC_EXT_CSD;
+        break;
+    case 12:
+        resp[0] = emmc_r1(c);
+        if (s->dir != SD_DATA_NONE) {
+            s->dir = SD_DATA_NONE;
+            s->blocks_left = 0;
+            s->buf_pos = s->buf_len = 0;
+            c->state = EMMC_TRAN;
+        }
+        return true;
+    case 13:
+        if ((arg >> 16) != c->rca || c->state < EMMC_STBY) {
+            return false;
+        }
+        resp[0] = emmc_r1(c);
+        return true;
+    case 16:
+    case 23:
+        if (c->state != EMMC_TRAN) {
+            return false;
+        }
+        resp[0] = emmc_r1(c);
+        return true;
+    case 17:
+    case 18:
+    case 24:
+    case 25:
+        if (c->state != EMMC_TRAN) {
+            return false;
+        }
+        write = index >= 24;
+        break;
+    case 35:
+    case 36:
+        if (c->state != EMMC_TRAN) {
+            return false;
+        }
+        resp[0] = emmc_r1(c);
+        if (index == 35) {
+            c->erase_start = arg;
+        } else {
+            c->erase_end = arg;
+        }
+        return true;
+    case 38:
+        if (c->state != EMMC_TRAN) {
+            return false;
+        }
+        resp[0] = emmc_r1(c);
+        if (c->erase_end >= c->erase_start && c->erase_end < c->sectors) {
+            blk_pwrite_zeroes(c->blk, (int64_t)c->erase_start * 512,
+                              ((int64_t)c->erase_end - c->erase_start + 1) * 512, 0);
+        }
+        return true;
+    default:
+        qemu_log_mask(LOG_UNIMP, "medianav: eMMC command %u (arg 0x%08x) not modelled\n", index, arg);
+        if (c->state == EMMC_IDLE) {
+            return false;
+        }
+        resp[0] = emmc_r1(c) | EMMC_R1_ILLEGAL_COMMAND;
+        return true;
+    }
+
+    /* Data commands. */
+    resp[0] = emmc_r1(c);
+    uint32_t block_size = (s->blksize & 0x3ff) + 1;
+    bool open_ended = ct == SD_CT_MBR || ct == SD_CT_MBW;
+    /*
+     * Open-ended transfer: the card streams blocks until CMD12, past the end of the image as zeros (logged). The
+     * SDIO driver relies on it, since its last receive DMA buffer can be larger than what is left of the request.
+     */
+    uint64_t blocks = open_ended ? UINT32_MAX : 1;
+    uint64_t first_sectors = block_size / 512;
+    if (source == SD_SRC_IMAGE && (block_size % 512 || arg + first_sectors > c->sectors)) {
+        resp[0] |= EMMC_R1_OUT_OF_RANGE;
+        s->status |= SD_ST_DT; /* no data will follow */
+        return true;
+    }
+    s->dir = write ? SD_DATA_WRITE : SD_DATA_READ;
+    s->source = source;
+    s->block_size = block_size;
+    s->next_sector = arg;
+    s->buf_pos = s->buf_len = 0;
+    s->blocks_left = write ? blocks - 1 : blocks;
+    c->state = write ? EMMC_RCV : EMMC_DATA;
+    return true;
+}
+
+static void sd_cmd_done(void *opaque)
+{
+    AuSd *s = opaque;
+    uint32_t resp[4];
+    if (emmc_command(s, resp)) {
+        memcpy(s->resp, resp, sizeof(resp));
+        s->status |= SD_ST_CR;
+    } else {
+        s->status |= SD_ST_RAT;
+    }
+    s->cmd = (s->cmd & ~SD_CMD_GO) | SD_CMD_RY;
+    sd_update_irq(s);
+    ddma_kick(s->ddma);
+}
+
+static uint64_t sd_read(void *opaque, hwaddr addr, unsigned size)
+{
+    AuSd *s = opaque;
+    switch (addr) {
+    case SD_RXPORT: {
+        uint8_t b[4] = {0};
+        unsigned n = (s->config2 & SD_CONFIG2_DP) ? 4 : 1;
+        sd_rx_pop(s, b, n);
+        sd_update_irq(s);
+        return ldl_le_p(b);
+    }
+    case SD_CONFIG:
+        return s->config;
+    case SD_ENABLE:
+        return s->enable;
+    case SD_CONFIG2:
+        return s->config2;
+    case SD_BLKSIZE:
+        return s->blksize;
+    case SD_STATUS:
+        return sd_status(s);
+    case SD_DEBUG:
+        return s->debug;
+    case SD_CMD:
+        return s->cmd;
+    case SD_CMDARG:
+        return s->cmdarg;
+    case SD_RESP3 ... SD_RESP0:
+        return s->resp[(SD_RESP0 - addr) / 4];
+    case SD_TIMEOUT:
+        return s->timeout;
+    }
+    unimp_log("read ", SD0_BASE + addr, size, 0);
+    return 0;
+}
+
+static void sd_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    AuSd *s = opaque;
+    switch (addr) {
+    case SD_TXPORT: {
+        uint8_t b[4];
+        stl_le_p(b, value);
+        sd_tx_push(s, b, (s->config2 & SD_CONFIG2_DP) ? 4 : 1);
+        break;
+    }
+    case SD_CONFIG:
+        s->config = value;
+        break;
+    case SD_ENABLE:
+        s->enable = value;
+        if (!(value & SD_ENABLE_R)) { /* reset held: state machines and FIFOs cleared */
+            timer_del(s->cmd_timer);
+            s->dir = SD_DATA_NONE;
+            s->blocks_left = 0;
+            s->buf_pos = s->buf_len = 0;
+            s->status = 0;
+            s->cmd = 0;
+        }
+        break;
+    case SD_CONFIG2:
+        s->config2 = value;
+        break;
+    case SD_BLKSIZE:
+        s->blksize = value;
+        break;
+    case SD_STATUS:
+        s->status &= ~(uint32_t)value;
+        break;
+    case SD_DEBUG:
+        s->debug = value;
+        break;
+    case SD_CMD:
+        s->cmd = value & ~SD_CMD_RY;
+        if (value & SD_CMD_GO) {
+            timer_mod(s->cmd_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + SD_CMD_NS);
+        }
+        break;
+    case SD_CMDARG:
+        s->cmdarg = value;
+        break;
+    case SD_TIMEOUT:
+        s->timeout = value;
+        break;
+    default:
+        unimp_log("write", SD0_BASE + addr, size, value);
+        return;
+    }
+    sd_update_irq(s);
+}
+
+static const MemoryRegionOps sd_ops = {
+    .read = sd_read,
+    .write = sd_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {.min_access_size = 4, .max_access_size = 4},
+};
+
+static void sd_reset(AuSd *s)
+{
+    timer_del(s->cmd_timer);
+    s->config = s->enable = s->config2 = s->blksize = s->status = s->debug = 0;
+    s->cmd = s->cmdarg = s->timeout = 0;
+    memset(s->resp, 0, sizeof(s->resp));
+    s->dir = SD_DATA_NONE;
+    s->blocks_left = 0;
+    s->buf_pos = s->buf_len = 0;
+    emmc_reset(&s->card);
+}
+
+/*
+ * DDMA. An enabled channel walks its descriptor ring from des_ptr: a descriptor with the valid bit moves its byte
+ * count from source to destination, then the channel clears the valid bit, raises its interrupt if the descriptor
+ * asks for it and moves des_ptr to the next descriptor. Memory sides (device ID "always high") increment; the SD0
+ * FIFOs feed or drain at the pace of the SD data phase, so a descriptor can stay half done until the card has more.
+ * The status register reads halted while the channel is disabled. Other device IDs are not modelled: their
+ * channels stay put and are reported once with -d unimp.
+ */
+
+static void ddma_update_irq(AuDdma *d)
+{
+    uint32_t intstat = 0;
+    for (int i = 0; i < DDMA_CHANNELS; i++) {
+        if (d->ch[i].irq & 1) {
+            intstat |= 1u << i;
+        }
+    }
+    gpint_set_input(d->gpint, CHANNEL_DDMA, (intstat & d->inten) != 0);
+}
+
+static void ddma_run(AuDdma *d, int index)
+{
+    DdmaChannel *ch = &d->ch[index];
+    uint8_t chunk[4096];
+    while (ch->cfg & DDMA_CHANCFG_EN) {
+        uint32_t desc[8];
+        cpu_physical_memory_read(ch->des_ptr, desc, sizeof(desc));
+        for (int i = 0; i < 8; i++) {
+            desc[i] = le32_to_cpu(desc[i]);
+        }
+        uint32_t cmd0 = desc[0];
+        if (!(cmd0 & DDMA_DESC_V)) {
+            break;
+        }
+        unsigned sid = DDMA_DESC_SID(cmd0), did = DDMA_DESC_DID(cmd0);
+        bool sid_ok = sid == DDMA_ID_ALWAYS_HIGH || sid == DDMA_ID_SD0_RX;
+        bool did_ok = did == DDMA_ID_ALWAYS_HIGH || did == DDMA_ID_SD0_TX;
+        if (!sid_ok || !did_ok) {
+            if (!(d->unsupported_logged & (1u << index))) {
+                d->unsupported_logged |= 1u << index;
+                qemu_log_mask(LOG_UNIMP, "medianav: DDMA channel %d device IDs %u -> %u not modelled\n", index,
+                              sid, did);
+            }
+            break;
+        }
+        uint32_t count = DDMA_DESC_BC(desc[1]);
+        uint32_t left = count - MIN(ch->done, count);
+        if (sid == DDMA_ID_SD0_RX) {
+            left = MIN(left, sd_rx_avail(d->sd));
+        }
+        if (did == DDMA_ID_SD0_TX) {
+            left = MIN(left, sd_tx_space(d->sd));
+        }
+        while (left) {
+            uint32_t n = MIN(left, sizeof(chunk));
+            if (sid == DDMA_ID_SD0_RX) {
+                sd_rx_pop(d->sd, chunk, n);
+            } else {
+                cpu_physical_memory_read(desc[2] + ch->done, chunk, n);
+            }
+            if (did == DDMA_ID_SD0_TX) {
+                sd_tx_push(d->sd, chunk, n);
+            } else {
+                cpu_physical_memory_write(desc[4] + ch->done, chunk, n);
+            }
+            ch->done += n;
+            left -= n;
+        }
+        ch->bytecnt = count - MIN(ch->done, count);
+        if (ch->done < count) {
+            break; /* waiting for the device */
+        }
+        uint32_t cleared = cpu_to_le32(cmd0 & ~DDMA_DESC_V);
+        cpu_physical_memory_write(ch->des_ptr, &cleared, sizeof(cleared));
+        if (cmd0 & DDMA_DESC_IE) {
+            ch->irq = 1;
+        }
+        ch->done = 0;
+        ch->des_ptr = DDMA_DESC_NXT(desc[7]);
+    }
+    sd_update_irq(d->sd);
+    ddma_update_irq(d);
+}
+
+static void ddma_kick(AuDdma *d)
+{
+    for (int i = 0; i < DDMA_CHANNELS; i++) {
+        ddma_run(d, i);
+    }
+}
+
+static uint64_t ddma_read(void *opaque, hwaddr addr, unsigned size)
+{
+    AuDdma *d = opaque;
+    if (addr < DDMA_CHANNELS * DDMA_CH_STRIDE) {
+        DdmaChannel *ch = &d->ch[addr / DDMA_CH_STRIDE];
+        switch (addr % DDMA_CH_STRIDE) {
+        case DDMA_CH_CFG:
+            return ch->cfg;
+        case DDMA_CH_DES_PTR:
+            return ch->des_ptr;
+        case DDMA_CH_STAT_PTR:
+            return ch->stat_ptr;
+        case DDMA_CH_DBELL:
+            return 0;
+        case DDMA_CH_IRQ:
+            return ch->irq;
+        case DDMA_CH_STAT:
+            return (ch->cfg & DDMA_CHANCFG_EN) ? 0 : DDMA_CHANSTATUS_H;
+        case DDMA_CH_BYTECNT:
+            return ch->bytecnt;
+        }
+    } else {
+        switch (addr) {
+        case DDMA_CONFIG:
+            return d->config;
+        case DDMA_INTSTAT: {
+            uint32_t intstat = 0;
+            for (int i = 0; i < DDMA_CHANNELS; i++) {
+                intstat |= (d->ch[i].irq & 1) << i;
+            }
+            return intstat;
+        }
+        case DDMA_THROTTLE:
+            return d->throttle;
+        case DDMA_INTEN:
+            return d->inten;
+        }
+    }
+    unimp_log("read ", DDMA_BASE + addr, size, 0);
+    return 0;
+}
+
+static void ddma_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    AuDdma *d = opaque;
+    if (addr < DDMA_CHANNELS * DDMA_CH_STRIDE) {
+        int index = addr / DDMA_CH_STRIDE;
+        DdmaChannel *ch = &d->ch[index];
+        switch (addr % DDMA_CH_STRIDE) {
+        case DDMA_CH_CFG:
+            if ((ch->cfg & DDMA_CHANCFG_EN) && !(value & DDMA_CHANCFG_EN)) {
+                ch->done = 0; /* a stopped channel drops the descriptor in progress */
+            }
+            ch->cfg = value;
+            break;
+        case DDMA_CH_DES_PTR:
+            ch->des_ptr = value;
+            ch->done = 0;
+            break;
+        case DDMA_CH_STAT_PTR:
+            ch->stat_ptr = value;
+            break;
+        case DDMA_CH_DBELL:
+        case DDMA_CH_STAT:
+            break;
+        case DDMA_CH_IRQ:
+            ch->irq = value;
+            break;
+        default:
+            unimp_log("write", DDMA_BASE + addr, size, value);
+            return;
+        }
+        ddma_run(d, index);
+        return;
+    }
+    switch (addr) {
+    case DDMA_CONFIG:
+        d->config = value;
+        break;
+    case DDMA_THROTTLE:
+        d->throttle = value;
+        break;
+    case DDMA_INTEN:
+        d->inten = value;
+        break;
+    default:
+        unimp_log("write", DDMA_BASE + addr, size, value);
+        return;
+    }
+    ddma_update_irq(d);
+}
+
+static const MemoryRegionOps ddma_ops = {
+    .read = ddma_read,
+    .write = ddma_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {.min_access_size = 4, .max_access_size = 4},
+};
+
+static void ddma_reset(AuDdma *d)
+{
+    memset(d->ch, 0, sizeof(d->ch));
+    d->config = d->throttle = d->inten = 0;
+}
+
+static void medianav_reset(void *opaque)
+{
+    MediaNavState *s = opaque;
+    cpu_reset(CPU(s->cpu));
+    sys_reset(&s->sys);
+    lcd_reset(&s->lcd);
+    sd_reset(&s->sd0);
+    ddma_reset(&s->ddma);
+    for (int i = 0; i < UART_COUNT; i++) {
+        uart_reset(&s->uart[i]);
+    }
+    AuGpint *g = &s->gpint;
+    memset(g->pin_val, 0, sizeof(g->pin_val));
+    memset(g->pend, 0, sizeof(g->pend));
+    memset(g->mask, 0, sizeof(g->mask));
+    memset(g->dev_sel, 0, sizeof(g->dev_sel));
+    memset(g->cfg, 0, sizeof(g->cfg));
+    memset(g->input, 0, sizeof(g->input));
+    g->dma_sel = 0;
+}
+
+static void medianav_init(MachineState *machine)
+{
+    MediaNavState *s = &medianav;
+    MemoryRegion *sysmem = get_system_memory();
+
+    if (machine->ram_size != RAM_SIZE) {
+        error_report("the MediaNav kernel expects %" PRIu64 " MiB of RAM", (uint64_t)(RAM_SIZE / MiB));
+        exit(1);
+    }
+    if (!machine->kernel_filename) {
+        error_report("give the unfolded kernel image with -kernel");
+        exit(1);
+    }
+
+    Clock *cpuclk = clock_new(OBJECT(machine), "cpu-refclk");
+    clock_set_hz(cpuclk, CPU_HZ);
+    s->cpu = mips_cpu_create_with_clock(machine->cpu_type, cpuclk);
+    /* cpu_reset() takes PRId and Config1 from the model, so the model is replaced by an adjusted copy. */
+    CPUMIPSState *env = &s->cpu->env;
+    mips_def_t *model = g_memdup2(env->cpu_model, sizeof(*model));
+    model->CP0_PRid = AU1300_PRID;
+    model->CP0_Config1 = (model->CP0_Config1 & ~(63u << CP0C1_MMU)) | ((AU1300_TLB_ENTRIES - 1u) << CP0C1_MMU);
+    env->cpu_model = model;
+    env->tlb->nb_tlb = AU1300_TLB_ENTRIES;
+    cpu_mips_irq_init_cpu(s->cpu);
+    cpu_mips_clock_init(s->cpu);
+
+    memory_region_add_subregion(sysmem, 0, machine->ram);
+    memory_region_init_ram(&s->pool, NULL, "medianav.pool", POOL_SIZE, &error_fatal);
+    memory_region_add_subregion(sysmem, POOL_BASE, &s->pool);
+
+    if (load_image_targphys(machine->kernel_filename, KERNEL_PHYS, RAM_SIZE - KERNEL_PHYS) < 0) {
+        error_report("cannot load %s", machine->kernel_filename);
+        exit(1);
+    }
+
+    /* Reset vector: jump to the kernel entry (lui t0; ori t0; jr t0; nop). */
+    const uint32_t stub[] = {
+        0x3c080000 | (KERNEL_ENTRY >> 16),
+        0x35080000 | (KERNEL_ENTRY & 0xffff),
+        0x01000008,
+        0x00000000,
+    };
+    uint32_t stub_le[ARRAY_SIZE(stub)];
+    for (size_t i = 0; i < ARRAY_SIZE(stub); i++) {
+        stub_le[i] = cpu_to_le32(stub[i]);
+    }
+    memory_region_init_rom(&s->boot, NULL, "au1300.boot", BOOT_SIZE, &error_fatal);
+    memory_region_add_subregion(sysmem, BOOT_PHYS, &s->boot);
+    rom_add_blob_fixed("au1300.boot-stub", stub_le, sizeof(stub_le), BOOT_PHYS);
+
+    s->unimp_seen = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, NULL);
+    memory_region_init_io(&s->soc, NULL, &soc_ops, s, "au1300.unimplemented", SOC_SIZE);
+    memory_region_add_subregion_overlap(sysmem, SOC_BASE, &s->soc, -1000);
+
+    for (int i = 0; i < UART_COUNT; i++) {
+        uart_init(&s->uart[i], i, &s->gpint, sysmem);
+    }
+
+    for (int i = 0; i < 4; i++) {
+        s->gpint.cpu_irq[i] = s->cpu->env.irq[GPINT_CPU_IRQ_BASE + i];
+    }
+    memory_region_init_io(&s->gpint.mmio, NULL, &gpint_ops, &s->gpint, "au1300.gpint", GPINT_SIZE);
+    memory_region_add_subregion(sysmem, GPINT_BASE, &s->gpint.mmio);
+
+    s->sys.gpint = &s->gpint;
+    s->sys.timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sys_tick, &s->sys);
+    memory_region_init_io(&s->sys.mmio, NULL, &sys_ops, &s->sys, "au1300.sys", SYS_SIZE);
+    memory_region_add_subregion(sysmem, SYS_BASE, &s->sys.mmio);
+
+    s->lcd.gpint = &s->gpint;
+    s->lcd.frame = timer_new_ns(QEMU_CLOCK_VIRTUAL, lcd_frame, &s->lcd);
+    s->lcd.con = graphic_console_init(NULL, 0, &lcd_gfx_ops, &s->lcd);
+    memory_region_init_io(&s->lcd.mmio, NULL, &lcd_ops, &s->lcd, "au1300.lcd", LCD_SIZE);
+    memory_region_add_subregion(sysmem, LCD_BASE, &s->lcd.mmio);
+
+    s->ddma.gpint = &s->gpint;
+    s->ddma.sd = &s->sd0;
+    memory_region_init_io(&s->ddma.mmio, NULL, &ddma_ops, &s->ddma, "au1300.ddma", DDMA_SIZE);
+    memory_region_add_subregion(sysmem, DDMA_BASE, &s->ddma.mmio);
+
+    s->sd0.gpint = &s->gpint;
+    s->sd0.ddma = &s->ddma;
+    s->sd0.cmd_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sd_cmd_done, &s->sd0);
+    BlockBackend *emmc = blk_by_name("emmc");
+    if (emmc) {
+        Emmc *card = &s->sd0.card;
+        card->blk = emmc;
+        blk_set_perm(card->blk, BLK_PERM_CONSISTENT_READ | BLK_PERM_WRITE, BLK_PERM_ALL, &error_fatal);
+        int64_t length = blk_getlength(card->blk);
+        if (length < 512 || length % 512) {
+            error_report("the eMMC image must be a whole number of 512-byte sectors");
+            exit(1);
+        }
+        card->sectors = length / 512;
+    }
+    memory_region_init_io(&s->sd0.mmio, NULL, &sd_ops, &s->sd0, "au1300.sd0", SD_SIZE);
+    memory_region_add_subregion(sysmem, SD0_BASE, &s->sd0.mmio);
+
+    qemu_register_reset(medianav_reset, s);
+}
+
+static void medianav_machine_init(MachineClass *mc)
+{
+    mc->desc = "Renault/Dacia MediaNav (Alchemy Au1300, Windows CE 6)";
+    mc->init = medianav_init;
+    mc->default_cpu_type = MIPS_CPU_TYPE_NAME("24Kf");
+    mc->default_ram_size = RAM_SIZE;
+    mc->default_ram_id = "medianav.ram";
+}
+
+DEFINE_MACHINE("medianav", medianav_machine_init)

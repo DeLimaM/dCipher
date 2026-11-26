@@ -100,6 +100,7 @@ Extras: `logger` (python-can, to talk to the bus), `bench` (pyserial), `dev` (te
 make check          # lint (ruff with public docstrings, vulture, mypy), Python tests (98 % floor, lines and branches),
                     # firmware host tests (every line of the plain C components executed), JavaScript tests
 make check-fast     # while coding: lint and Python tests without coverage, stops at the first failure
+make check-medianav # MediaNav programs and virtual unit (medianav/): ruff and their tests, outside `check`
 ```
 
 `tests/server/test_board_contract.py` pins the HTTP routes the flashed firmware uses: they only change with a flash.
@@ -130,3 +131,4 @@ The laptop runs the working tree directly (`pip install -e`): nothing to deploy.
 - `firmware/standalone.md`: standalone recorder, upload to the NAS, USB service
 - `firmware/wican.md`, `firmware/sleep.md`, `firmware/led.md`, `firmware/microsd.md`: WiCAN Pro, sleep, LED, microSD archive
 - `deploy/nas/README.md`: deployment on the NAS
+- `medianav/README.md`: programs for the MediaNav head unit (Windows CE MIPS), linker, QEMU harness

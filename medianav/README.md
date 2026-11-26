@@ -1,0 +1,251 @@
+# MediaNav programs
+
+Programs for the car's head unit (Renault/Dacia MediaNav Evolution, firmware 5.2.8: Windows CE on a MIPS
+Au1300). The unit launches `\MD\ULC2_recovery.exe` from the root of a USB key a few seconds after the key is
+plugged in; that is how these programs get started.
+
+Each program is plain C against a small Win32 subset (`include/wince.h`) and builds twice from the same source:
+
+| Build | Target | Toolchain | Use |
+|---|---|---|---|
+| `mips/NAME.exe` | Windows CE, MIPS32, little endian | `clang-20` objects, `tools/pelink.py` | the unit |
+| `desktop/NAME.exe` | Windows x86-64 | `clang-20`, `lld-link-20`, import libraries from `desktop/*.def` | Wine on the laptop |
+
+```sh
+make                 # both builds into ~/.cache/voiture-ecu/medianav-build (BUILD=... to change)
+make run-hello       # MIPS build run in QEMU with emulated imports (run-selftest, run-probe, run-winprobe...)
+make key             # MIPS programs and probe.dat in BUILD/key, to copy to the root of the USB key
+make key HOOK=winprobe   # same, with winprobe.exe as ULC2_recovery.exe instead of dump.exe
+wine ~/.cache/voiture-ecu/medianav-build/desktop/hello.exe
+```
+
+The MIPS build defines `UNDER_CE`, which selects the CE layout of `WIN32_FIND_DATAW` and the zero access mask CE
+expects from `RegOpenKeyExW`.
+
+MIPS objects are compiled with `-fno-jump-tables`: clang 20 writes MIPS jump tables as gp-relative words,
+which COFF cannot encode, and aborts on a dense `switch` from `-O1`.
+
+Requirements: `clang-20`, `lld-20` (for `lld-link-20` and `llvm-dlltool-20`), `qemu-system-mipsel` for
+`run-*`, Wine for the desktop build.
+
+## Files
+
+| File | Role |
+|---|---|
+| `include/wince.h` | Types, constants and prototypes used by the programs, with the Windows layouts |
+| `src/app.h` | `app_main(instance)`: what a program provides |
+| `src/entry_ce.c` | CE entry point: receives the `WinMain` arguments in `a0`-`a3`, ends with `ExitThread` |
+| `src/entry_desktop.c` | Desktop entry point: `GetModuleHandleW`, ends with `ExitProcess` |
+| `src/log.c` | Line log `NAME.log` next to the executable (fallback path when the module path is unknown), or under a name given by the program; each line is flushed and the file closed; blocks of lines written in one go |
+| `src/out.c` | Buffered text file next to the executable (UTF-8), for long outputs; size limit |
+| `src/hello.c` | Full-screen window with a text; closes on a tap or after 60 s; logs each step |
+| `src/probe.c`, `src/probe_registry.c` | Probe: system, folders, live registry, read and drawing timings (below) |
+| `src/dump.c` | Dump: inventory and copy of the unit's files to the USB key, live registry (below) |
+| `src/winprobe.c` | Window probe: the other programs' windows, the foreground, screen captures, a banner kept on top (below) |
+| `src/selftest.c`, `src/selftest_data.c` | No window: computes values that depend on every relocation kind and logs them, the expected lines being fixed by the source |
+| `tools/pelink.py` | COFF MIPS objects to PE executable |
+| `tools/coredll-528.txt` | Names exported by the unit's `COREDLL.dll` (5.2.8 ROM) |
+| `tools/cerun.py` | Runs a MIPS build in QEMU, imports answered in Python |
+| `desktop/*.def` | Exports used from `kernel32`, `user32`, `gdi32`, `advapi32`, `ntdll` for the desktop import libraries |
+| `vm/medianav.c` | QEMU machine `medianav` that boots the unit's kernel (GPL-2.0-or-later, built inside QEMU) |
+| `vm/build.sh` | Adds the machine to a QEMU 8.2 source tree and builds `qemu-system-mipsel` |
+| `vm/make_emmc.py` | Raw eMMC image for the machine: MBR, four FAT32 volumes filled from a folder |
+| `vm/libvirt_domain.py` | Libvirt session domain `medianav`, to start the machine and watch its LCD in virt-manager |
+
+## Probe (`probe.exe`)
+
+Started from the USB key, it shows the step in progress on a full-screen window and writes next to itself:
+
+| File | Content |
+|---|---|
+| `probe.log` | each step logged before it runs; OS version, memory, screen depth; the entries of `\` and of its own folder; one line per timing |
+| `registry.txt` | every key and value under `HKEY_LOCAL_MACHINE` and `HKEY_CURRENT_USER`, `.reg` style, UTF-8, 8 MB at most, 32 levels deep |
+
+Read timings use `probe.dat` (made by `make key`): 2 MiB of 512-byte sectors, each starting with its index as a
+32-bit little-endian word, so every read is checked. Each mode, buffered then `FILE_FLAG_NO_BUFFERING`, reads the
+whole file twice in 64 KB chunks, then sector 0 a hundred times. Drawing: 30 frames of 12 texts, straight to the
+window, then through a back buffer copied with `BitBlt`. The last screen says the files are closed; a tap
+closes the window (or 120 s).
+
+The probe only reads: registry keys are opened, enumerated and closed; files are opened for reading, except its
+own outputs, created in its folder. `GetTickCount` has millisecond resolution, so short timings read 0.
+
+## Dump (`dump.exe`)
+
+`make key` also copies it as `ULC2_recovery.exe` (unless `HOOK` names another program), the program the unit's
+launcher starts by itself about 5 s after the key arrives as `\MD`. It runs on a full-screen window that shows the step, then the megabytes and
+files copied, and writes next to itself:
+
+| File | Content |
+|---|---|
+| `<name>.log` | appended at every launch: steps, OS version, memory, files and megabytes per top-level entry, free space of each volume and of the key, every error with its path, totals |
+| `dump/registry.txt` | the live registry, as in the probe |
+| `dump/inventory.txt` | one line per file or folder outside its own folder: attributes (hex), size (`high:low` from 4 GiB), path; UTF-8 |
+| `dump/files/...` | the copies, same tree as on the unit |
+
+Order: system, registry, inventory, free space, then the copy: the files of the root first, then the top-level
+folders, smallest first. A copy whose size already matches the inventory is kept, so a run cut by the ignition
+resumes; a cut copy is shorter and is done again. A tap stops the copy between two 64 KB blocks, with every file
+closed; a failed write (key full) stops it as well. A file of 4 GiB or more, a path longer than 259 characters or
+a folder more than 24 levels deep is logged and skipped, never cut. A second launch while it runs (named mutex)
+leaves at once.
+
+Outside its own folder it only opens existing files for reading, shared for reading and writing because the
+unit's programs may hold them, and only enumerates folders and registry keys. The copy is file by file: it is not
+an image of the storage. The desktop build dumps the folder `source` next to it, since `\` is the laptop's disk
+under Wine.
+
+## Window probe (`winprobe.exe`)
+
+It tells what a program started from the key sees of the unit's interface, and how a window of its own lives
+next to it. Put on the key with `make key HOOK=winprobe`, it writes next to itself:
+
+| File | Content |
+|---|---|
+| `winprobe.log` | appended at every launch: each step before it runs, the window snapshots, taps and messages received, timings, one `alive` line every 5 s |
+| `winprobe/shot-NNN.bmp` | the screen, 16-bit RGB565 BMP (768 KB at 800 x 480), numbered after those already there |
+
+Every 250 ms it reads the foreground window and enumerates the top-level windows in Z order (48 at most), with
+the first 8 children of each (256 windows in all): handle, process, class (39 characters), rectangle, styles,
+visibility. It never reads a window title. A snapshot is logged when any of this changes. It also reads 24
+screen pixels clear of its banner; when the windows or these pixels change, it waits for two quiet ticks (3 s at most) and captures the
+screen with `BitBlt`. The log line of a capture names the snapshot it follows and the foreground window, which is
+what ties a window to a screen. Snapshots and captures are spaced wider as they pile up (2 ticks, then 4, then 20;
+8 ticks, then 20, then 60), so a screen that keeps changing fills neither the log nor the key.
+
+Its windows:
+
+- the banner: 800 x 60, `WS_EX_TOPMOST | WS_EX_NOACTIVATE`, created hidden and shown with `SW_SHOWNA`, so it
+  never asks for the foreground. It shows the class of the foreground window, the counters and the time left.
+  Zones: `FULL` opens the panel, `MOVE` puts the banner at the bottom or back at the top, `CLOSE` ends the
+  program. Every tap is logged with its position;
+- the panel: a full-screen `WS_POPUP | WS_VISIBLE` window that calls `SetForegroundWindow` on itself. A tap, or
+  60 s, destroys it; the banner is then shown again without activation and the foreground window is logged.
+
+It logs the activation, focus and key messages its windows receive, `WM_COPYDATA` and registered messages
+(`0xC000` and above), 400 at most.
+
+Limits it sets itself: it ends after 30 min, or within 5 s of the key being pulled out (its own file no longer
+answers); a second launch while it runs (named mutex) leaves at once. The
+two stages that reach into the system in a new way (screen pixels, screen capture) each leave a marker file `winprobe-*.stage` while they run for the first time; a marker found at start
+means an earlier run stopped there, and that stage is skipped until the file is deleted. A stage that fails, or
+is too slow (pixels over 100 ms, a capture over 3 s), is switched off and the rest goes on.
+
+It only observes the other programs: it imports no function that sends a message or an input, and calls
+`ShowWindow`, `SetWindowPos`, `SetForegroundWindow` and `DestroyWindow` on its own windows only. The foreground
+is given back by destroying the panel, never by naming another window. Its files stay in its folder.
+
+## Linker (`tools/pelink.py`)
+
+No released `lld-link` links MIPS PE images, so the MIPS build uses this linker. It reads the COFF objects of
+`clang-20 --target=mipsel-windows-msvc` and writes an image shaped like a program the unit runs (Total
+Commander CE):
+
+- base `0x10000`, relocations stripped (no `.reloc`: the CE loader maps each process at its preferred base);
+- machine R4000 (`0x166`), subsystem Windows CE GUI 2.0, OS version 4.0, 64 KB stack;
+- sections `.text`, `.rdata`, `.data` (`.bss` at its end); 4 KB section and 512-byte file alignment;
+- imports by name from `COREDLL.dll`, address table at the start of `.data`. A call to an import goes through a
+  thunk `lui $8; lw $8; jr $8; nop`; `__imp_NAME` addresses the table slot.
+
+Relocations: `REFWORD`, `REFWORDNB`, `JMPADDR` (target within the same 256 MB region), `REFHI` with its `PAIR`
+(the high half is rounded up when the low half is negative), `REFLO`. COMDAT sections are kept once, associative
+ones follow their parent. Debug, `.llvm_addrsig` and empty `.drectve` sections are dropped.
+
+The link fails on: an import missing from `coredll-528.txt`, an unsupported section or relocation, a duplicate
+definition, a common symbol (`-fno-common`), linker directives, a missing entry point.
+
+## QEMU harness (`tools/cerun.py`)
+
+`qemu-system-mipsel -M malta`, without network, executes the program while the processor stays in its reset
+state (kuseg unmapped), so the image sits at `0x10000` without page tables. Each import is a breakpoint: Python
+reads the arguments (registers `a0`-`a3`, then the stack from `sp + 16`), performs the call and resumes at the
+return address. `DispatchMessageW`, `DestroyWindow` and `EnumWindows` call back into the program.
+
+What a run checks: PE headers and import tables, relocations, calling convention (stack arguments, varargs of
+`wsprintfW`), callbacks, the sequence of calls, the texts drawn and the files written. What it does not: the
+unit's drivers, timing, touch, real drawing. Calling an import it does not emulate stops the run.
+
+The emulated system: files given with `--file` (or `inputs` in Python) and those the program writes, folders
+derived from their paths, a small registry (`default_registry()`), CE structure sizes (`OSVERSIONINFOW`,
+`MEMORYSTATUS`, `WIN32_FIND_DATAW`), unbuffered reads restricted to whole sectors, `GetTickCount` advancing 16 ms
+per call. It stops the run when a registry key is opened with a non-zero access mask, when a file or folder is
+created, or a file opened for writing, outside the program's folder, or when a handle is read or written against
+its access. `Conditions` (Python only) adds what the unit may do: messages waiting for `PeekMessageW`, a mutex
+already taken, files held by another program or of 4 GiB and more, a folder that fills up.
+
+Windows: the script (the messages given to `run`) is queued once, when the first window is created; its timer
+messages go to the window that called `SetTimer`, the others to the program's last created visible window.
+`Conditions.scenes` lists the windows of the other programs (`Foreign`: class, title, rectangle, process, styles,
+children), the foreground window and the screen's colour, one `Scene` after the other as `EnumWindows` is called.
+The program's windows come first in the Z order, topmost ones ahead. A visible window created without
+`WS_EX_NOACTIVATE` takes the foreground; hidden or destroyed, it gives it back to the scene. `GetPixel` returns
+the scene's colour and `BitBlt` into a DIB section fills it with that colour. The run stops when the program
+shows, moves, destroys, gives the foreground to or sets a timer on a window that is not its own. Further
+conditions: `SetForegroundWindow` refused, no pixel read, `CreateDIBSection` or `BitBlt` failing, the program's
+own file gone after a number of `GetFileAttributesW` calls (the key pulled out).
+
+```sh
+python3 -I tools/cerun.py BUILD/mips/hello.exe [--tap X,Y | --timer] [--module-path '\MD\hello.exe'] \
+    [--file BUILD/probe.dat='\MD\probe.dat']
+python3 -I tools/cerun.py BUILD/mips/winprobe.exe --scenes --messages 'timer*6,tap:10:30,timer*2,tap:700:30'
+```
+
+`--messages` lists the script (`timer`, `timer*N`, `tap:X:Y`); `--scenes` adds two screens of another program.
+
+Tests run with `make check-medianav` from the repository root (ruff, then `medianav/tests/`), not with `make check`.
+`tests/test_medianav.py` (hand-made objects for each linker path; full build and QEMU runs when
+the tools are installed).
+
+## Virtual unit (`vm/`)
+
+`qemu-system-mipsel -M medianav` models the parts of the Au1300 board that the unit's Windows CE 6 kernel (firmware 5.2.8)
+touches: CPU (24Kf with the Au1300 PRId and 32 TLB entries), 256 MiB of RAM and the 128 MiB of memory pools above it
+(`0x30000000`), UARTs (16550 interrupts, receive FIFO fed by the `-serial` backend), system block (clock registers, 32 kHz RTC and TOY counters, match registers),
+GPINT interrupt controller, the LCD controller as a graphic console, the SD0 controller with an eMMC card, and the
+DDMA channels that move the card's data. Every other SoC access reads as zero and is logged with the guest PC under
+`-d unimp`, so the kernel shows what to model next.
+
+The kernel is the unit's `NK.BIN` unfolded to a flat image for `0x80100000` (not in this repository). With it the
+kernel loads its drivers, GWES loads the display driver, which sets up an 800 x 480 RGB565 window, and the unit's
+launcher starts; the debug output goes to UART2 (third `-serial`). Without an eMMC image the screen stays black.
+
+The eMMC is a raw image given as the drive whose id is `emmc`. The SD bus driver identifies the card (MMC, sector
+addressing, capacity from the image size), switches it to 8 bits, and the storage driver mounts its four FAT volumes
+as `\Storage Card` to `\Storage Card4`. When `\Storage Card` arrives, the launcher starts
+`\Storage Card\System\UpgradeManager.exe`; on the unit's own volumes, that program then starts `MicomManager.exe`,
+which sends its commands to the MICOM on `COM2:` (UART1, second `-serial`); nothing answers them. `vm/make_emmc.py` builds the image from a folder holding
+`Storage Card`, `Storage Card2`... (a copy of the unit's files, or one program of ours as `System\UpgradeManager.exe`).
+
+Run it with `-icount`: the boot is then the same on every run, with or without `-d unimp`, and reaches the launcher
+in about 15 s. Without it, how far the boot gets depends on host timing.
+
+```sh
+vm/build.sh                       # QEMU source and build in ~/.cache/voiture-ecu/qemu-{src,build}
+python3 -I vm/make_emmc.py FOLDER emmc.img   # sizes of the unit's volumes by default (--sizes, MiB)
+qemu-system-mipsel -M medianav -kernel nk.flat -icount shift=1,align=off,sleep=off -display none -nic none \
+    -monitor stdio -serial null -serial null -serial file:uart2.txt -d unimp -D unimp.log \
+    -drive if=none,id=emmc,format=raw,file=emmc.img,snapshot=on
+(qemu) screendump screen.png -f png   # the LCD as the controller shows it
+```
+
+`snapshot=on` keeps the image unchanged; without it, what the guest writes lands in the image and can be read back
+with mtools (`mtype -i emmc.img@@1048576 ::/PATH` for the first volume).
+
+Live view: `-display vnc=127.0.0.1:1` instead of `-display none`, then a VNC viewer on `127.0.0.1:5901`.
+
+virt-manager: `python3 -I vm/libvirt_domain.py [--image emmc.img]` defines the domain `medianav` in the user's
+libvirt session (`qemu:///session`, to add as a connection in virt-manager), with the same options as above, the LCD
+over VNC and UART1 and UART2 written to `virt-uart1.bin` and `virt-uart2.txt` in `~/.cache/voiture-ecu/medianav-vm/`.
+On Ubuntu, the AppArmor profile of `libvirtd` only lets it run emulators from `/usr/bin`; the QEMU build needs a line
+in `/etc/apparmor.d/local/usr.sbin.libvirtd`, then a reload of the profile:
+
+```sh
+echo "$HOME/.cache/voiture-ecu/qemu-build/qemu-system-mipsel PUx," | sudo tee -a /etc/apparmor.d/local/usr.sbin.libvirtd
+sudo apparmor_parser -r /etc/apparmor.d/usr.sbin.libvirtd
+```
+
+Tests: `tests/test_medianav_vm.py` boots the kernel until the launcher starts and checks the LCD dump size,
+then boots with a small eMMC image that carries `hello.exe` as `System\UpgradeManager.exe` and checks its log and
+its window on the LCD. They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
+`~/.cache/voiture-ecu/`) exist; the eMMC boot also needs the MIPS build of `hello.exe` (`MEDIANAV_HELLO`) and mtools.
+`tests/test_medianav_emmc.py` covers the image builder, `tests/test_medianav_libvirt.py` the domain.
