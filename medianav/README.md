@@ -204,8 +204,8 @@ the tools are installed).
 `qemu-system-mipsel -M medianav` models the parts of the Au1300 board that the unit's Windows CE 6 kernel (firmware 5.2.8)
 touches: CPU (24Kf with the Au1300 PRId and 32 TLB entries), 256 MiB of RAM and the 128 MiB of memory pools above it
 (`0x30000000`), UARTs (16550 interrupts, receive FIFO fed by the `-serial` backend), system block (clock registers, 32 kHz RTC and TOY counters, match registers),
-GPINT interrupt controller, the LCD controller as a graphic console, the SD0 controller with an eMMC card, and the
-DDMA channels that move the card's data. Every other SoC access reads as zero and is logged with the guest PC under
+GPINT interrupt controller, the LCD controller as a graphic console, the SD0 controller with an eMMC card, the
+DDMA channels that move the card's data, and PSC3 as SMBus master with the touch panel controller on it. Every other SoC access reads as zero and is logged with the guest PC under
 `-d unimp`, so the kernel shows what to model next.
 
 A DDMA descriptor completes after a delay proportional to its size (`DDMA_NS_PER_BYTE`, 20 MB/s of guest time), one
@@ -222,6 +222,14 @@ as `\Storage Card` to `\Storage Card4`. When `\Storage Card` arrives, the launch
 `\Storage Card\System\UpgradeManager.exe`; on the unit's own volumes, that program then starts `MicomManager.exe`,
 which sends its commands to the MICOM on `COM2:` (UART1, second `-serial`). `vm/make_emmc.py` builds the image from a folder holding
 `Storage Card`, `Storage Card2`... (a copy of the unit's files, or one program of ours as `System\UpgradeManager.exe`).
+
+Touch panel: the left button of an absolute pointer (VNC client, QMP `input-send-event` with `abs` axes) is the
+pen. The controller answers at SMBus address `0x48` as `TouchI2C.dll` reads it (12-bit samples) and
+pulls GPINT 35 and 67 low while the pen is down; 67 is the driver's interrupt (falling edge), then it samples every
+2 ms on an RTC match timer. Samples are the inverse of the calibration the driver writes to the registry at each
+start, so a click lands on the pixel under the pointer. A press lasts at least 100 ms of guest time, so that a click
+made between two monitor or QMP commands is not lost under `-icount ... sleep=off`. Other drivers on the bus (the
+rear camera's TW99x0 video decoder) get no answer and carry on.
 
 MICOM: the unit's microcontroller talks to `MicomManager.exe` over UART1 at 300 000 baud. With
 `-M medianav,micom=on`, the machine answers in its place, on the virtual clock, so that the answers stay within
@@ -266,7 +274,8 @@ qemu-system-mipsel -M medianav -kernel nk.flat -icount shift=1,align=off,sleep=o
 `snapshot=on` keeps the image unchanged; without it, what the guest writes lands in the image and can be read back
 with mtools (`mtype -i emmc.img@@1048576 ::/PATH` for the first volume).
 
-Live view: `-display vnc=127.0.0.1:1` instead of `-display none`, then a VNC viewer on `127.0.0.1:5901`.
+Live view: `-display vnc=127.0.0.1:1` instead of `-display none`, then a VNC viewer on `127.0.0.1:5901`; clicks
+in the viewer are touches.
 
 virt-manager: `python3 -I vm/libvirt_domain.py [--image emmc.img]` defines the domain `medianav` in the user's
 libvirt session (`qemu:///session`, to add as a connection in virt-manager), with the same options as above,
@@ -289,12 +298,13 @@ makes libvirt list the build instead (it keeps the upstream machines); reconnect
 ln -s "$HOME/.cache/voiture-ecu/qemu-build/qemu-system-mipsel" ~/.local/bin/qemu-system-mipsel
 ```
 
-Tests: `tests/test_medianav_vm.py` boots the kernel until the launcher starts and checks the LCD dump size,
-then boots with a small eMMC image that carries `hello.exe` as `System\UpgradeManager.exe` and checks its log and
-its window on the LCD; with `micom=on`, `micomtest.exe` in the same place sends reads, writes, the boot poll and a
+Tests: `tests/test_medianav_vm.py` boots the kernel until the launcher starts and checks the LCD dump size and
+that the SMBus and the touch driver start, then boots with a small eMMC image that carries `hello.exe` as
+`System\UpgradeManager.exe` and checks its log and its window on the LCD; with `micom=on`, `micomtest.exe` in the same place sends reads, writes, the boot poll and a
 spoiled frame over `COM2:` and logs the answers; with the image of the unit's own files (`MEDIANAV_UNIT_EMMC`),
 `MicomManager.exe` reaches `AppMain` with no command timing out and, with `boot 0004`, AppMain's home screen
-reaches the LCD (colours of the six tiles) once `AppMain` has started `Blue.exe`; `disktest.exe` as
+reaches the LCD (colours of the six tiles) once `AppMain` has started `Blue.exe`, and taps sent through QMP close
+the "Nav / System Error" box and open the system settings from the home screen; `disktest.exe` as
 `System\UpgradeManager.exe` writes a large file through the eMMC model and reads it back, and the test compares it
 with the image. They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
 `~/.cache/voiture-ecu/`) exist; the eMMC boot also needs the MIPS build of `hello.exe` (`MEDIANAV_HELLO`) and mtools, the MICOM test that of

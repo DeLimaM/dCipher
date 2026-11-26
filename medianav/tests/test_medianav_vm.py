@@ -10,9 +10,11 @@ personal data.
 """
 
 import importlib.util
+import json
 import os
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import time
@@ -203,6 +205,18 @@ def test_unit_kernel_boots_until_the_launcher_starts(boot):
     # The catch-all logs the guest PC of each access; recovering that PC must leave the guest undisturbed.
     assert not any("Exception" in line for line in lines), lines[-3:]
     assert "medianav:" in unimp  # the catch-all logs what the drivers touch
+
+
+def test_smbus_and_touch_driver_start(boot):
+    """PSC3 comes up as SMBus master (its line is not followed by the PSC timeout), and TouchI2C.dll, which opens
+    SMB1: and writes the controller's registers, starts its sampling thread."""
+    lines, _, _, stderr = boot
+    psc3 = next((i for i, line in enumerate(lines) if "Initializing PSC3 for SMBUS operation" in line), None)
+    assert psc3 is not None, f"qemu: {stderr}; serial tail: {lines[-5:]}"
+    assert "Failed waiting for SR" not in lines[psc3 + 1]
+    assert any(line.startswith("TOUCH:ThrdPrio") for line in lines)
+    # TouchI2C.dll's messages when the controller does not acknowledge its register writes
+    assert not any(re.search(r"SMBusWrite\w*\(\) (is failed|failure count)", line) for line in lines)
 
 
 def test_lcd_screen_has_the_size_the_display_driver_set(boot):
@@ -400,6 +414,135 @@ def test_micom_manager_starts_appmain_with_the_responder(tmp_path):
     assert any("Blue.exe excute!!" in line for line in lines)
     colours = home_tile_colours(read_ppm(screen))
     assert is_home_screen(colours), f"tile colours {colours}"
+
+
+def pixel(frame, x, y):
+    width, _, pixels = frame
+    return tuple(pixels[(y * width + x) * 3 : (y * width + x) * 3 + 3])
+
+
+def is_nav_error_box(frame):
+    """The grey body of the "Nav / System Error" box AppMain shows over the home screen when nngnavi.exe fails."""
+    if not frame or frame[:2] != (800, 480):
+        return False
+    body = [pixel(frame, x, 250) for x in (200, 600)]
+    return all(max(c) - min(c) < 8 and 40 < sum(c) / 3 < 80 for c in body)
+
+
+def is_system_settings(frame):
+    """The system settings page: blue page-up and page-down buttons at the right edge, no home tiles."""
+    if not frame or frame[:2] != (800, 480):
+        return False
+    arrows = [pixel(frame, 757, y) for y in (160, 330)]
+    return all(b > 60 and r < 20 for r, _, b in arrows) and not is_home_screen(home_tile_colours(frame))
+
+
+def test_screen_checks_tell_the_error_box_and_the_settings_apart():
+    def frame_with(points):
+        frame = bytearray(800 * 480 * 3)
+        for (x, y), colour in points.items():
+            frame[(y * 800 + x) * 3 : (y * 800 + x) * 3 + 3] = bytes(colour)
+        return (800, 480, bytes(frame))
+
+    box = frame_with({(200, 250): (57, 60, 57), (600, 250): (57, 60, 57)})
+    settings = frame_with({(757, 160): (0, 32, 90), (757, 330): (0, 32, 90)})
+    assert is_nav_error_box(box) and not is_system_settings(box)
+    assert is_system_settings(settings) and not is_nav_error_box(settings)
+    assert not is_nav_error_box(frame_with({})) and not is_system_settings(frame_with({}))
+    assert not is_nav_error_box(None) and not is_system_settings((640, 480, b""))
+
+
+class Qmp:
+    """Minimal QMP client: commands and their answers, events skipped."""
+
+    def __init__(self, port):
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                self.sock = socket.create_connection(("127.0.0.1", port))
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.1)
+        self.file = self.sock.makefile("rw")
+        self.file.readline()  # greeting
+        self.execute("qmp_capabilities")
+
+    def execute(self, command, **arguments):
+        self.file.write(json.dumps({"execute": command, "arguments": arguments}) + "\n")
+        self.file.flush()
+        while True:
+            answer = json.loads(self.file.readline())
+            if "return" in answer or "error" in answer:
+                return answer
+
+    def tap(self, x, y):
+        """Left button down then up at a pixel of the 800 x 480 panel (absolute axes span 0 to 0x7fff)."""
+        position = [
+            {"type": "abs", "data": {"axis": "x", "value": x * 0x7FFF // 799}},
+            {"type": "abs", "data": {"axis": "y", "value": y * 0x7FFF // 479}},
+        ]
+        for down in (True, False):
+            button = {"type": "btn", "data": {"down": down, "button": "left"}}
+            answer = self.execute("input-send-event", events=[*position, button])
+            assert answer == {"return": {}}, answer
+            time.sleep(0.3)
+
+    def close(self):
+        self.sock.close()
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@pytest.mark.skipif(not UNIT_EMMC.is_file(), reason="eMMC image of the unit's files missing")
+def test_touch_closes_the_nav_error_box_then_opens_the_settings(tmp_path):
+    """Taps through QMP reach AppMain as the unit's touch panel would: OK closes the "Nav / System Error" box that
+    nngnavi.exe's failure leaves over the home screen, and the settings tile opens the system settings."""
+    table = tmp_path / "micom.txt"
+    load_tool("micom").write_table(table, {}, boot_flags=0x4)
+    screen = tmp_path / "screen.ppm"
+    port = free_port()
+    command = qemu_command(
+        tmp_path,
+        "-drive",
+        f"if=none,id=emmc,format=raw,file={UNIT_EMMC},snapshot=on",
+        "-qmp",
+        f"tcp:127.0.0.1:{port},server=on,wait=off",
+        machine=f"medianav,micom=on,micom-table={table}",
+    )
+
+    def home(frame):
+        return is_home_screen(home_tile_colours(frame))
+
+    def shown(check):
+        def condition():
+            monitor(qemu, f"screendump {screen}")
+            time.sleep(1)
+            return check(read_ppm(screen))
+
+        return condition
+
+    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    qmp = None
+    try:
+        qmp = Qmp(port)
+        # The home screen shows first and the box comes over it later: a tap before the box would be lost.
+        boxed = wait_for(qemu, shown(is_nav_error_box), BOOT_TIMEOUT + 2 * PROGRAM_TIMEOUT)
+        assert boxed, "no Nav / System Error box: if nngnavi.exe no longer fails, tap the settings tile at once"
+        qmp.tap(400, 358)  # OK
+        uncovered = wait_for(qemu, shown(home), PROGRAM_TIMEOUT)
+        assert uncovered, f"home screen not uncovered: {home_tile_colours(read_ppm(screen))}"
+        qmp.tap(617, 330)  # settings tile, bottom right
+        assert wait_for(qemu, shown(is_system_settings), PROGRAM_TIMEOUT), "system settings not opened"
+    finally:
+        if qmp:
+            qmp.close()
+        stop(qemu)
 
 
 @pytest.mark.parametrize(
