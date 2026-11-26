@@ -275,6 +275,15 @@ echo "$HOME/.cache/voiture-ecu/qemu-build/qemu-system-mipsel PUx," | sudo tee -a
 sudo apparmor_parser -r /etc/apparmor.d/usr.sbin.libvirtd
 ```
 
+virt-manager checks the machine type against the host capabilities, which libvirt builds from the first
+`qemu-system-mipsel` on the daemon's `PATH` (`/usr/bin`, without the `medianav` machine): opening the VM fails with
+`Host does not support domain type qemu with machine 'medianav'`. A link earlier on the `PATH` of the session daemon
+makes libvirt list the build instead (it keeps the upstream machines); reconnect virt-manager afterwards:
+
+```sh
+ln -s "$HOME/.cache/voiture-ecu/qemu-build/qemu-system-mipsel" ~/.local/bin/qemu-system-mipsel
+```
+
 Tests: `tests/test_medianav_vm.py` boots the kernel until the launcher starts and checks the LCD dump size,
 then boots with a small eMMC image that carries `hello.exe` as `System\UpgradeManager.exe` and checks its log and
 its window on the LCD; with `micom=on`, `micomtest.exe` in the same place sends reads, writes, the boot poll and a
