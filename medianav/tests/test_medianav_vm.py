@@ -25,6 +25,7 @@ QEMU = Path(os.environ.get("MEDIANAV_QEMU", CACHE / "qemu-build" / "qemu-system-
 KERNEL = Path(os.environ.get("MEDIANAV_KERNEL", CACHE / "medianav-vm" / "nk528.flat"))
 HELLO = Path(os.environ.get("MEDIANAV_HELLO", CACHE / "medianav-build" / "mips" / "hello.exe"))
 MICOMTEST = Path(os.environ.get("MEDIANAV_MICOMTEST", CACHE / "medianav-build" / "mips" / "micomtest.exe"))
+DISKTEST = Path(os.environ.get("MEDIANAV_DISKTEST", CACHE / "medianav-build" / "mips" / "disktest.exe"))
 UNIT_EMMC = Path(os.environ.get("MEDIANAV_UNIT_EMMC", CACHE / "medianav-vm" / "emmc-528.img"))
 VM = Path(__file__).resolve().parents[1] / "vm"
 MAKE_EMMC = VM / "make_emmc.py"
@@ -319,11 +320,51 @@ def test_home_screen_check_tells_the_tiles_from_the_code_screen():
     assert home_tile_colours((640, 480, bytes(frame))) is None
 
 
+def disktest_finished(log):
+    """True once disktest.exe has logged its last line, or a failure."""
+    ends = ("exit", "failed", "no memory", "short read", "mismatch")
+    return any(end in line for line in log.splitlines() for end in ends)
+
+
+def disktest_pattern(size):
+    """The bytes disktest.c writes: (i * 7 + (i >> 9)) & 0xff."""
+    return bytes((i * 7 + (i >> 9)) & 0xFF for i in range(size))
+
+
+@pytest.mark.skipif(not (DISKTEST.is_file() and EMMC_TOOLS), reason="disktest.exe MIPS build or eMMC tools missing")
+def test_large_file_round_trip_on_the_emmc(tmp_path):
+    """disktest.exe writes 200 KiB in one call and flushes: the unit's storage driver sends a SET_BLOCK_COUNT
+    multiple-block write through its two 16 KiB DMA buffers. The write must end (the card leaves the receive state
+    after the counted blocks, the DMA descriptors finish one at a time), read back the same, and leave the volume
+    usable for a second file."""
+    system = tmp_path / "unit" / "Storage Card" / "System"
+    system.mkdir(parents=True)
+    shutil.copyfile(DISKTEST, system / "UpgradeManager.exe")
+    image = tmp_path / "emmc.img"
+    start = load_make_emmc().build(tmp_path / "unit", image, [33, 33, 33, 33])[0][0]
+    command = qemu_command(tmp_path, "-drive", f"if=none,id=emmc,format=raw,file={image}")
+    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        wait_for(qemu, lambda: "Start launcher" in serial_text(tmp_path), BOOT_TIMEOUT)
+        wait_for(qemu, lambda: disktest_finished(program_log(image, start)), PROGRAM_TIMEOUT)
+    finally:
+        stderr = stop(qemu)
+    steps = [line.split(" ", 1)[1] for line in program_log(image, start).splitlines() if " " in line]
+    assert steps == ["start", f"written {200 * 1024}", "flushed", "read ok", "second ok", "exit"], (
+        f"log {steps}; qemu: {stderr}"
+    )
+    env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
+    data = subprocess.run(
+        ["mtype", "-i", f"{image}@@{start * 512}", "::/System/disktest.dat"], capture_output=True, check=True, env=env
+    ).stdout
+    assert data == disktest_pattern(200 * 1024)
+
+
 @pytest.mark.skipif(not UNIT_EMMC.is_file(), reason="eMMC image of the unit's files missing")
 def test_micom_manager_starts_appmain_with_the_responder(tmp_path):
     """The unit's own files: MicomManager restores the DTC table, polls the MICOM until the boot frame, reads the
     configuration and starts AppMain, with no command left unanswered. With the code flag set, the anti-theft
-    timer is not armed, the unit stays unlocked and AppMain draws its home screen."""
+    timer is not armed, the unit stays unlocked and AppMain draws its home screen, after starting Blue.exe."""
     table = tmp_path / "micom.txt"
     load_tool("micom").write_table(table, {}, boot_flags=0x4)
     screen = tmp_path / "screen.ppm"
@@ -344,6 +385,7 @@ def test_micom_manager_starts_appmain_with_the_responder(tmp_path):
     try:
         wait_for(qemu, lambda: "[AppMain]" in serial_text(tmp_path), BOOT_TIMEOUT + PROGRAM_TIMEOUT)
         wait_for(qemu, home_shown, PROGRAM_TIMEOUT)
+        wait_for(qemu, lambda: "Blue.exe excute!!" in serial_text(tmp_path), PROGRAM_TIMEOUT)
     finally:
         stderr = stop(qemu)
     lines = serial_text(tmp_path).replace("\r", "").splitlines()
@@ -354,6 +396,8 @@ def test_micom_manager_starts_appmain_with_the_responder(tmp_path):
     assert not any("TIMEOUT!!!" in line for line in lines)
     assert not any("FCODE TIMEOUT" in line for line in lines)
     assert any("m_bIsLocked-0" in line for line in lines)
+    # AppMain's WM_CREATE starts Blue.exe and only returns once CreateProcessW does.
+    assert any("Blue.exe excute!!" in line for line in lines)
     colours = home_tile_colours(read_ppm(screen))
     assert is_home_screen(colours), f"tile colours {colours}"
 

@@ -40,6 +40,7 @@ Requirements: `clang-20`, `lld-20` (for `lld-link-20` and `llvm-dlltool-20`), `q
 | `src/out.c` | Buffered text file next to the executable (UTF-8), for long outputs; size limit |
 | `src/hello.c` | Full-screen window with a text; closes on a tap or after 60 s; logs each step |
 | `src/micomtest.c` | Virtual unit only (writes a MICOM item; `make key` leaves it out): exchanges frames with the MICOM on `COM2:` and logs the answers in hex |
+| `src/disktest.c` | Virtual unit only (`make key` leaves it out): writes 200 KiB next to itself in one call, flushes, reads it back and compares, then writes a second file; logs each step |
 | `src/probe.c`, `src/probe_registry.c` | Probe: system, folders, live registry, read and drawing timings (below) |
 | `src/dump.c` | Dump: inventory and copy of the unit's files to the USB key, live registry (below) |
 | `src/winprobe.c` | Window probe: the other programs' windows, the foreground, screen captures, a banner kept on top (below) |
@@ -207,6 +208,10 @@ GPINT interrupt controller, the LCD controller as a graphic console, the SD0 con
 DDMA channels that move the card's data. Every other SoC access reads as zero and is logged with the guest PC under
 `-d unimp`, so the kernel shows what to model next.
 
+A DDMA descriptor completes after a delay proportional to its size (`DDMA_NS_PER_BYTE`, 20 MB/s of guest time), one
+at a time: the unit's SD driver ping-pongs between two 16 KiB DMA buffers and refills the one whose interrupt it
+handles; when it finds both finished at once it refills the wrong one, and a write longer than both never ends.
+
 The kernel is the unit's `NK.BIN` unfolded to a flat image for `0x80100000` (not in this repository). With it the
 kernel loads its drivers, GWES loads the display driver, which sets up an 800 x 480 RGB565 window, and the unit's
 launcher starts; the debug output goes to UART2 (third `-serial`). Without an eMMC image the screen stays black.
@@ -275,12 +280,23 @@ echo "$HOME/.cache/voiture-ecu/qemu-build/qemu-system-mipsel PUx," | sudo tee -a
 sudo apparmor_parser -r /etc/apparmor.d/usr.sbin.libvirtd
 ```
 
+virt-manager checks the machine type against the host capabilities, which libvirt builds from the first
+`qemu-system-mipsel` on the daemon's `PATH` (`/usr/bin`, without the `medianav` machine): opening the VM fails with
+`Host does not support domain type qemu with machine 'medianav'`. A link earlier on the `PATH` of the session daemon
+makes libvirt list the build instead (it keeps the upstream machines); reconnect virt-manager afterwards:
+
+```sh
+ln -s "$HOME/.cache/voiture-ecu/qemu-build/qemu-system-mipsel" ~/.local/bin/qemu-system-mipsel
+```
+
 Tests: `tests/test_medianav_vm.py` boots the kernel until the launcher starts and checks the LCD dump size,
 then boots with a small eMMC image that carries `hello.exe` as `System\UpgradeManager.exe` and checks its log and
 its window on the LCD; with `micom=on`, `micomtest.exe` in the same place sends reads, writes, the boot poll and a
 spoiled frame over `COM2:` and logs the answers; with the image of the unit's own files (`MEDIANAV_UNIT_EMMC`),
 `MicomManager.exe` reaches `AppMain` with no command timing out and, with `boot 0004`, AppMain's home screen
-reaches the LCD (colours of the six tiles). They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
+reaches the LCD (colours of the six tiles) once `AppMain` has started `Blue.exe`; `disktest.exe` as
+`System\UpgradeManager.exe` writes a large file through the eMMC model and reads it back, and the test compares it
+with the image. They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
 `~/.cache/voiture-ecu/`) exist; the eMMC boot also needs the MIPS build of `hello.exe` (`MEDIANAV_HELLO`) and mtools, the MICOM test that of
-`micomtest.exe` (`MEDIANAV_MICOMTEST`). `tests/test_medianav_emmc.py` covers the image builder,
+`micomtest.exe` (`MEDIANAV_MICOMTEST`), the disk test that of `disktest.exe` (`MEDIANAV_DISKTEST`). `tests/test_medianav_emmc.py` covers the image builder,
 `tests/test_medianav_micom.py` the frames and tables of `vm/micom.py`, `tests/test_medianav_libvirt.py` the domain.

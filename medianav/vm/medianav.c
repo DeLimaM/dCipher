@@ -246,6 +246,12 @@
 #define SD_MAX_BLOCK 1024
 /* Time from writing the command register to the response, in guest (virtual) time. */
 #define SD_CMD_NS 20000
+/*
+ * Time a DDMA descriptor takes per byte (20 MB/s, the order of an eMMC's transfer rate). Moving a whole descriptor
+ * chain at once breaks the unit's double-buffered SD driver: its IST expects one descriptor to finish at a time, and
+ * when it finds both done it refills the wrong one while the engine waits on the other.
+ */
+#define DDMA_NS_PER_BYTE 50
 #define CHANNEL_SD0 89
 
 /* eMMC card states (JEDEC), as reported in bits 12:9 of the R1 card status. */
@@ -432,12 +438,14 @@ typedef struct {
     uint32_t irq;
     uint32_t bytecnt;
     uint32_t done; /* bytes already moved for the current descriptor */
+    int64_t due;   /* virtual time when the current descriptor may move, 0 before it is started */
 } DdmaChannel;
 
 struct AuDdma {
     MemoryRegion mmio;
     AuGpint *gpint;
     AuSd *sd;
+    QEMUTimer *pace; /* fires at the earliest due time of the channels */
     DdmaChannel ch[DDMA_CHANNELS];
     uint32_t config;
     uint32_t throttle;
@@ -1899,6 +1907,20 @@ static void ddma_update_irq(AuDdma *d)
     gpint_set_input(d->gpint, CHANNEL_DDMA, (intstat & d->inten) != 0);
 }
 
+/* Arms the pacing timer for the earliest channel still waiting for its due time. */
+static void ddma_arm(AuDdma *d, int64_t now)
+{
+    int64_t next = INT64_MAX;
+    for (int i = 0; i < DDMA_CHANNELS; i++) {
+        if (d->ch[i].due > now && d->ch[i].due < next) {
+            next = d->ch[i].due;
+        }
+    }
+    if (next != INT64_MAX) {
+        timer_mod(d->pace, next);
+    }
+}
+
 static void ddma_run(AuDdma *d, int index)
 {
     DdmaChannel *ch = &d->ch[index];
@@ -1925,6 +1947,14 @@ static void ddma_run(AuDdma *d, int index)
             break;
         }
         uint32_t count = DDMA_DESC_BC(desc[1]);
+        int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        if (!ch->due) {
+            ch->due = now + (int64_t)count * DDMA_NS_PER_BYTE;
+        }
+        if (ch->due > now) {
+            ddma_arm(d, now);
+            break;
+        }
         uint32_t left = count - MIN(ch->done, count);
         if (sid == DDMA_ID_SD0_RX) {
             left = MIN(left, sd_rx_avail(d->sd));
@@ -1957,6 +1987,7 @@ static void ddma_run(AuDdma *d, int index)
             ch->irq = 1;
         }
         ch->done = 0;
+        ch->due = 0;
         ch->des_ptr = DDMA_DESC_NXT(desc[7]);
     }
     sd_update_irq(d->sd);
@@ -1968,6 +1999,11 @@ static void ddma_kick(AuDdma *d)
     for (int i = 0; i < DDMA_CHANNELS; i++) {
         ddma_run(d, i);
     }
+}
+
+static void ddma_pace(void *opaque)
+{
+    ddma_kick(opaque);
 }
 
 static uint64_t ddma_read(void *opaque, hwaddr addr, unsigned size)
@@ -2022,12 +2058,14 @@ static void ddma_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
         case DDMA_CH_CFG:
             if ((ch->cfg & DDMA_CHANCFG_EN) && !(value & DDMA_CHANCFG_EN)) {
                 ch->done = 0; /* a stopped channel drops the descriptor in progress */
+                ch->due = 0;
             }
             ch->cfg = value;
             break;
         case DDMA_CH_DES_PTR:
             ch->des_ptr = value;
             ch->done = 0;
+            ch->due = 0;
             break;
         case DDMA_CH_STAT_PTR:
             ch->stat_ptr = value;
@@ -2071,6 +2109,9 @@ static const MemoryRegionOps ddma_ops = {
 
 static void ddma_reset(AuDdma *d)
 {
+    if (d->pace) {
+        timer_del(d->pace);
+    }
     memset(d->ch, 0, sizeof(d->ch));
     d->config = d->throttle = d->inten = 0;
 }
@@ -2187,6 +2228,7 @@ static void medianav_init(MachineState *machine)
 
     s->ddma.gpint = &s->gpint;
     s->ddma.sd = &s->sd0;
+    s->ddma.pace = timer_new_ns(QEMU_CLOCK_VIRTUAL, ddma_pace, &s->ddma);
     memory_region_init_io(&s->ddma.mmio, NULL, &ddma_ops, &s->ddma, "au1300.ddma", DDMA_SIZE);
     memory_region_add_subregion(sysmem, DDMA_BASE, &s->ddma.mmio);
 

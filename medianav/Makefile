@@ -15,8 +15,9 @@ DLLTOOL ?= llvm-dlltool-20
 PYTHON ?= python3
 
 UNIT_PROGRAMS := hello selftest probe dump winprobe
-# For the virtual unit only: micomtest writes MICOM items, which on the unit would reach the real microcontroller.
-VM_PROGRAMS := micomtest
+# For the virtual unit only: micomtest writes MICOM items, which on the unit would reach the real microcontroller;
+# disktest checks the eMMC model with a large file.
+VM_PROGRAMS := micomtest disktest
 PROGRAMS := $(UNIT_PROGRAMS) $(VM_PROGRAMS)
 HOOK ?= dump
 # Objects linked into every program, and extra objects of one program (EXTRA_<program>).
