@@ -426,7 +426,7 @@ source address (`--allow-from`, 403), method (405 with `Allow`), route (404), to
 |---|---|---|---|
 | `GET /api/health` | no | | `ok`, `build`, `now_ms`, `clock_offset_s` |
 | `PUT /api/archive` | board | whole-bus archive: `card`, `first`, `count`, `sha256`, `boot` and `uptime_ms` (optional, for dating), `count` raw 4 KiB sectors, 1 MiB at most | `sha256`, `next` (next expected sector), `stored`, `duplicate`, `gaps`; 422: sector refused |
-| `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash; `config`: etags of the settings `applied` and `stored`); new `boot`: line appended to `status/boots.jsonl` | `ok` |
+| `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash; `config`: etags of the settings `applied` and `stored`; `heap`: internal RAM free and lowest since boot); new `boot`: line appended to `status/boots.jsonl` | `ok` |
 | `GET /api/sessions` | laptop | | `files`: name, size, date |
 | `GET /api/poll` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the list held | polling list, `ETag` header; 304: unchanged; 400: unknown format; 503: list refused by the NAS |
 | `GET /api/config` | board | `format=text` (required); `If-None-Match` (optional): `etag` of the settings held | board settings, `ETag` header; 304: unchanged; 400: other format; 404: no settings file; 503: settings refused by the NAS |

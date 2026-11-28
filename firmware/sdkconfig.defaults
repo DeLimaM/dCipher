@@ -25,6 +25,12 @@ CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # CAN reception continues during flash writes (one sector erased about every 4 s).
 CONFIG_TWAI_ISR_CACHE_SAFE=y
 
+# TCP send buffer, for archive uploads (auto_net.c, one new connection per chunk). lwIP also starts each connection
+# with its slow-start threshold at this value, so a buffer of a few segments caps the data in flight for the whole
+# upload. lwIP has no per-socket SO_SNDBUF: the value is a ceiling for every TCP connection, the queued segments
+# taking internal RAM only until acknowledged.
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=16384
+
 # Tailscale (MicroLink): large buffers in PSRAM (ESP32-S3R8: 8 MB, octal).
 # The rest of the firmware stays in internal RAM.
 CONFIG_SPIRAM=y

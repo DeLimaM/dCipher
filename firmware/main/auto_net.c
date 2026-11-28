@@ -40,7 +40,9 @@
 #define HOTSPOT_RETRY_MS 120000u /* hotspot seen but unusable: do not block uploads over known networks */
 #define ARCHIVE_HTTP_TIMEOUT_MS 20000
 #define ARCHIVE_RETRY_MS 600000u /* archive refused by the NAS: no connection for it alone before this delay */
-#define ARCHIVE_WRITE_SLICE 4096u
+/* As large as the TCP send buffer: within one send(), lwIP refills the buffer at every acknowledgement, while between
+ * two writes esp_transport waits on select(), which reports the socket writable only once half the buffer is free. */
+#define ARCHIVE_WRITE_SLICE ((size_t)CONFIG_LWIP_TCP_SND_BUF_DEFAULT)
 /* Through the tunnel: 64 KB per upload, so that a slow mobile link (3.2 KB/s at least) fits in
  * ARCHIVE_HTTP_TIMEOUT_MS. */
 #define ARCHIVE_CHUNK_TAILNET 16u
@@ -393,7 +395,7 @@ static bool settings_restart_due(bool via_hotspot)
 /* `progress`: JSON fields of the upload in progress (see boardstatus.py), empty otherwise. Network task only. */
 static void post_status(const char *progress)
 {
-    static char body[2048], archive[640], reset[256], ota[160];
+    static char body[2304], archive[640], reset[256], ota[160];
     archive_status_json(archive, sizeof(archive));
     if (reset_info_json(reset, sizeof(reset)) == 0) {
         reset[0] = '\0';
@@ -411,13 +413,16 @@ static void post_status(const char *progress)
                      ",\"answers\":%" PRIu32 ",\"timeouts\":%" PRIu32 ",\"refused\":%" PRIu32
                      "},\"archive_lost\":%" PRIu32 ",\"archive_uploads_ok\":%" PRIu32
                      ",\"archive_uploads_failed\":%" PRIu32
-                     "%s%s%s,\"rssi\":%d,\"time_known\":%s,\"last_error\":\"%s\"%s}",
+                     "%s%s%s,\"heap\":{\"internal_free\":%u,\"internal_min\":%u}"
+                     ",\"rssi\":%d,\"time_known\":%s,\"last_error\":\"%s\"%s}",
                      FW_VERSION, s_plan_version, s_plan_etag, s_plan_from_nas ? "nas" : "firmware", am_cfg.config_etag,
                      s_config_stored, am_boot_id,
                      am_now_ms(), am_cfg.bench ? "bench" : am_cfg.poll ? "poll" : "listen", am_stats.frames,
                      am_stats.captures, am_stats.rx_dropped, am_stats.bus_off, am_poll.requests, am_poll.answers,
                      am_poll.timeouts, am_poll.refused, am_stats.archive_lost, am_stats.archive_ok, am_stats.archive_fail,
-                     archive, reset, ota, rssi, atomic_load(&am_time_known) ? "true" : "false", am_stats.last_error, progress);
+                     archive, reset, ota, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                     (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), rssi,
+                     atomic_load(&am_time_known) ? "true" : "false", am_stats.last_error, progress);
     esp_http_client_handle_t c = client_for("/api/device", HTTP_METHOD_POST);
     if (c == NULL) {
         return;
