@@ -86,6 +86,10 @@ def qemu_command(work, *extra, machine="medianav"):
     ]
 
 
+# The DDMA model's line for an interrupt merged into the one before: the SD driver then loses track of its buffers.
+LOST_DMA_INTERRUPT = "descriptor done while its interrupt is still pending"
+
+
 def wait_for(qemu, condition, timeout):
     """Polls condition() every half second while QEMU runs; returns its last value."""
     deadline = time.monotonic() + timeout
@@ -560,6 +564,7 @@ def test_large_file_round_trip_on_the_emmc(tmp_path):
         ["mtype", "-i", f"{image}@@{start * 512}", "::/System/disktest.dat"], capture_output=True, check=True, env=env
     ).stdout
     assert data == disktest_pattern(200 * 1024)
+    assert LOST_DMA_INTERRUPT not in (tmp_path / "unimp.log").read_text(errors="replace")
 
 
 @pytest.mark.skipif(not UNIT_EMMC.is_file(), reason="eMMC image of the unit's files missing")

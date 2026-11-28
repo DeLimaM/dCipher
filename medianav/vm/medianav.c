@@ -2242,6 +2242,11 @@ static void ddma_run(AuDdma *d, int index)
         uint32_t cleared = cpu_to_le32(cmd0 & ~DDMA_DESC_V);
         cpu_physical_memory_write(ch->des_ptr, &cleared, sizeof(cleared));
         if (cmd0 & DDMA_DESC_IE) {
+            if (ch->irq & 1) {
+                /* The driver counts one buffer per interrupt: this one merges with the previous. */
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "medianav: DDMA channel %d descriptor done while its interrupt is still pending\n", index);
+            }
             ch->irq = 1;
         }
         ch->done = 0;

@@ -15,6 +15,11 @@ build=${2:-$HOME/.cache/voiture-ecu/qemu-build}
 # Copy only when the content differs, so that ninja does not rebuild for nothing.
 cmp -s "$here/medianav.c" "$src/hw/mips/medianav.c" || cp "$here/medianav.c" "$src/hw/mips/medianav.c"
 
+# QEMU fixes the machine depends on, each applied once (a patch that reverses cleanly is already in).
+for patch_file in "$here"/qemu-*.patch; do
+    patch -d "$src" -p1 -R -s -f --dry-run < "$patch_file" >/dev/null 2>&1 || patch -d "$src" -p1 -N -s < "$patch_file"
+done
+
 grep -q 'CONFIG_MEDIANAV' "$src/hw/mips/meson.build" ||
     printf "mips_ss.add(when: 'CONFIG_MEDIANAV', if_true: files('medianav.c'))\n" >> "$src/hw/mips/meson.build"
 grep -q '^config MEDIANAV' "$src/hw/mips/Kconfig" ||

@@ -54,7 +54,8 @@ Requirements: `clang-20`, `lld-20` (for `lld-link-20` and `llvm-dlltool-20`), `q
 | `tools/cerun.py` | Runs a MIPS build in QEMU, imports answered in Python |
 | `desktop/*.def` | Exports used from `kernel32`, `user32`, `gdi32`, `advapi32`, `ntdll` for the desktop import libraries |
 | `vm/medianav.c` | QEMU machine `medianav` that boots the unit's kernel (GPL-2.0-or-later, built inside QEMU) |
-| `vm/build.sh` | Adds the machine to a QEMU 8.2 source tree and builds `qemu-system-mipsel` |
+| `vm/build.sh` | Patches a QEMU 8.2 source tree, adds the machine to it and builds `qemu-system-mipsel` |
+| `vm/qemu-mips-delay-slot-exit.patch` | QEMU fix that `vm/build.sh` applies: an interrupt enabled in a delay slot is taken at once (below) |
 | `vm/make_emmc.py` | Raw eMMC image for the machine: MBR, four FAT32 volumes filled from a folder |
 | `vm/micom.py` | MICOM frames: encoding, decoding of a UART1 capture, tables for the machine's responder |
 | `vm/mali_dump.py` | Mali-200 job snapshots: command lists, render states, shaders as MBS1 files for Lima's disassembler |
@@ -247,7 +248,16 @@ vertical blank by polling both, as `Au12::InVBlank` does in the BSP, before it s
 
 A DDMA descriptor completes after a delay proportional to its size (`DDMA_NS_PER_BYTE`, 20 MB/s of guest time), one
 at a time: the unit's SD driver ping-pongs between two 16 KiB DMA buffers and refills the one whose interrupt it
-handles; when it finds both finished at once it refills the wrong one, and a write longer than both never ends.
+handles; when it finds both finished at once it refills the wrong one, and a write longer than both never ends. A
+descriptor that finishes while its channel's interrupt is still pending (the two interrupts merge) is logged under
+`-d guest_errors`.
+
+`vm/build.sh` applies `vm/qemu-mips-delay-slot-exit.patch` to QEMU's `target/mips/tcg/translate.c`. The kernel's
+idle loop re-enables interrupts with a write to CP0 Status in the delay slot of a jump, and its `OEMIdle` returns
+at once; QEMU 8.2 chains the jump to its target without the exit to the main loop that the write asks for, so an
+interrupt raised during the loop waits for the next timer event. That delay, about one descriptor's time, was
+enough for the SD driver to find both of its buffers finished. With the patch, a pending interrupt is taken as soon
+as the write enables it.
 
 The kernel is the unit's `NK.BIN` unfolded to a flat image for `0x80100000` (not in this repository). With it the
 kernel loads its drivers, GWES loads the display driver, which sets up an 800 x 480 RGB565 window, and the unit's
