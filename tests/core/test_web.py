@@ -2,6 +2,7 @@
 
 import gzip
 import http.client
+import io
 import ipaddress
 import json
 import socket
@@ -202,3 +203,52 @@ def test_head_sans_corps(serve):
     response = conn.getresponse()
     assert response.status == 405 and response.read() == b""
     conn.close()
+
+
+class Connexion:
+    """A client connection seen from the handler: the request to read, every send() kept apart."""
+
+    def __init__(self, raw):
+        self.raw = raw
+        self.sent = []
+        self.options = []
+
+    def makefile(self, *_):
+        return io.BytesIO(self.raw)
+
+    def sendall(self, data):
+        self.sent.append(bytes(data))
+
+    def settimeout(self, _):
+        pass
+
+    def setsockopt(self, *option):
+        self.options.append(option)
+
+
+def servi(raw):
+    connexion = Connexion(raw)
+    handler = make_handler("test", ROUTES, Access(tokens={TOKEN: frozenset({"writer"})}))
+    handler(connexion, ("127.0.0.1", 1), None)
+    return connexion
+
+
+@pytest.mark.parametrize(
+    ("raw", "status", "body"),
+    [
+        (b"GET /echo/a HTTP/1.1\r\nHost: x\r\n\r\n", b"200", b'{"params": ["a"], "client": "127.0.0.1"}'),
+        (b"GET /busy HTTP/1.1\r\nHost: x\r\n\r\n", b"409", b'{"error": "busy"}'),
+        (b"HEAD /upload HTTP/1.1\r\nHost: x\r\n\r\n", b"405", b""),
+        (f'GET /big HTTP/1.1\r\nHost: x\r\nIf-None-Match: "{big(None).etag}"\r\n\r\n'.encode(), b"304", b""),
+    ],
+)
+def test_reponse_en_un_seul_envoi(raw, status, body):
+    connexion = servi(raw)
+    (envoi,) = connexion.sent  # headers and body together: the body never waits for the ack of the headers
+    head, _, rest = envoi.partition(b"\r\n\r\n")
+    assert head.startswith(b"HTTP/1.1 " + status) and rest == body
+    assert (socket.IPPROTO_TCP, socket.TCP_NODELAY, True) in connexion.options
+
+
+def test_requete_http_0_9_recoit_le_corps_seul():
+    assert servi(b"GET /echo/a\r\n").sent == [b'{"params": ["a"], "client": "127.0.0.1"}']

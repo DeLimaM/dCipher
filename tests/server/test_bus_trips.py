@@ -5,6 +5,8 @@ import io
 import itertools
 import json
 import sqlite3
+import threading
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -40,6 +42,7 @@ from dcipher.core.tripfile import (
     TripWriter,
     parse_trip,
 )
+from dcipher.server.ingest import Cutting
 
 
 def rows(store, session_id):
@@ -281,6 +284,7 @@ def test_http_heure_de_la_carte_facultative(serveur):
     assert status == 400
     status, reponse = put(serveur, f"card={CARD}&first=1&count={count}&sha256={sha}&boot=7&uptime_ms=61000", raw)
     assert status == 200 and reponse["stored"] == count
+    serveur.cutting.join()
     assert len(serveur.store.session_ids()) == 1
 
 
@@ -418,6 +422,7 @@ def test_http_heure_de_reception_prise_avant_le_corps(serveur, monkeypatch):
     count = len(raw) // SECTOR_SIZE
     status, _ = put(serveur, f"card={CARD}&first=1&count={count}&sha256={sha}&boot=7&uptime_ms=61000", raw)
     assert status == 200
+    serveur.cutting.join()
     (ouvert,) = serveur.store.session_ids()
     assert ouvert == datetime.fromtimestamp(NOW + 7.0 - 60, UTC).strftime("%Y%m%dT%H%M%SZ")
 
@@ -541,3 +546,64 @@ def test_morceau_d_une_capture_precedente_ignore(tmp_path):
     bus.received("0000000001", 4000, moteur(10), 7, 61000, NOW)  # the archive never writes behind: ignored
     store.settle(NOW + SETTLE_SECONDS)
     assert frames_publiees(store) == [[0, 4000]]
+
+
+# ------------------------------------------------- cutting after the acknowledgement ----
+
+
+def test_http_accuse_sans_attendre_le_decoupage(serveur, monkeypatch):
+    """Decoding a long trip takes a minute or more: the board has its acknowledgement before."""
+    libre = threading.Event()
+    coupe = serveur.store.cut
+    monkeypatch.setattr(serveur.store, "cut", lambda *args: (libre.wait(10), coupe(*args)))
+    raw, _ = sectors(capture(moteur(0) + moteur(100)), 1)
+    sha = hashlib.sha256(raw).hexdigest()
+    count = len(raw) // SECTOR_SIZE
+    status, reponse = put(serveur, f"card={CARD}&first=1&count={count}&sha256={sha}", raw)
+    assert status == 200 and reponse["next"] == 1 + count and serveur.store.session_ids() == set()
+    libre.set()
+    serveur.cutting.join()
+    assert len(serveur.store.session_ids()) == 1
+
+
+def test_cloture_derriere_le_decoupage_jamais_empilee():
+    libre = threading.Event()
+    faits = []
+
+    class Store:
+        def cut(self, card, *_):
+            libre.wait(10)
+            faits.append(("cut", card))
+
+        def settle(self, now):
+            faits.append(("settle", now))
+
+    cutting = Cutting(Store())
+    cutting.archive(CARD, (), 0, 0, NOW)
+    cutting.settle(NOW + 1)
+    cutting.settle(NOW + 2)  # the first one still waits behind the cutting: it covers this one
+    libre.set()
+    cutting.join()
+    cutting.settle(NOW + 3)
+    cutting.stop()
+    assert faits == [("cut", CARD), ("settle", NOW + 1), ("settle", NOW + 3)]
+
+
+def test_reprise_decoupe_la_capture_acquittee_jamais_decoupee(tmp_path):
+    """Service restarted with the cutting still queued: the board never sends an acknowledged sector again."""
+    raw, _ = sectors(capture(ROULAGE), 1)
+    bus_store(tmp_path).archive.receive(CARD, 1, raw)
+    store = bus_store(tmp_path)
+    assert len(store.session_ids()) == 1 and metas(store) == ["reception"]
+    store.settle(time.time() + SETTLE_SECONDS)
+    assert len(bins(store)) == 1
+
+
+def test_reprise_decoupe_seulement_les_captures_apres_la_derniere(tmp_path):
+    store = bus_store(tmp_path)
+    raw, suivant = sectors(capture(moteur(0) + moteur(100)), 1)
+    store.receive_archive(CARD, 1, raw, boot=7, uptime_ms=61000, now=NOW)
+    raw, _ = sectors(capture(moteur(0) + moteur(100), session=2, boot=8), suivant, session=2)
+    store.archive.receive(CARD, suivant, raw)
+    assert metas(bus_store(tmp_path)) == ["same_boot", "reception"]
+    assert metas(bus_store(tmp_path)) == ["same_boot", "reception"]  # cut once: the next restart leaves it

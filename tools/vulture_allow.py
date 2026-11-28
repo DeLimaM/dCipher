@@ -1,6 +1,6 @@
 """Names `vulture` reports as unused although something outside the code calls them (`make lint`)."""
 
-from dcipher.core import web
+from dcipher.core import tripstore, web
 from dcipher.logger import recorder
 from dcipher.server import ingest
 from dcipher.viewer import measures
@@ -11,6 +11,7 @@ _.server_version
 _.log_message
 _.close_connection
 _.daemon_threads
+_.disable_nagle_algorithm
 _.do_GET
 _.do_HEAD
 _.do_PUT
@@ -18,6 +19,8 @@ _.do_POST
 _.do_DELETE
 # socketserver calls service_actions in serve_forever; python-can calls on_message_received.
 ingest.IngestServer.service_actions
+# Receive and cut in one step, without the service's cutting thread: the tests' way in.
+tripstore.TripStore.receive_archive
 recorder
 _.on_message_received
 web

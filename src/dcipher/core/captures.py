@@ -292,40 +292,62 @@ class CaptureStore:
         return TripTime(start, False, CHAINED)
 
     def resume(self) -> None:
-        """After a service restart: the state is recomputed from the last capture."""
+        """After a service restart: the state is recomputed from the last capture, then the captures whose cutting
+        had not started are cut."""
         with self._lock:
             try:
-                stem = (self.folder / "latest").read_text(encoding="ascii").strip()
+                latest = (self.folder / "latest").read_text(encoding="ascii").strip()
             except OSError:
-                return
-            meta = self._meta(stem)
-            if meta is None:
-                return
-            self._adopt(stem, meta)
-            prior = meta.get("prior")
-            if prior:
-                manifest = json.loads(self._manifest(prior["captures"][0], prior["t0"]).read_text(encoding="utf-8"))
-                self._cutter = TripCutter(True, prior["last_engine"], prior["last_ts"])
-                trip = _OpenTrip(
-                    prior["session"],
-                    prior["t0"],
-                    prior["source"],
-                    prior["approximate"],
-                    list(prior["captures"]),
-                    bool(manifest["done"]),
-                )
-                self._open = trip
-                if not trip.done:
-                    self._new_writer(trip)
-                    for earlier in trip.captures:
-                        self._replay(earlier, trip)
-                trip.captures.append(stem)
-            self._ingest_file(stem)
-            if self._open is not None and self._open.done:
-                # Published by settle() before the restart: the rest of the capture must be able to attach to it.
-                trip, cutter = self._open, self._cutter
-                self._stop_open_trip()
-                self._settled = _Settled(trip, stem, cutter.last_engine, cutter.last_ts)
+                latest = ""
+            meta = self._meta(latest) if latest else None
+            if meta is not None:
+                self._resume_capture(latest, meta)
+            self._catch_up(latest)
+
+    def _catch_up(self, latest: str) -> None:
+        """Captures the archive wrote after `latest` and that were never cut.
+
+        The reception service cuts after acknowledging the board (`server/ingest.py`, `Cutting`): a restart can lose
+        what was still waiting, and the board never sends an acknowledged sector again. Dated as a capture received
+        without the board's time, at the time of the file's last write.
+        """
+        for path in sorted(self.data_dir.glob("*.bin")):
+            stem = path.stem
+            if stem <= latest or self._meta(stem) is not None:
+                continue
+            received = path.stat().st_mtime
+            offset = 0
+            with path.open("rb") as fh:
+                while block := fh.read(READ_BLOCK):
+                    self.received(stem, offset, block, 0, 0, received)
+                    offset += len(block)
+
+    def _resume_capture(self, stem: str, meta: dict[str, Any]) -> None:
+        self._adopt(stem, meta)
+        prior = meta.get("prior")
+        if prior:
+            manifest = json.loads(self._manifest(prior["captures"][0], prior["t0"]).read_text(encoding="utf-8"))
+            self._cutter = TripCutter(True, prior["last_engine"], prior["last_ts"])
+            trip = _OpenTrip(
+                prior["session"],
+                prior["t0"],
+                prior["source"],
+                prior["approximate"],
+                list(prior["captures"]),
+                bool(manifest["done"]),
+            )
+            self._open = trip
+            if not trip.done:
+                self._new_writer(trip)
+                for earlier in trip.captures:
+                    self._replay(earlier, trip)
+            trip.captures.append(stem)
+        self._ingest_file(stem)
+        if self._open is not None and self._open.done:
+            # Published by settle() before the restart: the rest of the capture must be able to attach to it.
+            trip, cutter = self._open, self._cutter
+            self._stop_open_trip()
+            self._settled = _Settled(trip, stem, cutter.last_engine, cutter.last_ts)
 
     def _ingest_file(self, stem: str) -> None:
         if not self._size(stem):
