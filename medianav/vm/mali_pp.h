@@ -9,6 +9,8 @@
 #ifndef MALI_PP_H
 #define MALI_PP_H
 
+#include "mali_memory.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -40,14 +42,6 @@
  * commands each). */
 #define MALI_PP_MAX_COMMANDS (1u << 17)
 
-typedef struct MaliPpMemory {
-    void *opaque;
-    /* Copy len bytes at a Mali virtual address; false when a page of it is not mapped. */
-    bool (*read)(void *opaque, uint32_t va, void *buf, uint32_t len);
-    bool (*write)(void *opaque, uint32_t va, const void *buf, uint32_t len);
-    /* One line on what the job could not do (unknown command, unmapped memory, write-back left out). */
-    void (*log)(void *opaque, const char *line);
-} MaliPpMemory;
 
 typedef struct MaliPpStats {
     unsigned tiles; /* tiles finished, each written to every accepted write-back unit whose target is mapped */
@@ -59,6 +53,6 @@ typedef struct MaliPpStats {
 uint16_t mali_pp_rgb565(uint32_t clear_color);
 
 /* Runs the job described by regs (MALI_PP_REGS words of the PP bank) against mem. */
-MaliPpStats mali_pp_run(const uint32_t *regs, const MaliPpMemory *mem);
+MaliPpStats mali_pp_run(const uint32_t *regs, const MaliMemory *mem);
 
 #endif

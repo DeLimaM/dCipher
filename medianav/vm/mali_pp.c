@@ -13,7 +13,7 @@ static uint32_t reg(const uint32_t *regs, uint32_t offset)
     return regs[offset / 4];
 }
 
-static void say(const MaliPpMemory *mem, const char *line)
+static void say(const MaliMemory *mem, const char *line)
 {
     if (mem->log) {
         mem->log(mem->opaque, line);
@@ -27,7 +27,7 @@ uint16_t mali_pp_rgb565(uint32_t clear_color)
 }
 
 /* Writes tile (x, y) to every write-back unit that mali_pp_run accepted; false if a target line is not mapped. */
-static bool write_tile(const uint32_t *regs, const bool *units, unsigned x, unsigned y, const MaliPpMemory *mem)
+static bool write_tile(const uint32_t *regs, const bool *units, unsigned x, unsigned y, const MaliMemory *mem)
 {
     uint8_t line[MALI_PP_TILE * 2];
     uint16_t pixel = mali_pp_rgb565(reg(regs, MALI_PP_FRAME_CLEAR_COLOR));
@@ -59,7 +59,7 @@ static bool write_tile(const uint32_t *regs, const bool *units, unsigned x, unsi
 }
 
 /* Colour write-back units in B5G6R5, linear: the only ones written; any other enabled unit is logged. */
-static void accepted_units(const uint32_t *regs, bool *units, const MaliPpMemory *mem)
+static void accepted_units(const uint32_t *regs, bool *units, const MaliMemory *mem)
 {
     for (unsigned unit = 0; unit < MALI_PP_WB_UNITS; unit++) {
         uint32_t base = MALI_PP_WB_BASE(unit);
@@ -76,7 +76,7 @@ static void accepted_units(const uint32_t *regs, bool *units, const MaliPpMemory
     }
 }
 
-MaliPpStats mali_pp_run(const uint32_t *regs, const MaliPpMemory *mem)
+MaliPpStats mali_pp_run(const uint32_t *regs, const MaliMemory *mem)
 {
     MaliPpStats stats = {0};
     bool units[MALI_PP_WB_UNITS];
