@@ -177,8 +177,10 @@ static void test_hotspot_decisions(void)
     CHECK(!tn_scan_due(&n, &trip, 5999) && tn_scan_due(&n, &trip, 6000));
 
     /* On the hotspot: a known network would replace it, it is looked for at regular intervals. */
-    CHECK(!tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS - 1));
-    CHECK(tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS));
+    CHECK(!tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS - 1, false));
+    CHECK(tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS, false));
+    /* Known networks set aside after a failed session: the hotspot is kept. */
+    CHECK(!tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS, true));
 
     tn_ap_t aps[] = {{"voisin", -30}, {"iPhone", -50}};
     CHECK(tn_ap_visible("iPhone", aps, 2) && !tn_ap_visible("autre", aps, 2));
@@ -210,6 +212,13 @@ static void test_hotspot_decisions(void)
     unready.hotspot_ready = false;
     CHECK(tn_choose_link(&unready, true, 1) == TN_LINK_KNOWN);
     CHECK(tn_choose_link(&unready, true, -1) == TN_LINK_NONE);
+    /* A session over a known network failed: the hotspot takes over while known networks are set aside. */
+    tn_inputs_t aside = unsent;
+    aside.known_set_aside = true;
+    CHECK(tn_choose_link(&aside, true, 0) == TN_LINK_HOTSPOT);
+    CHECK(tn_choose_link(&aside, false, 0) == TN_LINK_NONE);
+    aside.hotspot_ready = false;
+    CHECK(tn_choose_link(&aside, true, 0) == TN_LINK_NONE);
 }
 static void test_reset_reason(void)
 {

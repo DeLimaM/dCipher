@@ -517,7 +517,8 @@ Unknown keys, a key given twice, a lone SSID or password, an SSID over 32 bytes,
 `TS_URL` other than `http://` or a text form beyond 2,048 bytes: refused (503, error naming the key, never its value).
 The whitelist, the bit rate and the polling bounds stay compiled into the firmware: no setting reaches them. The
 response holds the Wi-Fi passwords and the Tailscale key: served only behind the token, no JSON form, never logged.
-Over the home Wi-Fi it travels in plain HTTP, like the token itself; over the hotspot, inside the WireGuard tunnel.
+It travels inside the WireGuard tunnel, over a known Wi-Fi as over the hotspot; in plain HTTP only on a board without
+Tailscale settings, which reaches the NAS directly at its provisioned address.
 
 Text form, read by `tcfg_parse` (`firmware/components/tripcore/include/tripconf.h`); strings in hexadecimal (an SSID
 or a password may hold spaces or any byte), `end` gives the number of `wifi` lines:
@@ -532,15 +533,16 @@ poll 1
 end 1
 ```
 
-A board connection (`link_session`, `firmware/main/auto_net.c`), over known Wi-Fi as over the phone hotspot (then
-through Tailscale):
+A board connection (`link_session`, `firmware/main/auto_net.c`), over known Wi-Fi as over the phone hotspot, both
+through Tailscale (the NAS at its tailnet address; directly only on a board without Tailscale settings):
 
 ```mermaid
 sequenceDiagram
     participant C as Board
     participant N as ingest
 
-    C->>C: strongest known network, otherwise phone hotspot
+    C->>C: strongest known network (unless set aside after a failed session), otherwise phone hotspot
+    C->>C: Tailscale tunnel to the NAS
     C->>N: GET /api/health
     N-->>C: now_ms
     C->>C: time anchor in the current capture
@@ -563,7 +565,7 @@ sequenceDiagram
     end
     loop While the link holds and sectors or a capture in progress remain
         C->>N: POST /api/device every 30 s (state uploading or live, upload_done, upload_total)
-        C->>C: reads up to 64 sectors (16 over the hotspot), from the oldest unconfirmed, SHA-256
+        C->>C: reads up to 16 sectors through the tunnel (64 directly), from the oldest unconfirmed, SHA-256
         C->>N: PUT /api/archive?card&first&count&sha256&boot&uptime_ms
         N->>N: checks each sector (CRC, identifier, consecutive numbers), then writes
         alt Accepted or already received

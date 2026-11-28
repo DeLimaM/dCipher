@@ -52,9 +52,9 @@ uint32_t tn_scan_interval(const tn_inputs_t *in)
     return TN_SCAN_INTERVAL_MS;
 }
 
-bool tn_known_recheck_due(uint64_t last_scan_ms, uint64_t now_ms)
+bool tn_known_recheck_due(uint64_t last_scan_ms, uint64_t now_ms, bool known_set_aside)
 {
-    return now_ms - last_scan_ms >= TN_SCAN_INTERVAL_MS;
+    return !known_set_aside && now_ms - last_scan_ms >= TN_SCAN_INTERVAL_MS;
 }
 
 void tn_scan_done(tn_t *n, uint64_t now_ms)
@@ -83,7 +83,7 @@ tn_link_t tn_choose_link(const tn_inputs_t *in, bool hotspot_seen, int best_know
     if (!tn_wants_connection(in)) {
         return TN_LINK_NONE;
     }
-    if (best_known >= 0) {
+    if (best_known >= 0 && !in->known_set_aside) {
         return TN_LINK_KNOWN;
     }
     return hotspot_seen && in->hotspot_ready ? TN_LINK_HOTSPOT : TN_LINK_NONE;
