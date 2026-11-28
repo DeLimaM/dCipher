@@ -431,6 +431,11 @@ def gp_refusals(unimp):
     return [line for line in unimp.splitlines() if "medianav: mali gp " in line and " start " not in line]
 
 
+def pp_refusals(unimp):
+    """Lines of the PP model on what it could not run or write: render list, polygon lists, states, write-back."""
+    return [line for line in unimp.splitlines() if "medianav: mali pp " in line and " start " not in line]
+
+
 def flat(vectors):
     return [x for vector in vectors for x in vector]
 
@@ -548,6 +553,85 @@ def test_nngnavi_tiles_reach_the_triangles_under_them(nngnavi_gpu):
     assert len(full) == 2
     assert all(set(full) <= set(triangles) for triangles in tiles.values())
     assert gp_refusals(unimp) == []
+
+
+def block_texel(n):
+    """Place (x, y) of texel number n inside a 16 x 16 block of a layout 3 texture: bit 2i of n is x_i ^ y_i, bit
+    2i + 1 is y_i."""
+    x = y = 0
+    for i in range(4):
+        yi = (n >> (2 * i + 1)) & 1
+        x |= (((n >> (2 * i)) & 1) ^ yi) << i
+        y |= yi << i
+    return x, y
+
+
+def texture_image(snapshot, texture):
+    """Texels of a layout 3 texture as a dict (x, y) -> bytes, with its size from the descriptor."""
+    words = snapshot.words(texture.descriptor, 4)
+    size = (words[3] << 32 | words[2]) >> 22
+    width, height = size & 0x1FFF, (size >> 13) & 0x1FFF
+    bpp = {0x0E: 2, 0x16: 4}[texture.format]
+    across = (width + 15) // 16
+    raw = snapshot.read(texture.va, across * ((height + 15) // 16) * 256 * bpp)
+    image = {}
+    for i in range(len(raw) // bpp):
+        block, n = divmod(i, 256)
+        x, y = block_texel(n)
+        x, y = (block % across) * 16 + x, (block // across) * 16 + y
+        if x < width and y < height:
+            image[x, y] = raw[i * bpp : (i + 1) * bpp]
+    return width, height, image
+
+
+def test_nngnavi_first_frame_shows_its_loading_screen(nngnavi_gpu):
+    """The PP model draws nngnavi's first frame, read from the next job's snapshot: three textured quads blended over
+    the frame. Outside the progress bar's quad the frame is the background texture bit for bit, the third quad's
+    texture being fully transparent; inside it, the bar texture with its light one-texel border, top and left. The
+    bar texture is laid out in 16 x 16 blocks: read in that order, its border is a clean rectangle."""
+    work, _, unimp, _ = nngnavi_gpu
+    mali_dump, job = first_gp_job(work)
+    snapshots = sorted((work / "dump").glob("job-*.bin"))
+    pp, after = mali_dump.load(snapshots[1]), mali_dump.load(snapshots[2])
+    (wb,) = mali_dump.pp_job(pp).writebacks
+    frame = struct.unpack(f"<{FRAME_PIXELS}H", after.read(wb.va, 2 * FRAME_PIXELS))
+    images = {rsw: texture_image(pp, textures[0]) for rsw, textures in job.textures.items()}
+    sizes = sorted(image[:2] for image in images.values())
+    assert sizes == [(15, 38), (480, 6), (800, 480)]
+    by_size = {image[:2]: (rsw, image[2]) for rsw, image in images.items()}
+    background, transparent, bar = by_size[800, 480][1], by_size[15, 38][1], by_size[480, 6][1]
+    assert set(transparent.values()) == {bytes(4)}
+    light, dark = bytes.fromhex("00ccf8ff"), bytes.fromhex("004458ff")
+    assert {xy for xy, t in bar.items() if t == light} == {(x, y) for x, y in bar if x in (0, 479) or y in (0, 5)}
+    assert {t for xy, t in bar.items() if t != light} == {dark}
+
+    tiles = mali_dump.tile_lists(pp)
+    corners = [
+        [struct.unpack("<2f", pp.read(t.positions + 16 * v, 8)) for v in t.vertices]
+        for t in {t for triangles in tiles.values() for t in triangles}
+        if t.rsw == by_size[480, 6][0]
+    ]
+    xs, ys = [x for c in corners for x, _ in c], [y for c in corners for _, y in c]
+    inside = [
+        (x, y) for y in range(480) for x in range(800) if min(xs) < x + 0.5 < max(xs) and min(ys) < y + 0.5 < max(ys)
+    ]
+    outside = [
+        (x, y)
+        for y in range(480)
+        for x in range(800)
+        if not min(xs) <= x + 0.5 <= max(xs) or not min(ys) <= y + 0.5 <= max(ys)
+    ]
+    assert len(inside) + len(outside) == FRAME_PIXELS
+    texel = {xy: int.from_bytes(t, "little") for xy, t in background.items()}
+    assert [frame[800 * y + x] for x, y in outside] == [texel[xy] for xy in outside]
+    assert len(set(texel.values())) > 1
+
+    shown = {xy: frame[800 * xy[1] + xy[0]] for xy in inside}
+    lights, darks = float565([b / 255 for b in light]), float565([b / 255 for b in dark])
+    top, left = min(y for _, y in inside), min(x for x, _ in inside)
+    assert {p for (x, y), p in shown.items() if y == top or x == left} == {lights}
+    assert set(shown.values()) == {lights, darks}
+    assert pp_refusals(unimp) == []
 
 
 def test_lcd_screen_has_the_size_the_display_driver_set(boot):
@@ -1021,6 +1105,38 @@ def lcd_rgb(pixel):
 FRAME_PIXELS = 800 * 480
 
 
+def lcd_frame(pixels):
+    """Bytes of the screen dump for a frame of 5-6-5 pixels."""
+    lcd = {p: lcd_rgb(p) for p in set(pixels)}
+    return b"".join(lcd[p] for p in pixels)
+
+
+def float565(rgba):
+    """Pixel that the PP model writes for a colour from 0 to 1: rounded to 8 bits, then the top bits of each."""
+    r, g, b = (round(min(max(c, 0.0), 1.0) * 255) for c in rgba[:3])
+    return (r >> 3) << 11 | (g >> 2) << 5 | b >> 3
+
+
+def gltest_scene(n):
+    """The frame that gltest's scene n should leave in its draw buffer, top line first, as 5-6-5 pixels: from the
+    scene's own constants, a pixel being drawn when its centre is inside the triangle (none of the three edges goes
+    through a pixel centre)."""
+    clear = rgb565(GLTEST_CLEARS[n - 1])
+    if n == 1:
+        return [clear] * FRAME_PIXELS
+    if n == 2:
+        # Window corners in half pixels (y down), so that a pixel centre (x + 0.5, y + 0.5) is (2x + 1, 2y + 1).
+        xy = GLTEST_TRIANGLE
+        corners = [(round((xy[i] + 1) * 800), round((1 - xy[i + 1]) * 480)) for i in (0, 2, 4)]
+        colour = float565(struct.unpack("<4e", GLTEST_COLOUR))
+        return [colour if covers(corners, 2 * x + 1, 2 * y + 1) else clear for y in range(480) for x in range(800)]
+    # Texture coordinate (0, 0) at the bottom left: texel row 0 (red, green) below the middle, row 1 (blue, white)
+    # above it.
+    texels = [float565([b / 255 for b in GLTEST_TEXELS[i : i + 4]]) for i in range(0, 16, 4)]
+    red, green, white, blue = texels  # memory order of a 2 x 2 texture in blocks: (0, 0), (1, 0), (1, 1), (0, 1)
+    return [((blue, white) if y < 240 else (red, green))[x >= 400] for y in range(480) for x in range(800)]
+
+
 def readback_rgba(pixel):
     """Bytes that the unit's glReadPixels returns for a 5-6-5 pixel: each channel scaled to 0-255 and rounded."""
     r, g, b = pixel >> 11, (pixel >> 5) & 63, pixel & 31
@@ -1186,7 +1302,9 @@ def test_lima_reads_the_gltest_fragment_shaders(gltest_gpu, tmp_path):
 
 @pytest.mark.skipif(not (GLTEST.is_file() and EMMC_TOOLS), reason="gltest.exe MIPS build or eMMC tools missing")
 def test_gltest_readback_adds_no_gpu_job(gltest_gpu, tmp_path):
-    """glReadPixels before each swap leaves the jobs as they were and writes each frame beside the program."""
+    """glReadPixels before each swap leaves the jobs as they were and writes each frame beside the program, bottom
+    line first: the unit's library reads the PP model's draw buffer in GL's orientation, so that scene 3 starts with
+    the red and green half of its texture."""
     log, jobs, image, start, stderr = run_gltest(tmp_path, readback=True)
     steps = log_steps(log)
     assert steps[1] == "readback on" and steps[-2:] == ["scenes done", "exit"], f"log {steps}; qemu: {stderr}"
@@ -1199,17 +1317,21 @@ def test_gltest_readback_adds_no_gpu_job(gltest_gpu, tmp_path):
     targets = [[wb.pa for wb in mali_dump.pp_job(j).writebacks] for j in jobs[1::2]]
     assert targets == [[wb.pa for wb in mali_dump.pp_job(j).writebacks] for j in gltest_gpu[1][1::2]]
     env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
-    for n, clear in enumerate(GLTEST_CLEARS, 1):
-        rgba = readback_rgba(rgb565(clear))
-        assert f"scene {n} centre {rgba.hex()}" in steps
+    for n in (1, 2, 3):
+        pixels = gltest_scene(n)
+        rgba = {p: readback_rgba(p) for p in set(pixels)}
+        # GL's line 240 from the bottom is line 239 from the top.
+        assert f"scene {n} centre {rgba[pixels[239 * 800 + 400]].hex()}" in steps
         frame = subprocess.run(
             ["mtype", "-i", f"{image}@@{start * 512}", f"::/System/scene-{n}.rgba"],
             capture_output=True,
             check=True,
             env=env,
         ).stdout
-        assert frame == rgba * FRAME_PIXELS
-    assert LOST_DMA_INTERRUPT not in (tmp_path / "unimp.log").read_text(errors="replace")
+        assert frame == b"".join(rgba[p] for y in range(479, -1, -1) for p in pixels[800 * y : 800 * (y + 1)])
+    unimp = (tmp_path / "unimp.log").read_text(errors="replace")
+    assert pp_refusals(unimp) == []
+    assert LOST_DMA_INTERRUPT not in unimp
 
 
 def test_rgb565_and_lcd_expansion():
@@ -1219,12 +1341,28 @@ def test_rgb565_and_lcd_expansion():
     assert lcd_rgb(0xFFFF) == b"\xff\xff\xff" and lcd_rgb(0) == b"\0\0\0"
     assert [readback_rgba(rgb565(c)).hex() for c in GLTEST_CLEARS] == ["ce6531ff", "19319cff", "639aceff"]
     assert readback_rgba(0xFFFF) == b"\xff" * 4 and readback_rgba(0) == b"\0\0\0\xff"
+    assert float565(struct.unpack("<4e", GLTEST_COLOUR)) == 0x372C  # 51, 229, 102
+    assert float565([0.5, -1.0, 2.0, 1.0]) == 0x801F
+
+
+def test_gltest_expected_scenes():
+    """Scene 2's triangle covers half of 400 x 240 pixels, centred, apex up; scene 3's four quarters follow the
+    texture, blue and white on top."""
+    clear = rgb565(GLTEST_CLEARS[1])
+    scene = gltest_scene(2)
+    assert sum(p != clear for p in scene) == 400 * 240 // 2
+    assert scene[240 * 800 + 400] == 0x372C and scene[125 * 800 + 400] == 0x372C and scene[119 * 800 + 400] == clear
+    assert scene[359 * 800 + 201] == 0x372C and scene[360 * 800 + 400] == clear
+    scene = gltest_scene(3)
+    assert [scene[0], scene[799], scene[479 * 800], scene[480 * 800 - 1]] == [0x001F, 0xFFFF, 0xF800, 0x07E0]
+    assert len(set(scene[0 : 240 * 800 : 800])) == 1 and scene[239 * 800 + 399] == 0x001F and scene[240 * 800] == 0xF800
 
 
 @pytest.mark.skipif(not (GLTEST.is_file() and EMMC_TOOLS), reason="gltest.exe MIPS build or eMMC tools missing")
 def test_gltest_scenes_show_on_the_screen_one_after_the_other(tmp_path):
-    """With gltest.hold, each scene stays until a tap: its PP job has written the clear colour in 5-6-5 over the
-    whole draw buffer, and the screen shows that colour over the whole panel, a different buffer per scene."""
+    """With gltest.hold, each scene stays until a tap: its PP job has written the scene in 5-6-5 into the draw
+    buffer (clear colour, triangle, textured quad), and the screen shows it over the whole panel, top line first, a
+    different buffer per scene."""
     image, start = gltest_image(tmp_path, "gltest.hold")
     dump = tmp_path / "dump"
     dump.mkdir()
@@ -1248,7 +1386,7 @@ def test_gltest_scenes_show_on_the_screen_one_after_the_other(tmp_path):
             frame = wait_for(qemu, lambda: read_ppm(screen), 10)
             if frame:
                 seen.append(sorted(set(frame[2][i : i + 3] for i in range(0, len(frame[2]), 3)))[:4])
-            return frame and frame[2] == colour * FRAME_PIXELS
+            return frame and frame[2] == colour
 
         return condition
 
@@ -1257,9 +1395,9 @@ def test_gltest_scenes_show_on_the_screen_one_after_the_other(tmp_path):
     try:
         qmp = Qmp(port)
         wait_for(qemu, lambda: "Start launcher" in serial_text(work=tmp_path), BOOT_TIMEOUT)
-        for n, clear in enumerate(GLTEST_CLEARS, 1):
-            pixel = rgb565(clear)
-            shown = wait_for(qemu, showing(lcd_rgb(pixel)), PROGRAM_TIMEOUT)
+        for n in (1, 2, 3):
+            pixels = gltest_scene(n)
+            shown = wait_for(qemu, showing(lcd_frame(pixels)), PROGRAM_TIMEOUT)
             assert shown, f"scene {n}: screen colours {seen[-1:]}, log {log_steps(program_log(image, start))}"
             (wb,) = mali_dump.pp_job(mali_dump.load(dump / f"job-{2 * n - 1:04d}-pp.bin")).writebacks
             targets.append(wb.pa)
@@ -1267,7 +1405,7 @@ def test_gltest_scenes_show_on_the_screen_one_after_the_other(tmp_path):
             answer = qmp.execute("pmemsave", val=wb.pa, size=2 * FRAME_PIXELS, filename=str(path))
             assert answer == {"return": {}}, answer
             buffers.append(path.read_bytes())
-            assert buffers[-1] == struct.pack("<H", pixel) * FRAME_PIXELS
+            assert buffers[-1] == struct.pack(f"<{FRAME_PIXELS}H", *pixels)
             qmp.tap(400, 240)
             # A tap can be lost: tap again if the scene is still held after a while.
             for _ in range(2):
@@ -1286,5 +1424,5 @@ def test_gltest_scenes_show_on_the_screen_one_after_the_other(tmp_path):
     assert [s for s in steps if s.endswith(" held")] == [f"scene {n} held" for n in (1, 2, 3)]
     assert len(set(targets)) == 3 and all(pa in LCD_POOL for pa in targets)
     unimp = (tmp_path / "unimp.log").read_text(errors="replace")
-    assert not re.findall(r"medianav: mali pp (?:render list|write-back).*", unimp)
+    assert pp_refusals(unimp) == []
     assert LOST_DMA_INTERRUPT not in unimp

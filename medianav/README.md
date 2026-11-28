@@ -55,7 +55,8 @@ Requirements: `clang-20`, `lld-20` (for `lld-link-20` and `llvm-dlltool-20`), `q
 | `desktop/*.def` | Exports used from `kernel32`, `user32`, `gdi32`, `advapi32`, `ntdll` for the desktop import libraries |
 | `vm/medianav.c` | QEMU machine `medianav` that boots the unit's kernel (GPL-2.0-or-later, built inside QEMU) |
 | `vm/mali_gp.c`, `vm/mali_gp.h` | Mali-200 GP vertex shader: VS command list, shader interpreter, varyings written (no QEMU dependency) |
-| `vm/mali_pp.c`, `vm/mali_pp.h` | Mali-200 PP job run on its registers: render list, clear colour written tile by tile (no QEMU dependency) |
+| `vm/mali_pp.c`, `vm/mali_pp.h` | Mali-200 PP job run on its registers: render list, polygon lists rasterised and blended tile by tile (no QEMU dependency) |
+| `vm/mali_fs.c`, `vm/mali_fs.h` | Mali-200 PP fragment shader: instruction decoder and interpreter, fragment uniforms, texture fetch (no QEMU dependency) |
 | `vm/mali_memory.h` | The GPU's view of memory that both job models use |
 | `vm/build.sh` | Patches a QEMU 8.2 source tree, adds the machine to it and builds `qemu-system-mipsel` |
 | `vm/qemu-mips-delay-slot-exit.patch` | QEMU fix that `vm/build.sh` applies: an interrupt enabled in a delay slot is taken at once (below) |
@@ -339,10 +340,20 @@ viewport. What the hardware writes in these lists is not documented, so the list
 not fit is left out of that block. Another draw, an unknown command or unmapped memory is logged
 (`medianav: mali gp plbu list: ...`). The commands `0xa00001xx` and `0xd0000000` that end the unit's lists are
 skipped.
-A PP job walks its render list (`vm/mali_pp.c`) and writes every tile it lists in
-the frame's clear colour, cut to 5-6-5, into each colour write-back unit in B5G6R5 linear format, through the Mali
-MMU; the tiles' polygon lists are not run yet, so nothing drawn appears. An unknown render list command, unmapped
-memory or another kind of write-back unit is logged (`medianav: mali pp render list: ...`, `... write-back N: ...`).
+A PP job walks its render list (`vm/mali_pp.c`): each tile starts in the frame's clear colour, then the polygon
+lists it calls are run in order. A draw state command names the render state, kept in a cache of 32 per job, and
+the positions; each triangle covers the pixels whose centre is inside it (an edge owns a centre on it when it goes down,
+or left when flat), with one sample per pixel even when the render state asks for multisampling. For each covered
+pixel the single varying is interpolated and the fragment shader runs (`vm/mali_fs.c`): varying loads, 2D texture
+loads (BGR 565 or RGBA 8888 in 16 x 16 blocks, texel order as Mesa's `pan_tiling.c`, nearest, clamp to edge), vec4 uniform loads (16-bit floats), vec4
+multiply and accumulator move with swizzles, absolute value and negation. Its colour register is blended into the
+tile with ADD and the factors ZERO, ONE, SRC_ALPHA or ONE_MINUS_SRC_ALPHA. The tile is then written, each channel
+rounded to 8 bits and cut to 5-6-5 without dithering, into each colour write-back unit in B5G6R5 linear format,
+through the Mali MMU. Anything else in a render state (depth or stencil test, alpha test, other blend equations or
+factors, more varyings) or a shader (other units or operations) leaves that draw out with one line naming it
+(`medianav: mali pp render state 0x...: ..., draw left out`); an unknown render list or polygon list command,
+unmapped memory or another kind of write-back unit is logged too (`medianav: mali pp render list: ...`,
+`... polygon list: ...`, `... write-back N: ...`).
 The core reads as busy for a fixed guest time (1 ms for the GP, 4 ms for the PP), then goes idle and
 raises its end-of-job interrupt: GP `STATUS` without the VS and PLBU active bits, `RAWSTAT` with the end-of-list
 bits of the units the command started; PP `END_OF_FRAME`. `MaliDrv.dll` takes the job as done and the client goes
@@ -410,7 +421,9 @@ the "Nav / System Error" box and open the system settings from the home screen; 
 `System\UpgradeManager.exe` writes a large file through the eMMC model and reads it back, and the test compares it
 with the image; with `mali=on,mali-dump`, the unit's files reach nngnavi's third frame: GP and PP jobs alternate,
 the driver reports no error, and each PP job writes RGB565 lines of 800 pixels into one of the three EGL draw
-buffers, a different one each frame; the snapshot of the first GP job holds both
+buffers, a different one each frame; the first frame, read from the next job's snapshot, is the loading screen:
+the background texture bit for bit outside the progress bar, the bar texture with its border inside it, and the PP
+model logs nothing it left out; the snapshot of the first GP job holds both
 command lists, a vertex shader of the size `shader_info` gives and a fragment shader that ends on its stop bit,
 and Lima's disassembler (`MEDIANAV_LIMA_DISASM`, test skipped without it) reads both shaders; in the next PP job's
 snapshot, the vertex shader's outputs of the three draws are the window positions of their vertices through the
@@ -418,14 +431,16 @@ matrix in their uniforms (the first draw at the screen corners) and their textur
 render list reaches, through each tile's block, the triangles under that tile (every tile those of the full-screen
 draw, no tile one whose bounding box misses its block); `gltest.exe` as
 `System\UpgradeManager.exe` with `mali=on,mali-dump` compiles and links its programs and gives one GP job then one PP
-job per scene: PP jobs clear to each scene's colour into three different RGB565 draw buffers of the LCD pool, the GP
+job per scene: PP jobs clear to each scene's colour and draw its triangle or quad into three different RGB565 draw
+buffers of the LCD pool, the GP
 jobs hold the triangle corners, the triangle's colour in the fragment uniforms, the quad's corners and texture
 coordinates and the texture's texels, the vertex shaders write the window positions of the corners and the quad's
 texture coordinates, the tiles reach no triangle in scene 1, the triangle under them in scene 2 and the two
 triangles of the strip in scene 3, Lima reads both fragment shaders, and with `gltest.readback` the jobs and their
-targets stay the same and the three frames are written, each uniform in its scene's colour as the unit's
-`glReadPixels` returns it; with `gltest.hold`, the screen shows each scene's colour over the whole panel and the
-draw buffer holds it in 5-6-5, a different buffer per scene. The tests that write to the eMMC check that no DDMA
+targets stay the same and the three frames are written as the unit's `glReadPixels` returns them, bottom line
+first, each equal to the scene computed from its own constants (clear colour, then the triangle over the pixel
+centres inside it, or the texture's four quarters); with `gltest.hold`, the screen shows each scene over the whole
+panel and the draw buffer holds it in 5-6-5, a different buffer per scene. The tests that write to the eMMC check that no DDMA
 interrupt merged into another. They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
 `~/.cache/voiture-ecu/`) exist; the eMMC boot also needs the MIPS build of `hello.exe` (`MEDIANAV_HELLO`) and mtools, the MICOM test that of
 `micomtest.exe` (`MEDIANAV_MICOMTEST`), the disk test that of `disktest.exe` (`MEDIANAV_DISKTEST`), the GL scenes that of `gltest.exe`
@@ -435,8 +450,12 @@ of `vm/mali_dump.py`, `tests/test_medianav_libvirt.py` the domain, `tests/test_m
 `tools/cerun.py` with emulated GL libraries (missing library or export, each EGL step from `eglInitialize` to
 `eglMakeCurrent`, no 5-6-5 config, overlay refused, shader compile and program link, GL error after a scene, failed
 swap, hold mode and its message queue ending), and `tests/test_medianav_mali.py` also builds
-`tests/medianav_host/mali_pp_test.c` with AddressSanitizer against `vm/mali_pp.c` (tiles written where the render
-list puts them, unknown command, unmapped list or target, write-back units left out) and
+`tests/medianav_host/mali_pp_test.c` with AddressSanitizer against `vm/mali_pp.c` and `vm/mali_fs.c` (tiles written
+where the render list puts them, unknown command, unmapped list or target, write-back units left out, a quad blended
+at half alpha over the clear colour with each pixel of a shared edge, slanted or flat, drawn once in either winding,
+a flat and a textured quad (vec2 or vec4 coordinates, with or without the multisample bits), each refused render state word, polygon list errors, unmapped vertices, degenerate triangles, more
+render states than the job's cache holds), `tests/medianav_host/mali_fs_test.c` against `vm/mali_fs.c` (16-bit
+floats, texel order and clamping, 5-6-5 texels, shaders written field by field, every refused field and table) and
 `tests/medianav_host/mali_gp_test.c` against `vm/mali_gp.c` (each operation and source of the shader interpreter on
 instructions written field by field, refused instructions, a VS list of two draws, its state and stream errors) and
 `tests/medianav_host/mali_plbu_test.c` against `vm/mali_plbu.c` (triangles, strip and indexed draws binned into
