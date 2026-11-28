@@ -46,6 +46,9 @@ class Sector:
     payload: bytes
 
 
+Written = tuple[tuple[str, int, bytes], ...]
+
+
 @dataclass(frozen=True)
 class ArchiveResult:
     """Outcome of a chunk received: next expected sector, sectors kept, already there, jumps in the sequence."""
@@ -55,7 +58,7 @@ class ArchiveResult:
     duplicate: int
     gaps: int
     # What was just written, per capture: (file name without `.bin`, offset in the file, bytes).
-    written: tuple[tuple[str, int, bytes], ...] = ()
+    written: Written = ()
 
 
 def parse_sector(raw: bytes, card_id: int) -> Sector:

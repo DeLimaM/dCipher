@@ -222,6 +222,10 @@ def make_handler(
         protocol_version = "HTTP/1.1"
         server_version = f"dcipher-{name}"
         timeout = IDLE_TIMEOUT_S
+        # TCP_NODELAY: a response of known length is written in one piece (`_send`), and a stream writes large
+        # blocks or whole events; Nagle would only hold back a last segment until the client acknowledges the others.
+        disable_nagle_algorithm = True
+        _headers_buffer: list[bytes]  # filled by send_header (http.server), written by flush_headers
 
         def log_message(self, *_: Any) -> None:
             return
@@ -255,9 +259,14 @@ def make_handler(
             if status != HTTPStatus.NOT_MODIFIED and (body or self.command != "HEAD"):
                 self.send_header("Content-Type", response.content_type)
             self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            if self.command != "HEAD":
-                self.wfile.write(body)
+            payload = b"" if self.command == "HEAD" else body
+            if self.request_version == "HTTP/0.9":  # no headers at all: http.server keeps none
+                self.wfile.write(payload)
+                return
+            # Headers and body in a single write: written apart, the body waits for the client to acknowledge the
+            # headers, up to its delayed-ack timer.
+            self._headers_buffer.append(b"\r\n" + payload)
+            self.flush_headers()
 
         def _refuse(self, request: Request | None, status: HTTPStatus, message: str) -> None:
             self._send(request, json_response({"error": message}, status))

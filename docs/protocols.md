@@ -436,6 +436,10 @@ source address (`--allow-from`, 403), method (405 with `Allow`), route (404), to
 | `GET /api/session-file/name` | laptop | | file, `X-Content-SHA256`, `X-Mtime-Ns` |
 | `HEAD /api/session-file/name` | laptop | `prefix_size`, `prefix_sha256`: start of the laptop's copy | 200: the file starts with these bytes; 409: no; never a body |
 
+`PUT /api/archive` answers once the sectors are written and synced to disk; cutting them into trips, which can decode or
+rewrite a whole trip, runs afterwards on the service's cutting thread, in arrival order. Every response except the streamed
+ones (`GET /api/session-file`) leaves in a single write, with `TCP_NODELAY`.
+
 Error codes: 400 parameter, 401 token, 403 source address, 404 unknown, 405 method, 409 different file already present, 411 length missing, 413 too large, 422 wrong hash. Errors are JSON: `{"error": "…"}`.
 
 **Polling list** (`GET /api/poll`, `core/pollplan.py`): the board's read requests, derived from `definitions.yaml`, so

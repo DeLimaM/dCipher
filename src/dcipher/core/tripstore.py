@@ -1,7 +1,8 @@
 """The NAS data folder: whole-bus archive, trips cut from it, laptop session files, board status, trip dating.
 
 The archive (`archive/<card>/`, `archive.py`) is cut into trips under `bus/<card>/` (`captures.py`); trips are
-published in `sessions/`. Used by the NAS reception service. No path to the bus.
+published in `sessions/`. Receiving a chunk (`archive.receive`) and cutting it (`cut`) are separate steps: the reception
+service acknowledges the board in between. Used by the NAS reception service. No path to the bus.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from .. import __version__
-from .archive import ArchiveResult, ArchiveStore
+from .archive import ArchiveResult, ArchiveStore, Written
 from .captures import IFACE, CaptureStore
 from .decoder import Event
 from .definitions import Definitions
@@ -121,10 +122,11 @@ class TripStore:
             folder.mkdir(parents=True, exist_ok=True)
         self.archive = ArchiveStore(root / "archive")
         self._bus: dict[str, CaptureStore] = {}
-        if (root / "bus").is_dir():
-            for folder in sorted((root / "bus").iterdir()):
-                if folder.is_dir():
-                    self._bus_store(folder.name).resume()
+        # A card of the archive without any cut capture yet is resumed too: its cutting may have been waiting.
+        parents = [root / "bus", root / "archive"]
+        cards = {f.name for parent in parents if parent.is_dir() for f in parent.iterdir() if f.is_dir()}
+        for card in sorted(cards):
+            self._bus_store(card).resume()
 
     def _bus_store(self, card: str) -> CaptureStore:
         store = self._bus.get(card)
@@ -146,14 +148,23 @@ class TripStore:
     ) -> ArchiveResult:
         """A chunk of the whole-bus archive: kept, then cut into trips."""
         result = self.archive.receive(card, first, body)
-        bus = self._bus_store(card)
-        for stem, offset, data in result.written:
-            bus.received(stem, offset, data, boot, uptime_ms, now)
+        self.cut(card, result.written, boot, uptime_ms, now)
         return result
+
+    def cut(self, card: str, written: Written, boot: int = 0, uptime_ms: int = 0, now: float | None = None) -> None:
+        """What the archive just wrote (`ArchiveResult.written`) cut into trips.
+
+        Can last as long as decoding a whole trip, or rewriting a reopened one: the reception service calls it after
+        acknowledging the board.
+        """
+        bus = self._bus_store(card)
+        for stem, offset, data in written:
+            bus.received(stem, offset, data, boot, uptime_ms, now)
 
     def session_ids(self) -> set[str]:
         """The trips being received, to keep away from sync: they will still change."""
-        return set().union(*(store.session_ids() for store in self._bus.values()))
+        # A copy: the cutting thread may add a card meanwhile.
+        return set().union(*(store.session_ids() for store in list(self._bus.values())))
 
     def settle(self, now: float | None = None) -> None:
         """To call regularly: the board may have lost power without saying anything."""

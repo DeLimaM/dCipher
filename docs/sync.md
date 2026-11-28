@@ -35,6 +35,9 @@ derives trips, signals and the live view from it**.
 - Start: first rpm ≥ 300. End: engine off ≥ 2 min (`CUT_AFTER_S`), seen in the frames or through missing data. The
   trip ends 5 s after the last rpm (`TAIL_S`). A power cut is therefore not the end of a trip. Frames before the first
   rpm: kept in the capture, absent from the trip.
+- Cutting runs on the reception service's cutting thread (`server/ingest.py`, `Cutting`), after the board's
+  acknowledgement; `settle` goes through the same queue. At startup, captures the archive holds after the last one cut
+  are cut too, dated without the board's time (`CaptureStore.resume`).
 - Nothing received for 150 s (`SETTLE_SECONDS`): the NAS closes the trip on its own (`settle`, for a board that loses
   power). If the same capture resumes less than 2 min after the last rpm (data time), it reopens the trip under the
   same identifier, rewrites it from its captures and republishes it whole (`_continue_settled`), including after a

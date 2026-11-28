@@ -307,14 +307,21 @@ def test_serveur_referme_les_trajets_et_survit_a_une_erreur(tmp_path, monkeypatc
     store = bus_store(tmp_path)
     server = make_ingest_server(store, token_access(BOARD_TOKEN, LAPTOP_TOKEN), "127.0.0.1", 0)
     appels = []
-    monkeypatch.setattr(store, "settle", lambda: appels.append(1))
+    monkeypatch.setattr(store, "settle", appels.append)
     server.service_actions()
     server.service_actions()  # too early: once is enough
-    assert appels == [1]
+    server.cutting.join()
+    assert len(appels) == 1 and isinstance(appels[0], float)
     server._settled_at = -1e9
-    monkeypatch.setattr(store, "settle", lambda: (_ for _ in ()).throw(ValueError("x")))
+    monkeypatch.setattr(store, "settle", lambda _: (_ for _ in ()).throw(ValueError("x")))
     server.service_actions()
-    assert "cannot close a trip" in capsys.readouterr().out
+    server.cutting.join()
+    assert "cannot cut the archive: ValueError('x')" in capsys.readouterr().out
+    server._settled_at = -1e9
+    monkeypatch.setattr(store, "settle", appels.append)
+    server.service_actions()
+    server.cutting.join()
+    assert len(appels) == 2  # the thread survived the error
     server.server_close()
 
 

@@ -1,7 +1,8 @@
 """Reception service (NAS): the board's whole-bus archive and status, the laptop's session files.
 
-The board sends its archive in chunks of raw sectors (`PUT /api/archive`, `core/archive.py`), cut into trips as they
-arrive (`core/tripstore.py`). It fetches its list of read requests (`/api/poll`, `core/pollplan.py`) and its settings
+The board sends its archive in chunks of raw sectors (`PUT /api/archive`, `core/archive.py`), stored and
+acknowledged in the request, then cut into trips on a thread of their own, in arrival order (`Cutting`,
+`core/tripstore.py`). It fetches its list of read requests (`/api/poll`, `core/pollplan.py`) and its settings
 (`/api/config`, `core/boardconfig.py`: secrets included, never written to the logs). The laptop pushes and pulls
 session files (`sync/sync.py`). Each client has its own token and scope: `board` or `laptop`. Exact formats:
 `docs/protocols.md`. Only this service writes to the trips folder. No path to the bus.
@@ -12,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import queue
 import shutil
 import threading
 import time
@@ -21,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, BinaryIO
 
 from .. import build_id
-from ..core.archive import CARD_ID, SECTOR_SIZE, ArchiveFormatError
+from ..core.archive import CARD_ID, SECTOR_SIZE, ArchiveFormatError, Written
 from ..core.boardconfig import BoardConfigFile
 from ..core.firmware import IMAGE_NAME, FirmwareFile, FirmwareImage
 from ..core.pollplan import PollPlanError, poll_plan, poll_plan_text
@@ -83,12 +85,66 @@ def _text(body: str, etag: str, headers: dict[str, str] | None = None) -> Respon
     return Response(body.encode(), content_type=TEXT_TYPE, etag=etag, headers=headers or {})
 
 
+class Cutting:
+    """Cuts the stored archive into trips on its own thread, in arrival order, and closes the silent trips there.
+
+    Cutting can decode a whole trip, or rewrite a reopened one, for a minute or more: done in the request, it would hold
+    the board's acknowledgement past its timeout. One thread: chunks of a capture are cut in order, and `settle` sees
+    them in the order they arrived. What is still waiting at a restart is cut again from the archive
+    (`CaptureStore.resume`).
+    """
+
+    def __init__(self, store: TripStore, log: Callable[[str], None] = _log) -> None:
+        self.store = store
+        self.log = log
+        self._queue: queue.Queue[Callable[[], None] | None] = queue.Queue()
+        self._settle_waiting = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="cutting", daemon=True)
+        self._thread.start()
+
+    def archive(self, card: str, written: Written, boot: int, uptime_ms: int, now: float) -> None:
+        """What the archive just wrote, to cut (`TripStore.cut`)."""
+        self._queue.put(lambda: self.store.cut(card, written, boot, uptime_ms, now))
+
+    def settle(self, now: float) -> None:
+        """Closes the trips silent at `now` (`TripStore.settle`), once the chunks received before are cut."""
+        if self._settle_waiting.is_set():
+            return  # one is already waiting behind the cutting: it covers this one
+        self._settle_waiting.set()
+
+        def settle() -> None:
+            self._settle_waiting.clear()
+            self.store.settle(now)
+
+        self._queue.put(settle)
+
+    def join(self) -> None:
+        """Returns once everything queued so far is done."""
+        self._queue.join()
+
+    def stop(self) -> None:
+        """Ends the thread after what is already queued."""
+        self._queue.put(None)
+        self._thread.join()
+
+    def _run(self) -> None:
+        while (task := self._queue.get()) is not None:
+            try:
+                task()
+            except Exception as exc:  # the thread must survive: otherwise the archive grows without any trip
+                self.log(f"ingest: cannot cut the archive: {exc!r}")
+            finally:
+                self._queue.task_done()
+        self._queue.task_done()
+
+
 class Ingest:
     """The service's routes, bound to its data folder and the board settings."""
 
-    def __init__(self, store: TripStore, config: BoardConfigFile) -> None:
+    def __init__(self, store: TripStore, config: BoardConfigFile, cutting: Cutting) -> None:
         self.store = store
         self.config = config
+        self.cutting = cutting
         self.firmware = FirmwareFile(store.root / "firmware" / IMAGE_NAME)
         try:
             self.plan: dict[str, Any] | None = poll_plan(store.defs)
@@ -179,10 +235,11 @@ class Ingest:
         if hashlib.sha256(body).hexdigest() != sha:
             raise HttpError(HTTPStatus.UNPROCESSABLE_ENTITY, "wrong hash")
         try:
-            # Reception time taken before the body, whose upload over the hotspot takes several seconds.
-            result = self.store.receive_archive(card, first, body, boot, uptime_ms, request.started)
+            result = self.store.archive.receive(card, first, body)
         except ArchiveFormatError as exc:
             raise HttpError(HTTPStatus.UNPROCESSABLE_ENTITY, str(exc)) from None
+        # Reception time taken before the body, whose upload over the hotspot takes several seconds.
+        self.cutting.archive(card, result.written, boot, uptime_ms, request.started)
         _log(f"ingest: archive {card} {first}+{count} stored={result.stored} gaps={result.gaps}")
         # The board only marks its sectors as sent when it sees this hash and `next`.
         ack = {"sha256": sha, "next": result.next_seq, "stored": result.stored}
@@ -281,21 +338,26 @@ class IngestServer(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler], store: TripStore) -> None:
+    def __init__(
+        self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler], store: TripStore, cutting: Cutting
+    ) -> None:
         super().__init__(address, handler)
         self.store = store
+        self.cutting = cutting
         self._settled_at = 0.0
 
     def service_actions(self) -> None:
-        """Between requests: closes the trips that no longer receive anything."""
+        """Between requests: asks the cutting thread to close the trips that no longer receive anything."""
         now = time.monotonic()
         if now - self._settled_at < SETTLE_TICK_SECONDS:
             return
         self._settled_at = now
-        try:
-            self.store.settle()
-        except Exception as exc:
-            _log(f"ingest: cannot close a trip: {exc}")
+        self.cutting.settle(time.time())
+
+    def server_close(self) -> None:
+        """Also ends the cutting thread, once what it holds is cut."""
+        super().server_close()
+        self.cutting.stop()
 
 
 def make_ingest_server(
@@ -307,5 +369,6 @@ def make_ingest_server(
     log: Callable[[str], None] | None = _log,
 ) -> ThreadingHTTPServer:
     """The reception service on `host:port`; refusals go to `log`."""
-    handler = make_handler("ingest", Ingest(store, config or BoardConfigFile(None)).routes(), access, log)
-    return IngestServer((host, port), handler, store)
+    cutting = Cutting(store)
+    handler = make_handler("ingest", Ingest(store, config or BoardConfigFile(None), cutting).routes(), access, log)
+    return IngestServer((host, port), handler, store, cutting)
