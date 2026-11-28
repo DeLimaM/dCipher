@@ -51,7 +51,7 @@ def test_command_line_keeps_the_image_read_only_and_the_uarts_in_order(tmp_path)
     root = ET.fromstring(libvirt_domain.domain_xml("nav", tmp_path / "e.img", work=tmp_path))
     args = _args(root)
     assert args[args.index("-icount") + 1] == libvirt_domain.ICOUNT
-    assert args[args.index("-machine") + 1] == f"micom=on,micom-table={tmp_path / 'micom-table.txt'}"
+    assert args[args.index("-machine") + 1] == f"micom=on,micom-table={tmp_path / 'micom-table.txt'},mali=on"
     drive = args[args.index("-drive") + 1]
     assert f"file={tmp_path / 'e.img'}" in drive
     assert "id=emmc" in drive
@@ -103,6 +103,6 @@ def test_define_passes_the_xml_to_virsh_in_the_session(tmp_path, monkeypatch, re
     assert root.findtext("name") == "nav"
     assert root.findtext("uuid") == uuid
     args = _args(root)
-    assert args[args.index("-machine") + 1] == f"micom=on,micom-table={work / 'micom-table.txt'}"
+    assert args[args.index("-machine") + 1] == f"micom=on,micom-table={work / 'micom-table.txt'},mali=on"
     table = (work / "micom-table.txt").read_text().splitlines()
     assert [line for line in table if not line.startswith("#")] == ["boot 0004"]

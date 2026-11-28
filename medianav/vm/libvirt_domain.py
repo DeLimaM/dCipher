@@ -9,6 +9,7 @@ machine looks up by id nor for the machine's own options, so these and the UARTs
 merges that second -machine with the one libvirt writes. The MICOM responder is on, so that MicomManager.exe gets its
 answers and starts AppMain; its table (written next to the UART files when the domain is defined) sets the code
 flag of the boot frame, without which MicomManager arms its anti-theft timer and locks the unit after a minute.
+The Mali-200 GPU is on, so that nngnavi.exe gets past eglInitialize and the navigation renders.
 The eMMC is always opened with snapshot=on: the guest never writes to the image. UART1 (the MICOM link) and UART2
 (the debug trace) are written to files in the work folder.
 """
@@ -34,13 +35,13 @@ TABLE_TEXT = "# Code flag set: MicomManager.exe arms no anti-theft timer, AppMai
 
 
 def qemu_args(image, work):
-    """Arguments libvirt cannot express: deterministic clock, MICOM responder and its table, eMMC drive, the three
-    UARTs in order."""
+    """Arguments libvirt cannot express: deterministic clock, MICOM responder and its table, GPU, eMMC drive, the
+    three UARTs in order."""
     return [
         "-icount",
         ICOUNT,
         "-machine",
-        f"micom=on,micom-table={work / TABLE}",
+        f"micom=on,micom-table={work / TABLE},mali=on",
         "-drive",
         f"if=none,id=emmc,format=raw,file={image},snapshot=on",
         "-serial",
