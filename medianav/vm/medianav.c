@@ -40,6 +40,7 @@
 #include "ui/input.h"
 #include "cpu.h"
 #include "target/mips/internal.h"
+#include "mali_pp.h"
 
 /* ROMHDR of the 5.2.8 kernel: RAM from 0x81066000 to 0x90000000, so 256 MiB of physical RAM from 0. */
 #define RAM_SIZE (256 * MiB)
@@ -2242,6 +2243,11 @@ static void ddma_run(AuDdma *d, int index)
         uint32_t cleared = cpu_to_le32(cmd0 & ~DDMA_DESC_V);
         cpu_physical_memory_write(ch->des_ptr, &cleared, sizeof(cleared));
         if (cmd0 & DDMA_DESC_IE) {
+            if (ch->irq & 1) {
+                /* The driver counts one buffer per interrupt: this one merges with the previous. */
+                qemu_log_mask(LOG_GUEST_ERROR,
+                              "medianav: DDMA channel %d descriptor done while its interrupt is still pending\n", index);
+            }
             ch->irq = 1;
         }
         ch->done = 0;
@@ -2636,8 +2642,9 @@ static void smb_reset(AuSmb *s)
  * driver uses it to raise a test interrupt. A job start is logged (-d unimp) and its command lists are not executed:
  * the core shows itself active for a fixed guest time (MALI_GP_JOB_NS, MALI_PP_JOB_NS), then goes idle and raises
  * its end-of-job interrupt, as MaliDrv.dll's bottom halves read it. GP: the job ends when STATUS shows neither the
- * vertex shader nor the PLBU active; the end-of-list bits are those of the units the command started. PP: END_OF_FRAME.
- * Nothing is written to memory, so the PLBU's tile lists and the frame stay as they were.
+ * vertex shader nor the PLBU active; the end-of-list bits are those of the units the command started. PP: at the end
+ * of the job its render list is walked and every tile written in the clear colour (mali_pp.c), then END_OF_FRAME. The
+ * GP writes nothing to memory, so the PLBU's tile lists stay as they were and no polygon is drawn.
  */
 
 static void mali_update_irq(Mali *m, MaliIrq *irq)
@@ -2779,9 +2786,69 @@ static void mali_gp_job_done(void *opaque)
     mali_update_irq(m, &m->gp_irq);
 }
 
+/*
+ * Physical address of a Mali virtual address through the MMU's page directory and table; the address itself while
+ * paging is off. False for a page that is not present (no page fault is raised: the access is left out).
+ */
+static bool mali_translate(Mali *m, uint32_t va, hwaddr *pa)
+{
+    if (!(m->mmu_status & MMU_STATUS_PAGING)) {
+        *pa = va;
+        return true;
+    }
+    uint32_t pde = ldl_le_phys(&address_space_memory, m->mmu_dte + (va >> 22) * 4);
+    if (!(pde & MMU_ENTRY_PRESENT)) {
+        return false;
+    }
+    uint32_t pte = ldl_le_phys(&address_space_memory, (pde & MMU_ENTRY_ADDR_MASK) + ((va >> 12) & 0x3ff) * 4);
+    if (!(pte & MMU_ENTRY_PRESENT)) {
+        return false;
+    }
+    *pa = (pte & MMU_ENTRY_ADDR_MASK) | (va & (MMU_PAGE_SIZE - 1));
+    return true;
+}
+
+/* Copies between the GPU's view of memory and buf, page by page; false at the first page that is not mapped. */
+static bool mali_access(Mali *m, uint32_t va, void *buf, uint32_t len, bool is_write)
+{
+    uint8_t *p = buf;
+    while (len) {
+        uint32_t chunk = MIN(len, MMU_PAGE_SIZE - (va & (MMU_PAGE_SIZE - 1)));
+        hwaddr pa;
+        if (!mali_translate(m, va, &pa)) {
+            return false;
+        }
+        cpu_physical_memory_rw(pa, p, chunk, is_write);
+        va += chunk;
+        p += chunk;
+        len -= chunk;
+    }
+    return true;
+}
+
+static bool mali_pp_mem_read(void *opaque, uint32_t va, void *buf, uint32_t len)
+{
+    return mali_access(opaque, va, buf, len, false);
+}
+
+static bool mali_pp_mem_write(void *opaque, uint32_t va, const void *buf, uint32_t len)
+{
+    return mali_access(opaque, va, (void *)buf, len, true);
+}
+
+static void mali_pp_mem_log(void *opaque, const char *line)
+{
+    qemu_log_mask(LOG_UNIMP, "medianav: mali pp %s\n", line);
+}
+
+QEMU_BUILD_BUG_ON(MALI_PP_REGS > PP_BANK_SIZE / 4);
+
+/* End of a PP job: its frame is written (mali_pp.c), then END_OF_FRAME. */
 static void mali_pp_job_done(void *opaque)
 {
     Mali *m = opaque;
+    const MaliPpMemory mem = {m, mali_pp_mem_read, mali_pp_mem_write, mali_pp_mem_log};
+    mali_pp_run(m->pp, &mem);
     m->pp_status &= ~PP_STATUS_RENDERING_ACTIVE;
     m->pp_irq.rawstat |= PP_IRQ_END_OF_FRAME;
     mali_update_irq(m, &m->pp_irq);
@@ -2877,7 +2944,7 @@ static void mali_pp_write(void *opaque, hwaddr addr, uint64_t value, unsigned si
             m->pp_status |= PP_STATUS_BUS_STOPPED;
         }
         if (value & PP_CTRL_START_RENDERING) {
-            qemu_log_mask(LOG_UNIMP, "medianav: mali pp start frame 0x%08x rsw 0x%08x (lists not run)\n",
+            qemu_log_mask(LOG_UNIMP, "medianav: mali pp start frame 0x%08x rsw 0x%08x (polygon lists not run)\n",
                           m->pp[PP_FRAME / 4], m->pp[PP_RSW / 4]);
             mali_dump_job(m, MALI_DUMP_PP, value, m->pp, ARRAY_SIZE(m->pp));
             m->pp_status |= PP_STATUS_RENDERING_ACTIVE;

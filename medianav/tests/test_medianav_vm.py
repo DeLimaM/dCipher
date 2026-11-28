@@ -86,6 +86,10 @@ def qemu_command(work, *extra, machine="medianav"):
     ]
 
 
+# The DDMA model's line for an interrupt merged into the one before: the SD driver then loses track of its buffers.
+LOST_DMA_INTERRUPT = "descriptor done while its interrupt is still pending"
+
+
 def wait_for(qemu, condition, timeout):
     """Polls condition() every half second while QEMU runs; returns its last value."""
     deadline = time.monotonic() + timeout
@@ -560,6 +564,7 @@ def test_large_file_round_trip_on_the_emmc(tmp_path):
         ["mtype", "-i", f"{image}@@{start * 512}", "::/System/disktest.dat"], capture_output=True, check=True, env=env
     ).stdout
     assert data == disktest_pattern(200 * 1024)
+    assert LOST_DMA_INTERRUPT not in (tmp_path / "unimp.log").read_text(errors="replace")
 
 
 @pytest.mark.skipif(not UNIT_EMMC.is_file(), reason="eMMC image of the unit's files missing")
@@ -836,7 +841,7 @@ def test_machine_refuses_mali_dump_without_the_gpu(tmp_path):
 # What gltest.c draws: clear colours per scene as the PP job packs them (alpha, blue, green, red from the top byte),
 # triangle corners, quad positions and texture coordinates, the triangle's colour as 16-bit floats, and the 2 x 2
 # texture as the unit's library lays it out in a 16 x 16 block: (0, 0), (1, 0), (1, 1), (0, 1).
-GLTEST_CLEARS = [0xFF3366CC, 0xFF99331A, 0xFF000000]
+GLTEST_CLEARS = [0xFF3366CC, 0xFF99331A, 0xFFCC9966]
 GLTEST_TRIANGLE = [-0.5, -0.5, 0.5, -0.5, 0.0, 0.5]
 GLTEST_QUAD_XY = [-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0]
 GLTEST_QUAD_UV = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]
@@ -850,17 +855,45 @@ def gltest_finished(log):
     return any(line.endswith(" exit") for line in log.splitlines())
 
 
-def run_gltest(work, readback):
-    """gltest.exe as System\\UpgradeManager.exe with mali=on,mali-dump; returns its log, the snapshots in start
-    order, the image and its first volume's start sector, and QEMU's error output."""
+def gltest_image(work, *markers):
+    """eMMC image with gltest.exe as System\\UpgradeManager.exe and the marker files named; returns the image and
+    its first volume's start sector."""
     system = work / "unit" / "Storage Card" / "System"
     system.mkdir(parents=True)
     shutil.copyfile(GLTEST, system / "UpgradeManager.exe")
-    if readback:
-        (system / "gltest.readback").write_bytes(b"")
-    image, dump = work / "emmc.img", work / "dump"
+    for marker in markers:
+        (system / marker).write_bytes(b"")
+    image = work / "emmc.img"
+    return image, load_make_emmc().build(work / "unit", image, [33, 33, 33, 33])[0][0]
+
+
+def rgb565(clear):
+    """Pixel that the PP model writes for a clear colour: the top bits of each channel."""
+    r, g, b = clear & 0xFF, (clear >> 8) & 0xFF, (clear >> 16) & 0xFF
+    return (r >> 3) << 11 | (g >> 2) << 5 | b >> 3
+
+
+def lcd_rgb(pixel):
+    """Red, green and blue bytes that the LCD model shows for a 5-6-5 pixel (top bits repeated below)."""
+    r, g, b = pixel >> 11, (pixel >> 5) & 63, pixel & 31
+    return bytes([r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2])
+
+
+FRAME_PIXELS = 800 * 480
+
+
+def readback_rgba(pixel):
+    """Bytes that the unit's glReadPixels returns for a 5-6-5 pixel: each channel scaled to 0-255 and rounded."""
+    r, g, b = pixel >> 11, (pixel >> 5) & 63, pixel & 31
+    return bytes([(r * 255 + 15) // 31, (g * 255 + 31) // 63, (b * 255 + 15) // 31, 0xFF])
+
+
+def run_gltest(work, readback):
+    """gltest.exe as System\\UpgradeManager.exe with mali=on,mali-dump; returns its log, the snapshots in start
+    order, the image and its first volume's start sector, and QEMU's error output."""
+    image, start = gltest_image(work, *(["gltest.readback"] if readback else []))
+    dump = work / "dump"
     dump.mkdir()
-    start = load_make_emmc().build(work / "unit", image, [33, 33, 33, 33])[0][0]
     command = qemu_command(
         work, "-drive", f"if=none,id=emmc,format=raw,file={image}", machine=f"medianav,mali=on,mali-dump={dump}"
     )
@@ -986,11 +1019,92 @@ def test_gltest_readback_adds_no_gpu_job(gltest_gpu, tmp_path):
     targets = [[wb.pa for wb in mali_dump.pp_job(j).writebacks] for j in jobs[1::2]]
     assert targets == [[wb.pa for wb in mali_dump.pp_job(j).writebacks] for j in gltest_gpu[1][1::2]]
     env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
-    for n in (1, 2, 3):
+    for n, clear in enumerate(GLTEST_CLEARS, 1):
+        rgba = readback_rgba(rgb565(clear))
+        assert f"scene {n} centre {rgba.hex()}" in steps
         frame = subprocess.run(
             ["mtype", "-i", f"{image}@@{start * 512}", f"::/System/scene-{n}.rgba"],
             capture_output=True,
             check=True,
             env=env,
         ).stdout
-        assert len(frame) == 800 * 480 * 4
+        assert frame == rgba * FRAME_PIXELS
+    assert LOST_DMA_INTERRUPT not in (tmp_path / "unimp.log").read_text(errors="replace")
+
+
+def test_rgb565_and_lcd_expansion():
+    """The packing the tests expect: scene 1's (0.8, 0.4, 0.2) is 25, 25, 6 in 5-6-5, shown as ce, 65, 31."""
+    assert [rgb565(c) for c in GLTEST_CLEARS] == [0xCB26, 0x1993, 0x64D9]
+    assert lcd_rgb(0xCB26) == bytes.fromhex("ce6531")
+    assert lcd_rgb(0xFFFF) == b"\xff\xff\xff" and lcd_rgb(0) == b"\0\0\0"
+    assert [readback_rgba(rgb565(c)).hex() for c in GLTEST_CLEARS] == ["ce6531ff", "19319cff", "639aceff"]
+    assert readback_rgba(0xFFFF) == b"\xff" * 4 and readback_rgba(0) == b"\0\0\0\xff"
+
+
+@pytest.mark.skipif(not (GLTEST.is_file() and EMMC_TOOLS), reason="gltest.exe MIPS build or eMMC tools missing")
+def test_gltest_scenes_show_on_the_screen_one_after_the_other(tmp_path):
+    """With gltest.hold, each scene stays until a tap: its PP job has written the clear colour in 5-6-5 over the
+    whole draw buffer, and the screen shows that colour over the whole panel, a different buffer per scene."""
+    image, start = gltest_image(tmp_path, "gltest.hold")
+    dump = tmp_path / "dump"
+    dump.mkdir()
+    screen = tmp_path / "screen.ppm"
+    port = free_port()
+    command = qemu_command(
+        tmp_path,
+        "-drive",
+        f"if=none,id=emmc,format=raw,file={image}",
+        "-qmp",
+        f"tcp:127.0.0.1:{port},server=on,wait=off",
+        machine=f"medianav,mali=on,mali-dump={dump}",
+    )
+    mali_dump = load_tool("mali_dump")
+    seen, targets, buffers = [], [], []
+
+    def showing(colour):
+        def condition():
+            screen.unlink(missing_ok=True)
+            monitor(qemu, f"screendump {screen}")
+            frame = wait_for(qemu, lambda: read_ppm(screen), 10)
+            if frame:
+                seen.append(sorted(set(frame[2][i : i + 3] for i in range(0, len(frame[2]), 3)))[:4])
+            return frame and frame[2] == colour * FRAME_PIXELS
+
+        return condition
+
+    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    qmp = None
+    try:
+        qmp = Qmp(port)
+        wait_for(qemu, lambda: "Start launcher" in serial_text(work=tmp_path), BOOT_TIMEOUT)
+        for n, clear in enumerate(GLTEST_CLEARS, 1):
+            pixel = rgb565(clear)
+            shown = wait_for(qemu, showing(lcd_rgb(pixel)), PROGRAM_TIMEOUT)
+            assert shown, f"scene {n}: screen colours {seen[-1:]}, log {log_steps(program_log(image, start))}"
+            (wb,) = mali_dump.pp_job(mali_dump.load(dump / f"job-{2 * n - 1:04d}-pp.bin")).writebacks
+            targets.append(wb.pa)
+            path = tmp_path / f"buffer-{n}.bin"
+            answer = qmp.execute("pmemsave", val=wb.pa, size=2 * FRAME_PIXELS, filename=str(path))
+            assert answer == {"return": {}}, answer
+            buffers.append(path.read_bytes())
+            assert buffers[-1] == struct.pack("<H", pixel) * FRAME_PIXELS
+            qmp.tap(400, 240)
+            # A tap can be lost: tap again if the scene is still held after a while.
+            for _ in range(2):
+                held = f"scene {n + 1} held"
+                if n == 3 or wait_for(qemu, lambda held=held: held in program_log(image, start), 20):
+                    break
+                qmp.tap(400, 240)
+        wait_for(qemu, lambda: gltest_finished(program_log(image, start)), PROGRAM_TIMEOUT)
+    finally:
+        if qmp:
+            qmp.close()
+        stderr = stop(qemu)
+    steps = log_steps(program_log(image, start))
+    assert steps[-2:] == ["scenes done", "exit"], f"log {steps}; qemu: {stderr}"
+    assert "hold on" in steps and "overlay 2 enable 1" in steps
+    assert [s for s in steps if s.endswith(" held")] == [f"scene {n} held" for n in (1, 2, 3)]
+    assert len(set(targets)) == 3 and all(pa in LCD_POOL for pa in targets)
+    unimp = (tmp_path / "unimp.log").read_text(errors="replace")
+    assert not re.findall(r"medianav: mali pp (?:render list|write-back).*", unimp)
+    assert LOST_DMA_INTERRUPT not in unimp

@@ -6,8 +6,17 @@
  *   1. clear only, to an unsaturated colour whose channels all differ (shows channel order and 5-6-5 rounding);
  *   2. clear, then a triangle of one colour (uniform) with corners given in clip space;
  *   3. clear, then a full-screen quad textured with a 2 x 2 texture of four different texels, nearest filtering.
- * Clear colours differ per scene, so the PP job's clear colour tells which scene a job belongs to. Positions are in
- * clip space with no matrix, so the vertex shader outputs can be computed by hand.
+ * Clear colours differ per scene and none is black, so the PP job's clear colour tells which scene a job belongs to
+ * and a cleared frame is told from an empty buffer. Positions are in clip space with no matrix, so the vertex shader
+ * outputs can be computed by hand.
+ *
+ * The surface takes the first config with exactly 5-6-5 bits and no alpha, the format of the panel and of nngnavi's
+ * surface: eglChooseConfig sorts configs with more colour bits first. EGL renders into overlay plane 2 of the LCD
+ * and leaves it disabled (on the unit, AppMain enables it for nngnavi), so the program enables it itself with the
+ * display driver's LCD_OVERLAY_ENABLE escape (lcd_ioctl.h of the BSP).
+ *
+ * With a file named gltest.hold next to the executable, the program waits for a tap after each swap, so that the
+ * frame can be looked at on the screen; the log says when (scene N held).
  *
  * With a file named gltest.readback next to the executable, each scene is also read back with glReadPixels
  * before its swap and written next to it as scene-N.rgba (RGBA, 8 bits per channel, bottom line first). Reading back
@@ -20,6 +29,12 @@
 #include "log.h"
 
 #define PM_REMOVE 1
+/* lcd_ioctl.h of the BSP: CTL_CODE(FILE_DEVICE_UNKNOWN, 10001, METHOD_BUFFERED, FILE_ANY_ACCESS), and the plane
+ * that EGL renders into ("EGL Using Au13XXLCD Overlay #2" in the kernel's debug output). */
+#define LCD_OVERLAY_ENABLE 0x229C44
+#define OGL_PLANE 2
+/* Configs asked from eglChooseConfig, among which the 5-6-5 one is taken. */
+#define CONFIGS_WANTED 32
 
 typedef void *EGLDisplay;
 typedef void *EGLConfig;
@@ -88,6 +103,7 @@ typedef unsigned char GLboolean;
     X(0, const char *, eglQueryString, (EGLDisplay, EGLint))                                                       \
     X(0, EGLBoolean, eglBindAPI, (EGLenum))                                                                        \
     X(0, EGLBoolean, eglChooseConfig, (EGLDisplay, const EGLint *, EGLConfig *, EGLint, EGLint *))                 \
+    X(0, EGLBoolean, eglGetConfigAttrib, (EGLDisplay, EGLConfig, EGLint, EGLint *))                                \
     X(0, EGLSurface, eglCreateWindowSurface, (EGLDisplay, EGLConfig, HWND, const EGLint *))                        \
     X(0, EGLContext, eglCreateContext, (EGLDisplay, EGLConfig, EGLContext, const EGLint *))                        \
     X(0, EGLBoolean, eglMakeCurrent, (EGLDisplay, EGLSurface, EGLSurface, EGLContext))                             \
@@ -156,6 +172,7 @@ static EGLSurface surface;
 static EGLContext context;
 static int width, height;
 static BOOL readback;
+static BOOL hold;
 
 /* Clip-space corners of the triangle of scene 2, (x, y) per vertex. */
 static const GLfloat triangle[] = {-0.5f, -0.5f, 0.5f, -0.5f, 0.0f, 0.5f};
@@ -256,7 +273,8 @@ static BOOL start_egl(HWND window)
     };
     static const EGLint context_wanted[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
     EGLint major = 0, minor = 0, count = 0;
-    EGLConfig config;
+    EGLConfig configs[CONFIGS_WANTED];
+    EGLConfig config = NULL;
     WCHAR line[96];
 
     display = eglGetDisplay(NULL);
@@ -276,8 +294,23 @@ static BOOL start_egl(HWND window)
         egl_failed(L"eglBindAPI");
         return FALSE;
     }
-    if (!eglChooseConfig(display, config_wanted, &config, 1, &count) || count < 1) {
+    if (!eglChooseConfig(display, config_wanted, configs, CONFIGS_WANTED, &count) || count < 1) {
         egl_failed(L"eglChooseConfig");
+        return FALSE;
+    }
+    for (EGLint i = 0; i < count && i < CONFIGS_WANTED && !config; i++) {
+        EGLint r = 0, g = 0, b = 0, a = 0;
+        eglGetConfigAttrib(display, configs[i], EGL_RED_SIZE, &r);
+        eglGetConfigAttrib(display, configs[i], EGL_GREEN_SIZE, &g);
+        eglGetConfigAttrib(display, configs[i], EGL_BLUE_SIZE, &b);
+        eglGetConfigAttrib(display, configs[i], EGL_ALPHA_SIZE, &a);
+        if (r == 5 && g == 6 && b == 5 && a == 0)
+            config = configs[i];
+    }
+    wsprintfW(line, L"configs %d", count);
+    log_wide(line);
+    if (!config) {
+        log_line("no 5-6-5 config");
         return FALSE;
     }
     surface = eglCreateWindowSurface(display, config, window, NULL);
@@ -294,6 +327,12 @@ static BOOL start_egl(HWND window)
         egl_failed(L"eglMakeCurrent");
         return FALSE;
     }
+    DWORD plane = OGL_PLANE;
+    HDC screen = GetDC(NULL);
+    int enabled = ExtEscape(screen, LCD_OVERLAY_ENABLE, sizeof plane, (const char *)&plane, 0, NULL);
+    ReleaseDC(NULL, screen);
+    wsprintfW(line, L"overlay %d enable %d", OGL_PLANE, enabled);
+    log_wide(line);
     EGLint w = 0, h = 0;
     eglQuerySurface(display, surface, EGL_WIDTH, &w);
     eglQuerySurface(display, surface, EGL_HEIGHT, &h);
@@ -381,7 +420,27 @@ static void read_back(int scene)
     VirtualFree(pixels, 0, MEM_RELEASE);
 }
 
-/* Ends a scene: optional readback, then the swap that hands the frame to the GPU. */
+/* Hold mode: logs that the scene is on the screen, then dispatches messages until a tap; FALSE if the queue ends. */
+static BOOL wait_for_tap(int scene)
+{
+    WCHAR line[32];
+    wsprintfW(line, L"scene %d held", scene);
+    log_wide(line);
+    MSG msg;
+    for (;;) {
+        BOOL got = GetMessageW(&msg, NULL, 0, 0);
+        if (got == 0 || got == -1) {
+            log_line("hold: message queue ended");
+            return FALSE;
+        }
+        if (msg.message == WM_LBUTTONDOWN)
+            return TRUE;
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+}
+
+/* Ends a scene: optional readback, then the swap that hands the frame to the GPU, then the optional hold. */
 static BOOL finish_scene(int scene)
 {
     WCHAR line[48];
@@ -397,6 +456,8 @@ static BOOL finish_scene(int scene)
     }
     wsprintfW(line, L"scene %d swapped", scene);
     log_wide(line);
+    if (hold && !wait_for_tap(scene))
+        return FALSE;
     return TRUE;
 }
 
@@ -442,7 +503,7 @@ static BOOL scene_textured(void)
         return FALSE;
     glUseProgram(program);
     glUniform1i(glGetUniformLocation(program, "picture"), 0);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClearColor(0.4f, 0.6f, 0.8f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     glVertexAttribPointer(0, 2, GL_FLOAT, 0, 16, quad);
     glVertexAttribPointer(1, 2, GL_FLOAT, 0, 16, quad + 2);
@@ -491,6 +552,9 @@ int app_main(HINSTANCE instance)
     log_beside(L"gltest.readback", marker, 260);
     readback = GetFileAttributesW(marker) != INVALID_FILE_ATTRIBUTES;
     log_line(readback ? "readback on" : "readback off");
+    log_beside(L"gltest.hold", marker, 260);
+    hold = GetFileAttributesW(marker) != INVALID_FILE_ATTRIBUTES;
+    log_line(hold ? "hold on" : "hold off");
     if (!load_entry_points()) {
         for (unsigned i = 0; i < 2; i++)
             if (libraries[i])

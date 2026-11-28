@@ -1,0 +1,86 @@
+MIPS: keep the exit to the main loop asked for by an instruction in a delay slot
+
+gen_mtc0 ends the translation block with DISAS_EXIT after a write to CP0 Status (and, under -icount, after any CP0
+write), so that an interrupt the write enables is taken at once. When the write sits in the delay slot of a jump,
+gen_branch then overwrites is_jmp and chains to the target with goto_tb: the pending interrupt is only taken at the
+next exit to the main loop, which under -icount is the next timer deadline.
+
+The Windows CE 6 kernel of the MediaNav re-enables interrupts this way in its idle loop (mtc0 Status in the delay
+slot of a j), and its OEMIdle returns at once, so the loop spins in chained blocks. A device interrupt raised during
+that loop waited up to the next timer event, long enough for the SD driver's double-buffered DMA to see both of its
+descriptors done and stall.
+
+--- a/target/mips/tcg/translate.c
++++ b/target/mips/tcg/translate.c
+@@ -11205,27 +11205,43 @@
+     }
+ }
+ 
++/* End of a branch whose delay slot is done: to dest, chained unless the slot asked to leave translated code. */
++static void gen_branch_goto(DisasContext *ctx, bool leave, int n, target_ulong dest)
++{
++    if (leave) {
++        gen_save_pc(dest);
++        tcg_gen_exit_tb(NULL, 0);
++    } else {
++        gen_goto_tb(ctx, n, dest);
++    }
++}
++
+ static void gen_branch(DisasContext *ctx, int insn_bytes)
+ {
+     if (ctx->hflags & MIPS_HFLAG_BMASK) {
+         int proc_hflags = ctx->hflags & MIPS_HFLAG_BMASK;
++        /*
++         * An instruction of the delay slot that must leave translated code (a write to CP0 Status, which may
++         * enable a pending interrupt) keeps that exit: a chained jump would run on without checking interrupts.
++         */
++        bool leave = ctx->base.is_jmp == DISAS_EXIT;
+         /* Branches completion */
+         clear_branch_hflags(ctx);
+         ctx->base.is_jmp = DISAS_NORETURN;
+         switch (proc_hflags & MIPS_HFLAG_BMASK_BASE) {
+         case MIPS_HFLAG_FBNSLOT:
+-            gen_goto_tb(ctx, 0, ctx->base.pc_next + insn_bytes);
++            gen_branch_goto(ctx, leave, 0, ctx->base.pc_next + insn_bytes);
+             break;
+         case MIPS_HFLAG_B:
+             /* unconditional branch */
+             if (proc_hflags & MIPS_HFLAG_BX) {
+                 tcg_gen_xori_i32(hflags, hflags, MIPS_HFLAG_M16);
+             }
+-            gen_goto_tb(ctx, 0, ctx->btarget);
++            gen_branch_goto(ctx, leave, 0, ctx->btarget);
+             break;
+         case MIPS_HFLAG_BL:
+             /* blikely taken case */
+-            gen_goto_tb(ctx, 0, ctx->btarget);
++            gen_branch_goto(ctx, leave, 0, ctx->btarget);
+             break;
+         case MIPS_HFLAG_BC:
+             /* Conditional branch */
+@@ -11233,9 +11249,9 @@
+                 TCGLabel *l1 = gen_new_label();
+ 
+                 tcg_gen_brcondi_tl(TCG_COND_NE, bcond, 0, l1);
+-                gen_goto_tb(ctx, 1, ctx->base.pc_next + insn_bytes);
++                gen_branch_goto(ctx, leave, 1, ctx->base.pc_next + insn_bytes);
+                 gen_set_label(l1);
+-                gen_goto_tb(ctx, 0, ctx->btarget);
++                gen_branch_goto(ctx, leave, 0, ctx->btarget);
+             }
+             break;
+         case MIPS_HFLAG_BR:
+@@ -11254,7 +11270,11 @@
+             } else {
+                 tcg_gen_mov_tl(cpu_PC, btarget);
+             }
+-            tcg_gen_lookup_and_goto_ptr();
++            if (leave) {
++                tcg_gen_exit_tb(NULL, 0);
++            } else {
++                tcg_gen_lookup_and_goto_ptr();
++            }
+             break;
+         default:
+             LOG_DISAS("unknown branch 0x%x\n", proc_hflags);
