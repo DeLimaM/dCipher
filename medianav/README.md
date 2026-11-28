@@ -329,15 +329,24 @@ the attributes table, entry 16 for varying 0 (floats; `gl_Position` as four floa
 operations that the unit's shaders use (acc add, mul, rcp with its complex1 and complex2 steps, moves, clamp,
 register and varying stores) and refuses any other, the draw then being left out; the command `0x70000000` that follows
 each draw in `nngnavi.exe`'s lists is skipped. An unknown command, unmapped memory, an unsupported stream type or
-instruction is logged (`medianav: mali gp vs list: ...`, `... vertex shader: ...`). The PLBU list is not executed.
+instruction is logged (`medianav: mali gp vs list: ...`, `... vertex shader: ...`). Then the PLBU list is walked
+(`vm/mali_plbu.c`): the frame's tiles (16 x 16 pixels) are grouped in blocks as its block step says, the block table
+command (`0x20000000`, the unit's own) gives the address of each block's polygon list, and every block starts empty.
+Each triangle of a draw (triangles or a triangle strip, from `draw_arrays` at vertex 0 or `draw_elements` with
+16-bit indices, no culling) is added to the list of every block that its bounding box touches, clipped to the
+viewport. What the hardware writes in these lists is not documented, so the lists are in the model's own format
+(`vm/mali_plbu.h`: draw state, triangle, end, 8 bytes each), held in each block's 128 bytes; a triangle that does
+not fit is left out of that block. Another draw, an unknown command or unmapped memory is logged
+(`medianav: mali gp plbu list: ...`). The commands `0xa00001xx` and `0xd0000000` that end the unit's lists are
+skipped.
 A PP job walks its render list (`vm/mali_pp.c`) and writes every tile it lists in
 the frame's clear colour, cut to 5-6-5, into each colour write-back unit in B5G6R5 linear format, through the Mali
-MMU; the tiles' polygon lists are not run, so nothing drawn appears. An unknown render list command, unmapped
+MMU; the tiles' polygon lists are not run yet, so nothing drawn appears. An unknown render list command, unmapped
 memory or another kind of write-back unit is logged (`medianav: mali pp render list: ...`, `... write-back N: ...`).
 The core reads as busy for a fixed guest time (1 ms for the GP, 4 ms for the PP), then goes idle and
 raises its end-of-job interrupt: GP `STATUS` without the VS and PLBU active bits, `RAWSTAT` with the end-of-list
 bits of the units the command started; PP `END_OF_FRAME`. `MaliDrv.dll` takes the job as done and the client goes
-on to its next job; the PLBU's tile lists stay as they were (the PP jobs of `nngnavi.exe` target the EGL draw
+on to its next job (the PP jobs of `nngnavi.exe` target the EGL draw
 buffers in the LCD pool, which LCD window 2 reads). Without the option the driver reads 0 as the GP version and stops (`Mali device driver init
 failed`), and EGL clients such as `nngnavi.exe` get no display.
 
@@ -346,7 +355,8 @@ registers and every page the Mali MMU maps present, read through its page direct
 `vm/mali_dump.py`). `python3 -I vm/mali_dump.py summary JOB` follows the VS and PLBU command lists of a GP job and
 lists their commands, render states (with their fragment uniforms and texture descriptors: texel format, layout,
 texel address) and shaders, and gives a PP job's frame registers and write-back targets
-(format, pitch, physical address through the MMU); `extract JOB OUTDIR` writes the shaders as MBS1 files, which
+(format, pitch, physical address through the MMU); `tiles JOB` lists, for each tile of a PP job's render list, the
+triangles that its block's polygon list holds (positions address and vertex numbers); `extract JOB OUTDIR` writes the shaders as MBS1 files, which
 `lima_disasm` from Mesa's Lima driver disassembles: `vm/build_lima_disasm.sh [MESA_SRC [BUILD]]` builds it from a
 Mesa release tarball, by default into `~/.cache/voiture-ecu/lima-disasm/`.
 
@@ -404,12 +414,15 @@ buffers, a different one each frame; the snapshot of the first GP job holds both
 command lists, a vertex shader of the size `shader_info` gives and a fragment shader that ends on its stop bit,
 and Lima's disassembler (`MEDIANAV_LIMA_DISASM`, test skipped without it) reads both shaders; in the next PP job's
 snapshot, the vertex shader's outputs of the three draws are the window positions of their vertices through the
-matrix in their uniforms (the first draw at the screen corners) and their texture coordinates; `gltest.exe` as
+matrix in their uniforms (the first draw at the screen corners) and their texture coordinates, and the PP job's
+render list reaches, through each tile's block, the triangles under that tile (every tile those of the full-screen
+draw, no tile one whose bounding box misses its block); `gltest.exe` as
 `System\UpgradeManager.exe` with `mali=on,mali-dump` compiles and links its programs and gives one GP job then one PP
 job per scene: PP jobs clear to each scene's colour into three different RGB565 draw buffers of the LCD pool, the GP
 jobs hold the triangle corners, the triangle's colour in the fragment uniforms, the quad's corners and texture
 coordinates and the texture's texels, the vertex shaders write the window positions of the corners and the quad's
-texture coordinates, Lima reads both fragment shaders, and with `gltest.readback` the jobs and their
+texture coordinates, the tiles reach no triangle in scene 1, the triangle under them in scene 2 and the two
+triangles of the strip in scene 3, Lima reads both fragment shaders, and with `gltest.readback` the jobs and their
 targets stay the same and the three frames are written, each uniform in its scene's colour as the unit's
 `glReadPixels` returns it; with `gltest.hold`, the screen shows each scene's colour over the whole panel and the
 draw buffer holds it in 5-6-5, a different buffer per scene. The tests that write to the eMMC check that no DDMA
@@ -425,4 +438,6 @@ swap, hold mode and its message queue ending), and `tests/test_medianav_mali.py`
 `tests/medianav_host/mali_pp_test.c` with AddressSanitizer against `vm/mali_pp.c` (tiles written where the render
 list puts them, unknown command, unmapped list or target, write-back units left out) and
 `tests/medianav_host/mali_gp_test.c` against `vm/mali_gp.c` (each operation and source of the shader interpreter on
-instructions written field by field, refused instructions, a VS list of two draws, its state and stream errors).
+instructions written field by field, refused instructions, a VS list of two draws, its state and stream errors) and
+`tests/medianav_host/mali_plbu_test.c` against `vm/mali_plbu.c` (triangles, strip and indexed draws binned into
+their blocks, viewport clipping, triangles outside or not finite, a full block, each refused draw and list error).

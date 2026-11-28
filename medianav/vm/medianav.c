@@ -42,6 +42,7 @@
 #include "cpu.h"
 #include "target/mips/internal.h"
 #include "mali_gp.h"
+#include "mali_plbu.h"
 #include "mali_pp.h"
 
 /* ROMHDR of the 5.2.8 kernel: RAM from 0x81066000 to 0x90000000, so 256 MiB of physical RAM from 0. */
@@ -2644,10 +2645,11 @@ static void smb_reset(AuSmb *s)
  * driver uses it to raise a test interrupt. A job start is logged (-d unimp); the core shows itself active for a
  * fixed guest time (MALI_GP_JOB_NS, MALI_PP_JOB_NS), then goes idle and raises its end-of-job interrupt, as
  * MaliDrv.dll's bottom halves read it. GP: at the end of the job its VS list is run and the vertex shader's outputs
- * written (mali_gp.c); the PLBU list is not run, so its tile lists stay as they were and no polygon is drawn. The job
- * ends when STATUS shows neither the vertex shader nor the PLBU active; the end-of-list bits are those of the units
- * the command started. PP: at the end of the job its render list is walked and every tile written in the clear
- * colour (mali_pp.c), then END_OF_FRAME.
+ * written (mali_gp.c), then the PLBU list is run and each triangle added to the polygon lists of the blocks under it
+ * (mali_plbu.c); the PP does not run these lists yet, so no polygon is drawn. The job ends when STATUS shows neither
+ * the vertex shader nor the PLBU active; the end-of-list bits are those of the units the command started. PP: at the
+ * end of the job its render list is walked and every tile written in the clear colour (mali_pp.c), then
+ * END_OF_FRAME.
  */
 
 static void mali_update_irq(Mali *m, MaliIrq *irq)
@@ -2837,6 +2839,8 @@ static void mali_gp_mem_log(void *opaque, const char *line)
 QEMU_BUILD_BUG_ON(MALI_PP_REGS > PP_BANK_SIZE / 4);
 QEMU_BUILD_BUG_ON(MALI_GP_REGS > GP_BANK_SIZE / 4);
 QEMU_BUILD_BUG_ON(MALI_GP_VSCL_START != GP_VSCL_START || MALI_GP_VSCL_END != GP_VSCL_END);
+QEMU_BUILD_BUG_ON(MALI_PLBU_REGS > GP_BANK_SIZE / 4);
+QEMU_BUILD_BUG_ON(MALI_PLBU_CL_START != GP_PLBUCL_START || MALI_PLBU_CL_END != GP_PLBUCL_END);
 
 /* End of a PP job: its frame is written (mali_pp.c), then END_OF_FRAME. */
 static void mali_pp_job_done(void *opaque)
@@ -2849,17 +2853,19 @@ static void mali_pp_job_done(void *opaque)
     mali_update_irq(m, &m->pp_irq);
 }
 
-/* End of a GP job: the VS list is run if the command started it (mali_gp.c), then the end-of-list interrupts. */
+/* End of a GP job: the VS list (mali_gp.c), then the PLBU list (mali_plbu.c), each if the command started it, then
+ * the end-of-list interrupts. The PLBU reads the positions that the vertex shader has just written. */
 static void mali_gp_job_done(void *opaque)
 {
     Mali *m = opaque;
+    const MaliMemory mem = {m, mali_mem_read, mali_mem_write, mali_gp_mem_log};
     uint32_t ended = 0;
     if (m->gp_status & GP_STATUS_VS_ACTIVE) {
-        const MaliMemory mem = {m, mali_mem_read, mali_mem_write, mali_gp_mem_log};
         mali_gp_run_vs(m->gp, &mem);
         ended |= GP_IRQ_VS_END_CMD_LST;
     }
     if (m->gp_status & GP_STATUS_PLBU_ACTIVE) {
+        mali_plbu_run(m->gp, &mem);
         ended |= GP_IRQ_PLBU_END_CMD_LST;
     }
     m->gp_status &= ~(GP_STATUS_VS_ACTIVE | GP_STATUS_PLBU_ACTIVE);
@@ -2902,7 +2908,7 @@ static void mali_gp_write(void *opaque, hwaddr addr, uint64_t value, unsigned si
         }
         if (value & (GP_CMD_START_VS | GP_CMD_START_PLBU)) {
             qemu_log_mask(LOG_UNIMP,
-                          "medianav: mali gp start 0x%" PRIx64 " vs 0x%08x-0x%08x plbu 0x%08x-0x%08x (plbu not run)\n",
+                          "medianav: mali gp start 0x%" PRIx64 " vs 0x%08x-0x%08x plbu 0x%08x-0x%08x\n",
                           value, m->gp[GP_VSCL_START / 4], m->gp[GP_VSCL_END / 4], m->gp[GP_PLBUCL_START / 4],
                           m->gp[GP_PLBUCL_END / 4]);
             mali_dump_job(m, MALI_DUMP_GP, value, m->gp, ARRAY_SIZE(m->gp));
