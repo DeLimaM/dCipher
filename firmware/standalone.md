@@ -80,7 +80,7 @@ state of the cable (3 s absent, then 1 s present): no restart loop.
   home), unless known networks are set aside.
 - On every connection: time (`GET /api/health`), polling list, settings (`GET /api/config`, next section), then the archive **from the oldest sector to the
   newest** (`PUT /api/archive`, chunks of 16 sectors through the tunnel, 64 directly, SHA-256 hash; marked as sent only when the
-  NAS returns the same one; body written in slices of the TCP send buffer, 16 KiB, `sdkconfig.defaults`). Once caught up during a capture, sectors go out as they come, once per second: that is
+  NAS returns the same one; body in one write, TCP send buffer of 16 KiB in `sdkconfig.defaults`). Once caught up during a capture, sectors go out as they come, once per second: that is
   the live view, nothing more. The NAS refuses a chunk: new attempt in 10 min. Format: `../docs/protocols.md`.
 - `POST /api/device`: board status, every 30 s during a lasting connection (`state: uploading`, `upload_done`,
   `upload_total` in sectors during a catch-up; `live` once caught up during a capture): the only status feedback, no

@@ -40,9 +40,6 @@
 #define HOTSPOT_RETRY_MS 120000u /* hotspot seen but unusable: do not block uploads over known networks */
 #define ARCHIVE_HTTP_TIMEOUT_MS 20000
 #define ARCHIVE_RETRY_MS 600000u /* archive refused by the NAS: no connection for it alone before this delay */
-/* As large as the TCP send buffer: within one send(), lwIP refills the buffer at every acknowledgement, while between
- * two writes esp_transport waits on select(), which reports the socket writable only once half the buffer is free. */
-#define ARCHIVE_WRITE_SLICE ((size_t)CONFIG_LWIP_TCP_SND_BUF_DEFAULT)
 /* Through the tunnel: 64 KB per upload, so that a slow mobile link (3.2 KB/s at least) fits in
  * ARCHIVE_HTTP_TIMEOUT_MS. */
 #define ARCHIVE_CHUNK_TAILNET 16u
@@ -220,11 +217,11 @@ static tn_ack_t archive_step(uint32_t max_sectors, uint32_t *sent)
         return TN_ACK_ERROR;
     }
     esp_http_client_set_timeout_ms(c, ARCHIVE_HTTP_TIMEOUT_MS);
-    bool ok = esp_http_client_open(c, (int)bytes) == ESP_OK;
-    for (size_t off = 0; ok && off < bytes; off += ARCHIVE_WRITE_SLICE) {
-        int len = (int)(bytes - off < ARCHIVE_WRITE_SLICE ? bytes - off : ARCHIVE_WRITE_SLICE);
-        ok = esp_http_client_write(c, (const char *)s_arc_chunk + off, len) == len;
-    }
+    /* The body in one write: within one send(), lwIP refills the TCP send buffer at every acknowledgement, while
+     * before each write esp_transport waits on select(), which reports the socket writable only once half the buffer
+     * is free. A send() cut by the socket timeout returns what it queued, and esp_http_client_write carries on. */
+    bool ok = esp_http_client_open(c, (int)bytes) == ESP_OK &&
+              esp_http_client_write(c, (const char *)s_arc_chunk, (int)bytes) == (int)bytes;
     int status = -1;
     if (ok && esp_http_client_fetch_headers(c) >= 0) {
         status = esp_http_client_get_status_code(c);
