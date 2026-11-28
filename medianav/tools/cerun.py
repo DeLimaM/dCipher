@@ -16,6 +16,10 @@ nothing is written to the registry, files and folders are created only under the
 files are only opened, existing, for reading. The windows of the other programs (Conditions.scenes) can be
 enumerated and read; showing, moving, destroying one or giving it the foreground stops the run, and no call that
 sends a message to a window is emulated.
+
+Libraries other than COREDLL (Conditions.libraries) are described by the test: LoadLibraryW finds them by name,
+GetProcAddressW gives each export a breakpoint of its own, and a call to it returns the value or the result of the
+function given for that export.
 """
 
 from __future__ import annotations
@@ -35,6 +39,9 @@ from pathlib import Path
 
 GDB_PORT = 12346
 STUB_BASE = 0x00200000  # one 8-byte trap per import
+LIBRARY_STUB_BASE = 0x00240000  # one 8-byte trap per export looked up with GetProcAddressW
+LIBRARY_STUBS = 256
+LIBRARY_ARGUMENTS = 10  # argument words read for a library export: a0-a3, then six from the stack
 CALLBACK_RETURN = 0x00280000  # return address given to guest callbacks
 EXIT_RETURN = 0x00280010  # return address of the entry point
 STRING_AREA = 0x00300000  # command line and other strings handed to the guest
@@ -56,6 +63,7 @@ SECTOR = 512
 HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE = 0x80000001, 0x80000002
 REG_SZ, REG_DWORD, REG_MULTI_SZ = 1, 4, 7
 ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, ERROR_INVALID_PARAMETER = 2, 18, 87
+ERROR_MOD_NOT_FOUND, ERROR_PROC_NOT_FOUND = 126, 127
 ERROR_SHARING_VIOLATION, ERROR_DISK_FULL, ERROR_ALREADY_EXISTS = 32, 112, 183
 DISK_FREE, DISK_TOTAL = 3 << 30, 7 << 30  # GetDiskFreeSpaceExW: model values, above 4 GiB on purpose
 ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS = 234, 259
@@ -263,6 +271,7 @@ class Report:
     files: dict[str, bytes] = field(default_factory=dict)  # files written by the program
     folders: list[str] = field(default_factory=list)  # folders created by the program
     deleted: list[str] = field(default_factory=list)  # files deleted by the program
+    library_calls: list[tuple[str, list[int]]] = field(default_factory=list)  # export name, argument words
     exit_code: int | None = None
 
 
@@ -281,6 +290,9 @@ class Conditions:
     no_dib: bool = False  # CreateDIBSection fails
     blit_fails: bool = False  # BitBlt fails
     key_pulled_after: int | None = None  # the program's own file answers that many times, then the key is gone
+    # Libraries that LoadLibraryW finds, by file name (any case), with their exports: what a call returns, or a
+    # function of the emulated system and the call's argument words that returns it.
+    libraries: dict[str, dict[str, int | Callable[[FakeCE, list[int]], int]]] = field(default_factory=dict)
 
 
 class FakeCE:
@@ -327,6 +339,8 @@ class FakeCE:
         self.next_handle = GENERIC_WRITE_HANDLE_BASE
         self.tick = 1000
         self.call_guest: Callable[[int, list[int]], int] = lambda address, args: 0
+        self.add_stub: Callable[[str], int] = lambda name: 0
+        self.loaded: dict[int, str] = {}  # library handle -> name as Conditions.libraries spells it
 
     # Memory helpers.
     def wide(self, address: int, limit: int = 1024) -> str:
@@ -350,6 +364,13 @@ class FakeCE:
         """A fresh fake handle."""
         self.next_handle += 4
         return self.next_handle
+
+    def put(self, data: bytes) -> int:
+        """Copies bytes into guest memory taken from the heap; returns their address."""
+        address = self.heap
+        self.heap += (len(data) + 15) & ~15
+        self.gdb.write(address, data)
+        return address
 
     # API, one method per import: arguments are the guest's argument words.
     def RegisterClassW(self, args):
@@ -852,6 +873,39 @@ class FakeCE:
     def GetDeviceCaps(self, args):
         return DEVICE_CAPS.get(args[1], 0)
 
+    def LoadLibraryW(self, args):
+        wanted = self.wide(args[0]).lower()
+        name = next((n for n in self.conditions.libraries if n.lower() == wanted), None)
+        if name is None:
+            return self.fail(ERROR_MOD_NOT_FOUND)
+        handle = self.handle()
+        self.loaded[handle] = name
+        return handle
+
+    def _library(self, handle: int, call: str) -> str:
+        if handle not in self.loaded:
+            raise RunError(f"{call} on 0x{handle:x}, not a library the program loaded")
+        return self.loaded[handle]
+
+    def GetProcAddressW(self, args):
+        library = self._library(args[0], "GetProcAddressW")
+        name = self.wide(args[1])
+        if name not in self.conditions.libraries[library]:
+            return self.fail(ERROR_PROC_NOT_FOUND)
+        return self.add_stub(f"{library}!{name}")
+
+    def FreeLibrary(self, args):
+        self._library(args[0], "FreeLibrary")
+        del self.loaded[args[0]]
+        return 1
+
+    def library_call(self, qualified: str, args: list[int]) -> int:
+        """A call to an export found by GetProcAddressW (`qualified` is library!export)."""
+        library, _, name = qualified.partition("!")
+        self.report.library_calls.append((name, args))
+        answer = self.conditions.libraries[library][name]
+        return answer(self, args) & 0xFFFFFFFF if callable(answer) else answer
+
     def VirtualAlloc(self, args):
         address = self.heap
         self.heap += (args[1] + 0xFFFF) & ~0xFFFF
@@ -1008,6 +1062,9 @@ ARGUMENTS = {
     "CreateDIBSection": 6,
     "BitBlt": 9,
     "DeleteFileW": 1,
+    "LoadLibraryW": 1,
+    "GetProcAddressW": 2,
+    "FreeLibrary": 1,
 }
 
 
@@ -1028,6 +1085,7 @@ class Machine:
         self.image = image
         self.fake = fake_factory(self.gdb)
         self.fake.call_guest = self.call
+        self.fake.add_stub = self.add_stub
         self.budget = budget
         self.stubs: dict[int, str] = {}
 
@@ -1048,11 +1106,26 @@ class Machine:
             struct.pack_into("<I", memory, slot - image.base, stub)
         gdb.write(image.base, bytes(memory))
         gdb.write(STUB_BASE, BREAK * 2 * max(len(self.stubs), 1))
+        gdb.write(LIBRARY_STUB_BASE, BREAK * 2 * LIBRARY_STUBS)
         gdb.write(CALLBACK_RETURN, BREAK * 8)
         gdb.write(STRING_AREA, b"\0\0")
         for address in [*self.stubs, CALLBACK_RETURN, EXIT_RETURN, *EXCEPTION_VECTORS]:
             if gdb.command(f"Z0,{address:x},4") != "OK":
                 raise RunError(f"cannot set a breakpoint at 0x{address:x}")
+
+    def add_stub(self, name: str) -> int:
+        """Breakpoint standing for a library export, the same one for every lookup of that export."""
+        for address, known in self.stubs.items():
+            if known == name:
+                return address
+        count = sum(1 for address in self.stubs if address >= LIBRARY_STUB_BASE)
+        if count == LIBRARY_STUBS:
+            raise RunError("too many library exports looked up")
+        address = LIBRARY_STUB_BASE + 8 * count
+        if self.gdb.command(f"Z0,{address:x},4") != "OK":
+            raise RunError(f"cannot set a breakpoint at 0x{address:x}")
+        self.stubs[address] = name
+        return address
 
     def _arguments(self, count: int) -> list[int]:
         values = [self.gdb.reg(REG_A0 + i) for i in range(min(count, 4))]
@@ -1064,8 +1137,10 @@ class Machine:
     def _serve(self, name: str) -> None:
         return_address = self.gdb.reg(REG_RA)
         stack = self.gdb.reg(REG_SP)
-        self.fake.report.calls.append(name)
-        if name in NEUTRAL:
+        self.fake.report.calls.append(name.partition("!")[2] or name)
+        if "!" in name:
+            result = self.fake.library_call(name, self._arguments(LIBRARY_ARGUMENTS))
+        elif name in NEUTRAL:
             result = NEUTRAL[name][1]
         elif name in ARGUMENTS:
             result = getattr(self.fake, name)(self._arguments(ARGUMENTS[name]))

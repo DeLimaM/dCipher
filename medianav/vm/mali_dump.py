@@ -9,9 +9,14 @@ The GP job runs two command lists, each a series of two-word commands: the verte
 0x00 to 0x04, the polygon list builder list (PLBU) from 0x08 to 0x0c. A command with 0xf in the top nibble of its
 second word continues at the address in its first word. The VS list gives the vertex shader (address and size); the
 PLBU list gives the render state (RSW, 16 words), whose word 9 holds the fragment shader address with the length of
-its first instruction in the low 5 bits. A fragment shader instruction starts with a control word: length in words
+its first instruction in the low 5 bits, word 11 the fragment uniforms (address of a table whose first word points to
+them, size code in the low 4 bits) and word 12 the table of texture descriptor addresses, one per sampler (count in
+bits 14 and up of word 13). A texture descriptor gives the texel format (word 0, bits 0-5), the layout (word 6, bits
+13-14: 0 linear, 3 in 16 x 16 blocks) and the texel address (26 bits from bit 30 of word 6, in 64-byte units).
+A fragment shader instruction starts with a control word: length in words
 (bits 0-4), stop (bit 5), length of the next instruction (bits 19-24, 0 after the last). Vertex shader instructions
-are 16 bytes. Command encodings: Mesa's Lima driver (lima_gpu.h, lima_parser.c, ir/pp/codegen.h).
+are 16 bytes. Command encodings: Mesa's Lima driver (lima_gpu.h, lima_parser.c, ir/pp/codegen.h); render state
+and texture fields: lima_draw.c, lima_texture.h.
 
 The PP job is described by its frame registers (0x00 to 0x58, Lima's lima_pp_frame_reg: render list, RSW base,
 clear values, fragment stack...) and three write-back units at 0x100, 0x200 and 0x300 (lima_pp_wb_reg): type (0 off,
@@ -54,6 +59,12 @@ PIXEL_FORMATS = {0x00: "B5G6R5", 0x03: "B8G8R8A8"}
 
 RSW_WORDS = 16
 RSW_SHADER = 9
+RSW_UNIFORMS = 11
+RSW_TEXTURES = 12
+RSW_AUX0 = 13
+TEX_DESC_WORDS = 8  # up to the first texel address
+TEXEL_FORMATS = {0x16: "RGBA8888"}
+TEX_LAYOUTS = {0: "linear", 3: "16x16 blocks"}
 GP_INSTR_SIZE = 16
 # Commands followed before a list is taken for a loop.
 MAX_COMMANDS = 1 << 16
@@ -249,6 +260,16 @@ class Draw:
     vertices: int = 0
 
 
+@dataclass(frozen=True)
+class Texture:
+    """A texture descriptor of a render state: its address, texel format and layout codes, texel address."""
+
+    descriptor: int
+    format: int
+    layout: int
+    va: int
+
+
 @dataclass
 class GpJob:
     """What a GP job snapshot holds: both command lists, render states, shaders, and what could not be read."""
@@ -256,6 +277,8 @@ class GpJob:
     vs: list
     plbu: list
     rsws: list = field(default_factory=list)  # (va, 16 words)
+    uniforms: dict = field(default_factory=dict)  # RSW va -> fragment uniform bytes
+    textures: dict = field(default_factory=dict)  # RSW va -> list of Texture
     shaders: list = field(default_factory=list)
     draws: list = field(default_factory=list)
     problems: list = field(default_factory=list)
@@ -358,6 +381,58 @@ def streams(snapshot, job, command):
     ]
 
 
+def fragment_uniforms(snapshot, rsw):
+    """Fragment uniform bytes of a render state, None without uniforms. The size code c of word 11 gives
+    8 << c bytes (Lima rounds the size up to that)."""
+    word = rsw[RSW_UNIFORMS]
+    if not word & ~0xF:
+        return None
+    (va,) = snapshot.words(word & ~0xF, 1)
+    return snapshot.read(va, 8 << (word & 0xF))
+
+
+def textures(snapshot, rsw):
+    """Texture descriptors of a render state, one per sampler."""
+    count = (rsw[RSW_AUX0] >> 14) & 0x3F
+    if not count or not rsw[RSW_TEXTURES]:
+        return []
+    found = []
+    for descriptor in snapshot.words(rsw[RSW_TEXTURES], count):
+        words = snapshot.words(descriptor, TEX_DESC_WORDS)
+        va = (((words[7] << 32 | words[6]) >> 30) << 6) & 0xFFFFFFFF
+        found.append(Texture(descriptor, words[0] & 0x3F, (words[6] >> 13) & 3, va))
+    return found
+
+
+def _render_states(snapshot, job):
+    """Adds the render states that the PLBU list names, with their uniforms, textures and fragment shaders."""
+    seen = set()
+    for c in job.plbu:
+        # A command with RSW address 0 is skipped.
+        if plbu_name(c) != "rsw_vertex_array" or c.first == 0 or c.first in seen:
+            continue
+        seen.add(c.first)
+        try:
+            rsw = snapshot.words(c.first, RSW_WORDS)
+        except SnapshotError as e:
+            job.problems.append(f"render state: {e}")
+            continue
+        job.rsws.append((c.first, rsw))
+        try:
+            uniforms = fragment_uniforms(snapshot, rsw)
+            if uniforms is not None:
+                job.uniforms[c.first] = uniforms
+            job.textures[c.first] = textures(snapshot, rsw)
+        except SnapshotError as e:
+            job.problems.append(f"render state 0x{c.first:08x}: {e}")
+        if rsw[RSW_SHADER] & ~0x1F in {s.va for s in job.shaders}:
+            continue
+        try:
+            job.shaders.append(fragment_shader(snapshot, rsw[RSW_SHADER]))
+        except SnapshotError as e:
+            job.problems.append(str(e))
+
+
 def gp_job(snapshot):
     """Follows both command lists of a GP job snapshot and collects its render states and shaders."""
     if snapshot.core != CORE_GP:
@@ -396,24 +471,7 @@ def gp_job(snapshot):
             address = info = None
     if address is not None:
         vertex_shader(snapshot, job, address, info)
-    seen = set()
-    for c in plbu:
-        # A command with RSW address 0 is skipped.
-        if plbu_name(c) != "rsw_vertex_array" or c.first == 0 or c.first in seen:
-            continue
-        seen.add(c.first)
-        try:
-            rsw = snapshot.words(c.first, RSW_WORDS)
-        except SnapshotError as e:
-            job.problems.append(f"render state: {e}")
-            continue
-        job.rsws.append((c.first, rsw))
-        if rsw[RSW_SHADER] & ~0x1F in {s.va for s in job.shaders}:
-            continue
-        try:
-            job.shaders.append(fragment_shader(snapshot, rsw[RSW_SHADER]))
-        except SnapshotError as e:
-            job.problems.append(str(e))
+    _render_states(snapshot, job)
     return job
 
 
@@ -449,6 +507,15 @@ def summary(snapshot):
         lines += [f"  0x{c.va:08x}  {c.first:08x} {c.second:08x}  {name(c)}" for c in commands]
     for va, rsw in job.rsws:
         lines.append(f"RSW 0x{va:08x}: " + " ".join(f"{w:08x}" for w in rsw))
+        if va in job.uniforms:
+            data = job.uniforms[va]
+            halves = struct.unpack(f"<{len(data) // 2}H", data)
+            lines.append("  fragment uniforms (16-bit words): " + " ".join(f"{h:04x}" for h in halves))
+        for t in job.textures.get(va, []):
+            lines.append(
+                f"  texture at 0x{t.descriptor:08x}: {TEXEL_FORMATS.get(t.format, hex(t.format))}, "
+                f"{TEX_LAYOUTS.get(t.layout, f'layout {t.layout}')}, texels at 0x{t.va:08x}"
+            )
     for d in job.draws:
         lines.append(
             f"draw: shader 0x{d.shader:08x}, {d.vertices} vertices, {d.attributes} attributes, {d.varyings} varyings,"

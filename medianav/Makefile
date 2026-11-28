@@ -16,8 +16,9 @@ PYTHON ?= python3
 
 UNIT_PROGRAMS := hello selftest probe dump winprobe
 # For the virtual unit only: micomtest writes MICOM items, which on the unit would reach the real microcontroller;
-# disktest checks the eMMC model with a large file.
-VM_PROGRAMS := micomtest disktest
+# disktest checks the eMMC model with a large file; gltest renders through the unit's GPU libraries, not yet
+# tried next to the unit's own GPU clients.
+VM_PROGRAMS := micomtest disktest gltest
 PROGRAMS := $(UNIT_PROGRAMS) $(VM_PROGRAMS)
 HOOK ?= dump
 # Objects linked into every program, and extra objects of one program (EXTRA_<program>).
@@ -25,6 +26,9 @@ COMMON := log
 EXTRA_selftest := selftest_data
 EXTRA_probe := probe_registry out
 EXTRA_dump := probe_registry out
+# Stack reserve of a program's main thread, instead of 64 KB. gltest's scenes run with 64 KB; 1 MB leaves room for
+# larger shaders, which the unit's GL library compiles at run time (nngnavi.exe, on the same library, reserves 2 MB).
+STACK_gltest := 0x100000
 CFLAGS := -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-common -Wall -Wextra -Werror -Iinclude $(DEFINES)
 # clang 20 writes MIPS jump tables as gp-relative words, which COFF cannot encode: it aborts from -O1 on a dense
 # switch. Without jump tables a switch becomes a chain of comparisons.
@@ -47,7 +51,7 @@ $(BUILD)/mips/%.obj: src/%.c $(HEADERS) | $(BUILD)/mips
 	$(CLANG) $(MIPS_FLAGS) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/mips/%.exe: $$(call objects,mips,$$*) $(BUILD)/mips/entry_ce.obj tools/pelink.py tools/coredll-528.txt
-	$(PYTHON) -I tools/pelink.py -o $@ $(filter %.obj,$^)
+	$(PYTHON) -I tools/pelink.py -o $@ $(if $(STACK_$*),--stack $(STACK_$*)) $(filter %.obj,$^)
 
 $(BUILD)/desktop/%.obj: src/%.c $(HEADERS) | $(BUILD)/desktop
 	$(CLANG) $(DESKTOP_FLAGS) $(CFLAGS) -c $< -o $@

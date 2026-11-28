@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Link Windows CE MIPS COFF objects (clang --target=mipsel-windows-msvc) into a PE executable for the MediaNav.
 
-Usage: pelink.py -o out.exe [--entry NAME] [--exports coredll-528.txt] obj...
+Usage: pelink.py -o out.exe [--entry NAME] [--exports coredll-528.txt] [--stack BYTES] obj...
 
 The image copies the header of a program the unit is known to run (Total Commander CE, cecmd.exe): fixed base
 0x10000 without base relocations, R4000 machine, Windows CE GUI subsystem 2.0. Imports are taken by name from
@@ -367,8 +367,15 @@ def _layout(by_kind: dict[str, list[Section]], imports: _Imports) -> list[tuple[
     return [item for item in layout if item[3] > item[1]]
 
 
-def link(inputs: list[tuple[str, bytes]], exports: set[str], entry: str = "WinMainCRTStartup") -> Image:
-    """Link the objects; returns the PE image."""
+def link(
+    inputs: list[tuple[str, bytes]],
+    exports: set[str],
+    entry: str = "WinMainCRTStartup",
+    stack_reserve: int = STACK_RESERVE,
+) -> Image:
+    """Link the objects; returns the PE image. stack_reserve: stack of the main thread, in bytes."""
+    if stack_reserve < STACK_COMMIT or stack_reserve % SECTION_ALIGN:
+        raise LinkError(f"stack reserve 0x{stack_reserve:x} is not a whole number of pages")
     objects = [read_object(path, data) for path, data in inputs]
     for obj in objects:
         for section in obj.sections:
@@ -419,14 +426,14 @@ def link(inputs: list[tuple[str, bytes]], exports: set[str], entry: str = "WinMa
     imports.write(memory)
 
     entry_va = address(entry)
-    image = bytearray(_headers(layout, entry_va, image_end, imports))
+    image = bytearray(_headers(layout, entry_va, image_end, imports, stack_reserve))
     for _, va, raw_end, _, _ in layout:
         raw = memory[va - IMAGE_BASE : raw_end - IMAGE_BASE]
         image += raw + bytes(_align(len(raw), FILE_ALIGN) - len(raw))
     return Image(bytes(image), entry_va, {name: address(name) for name in definitions}, imports.names)
 
 
-def _headers(layout, entry_va: int, data_end: int, imports: _Imports) -> bytes:
+def _headers(layout, entry_va: int, data_end: int, imports: _Imports, stack_reserve: int) -> bytes:
     dos = bytearray(0x40)
     dos[0:2] = b"MZ"
     pe_offset = 0x40
@@ -465,7 +472,7 @@ def _headers(layout, entry_va: int, data_end: int, imports: _Imports) -> bytes:
         0,
         SUBSYSTEM_WINDOWS_CE_GUI,
         0,
-        STACK_RESERVE,
+        stack_reserve,
         STACK_COMMIT,
         HEAP_RESERVE,
         HEAP_COMMIT,
@@ -509,9 +516,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-o", "--output", type=Path, required=True)
     parser.add_argument("--entry", default="WinMainCRTStartup")
     parser.add_argument("--exports", type=Path, default=DEFAULT_EXPORTS)
+    parser.add_argument(
+        "--stack", type=lambda v: int(v, 0), default=STACK_RESERVE, help="stack reserve of the main thread, bytes"
+    )
     args = parser.parse_args(argv)
     try:
-        image = link([(str(p), p.read_bytes()) for p in args.objects], read_exports(args.exports), args.entry)
+        image = link(
+            [(str(p), p.read_bytes()) for p in args.objects], read_exports(args.exports), args.entry, args.stack
+        )
     except LinkError as error:
         print(f"pelink: {error}", file=sys.stderr)
         return 1

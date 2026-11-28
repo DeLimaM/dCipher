@@ -34,6 +34,7 @@ typedef void *HCURSOR;
 typedef void *HMENU;
 typedef void *HKEY;
 typedef void *HBITMAP;
+typedef void *HMODULE;
 typedef __UINTPTR_TYPE__ UINT_PTR;
 typedef __INTPTR_TYPE__ LONG_PTR;
 typedef UINT_PTR WPARAM;
@@ -43,6 +44,7 @@ typedef DWORD COLORREF;
 typedef UINT_PTR SIZE_T;
 
 typedef LRESULT(CALLBACK *WNDPROC)(HWND, UINT, WPARAM, LPARAM);
+typedef LONG_PTR(WINAPI *FARPROC)(void);
 typedef BOOL(CALLBACK *WNDENUMPROC)(HWND, LPARAM);
 
 typedef struct {
@@ -338,5 +340,20 @@ BOOL WINAPI SetWindowPos(HWND, HWND, int, int, int, int, UINT);
 COLORREF WINAPI GetPixel(HDC, int, int);
 HBITMAP WINAPI CreateDIBSection(HDC, const BITMAPINFO565 *, UINT, void **, HANDLE, DWORD);
 int wsprintfW(LPWSTR, LPCWSTR, ...);
+#ifdef UNDER_CE
+/* clang 20 takes a MIPS COFF symbol that starts with 'L' for an assembler-local label and refuses it undefined:
+ * the call goes through the import address table slot, which pelink defines as __imp_NAME. */
+extern HMODULE(WINAPI *__imp_LoadLibraryW)(LPCWSTR);
+#define LoadLibraryW(name) (__imp_LoadLibraryW(name))
+#else
+HMODULE WINAPI LoadLibraryW(LPCWSTR);
+#endif
+BOOL WINAPI FreeLibrary(HMODULE);
+/* CE looks exports up by a UTF-16 name; the desktop only has the narrow GetProcAddress. */
+#ifdef UNDER_CE
+FARPROC WINAPI GetProcAddressW(HMODULE, LPCWSTR);
+#else
+FARPROC WINAPI GetProcAddress(HMODULE, const char *);
+#endif
 
 #endif

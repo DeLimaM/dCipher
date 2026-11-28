@@ -4,9 +4,9 @@ with an eMMC image the launcher runs the program it finds on \\Storage Card.
 Needs a QEMU built by medianav/vm/build.sh and the unit's kernel as a flat image; both stay outside the repository,
 so the tests are skipped when either is missing. The machine runs with -icount, which makes the boot deterministic.
 The eMMC boot also needs the MIPS build of hello.exe (`make` in medianav/) and the tools of make_emmc.py; the MICOM
-responder test needs micomtest.exe. The boot of the unit's own files with the responder needs their eMMC image
-(make_emmc.py from a copy of the unit, MEDIANAV_UNIT_EMMC), which stays outside the repository: it holds the unit's
-personal data. The shaders of the first GPU job are disassembled when Mesa's lima_disasm is built
+responder test needs micomtest.exe, the GPU scenes gltest.exe. The boot of the unit's own files with the
+responder needs their eMMC image (make_emmc.py from a copy of the unit, MEDIANAV_UNIT_EMMC), which stays outside the
+repository: it holds the unit's personal data. GPU shaders are disassembled when Mesa's lima_disasm is built
 (MEDIANAV_LIMA_DISASM), a check skipped otherwise.
 """
 
@@ -30,6 +30,7 @@ KERNEL = Path(os.environ.get("MEDIANAV_KERNEL", CACHE / "medianav-vm" / "nk528.f
 HELLO = Path(os.environ.get("MEDIANAV_HELLO", CACHE / "medianav-build" / "mips" / "hello.exe"))
 MICOMTEST = Path(os.environ.get("MEDIANAV_MICOMTEST", CACHE / "medianav-build" / "mips" / "micomtest.exe"))
 DISKTEST = Path(os.environ.get("MEDIANAV_DISKTEST", CACHE / "medianav-build" / "mips" / "disktest.exe"))
+GLTEST = Path(os.environ.get("MEDIANAV_GLTEST", CACHE / "medianav-build" / "mips" / "gltest.exe"))
 UNIT_EMMC = Path(os.environ.get("MEDIANAV_UNIT_EMMC", CACHE / "medianav-vm" / "emmc-528.img"))
 LIMA_DISASM = Path(os.environ.get("MEDIANAV_LIMA_DISASM", CACHE / "lima-disasm" / "lima_disasm"))
 VM = Path(__file__).resolve().parents[1] / "vm"
@@ -830,3 +831,166 @@ def test_machine_refuses_mali_dump_without_the_gpu(tmp_path):
     result = subprocess.run(command, check=False, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
     assert result.returncode != 0
     assert "mali-dump needs mali=on" in result.stderr.decode(errors="replace")
+
+
+# What gltest.c draws: clear colours per scene as the PP job packs them (alpha, blue, green, red from the top byte),
+# triangle corners, quad positions and texture coordinates, the triangle's colour as 16-bit floats, and the 2 x 2
+# texture as the unit's library lays it out in a 16 x 16 block: (0, 0), (1, 0), (1, 1), (0, 1).
+GLTEST_CLEARS = [0xFF3366CC, 0xFF99331A, 0xFF000000]
+GLTEST_TRIANGLE = [-0.5, -0.5, 0.5, -0.5, 0.0, 0.5]
+GLTEST_QUAD_XY = [-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0]
+GLTEST_QUAD_UV = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+GLTEST_COLOUR = struct.pack("<4H", 0x3266, 0x3B33, 0x3666, 0x3C00)
+GLTEST_TEXELS = bytes.fromhex("ff0000ff00ff00ffffffffff0000ffff")
+LCD_POOL = range(0x30000000, 0x38000000)
+
+
+def gltest_finished(log):
+    """True once gltest.exe has logged its last line."""
+    return any(line.endswith(" exit") for line in log.splitlines())
+
+
+def run_gltest(work, readback):
+    """gltest.exe as System\\UpgradeManager.exe with mali=on,mali-dump; returns its log, the snapshots in start
+    order, the image and its first volume's start sector, and QEMU's error output."""
+    system = work / "unit" / "Storage Card" / "System"
+    system.mkdir(parents=True)
+    shutil.copyfile(GLTEST, system / "UpgradeManager.exe")
+    if readback:
+        (system / "gltest.readback").write_bytes(b"")
+    image, dump = work / "emmc.img", work / "dump"
+    dump.mkdir()
+    start = load_make_emmc().build(work / "unit", image, [33, 33, 33, 33])[0][0]
+    command = qemu_command(
+        work, "-drive", f"if=none,id=emmc,format=raw,file={image}", machine=f"medianav,mali=on,mali-dump={dump}"
+    )
+    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        wait_for(qemu, lambda: "Start launcher" in serial_text(work), BOOT_TIMEOUT)
+        wait_for(qemu, lambda: gltest_finished(program_log(image, start)), PROGRAM_TIMEOUT)
+    finally:
+        stderr = stop(qemu)
+    mali_dump = load_tool("mali_dump")
+    jobs = [mali_dump.load(path) for path in sorted(dump.glob("job-*.bin"))]
+    return program_log(image, start), jobs, image, start, stderr
+
+
+@pytest.fixture(scope="module")
+def gltest_gpu(tmp_path_factory):
+    if not (GLTEST.is_file() and EMMC_TOOLS):
+        pytest.skip("gltest.exe MIPS build or eMMC image tools missing")
+    return run_gltest(tmp_path_factory.mktemp("medianav-gltest"), readback=False)
+
+
+def log_steps(log):
+    return [line.split(" ", 1)[1] for line in log.splitlines() if " " in line]
+
+
+def floats_at(snapshot, stream, vertices):
+    return [
+        struct.unpack("<f", snapshot.read(stream.va + v * stream.stride + 4 * c, 4))[0]
+        for v in range(vertices)
+        for c in range(stream.components)
+    ]
+
+
+def test_gltest_renders_its_scenes_through_the_unit_libraries(gltest_gpu):
+    """The unit's libEGL.dll and libGLESv2.dll start on our window, compile and link both programs, and the three
+    scenes give one GP job then one PP job each."""
+    log, jobs, _, _, stderr = gltest_gpu
+    steps = log_steps(log)
+    assert steps[-2:] == ["scenes done", "exit"], f"log {steps}; qemu: {stderr}"
+    assert "gl renderer Mali-200" in steps and "surface 800x480" in steps
+    assert [s.split(":")[0] for s in steps if "compiled" in s or "linked" in s] == [
+        "vertex shader compiled 1",
+        "fragment shader compiled 1",
+        "flat program linked 1",
+        "vertex shader compiled 1",
+        "fragment shader compiled 1",
+        "textured program linked 1",
+    ]
+    mali_dump = load_tool("mali_dump")
+    assert [j.core for j in jobs] == [mali_dump.CORE_GP, mali_dump.CORE_PP] * 3
+
+
+def test_gltest_pp_jobs_clear_to_each_scene_colour(gltest_gpu):
+    """Each PP job clears to its scene's colour and writes RGB565 lines of 800 pixels into a draw buffer of the LCD
+    pool, a different one per frame."""
+    _, jobs, _, _, _ = gltest_gpu
+    mali_dump = load_tool("mali_dump")
+    pp = [mali_dump.pp_job(j) for j in jobs[1::2]]
+    assert [job.frame["clear_color"] for job in pp] == GLTEST_CLEARS
+    targets = []
+    for job in pp:
+        (wb,) = job.writebacks
+        assert (mali_dump.PIXEL_FORMATS[wb.pixel_format], wb.layout, wb.pitch) == ("B5G6R5", 0, 1600)
+        assert wb.pa in LCD_POOL
+        targets.append(wb.pa)
+    assert len(set(targets)) == 3
+
+
+def test_gltest_gp_jobs_hold_each_scene(gltest_gpu):
+    """Scene 1 (clear only) has no vertex shader commands; scene 2 one draw of the three triangle corners with the
+    colour in the fragment uniforms; scene 3 one draw of the four quad corners and texture coordinates, with the
+    texture's texels in memory."""
+    _, jobs, _, _, _ = gltest_gpu
+    mali_dump = load_tool("mali_dump")
+    clear, flat, textured = (mali_dump.gp_job(j) for j in jobs[0::2])
+    assert clear.vs == [] and clear.draws == []
+    (draw,) = flat.draws
+    assert (draw.vertices, draw.attributes) == (3, 1)
+    assert floats_at(jobs[2], draw.streams[0], 3) == GLTEST_TRIANGLE
+    ((_, uniforms),) = flat.uniforms.items()
+    assert uniforms[:8] == GLTEST_COLOUR
+    assert sorted(s.kind for s in flat.shaders) == ["fragment", "vertex"]
+    (draw,) = textured.draws
+    assert (draw.vertices, draw.attributes, draw.varyings) == (4, 2, 2)
+    assert floats_at(jobs[4], draw.streams[0], 4) == GLTEST_QUAD_XY
+    assert floats_at(jobs[4], draw.streams[1], 4) == GLTEST_QUAD_UV
+    ((texture,),) = textured.textures.values()
+    assert (mali_dump.TEXEL_FORMATS[texture.format], mali_dump.TEX_LAYOUTS[texture.layout]) == (
+        "RGBA8888",
+        "16x16 blocks",
+    )
+    assert jobs[4].read(texture.va, 16) == GLTEST_TEXELS
+    assert flat.problems == textured.problems == []
+
+
+@pytest.mark.skipif(not LIMA_DISASM.is_file(), reason="Lima's disassembler not built")
+def test_lima_reads_the_gltest_fragment_shaders(gltest_gpu, tmp_path):
+    """The flat fragment shader moves its uniform to the output; the textured one loads the varying and samples."""
+    _, jobs, _, _, _ = gltest_gpu
+    mali_dump = load_tool("mali_dump")
+    texts = []
+    for snapshot in (jobs[2], jobs[4]):
+        (shader,) = [s for s in mali_dump.gp_job(snapshot).shaders if s.kind == "fragment"]
+        path = tmp_path / f"fragment-{shader.va:08x}.mbs"
+        path.write_bytes(mali_dump.mbs1(shader))
+        texts.append(subprocess.run([str(LIMA_DISASM), str(path)], capture_output=True, text=True, check=True).stdout)
+    assert "^uniform" in texts[0] and "stop" in texts[0]
+    assert "load.v" in texts[1] and "texld" in texts[1]
+
+
+@pytest.mark.skipif(not (GLTEST.is_file() and EMMC_TOOLS), reason="gltest.exe MIPS build or eMMC tools missing")
+def test_gltest_readback_adds_no_gpu_job(gltest_gpu, tmp_path):
+    """glReadPixels before each swap leaves the jobs as they were and writes each frame beside the program."""
+    log, jobs, image, start, stderr = run_gltest(tmp_path, readback=True)
+    steps = log_steps(log)
+    assert steps[1] == "readback on" and steps[-2:] == ["scenes done", "exit"], f"log {steps}; qemu: {stderr}"
+    for n in (1, 2, 3):
+        centre = [i for i, s in enumerate(steps) if s.startswith(f"scene {n} centre ")]
+        assert len(centre) == 1 and centre[0] < steps.index(f"scene {n} swapped")
+    mali_dump = load_tool("mali_dump")
+    assert [j.core for j in jobs] == [j.core for j in gltest_gpu[1]]
+    assert [mali_dump.pp_job(j).frame["clear_color"] for j in jobs[1::2]] == GLTEST_CLEARS
+    targets = [[wb.pa for wb in mali_dump.pp_job(j).writebacks] for j in jobs[1::2]]
+    assert targets == [[wb.pa for wb in mali_dump.pp_job(j).writebacks] for j in gltest_gpu[1][1::2]]
+    env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
+    for n in (1, 2, 3):
+        frame = subprocess.run(
+            ["mtype", "-i", f"{image}@@{start * 512}", f"::/System/scene-{n}.rgba"],
+            capture_output=True,
+            check=True,
+            env=env,
+        ).stdout
+        assert len(frame) == 800 * 480 * 4

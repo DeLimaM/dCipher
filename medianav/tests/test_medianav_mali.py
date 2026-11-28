@@ -60,8 +60,9 @@ def fs_instruction(length, next_length, stop):
     return [ctrl] + [0xDEAD0000 + i for i in range(length - 1)]
 
 
-def build_job(vs_size=224, info_size=224, fs=None, first_length=None):
-    """A GP job with one draw: VS list split by a continue, PLBU list with one render state and an end."""
+def build_job(vs_size=224, info_size=224, fs=None, first_length=None, rsw_words=None, data=None):
+    """A GP job with one draw: VS list split by a continue, PLBU list with one render state and an end.
+    rsw_words: render state words to set, by index; data: more memory, words by address."""
     mem = Memory()
     mem.words(
         VS_LIST,
@@ -89,7 +90,11 @@ def build_job(vs_size=224, info_size=224, fs=None, first_length=None):
     fs = fs if fs is not None else fs_instruction(7, 0, stop=True)
     rsw = [0] * md.RSW_WORDS
     rsw[md.RSW_SHADER] = FS_SHADER | (fs[0] & 0x1F if first_length is None else first_length)
+    for index, word in (rsw_words or {}).items():
+        rsw[index] = word
     mem.words(RSW, *rsw)
+    for va, words in (data or {}).items():
+        mem.words(va, *words)
     mem.words(FS_SHADER, *fs)
     mem.put(VS_SHADER, bytes(range(256))[:vs_size])
     return mem.snapshot(registers=gp_registers(vs_end, plbu_end))
@@ -358,3 +363,55 @@ def test_unmapped_attribute_streams_are_a_problem():
     job = md.gp_job(snapshot)
     assert job.draws[0].streams == []
     assert job.problems == ["attributes: 0x41004000 is not mapped"]
+
+
+FS_UNIFORM_TABLE = 0x41005000
+FS_UNIFORMS = 0x41005040
+TEX_TABLE = 0x41005080
+TEX_DESC = 0x41007000  # a page of its own, removed by a test
+TEXELS = 0x41006000
+
+
+def textured_job(size_code=1, samplers=1):
+    """A render state with fragment uniforms (16 bytes for size code 1) and one RGBA8888 texture in 16 x 16 blocks,
+    its texel address spread over descriptor words 6 and 7."""
+    texel_words = (TEXELS >> 6) << 30
+    return build_job(
+        rsw_words={
+            md.RSW_UNIFORMS: FS_UNIFORM_TABLE | size_code,
+            md.RSW_TEXTURES: TEX_TABLE,
+            md.RSW_AUX0: (samplers << 14) | 0xA1,
+        },
+        data={
+            FS_UNIFORM_TABLE: [FS_UNIFORMS, 0],
+            FS_UNIFORMS: [0x3B333266, 0x3C003666, 0x11112222, 0x33334444],
+            TEX_TABLE: [TEX_DESC],
+            TEX_DESC: [0x96, 0x400, 0x813800, 0x10010, 0, 0, (texel_words & 0xFFFFFFFF) | 0x6000, texel_words >> 32],
+            TEXELS: [0xFF0000FF, 0xFF00FF00, 0xFFFFFFFF, 0xFFFF0000],
+        },
+    )
+
+
+def test_render_state_gives_its_fragment_uniforms_and_textures():
+    job = md.gp_job(textured_job())
+    assert job.uniforms == {RSW: struct.pack("<4I", 0x3B333266, 0x3C003666, 0x11112222, 0x33334444)}
+    assert job.textures == {RSW: [md.Texture(TEX_DESC, 0x16, 3, TEXELS)]}
+    assert job.problems == []
+    lines = md.summary(textured_job(size_code=0))
+    assert "  fragment uniforms (16-bit words): 3266 3b33 3666 3c00" in lines
+    assert f"  texture at 0x{TEX_DESC:08x}: RGBA8888, 16x16 blocks, texels at 0x{TEXELS:08x}" in lines
+
+
+def test_render_state_without_uniforms_or_samplers():
+    job = md.gp_job(build_job())
+    assert job.uniforms == {}
+    assert job.textures == {RSW: []}
+    assert md.gp_job(textured_job(samplers=0)).textures == {RSW: []}
+
+
+def test_unmapped_texture_descriptor_is_a_problem():
+    snapshot = textured_job()
+    del snapshot.pages[TEX_DESC & ~(md.PAGE - 1)]
+    job = md.gp_job(snapshot)
+    assert job.textures == {}
+    assert job.problems == [f"render state 0x{RSW:08x}: 0x{TEX_DESC:08x} is not mapped"]
