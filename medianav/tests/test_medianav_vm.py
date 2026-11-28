@@ -411,6 +411,70 @@ def test_lima_disassembles_the_first_gp_job_shaders(nngnavi_gpu, tmp_path):
             assert text.rstrip().endswith("stop"), text
 
 
+# Window coordinates of a clip-space point on the 800 x 480 surface, with y down from the top line as the
+# unit's library sets its viewport, depth range 0 to 1: what the GP writes as a vertex position, with 1 / w last.
+SURFACE = (800, 480)
+
+
+def window(x, y, z=0.0, w=1.0):
+    return [SURFACE[0] / 2 * (1 + x / w), SURFACE[1] / 2 * (1 - y / w), (1 + z / w) / 2, 1 / w]
+
+
+def vectors_at(snapshot, va, stride, vertices, components):
+    return [
+        list(struct.unpack(f"<{components}f", snapshot.read(va + v * stride, 4 * components))) for v in range(vertices)
+    ]
+
+
+def gp_refusals(unimp):
+    """Lines of the GP model on what it could not run (vs list, vertex shader)."""
+    return [line for line in unimp.splitlines() if "medianav: mali gp " in line and " start " not in line]
+
+
+def flat(vectors):
+    return [x for vector in vectors for x in vector]
+
+
+def fixed_vectors(snapshot, stream, vertices):
+    """Vectors of a 16.16 fixed-point stream, with the components it lacks as (0, 0, 0, 1)."""
+    out = []
+    for v in range(vertices):
+        values = struct.unpack(
+            f"<{stream.components}i", snapshot.read(stream.va + v * stream.stride, 4 * stream.components)
+        )
+        out.append([x / 65536 for x in values] + [0.0, 0.0, 0.0, 1.0][stream.components :])
+    return out
+
+
+def test_nngnavi_vertex_shader_outputs_follow_its_matrix(nngnavi_gpu):
+    """The GP runs nngnavi's three draws of its first job: each position output is the window position of its vertex
+    through the 4 x 4 matrix in the first four uniform vectors (columns), and the varying is the texture coordinate
+    attribute. The first draw is the whole screen: corners at 0 and 800, 0 and 480; the other two are small quads."""
+    work, _, unimp, _ = nngnavi_gpu
+    mali_dump, job = first_gp_job(work)
+    snapshots = sorted((work / "dump").glob("job-*.bin"))
+    assert snapshots[1].name.endswith("-pp.bin")
+    after = mali_dump.load(snapshots[1])
+    gp = mali_dump.load(snapshots[0])
+    uniform_va = [c.first for c in job.vs if mali_dump.vs_name(c) == "uniforms_address"]
+    assert len(job.draws) == len(uniform_va) == 3
+    for draw, va in zip(job.draws, uniform_va, strict=True):
+        columns = vectors_at(gp, va, 16, 4, 4)
+        uv, position = draw.streams[mali_dump.GP_OUTPUTS : mali_dump.GP_OUTPUTS + 2]
+        expected_positions, expected_uv = [], []
+        for p, t in zip(fixed_vectors(gp, draw.streams[1], 4), fixed_vectors(gp, draw.streams[0], 4), strict=True):
+            clip = [sum(columns[k][i] * p[k] for k in range(4)) for i in range(4)]
+            expected_positions.append(window(*clip))
+            expected_uv += t[:2]
+        got = vectors_at(after, position.va, position.stride, 4, 4)
+        assert flat(got) == pytest.approx(flat(expected_positions), abs=1e-3)
+        assert flat(vectors_at(after, uv.va, uv.stride, 4, 2)) == pytest.approx(expected_uv)
+        if draw is job.draws[0]:
+            assert sorted((round(x), round(y)) for x, y, _, _ in got) == [(0, 0), (0, 480), (800, 0), (800, 480)]
+            assert sorted(set(round(x) for x in expected_uv)) == [0, 1]
+    assert gp_refusals(unimp) == []
+
+
 def test_lcd_screen_has_the_size_the_display_driver_set(boot):
     _, _, screen, stderr = boot
     data = screen.read_bytes() if screen.exists() else b""
@@ -987,6 +1051,25 @@ def test_gltest_gp_jobs_hold_each_scene(gltest_gpu):
     )
     assert jobs[4].read(texture.va, 16) == GLTEST_TEXELS
     assert flat.problems == textured.problems == []
+
+
+def test_gltest_vertex_shaders_write_window_positions(gltest_gpu):
+    """The GP runs the vertex shader of scenes 2 and 3: in the next PP job's snapshot, the position output of each
+    vertex holds the window coordinates of gltest's corners and the quad's varying its texture coordinates."""
+    _, jobs, image, _, _ = gltest_gpu
+    mali_dump = load_tool("mali_dump")
+    (triangle,) = mali_dump.gp_job(jobs[2]).draws
+    out = triangle.streams[mali_dump.GP_OUTPUTS]
+    corners = list(zip(GLTEST_TRIANGLE[0::2], GLTEST_TRIANGLE[1::2], strict=True))
+    assert flat(vectors_at(jobs[3], out.va, out.stride, 3, 4)) == pytest.approx(flat(window(x, y) for x, y in corners))
+    (textured,) = mali_dump.gp_job(jobs[4]).draws
+    uv, position = textured.streams[mali_dump.GP_OUTPUTS : mali_dump.GP_OUTPUTS + 2]
+    corners = list(zip(GLTEST_QUAD_XY[0::2], GLTEST_QUAD_XY[1::2], strict=True))
+    assert flat(vectors_at(jobs[5], position.va, position.stride, 4, 4)) == pytest.approx(
+        flat(window(x, y) for x, y in corners)
+    )
+    assert flat(vectors_at(jobs[5], uv.va, uv.stride, 4, 2)) == pytest.approx(GLTEST_QUAD_UV)
+    assert gp_refusals((image.parent / "unimp.log").read_text(errors="replace")) == []
 
 
 @pytest.mark.skipif(not LIMA_DISASM.is_file(), reason="Lima's disassembler not built")

@@ -66,6 +66,8 @@ TEX_DESC_WORDS = 8  # up to the first texel address
 TEXEL_FORMATS = {0x16: "RGBA8888"}
 TEX_LAYOUTS = {0: "linear", 3: "16x16 blocks"}
 GP_INSTR_SIZE = 16
+# Entry of the attributes_address table that describes varying 0 (output of the vertex shader); the inputs come first.
+GP_OUTPUTS = 16
 # Commands followed before a list is taken for a loop.
 MAX_COMMANDS = 1 << 16
 # Core version word of an MBS1 shader chunk; lima_disasm skips it.

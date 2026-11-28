@@ -12,8 +12,9 @@
  * card (raw image given with -drive if=none,id=emmc) and the DDMA controller that feeds it, PSC3 as SMBus master
  * with the touch panel controller on it (absolute pointer input: the left button is the pen); with micom=on, a MICOM
  * on UART1 that answers MicomManager.exe from a table of items (micom-table); with mali=on, the registers of the
- * Mali-200 GPU (PP, GP and MMU, no job execution, job snapshots with mali-dump) and its graphics memory. Register
- * layouts: Alchemy Au13xx BSP for Windows CE (au1x00.h, au1x00.s, OAL sources and drivers) and Linux arch/mips/alchemy.
+ * Mali-200 GPU (PP, GP and MMU; vertex shader run, PP clear written; job snapshots with mali-dump) and its graphics
+ * memory. Register layouts: Alchemy Au13xx BSP for Windows CE (au1x00.h, au1x00.s, OAL sources and drivers) and
+ * Linux arch/mips/alchemy.
  *
  * This file is meant to be built inside the QEMU source tree (hw/mips/medianav.c), hence its licence.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -40,6 +41,7 @@
 #include "ui/input.h"
 #include "cpu.h"
 #include "target/mips/internal.h"
+#include "mali_gp.h"
 #include "mali_pp.h"
 
 /* ROMHDR of the 5.2.8 kernel: RAM from 0x81066000 to 0x90000000, so 256 MiB of physical RAM from 0. */
@@ -2639,12 +2641,13 @@ static void smb_reset(AuSmb *s)
 
 /*
  * Mali-200. The cores come out of a reset at once and keep their registers; RAWSTAT is writable, as the Utgard
- * driver uses it to raise a test interrupt. A job start is logged (-d unimp) and its command lists are not executed:
- * the core shows itself active for a fixed guest time (MALI_GP_JOB_NS, MALI_PP_JOB_NS), then goes idle and raises
- * its end-of-job interrupt, as MaliDrv.dll's bottom halves read it. GP: the job ends when STATUS shows neither the
- * vertex shader nor the PLBU active; the end-of-list bits are those of the units the command started. PP: at the end
- * of the job its render list is walked and every tile written in the clear colour (mali_pp.c), then END_OF_FRAME. The
- * GP writes nothing to memory, so the PLBU's tile lists stay as they were and no polygon is drawn.
+ * driver uses it to raise a test interrupt. A job start is logged (-d unimp); the core shows itself active for a
+ * fixed guest time (MALI_GP_JOB_NS, MALI_PP_JOB_NS), then goes idle and raises its end-of-job interrupt, as
+ * MaliDrv.dll's bottom halves read it. GP: at the end of the job its VS list is run and the vertex shader's outputs
+ * written (mali_gp.c); the PLBU list is not run, so its tile lists stay as they were and no polygon is drawn. The job
+ * ends when STATUS shows neither the vertex shader nor the PLBU active; the end-of-list bits are those of the units
+ * the command started. PP: at the end of the job its render list is walked and every tile written in the clear
+ * colour (mali_pp.c), then END_OF_FRAME.
  */
 
 static void mali_update_irq(Mali *m, MaliIrq *irq)
@@ -2771,21 +2774,6 @@ static void mali_dump_job(Mali *m, uint32_t core, uint32_t command, const uint32
     m->dump_count++;
 }
 
-static void mali_gp_job_done(void *opaque)
-{
-    Mali *m = opaque;
-    uint32_t ended = 0;
-    if (m->gp_status & GP_STATUS_VS_ACTIVE) {
-        ended |= GP_IRQ_VS_END_CMD_LST;
-    }
-    if (m->gp_status & GP_STATUS_PLBU_ACTIVE) {
-        ended |= GP_IRQ_PLBU_END_CMD_LST;
-    }
-    m->gp_status &= ~(GP_STATUS_VS_ACTIVE | GP_STATUS_PLBU_ACTIVE);
-    m->gp_irq.rawstat |= ended;
-    mali_update_irq(m, &m->gp_irq);
-}
-
 /*
  * Physical address of a Mali virtual address through the MMU's page directory and table; the address itself while
  * paging is off. False for a page that is not present (no page fault is raised: the access is left out).
@@ -2826,12 +2814,12 @@ static bool mali_access(Mali *m, uint32_t va, void *buf, uint32_t len, bool is_w
     return true;
 }
 
-static bool mali_pp_mem_read(void *opaque, uint32_t va, void *buf, uint32_t len)
+static bool mali_mem_read(void *opaque, uint32_t va, void *buf, uint32_t len)
 {
     return mali_access(opaque, va, buf, len, false);
 }
 
-static bool mali_pp_mem_write(void *opaque, uint32_t va, const void *buf, uint32_t len)
+static bool mali_mem_write(void *opaque, uint32_t va, const void *buf, uint32_t len)
 {
     return mali_access(opaque, va, (void *)buf, len, true);
 }
@@ -2841,17 +2829,42 @@ static void mali_pp_mem_log(void *opaque, const char *line)
     qemu_log_mask(LOG_UNIMP, "medianav: mali pp %s\n", line);
 }
 
+static void mali_gp_mem_log(void *opaque, const char *line)
+{
+    qemu_log_mask(LOG_UNIMP, "medianav: mali gp %s\n", line);
+}
+
 QEMU_BUILD_BUG_ON(MALI_PP_REGS > PP_BANK_SIZE / 4);
+QEMU_BUILD_BUG_ON(MALI_GP_REGS > GP_BANK_SIZE / 4);
+QEMU_BUILD_BUG_ON(MALI_GP_VSCL_START != GP_VSCL_START || MALI_GP_VSCL_END != GP_VSCL_END);
 
 /* End of a PP job: its frame is written (mali_pp.c), then END_OF_FRAME. */
 static void mali_pp_job_done(void *opaque)
 {
     Mali *m = opaque;
-    const MaliPpMemory mem = {m, mali_pp_mem_read, mali_pp_mem_write, mali_pp_mem_log};
+    const MaliMemory mem = {m, mali_mem_read, mali_mem_write, mali_pp_mem_log};
     mali_pp_run(m->pp, &mem);
     m->pp_status &= ~PP_STATUS_RENDERING_ACTIVE;
     m->pp_irq.rawstat |= PP_IRQ_END_OF_FRAME;
     mali_update_irq(m, &m->pp_irq);
+}
+
+/* End of a GP job: the VS list is run if the command started it (mali_gp.c), then the end-of-list interrupts. */
+static void mali_gp_job_done(void *opaque)
+{
+    Mali *m = opaque;
+    uint32_t ended = 0;
+    if (m->gp_status & GP_STATUS_VS_ACTIVE) {
+        const MaliMemory mem = {m, mali_mem_read, mali_mem_write, mali_gp_mem_log};
+        mali_gp_run_vs(m->gp, &mem);
+        ended |= GP_IRQ_VS_END_CMD_LST;
+    }
+    if (m->gp_status & GP_STATUS_PLBU_ACTIVE) {
+        ended |= GP_IRQ_PLBU_END_CMD_LST;
+    }
+    m->gp_status &= ~(GP_STATUS_VS_ACTIVE | GP_STATUS_PLBU_ACTIVE);
+    m->gp_irq.rawstat |= ended;
+    mali_update_irq(m, &m->gp_irq);
 }
 
 static uint64_t mali_gp_read(void *opaque, hwaddr addr, unsigned size)
@@ -2889,7 +2902,7 @@ static void mali_gp_write(void *opaque, hwaddr addr, uint64_t value, unsigned si
         }
         if (value & (GP_CMD_START_VS | GP_CMD_START_PLBU)) {
             qemu_log_mask(LOG_UNIMP,
-                          "medianav: mali gp start 0x%" PRIx64 " vs 0x%08x-0x%08x plbu 0x%08x-0x%08x (lists not run)\n",
+                          "medianav: mali gp start 0x%" PRIx64 " vs 0x%08x-0x%08x plbu 0x%08x-0x%08x (plbu not run)\n",
                           value, m->gp[GP_VSCL_START / 4], m->gp[GP_VSCL_END / 4], m->gp[GP_PLBUCL_START / 4],
                           m->gp[GP_PLBUCL_END / 4]);
             mali_dump_job(m, MALI_DUMP_GP, value, m->gp, ARRAY_SIZE(m->gp));

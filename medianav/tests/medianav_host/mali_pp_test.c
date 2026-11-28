@@ -63,7 +63,7 @@ static void log_line(void *opaque, const char *line)
     printf("  log %s\n", line);
 }
 
-static const MaliPpMemory memory = {NULL, read_va, write_va, log_line};
+static const MaliMemory memory = {NULL, read_va, write_va, log_line};
 
 static uint8_t list[1u << 20];
 static uint8_t target[TARGET_SIZE];
