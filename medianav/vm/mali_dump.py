@@ -21,9 +21,12 @@ and texture fields: lima_draw.c, lima_texture.h.
 The PP job is described by its frame registers (0x00 to 0x58, Lima's lima_pp_frame_reg: render list, RSW base,
 clear values, fragment stack...) and three write-back units at 0x100, 0x200 and 0x300 (lima_pp_wb_reg): type (0 off,
 1 depth and stencil, 2 colour), Mali address of the target, pixel format, layout (0 linear), pitch in 8-byte units.
+Its render list names each tile, then calls the polygon list of the tile's block; the snapshot is taken after the GP
+job that filled those lists, in the model's own format (mali_plbu.h: draw state, triangle, end).
 
     python3 -I mali_dump.py summary JOB           GP: commands of both lists, render states, shaders found;
                                                   PP: frame registers and write-back targets
+    python3 -I mali_dump.py tiles JOB             PP: triangles that each tile reaches (positions:vertex numbers)
     python3 -I mali_dump.py extract JOB OUTDIR    shaders as MBS1 files that Lima's lima_disasm reads
 """
 
@@ -45,6 +48,14 @@ GP_VSCL_END = 0x04
 GP_PLBUCL_START = 0x08
 GP_PLBUCL_END = 0x0C
 PP_RSW = 0x04
+# Render list commands (high word), as mali_pp.h names them, and the model's polygon list commands (mali_plbu.h).
+PP_CMD_TILE = 0xB8000000
+PP_CMD_CALL = 0xB0000000
+PP_CMD_END = 0xBC000000
+PLB_CMD_STATE = 0x80000000
+PLB_CMD_TRIANGLE = 0x01000000
+PLB_CMD_END = 0x02000000
+PLB_MAX_COMMANDS = 16
 # Frame registers of a PP job in bank order (Lima's lima_pp_frame_reg).
 PP_FRAME = (
     "render_list", "rsw_base", "unused_0", "flags", "clear_depth", "clear_stencil",
@@ -207,6 +218,8 @@ def plbu_name(c):
             0x100: "indexed_dest",
             0x101: "indices",
             0x102: "indexed_pt_size",
+            0x103: "alloc_start",
+            0x104: "alloc_end",
             0x105: "viewport_bottom",
             0x106: "viewport_top",
             0x107: "viewport_left",
@@ -221,6 +234,8 @@ def plbu_name(c):
         }.get(s & 0xFFF, "unknown")
     if s & 0xFF000000 == 0x28000000:
         return "array_address"
+    if s == 0x20000000:
+        return "block_table"
     if s == 0x50000000:
         return "end"
     return {0x3: "block_stride", 0x6: "semaphore", 0x7: "scissors", 0x8: "rsw_vertex_array", 0xF: "continue"}.get(
@@ -485,6 +500,58 @@ def mbs1(shader):
     return b"MBS1" + struct.pack("<I", len(inner)) + inner
 
 
+@dataclass(frozen=True)
+class Triangle:
+    """A triangle command of a polygon list, with the draw state before it: render state, positions (16 bytes per
+    vertex) and the three vertex numbers."""
+
+    rsw: int
+    positions: int
+    vertices: tuple
+
+
+def call_target(low):
+    """Address of the polygon list that a render list call names (low word: 0xE0000002 | address >> 3)."""
+    return ((low & 0x1FFFFFFC) << 3) & 0xFFFFFFFF
+
+
+def polygon_list(snapshot, va):
+    """Triangles of a polygon list in the model's format (mali_plbu.h), up to its end."""
+    triangles, state = [], None
+    for _ in range(PLB_MAX_COMMANDS):
+        low, high = snapshot.words(va, 2)
+        op = high & 0xFF000000
+        if op == PLB_CMD_END:
+            return triangles
+        if op & 0xF0000000 == PLB_CMD_STATE:
+            state = (low, (high & 0x0FFFFFFF) << 4)
+        elif op == PLB_CMD_TRIANGLE and state:
+            triangles.append(Triangle(*state, (low & 0xFFFF, low >> 16, high & 0xFFFF)))
+        else:
+            raise SnapshotError(f"polygon list: command 0x{high:08x} 0x{low:08x} at 0x{va:08x}")
+        va += 8
+    raise SnapshotError(f"polygon list: no end within {PLB_MAX_COMMANDS} commands")
+
+
+def tile_lists(snapshot):
+    """Triangles that each tile of a PP job's render list reaches through its calls, by tile (x, y)."""
+    va = pp_job(snapshot).frame["render_list"]
+    tiles, tile = {}, None
+    for _ in range(MAX_COMMANDS):
+        low, high = snapshot.words(va, 2)
+        va += 8
+        if high == PP_CMD_END:
+            return tiles
+        if high & 0xFF000000 == PP_CMD_TILE:
+            tile = (high & 0xFF, (high >> 8) & 0xFF)
+            tiles[tile] = []
+        elif high == PP_CMD_CALL and tile is not None:
+            tiles[tile] += polygon_list(snapshot, call_target(low))
+        else:
+            raise SnapshotError(f"render list: command 0x{high:08x} 0x{low:08x} at 0x{va - 8:08x}")
+    raise SnapshotError("render list: no end")
+
+
 def summary(snapshot):
     """Lines describing a snapshot: lists, render states, shaders, problems."""
     lines = [
@@ -540,6 +607,8 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("summary")
     p.add_argument("job", type=Path)
+    p = sub.add_parser("tiles")
+    p.add_argument("job", type=Path)
     p = sub.add_parser("extract")
     p.add_argument("job", type=Path)
     p.add_argument("outdir", type=Path)
@@ -548,6 +617,13 @@ def main(argv=None):
         snapshot = load(args.job)
         if args.command == "summary":
             print("\n".join(summary(snapshot)))
+            return 0
+        if args.command == "tiles":
+            for (x, y), triangles in sorted(tile_lists(snapshot).items(), key=lambda t: (t[0][1], t[0][0])):
+                print(
+                    f"tile {x} {y}: "
+                    + " ".join(f"{t.positions:08x}:{','.join(map(str, t.vertices))}" for t in triangles)
+                )
             return 0
         args.outdir.mkdir(parents=True, exist_ok=True)
         for s in gp_job(snapshot).shaders:

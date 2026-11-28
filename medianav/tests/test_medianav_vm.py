@@ -427,7 +427,7 @@ def vectors_at(snapshot, va, stride, vertices, components):
 
 
 def gp_refusals(unimp):
-    """Lines of the GP model on what it could not run (vs list, vertex shader)."""
+    """Lines of the GP model on what it could not run (vs list, vertex shader, plbu list)."""
     return [line for line in unimp.splitlines() if "medianav: mali gp " in line and " start " not in line]
 
 
@@ -472,6 +472,81 @@ def test_nngnavi_vertex_shader_outputs_follow_its_matrix(nngnavi_gpu):
         if draw is job.draws[0]:
             assert sorted((round(x), round(y)) for x, y, _, _ in got) == [(0, 0), (0, 480), (800, 0), (800, 480)]
             assert sorted(set(round(x) for x in expected_uv)) == [0, 1]
+    assert gp_refusals(unimp) == []
+
+
+TILE = 16
+
+
+def block_shifts(mali_dump, gp_job):
+    """Tiles per block, as log2 across and down, from the block_step command of a GP job's PLBU list."""
+    (step,) = [c.first for c in gp_job.plbu if mali_dump.plbu_name(c) == "block_step"]
+    return step & 0xFFFF, (step >> 16) & 0xFFF
+
+
+def covers(corners, x, y):
+    """True when the point is inside the triangle or on its edges (either winding)."""
+    (ax, ay), (bx, by), (cx, cy) = corners
+    sides = [(bx - ax) * (y - ay) - (by - ay) * (x - ax), (cx - bx) * (y - by) - (cy - by) * (x - bx),
+             (ax - cx) * (y - cy) - (ay - cy) * (x - cx)]  # fmt: skip
+    return all(v >= 0 for v in sides) or all(v <= 0 for v in sides)
+
+
+def check_tile_lists(mali_dump, pp, shifts):
+    """Tile lists of a PP job snapshot, checked against the triangles they name, from their positions in memory:
+    every tile where a triangle covers a pixel centre reaches it, and no tile reaches one whose bounding box misses
+    the tile's whole block. Returns the tile lists and the corners of each triangle."""
+    tiles = mali_dump.tile_lists(pp)
+    corners = {}
+    for t in {t for triangles in tiles.values() for t in triangles}:
+        corners[t] = [struct.unpack("<2f", pp.read(t.positions + 16 * v, 8)) for v in t.vertices]
+    width, height = TILE << shifts[0], TILE << shifts[1]
+    for (x, y), triangles in tiles.items():
+        bx, by = (x >> shifts[0]) * width, (y >> shifts[1]) * height
+        for t, c in corners.items():
+            xs, ys = [p[0] for p in c], [p[1] for p in c]
+            hit = any(covers(c, x * TILE + i + 0.5, y * TILE + j + 0.5) for i in range(TILE) for j in range(TILE))
+            assert t in triangles or not hit, (x, y, t)
+            near = min(xs) <= bx + width and max(xs) >= bx and min(ys) <= by + height and max(ys) >= by
+            assert t not in triangles or near, (x, y, t)
+    return tiles, corners
+
+
+def tile_calls(mali_dump, pp):
+    """Polygon list addresses that each tile of a PP job's render list calls, by tile (x, y)."""
+    va = mali_dump.pp_job(pp).frame["render_list"]
+    calls, tile = {}, None
+    while (words := pp.words(va, 2))[1] != mali_dump.PP_CMD_END:
+        low, high = words
+        if high & 0xFF000000 == mali_dump.PP_CMD_TILE:
+            tile = (high & 0xFF, (high >> 8) & 0xFF)
+        elif high == mali_dump.PP_CMD_CALL:
+            calls.setdefault(tile, []).append(mali_dump.call_target(low))
+        va += 8
+    return calls
+
+
+def test_nngnavi_tiles_reach_the_triangles_under_them(nngnavi_gpu):
+    """The PLBU bins nngnavi's first job: its PP job's render list names the 50 x 30 tiles, each calls its block's
+    polygon list, and through them every tile reaches the two triangles of the full-screen draw; the six triangles
+    of the three quads reach the tiles under them and no tile far from them."""
+    work, _, unimp, _ = nngnavi_gpu
+    mali_dump, job = first_gp_job(work)
+    snapshots = sorted((work / "dump").glob("job-*.bin"))
+    pp = mali_dump.load(snapshots[1])
+    shifts = block_shifts(mali_dump, job)
+    tiles, corners = check_tile_lists(mali_dump, pp, shifts)
+    assert sorted(tiles) == [(x, y) for x in range(50) for y in range(30)]
+    (table,) = [c.first for c in job.plbu if mali_dump.plbu_name(c) == "block_table"]
+    (block_w,) = [c.first for c in job.plbu if mali_dump.plbu_name(c) == "block_stride"]
+    blocks = pp.words(table, block_w * ((30 + (1 << shifts[1]) - 1) >> shifts[1]))
+    assert tile_calls(mali_dump, pp) == {
+        (x, y): [blocks[(y >> shifts[1]) * block_w + (x >> shifts[0])]] for x, y in tiles
+    }
+    assert len(corners) == 6
+    full = [t for t, c in corners.items() if {round(x) for x, _ in c} | {round(y) for _, y in c} <= {0, 480, 800}]
+    assert len(full) == 2
+    assert all(set(full) <= set(triangles) for triangles in tiles.values())
     assert gp_refusals(unimp) == []
 
 
@@ -1070,6 +1145,28 @@ def test_gltest_vertex_shaders_write_window_positions(gltest_gpu):
     )
     assert flat(vectors_at(jobs[5], uv.va, uv.stride, 4, 2)) == pytest.approx(GLTEST_QUAD_UV)
     assert gp_refusals((image.parent / "unimp.log").read_text(errors="replace")) == []
+
+
+def test_gltest_tiles_reach_each_scene_triangles(gltest_gpu):
+    """Scene 1 draws nothing: its tiles reach no triangle. Scene 2's triangle reaches the tiles under it; scene 3's
+    strip gives two triangles, (0, 1, 2) then (2, 1, 3), that together reach every tile."""
+    _, jobs, _, _, _ = gltest_gpu
+    mali_dump = load_tool("mali_dump")
+    lists = [
+        check_tile_lists(mali_dump, pp, block_shifts(mali_dump, mali_dump.gp_job(gp)))
+        for gp, pp in zip(jobs[0::2], jobs[1::2], strict=True)
+    ]
+    assert [len(tiles) for tiles, _ in lists] == [50 * 30] * 3
+    assert lists[0][1] == {}
+    ((triangle, corners),) = lists[1][1].items()
+    expected = sorted(
+        tuple(window(x, y)[:2]) for x, y in zip(GLTEST_TRIANGLE[0::2], GLTEST_TRIANGLE[1::2], strict=True)
+    )
+    assert flat(sorted(corners)) == pytest.approx(flat(expected))
+    assert sum(triangle in triangles for triangles in lists[1][0].values()) < 50 * 30
+    strip = sorted(lists[2][1], key=lambda t: t.vertices)
+    assert [t.vertices for t in strip] == [(0, 1, 2), (2, 1, 3)]
+    assert all(set(strip) <= set(triangles) for triangles in lists[2][0].values())
 
 
 @pytest.mark.skipif(not LIMA_DISASM.is_file(), reason="Lima's disassembler not built")
