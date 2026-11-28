@@ -63,15 +63,23 @@ state of the cable (3 s absent, then 1 s present): no restart loop.
 
 ## Upload
 
-- Networks: a **phone hotspot** (`HOTSPOT_SSID`, joined through Tailscale with MicroLink, `main/tailnet.c`) and up to
-  4 known Wi-Fi networks, the strongest one joined. **A known network always comes before the hotspot**, which is only
-  used as a fallback. Both send the same thing: everything waiting in the archive, whatever its age.
+- Networks: a **phone hotspot** (`HOTSPOT_SSID`) and up to 4 known Wi-Fi networks, the strongest one joined. **A known
+  network comes before the hotspot**, which is only used as a fallback. Both send the same thing: everything waiting
+  in the archive, whatever its age.
+- **Always through Tailscale** (MicroLink, `main/tailnet.c`): on a known Wi-Fi as on the hotspot, the board reaches
+  the NAS at its tailnet address (`TS_URL`), so a known network need not share the NAS's LAN. The provisioned
+  `INGEST_URL` is only used, directly, by a board without Tailscale settings or built without MicroLink; a tunnel that
+  fails never falls back to it.
+- A session over a known network that fails (Wi-Fi, tunnel or NAS) sets known networks aside for 10 min
+  (`TN_KNOWN_RETRY_MS`): the hotspot takes over meanwhile, instead of the same network being joined again at every
+  scan.
 - Scan when there is a reason to connect (capture in progress or to send, status to report, time to get): every 30 s,
   and immediately when a capture closes. Hotspot configured and capture in progress: every 5 s during the first
   3 minutes of the capture (a hotspot is only visible briefly), then every 15 s. Connected to the hotspot, the board
-  looks for a known network every 30 s and joins it as soon as it appears, capture in progress or not (arriving home).
+  looks for a known network every 30 s and joins it as soon as it appears, capture in progress or not (arriving
+  home), unless known networks are set aside.
 - On every connection: time (`GET /api/health`), polling list, settings (`GET /api/config`, next section), then the archive **from the oldest sector to the
-  newest** (`PUT /api/archive`, chunks of 64 sectors, 16 over the hotspot, SHA-256 hash; marked as sent only when the
+  newest** (`PUT /api/archive`, chunks of 16 sectors through the tunnel, 64 directly, SHA-256 hash; marked as sent only when the
   NAS returns the same one). Once caught up during a capture, sectors go out as they come, once per second: that is
   the live view, nothing more. The NAS refuses a chunk: new attempt in 10 min. Format: `../docs/protocols.md`.
 - `POST /api/device`: board status, every 30 s during a lasting connection (`state: uploading`, `upload_done`,
@@ -150,7 +158,7 @@ PATH=$HOME/.espressif/python_env/idf6.0_py3.12_env/bin:$PATH python firmware/too
 provisioned on the OBD port, ignition off.
 
 Hotspot components: `.venv/bin/python firmware/tools/fetch_tailnet.py` (pinned versions, hashes checked, in
-`~/.cache/voiture-ecu/third_party/`). Without them, the firmware still builds, uploading over known Wi-Fi only. After
+`~/.cache/voiture-ecu/third_party/`). Without them, the firmware still builds, uploading directly to `INGEST_URL` over known Wi-Fi only. After
 changing `sdkconfig.defaults`: `rm ~/.cache/voiture-ecu/firmware-build-wican/sdkconfig`, otherwise it is ignored. Flashing
 only writes 0x0, 0x8000 and 0x10000: neither NVS nor archive.
 

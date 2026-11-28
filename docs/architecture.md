@@ -70,7 +70,7 @@ flowchart TB
 
     subgraph B["B. Board alone"]
         B1["Standalone recorder<br/>whole bus, unfiltered"] --> B2["Archive<br/>microSD or internal memory"]
-        B2 --> B3["PUT /api/archive<br/>oldest first, known Wi-Fi or hotspot"]
+        B2 --> B3["PUT /api/archive<br/>oldest first, known Wi-Fi or hotspot,<br/>through Tailscale"]
     end
 
     BUS --> A1
@@ -552,7 +552,7 @@ flowchart TB
     end
 
     subgraph NET["net_task: core 0, priority 4"]
-        SCAN["Scan<br/>every 30 s, 5 s at the start of a capture"] --> PICK["Strongest known network,<br/>otherwise hotspot through Tailscale"]
+        SCAN["Scan<br/>every 30 s, 5 s at the start of a capture"] --> PICK["Strongest known network,<br/>otherwise hotspot;<br/>Tailscale on both"]
         PICK --> SESSION["Time, polling list,<br/>archive oldest first, status"]
     end
 
