@@ -154,11 +154,11 @@ is given back by destroying the panel, never by naming another window. Its files
 For the virtual unit with `mali=on`, as `System\UpgradeManager.exe` on a small eMMC image. It loads the unit's
 `libEGL.dll` and `libGLESv2.dll` (ROM modules) with `LoadLibraryW` and looks up every entry point with
 `GetProcAddressW`; the unit's GL functions take their `float` arguments in integer registers, as the soft-float
-build passes them. It takes the config with exactly 5, 6 and 5 colour bits and no alpha (`eglChooseConfig` sorts
+build passes them. It takes the first config with exactly 5, 6 and 5 colour bits, no alpha and a depth buffer (`eglChooseConfig` sorts
 the configs with more colour bits first, and an 8-8-8-8 config would give a 24-bit overlay that the PP's 16-bit
 frames do not fill), then enables LCD overlay plane 2, which EGL renders into, through the display driver's
 `LCD_OVERLAY_ENABLE` escape (`ExtEscape` code `0x229C44`, input the plane number), as nothing else does when the
-program runs alone. On a full-screen window surface (OpenGL ES 2.0 context) it renders three scenes, one
+program runs alone. On a full-screen window surface (OpenGL ES 2.0 context) it renders five scenes, one
 `eglSwapBuffers` each:
 
 | Scene | Clear colour (r, g, b) | Drawn |
@@ -166,9 +166,14 @@ program runs alone. On a full-screen window surface (OpenGL ES 2.0 context) it r
 | 1 | 0.8, 0.4, 0.2 | nothing |
 | 2 | 0.1, 0.2, 0.6 | triangle `(-0.5, -0.5)`, `(0.5, -0.5)`, `(0, 0.5)` in clip space, colour `(0.2, 0.9, 0.4)` from a uniform |
 | 3 | 0.4, 0.6, 0.8 | full-screen quad (triangle strip), texture coordinates 0 to 1, 2 x 2 RGBA texture (red, green; blue, white), nearest |
+| 4 | 0.6, 0.2, 0.4 | depth cleared too, test `LEQUAL`: left half at z -0.5 `(1, 0.25, 0)` and full screen at 0.5 `(0, 0.75, 0)`, both writing their depth; then, without depth writes, full screen at 0 `(1, 1, 1)` and at 0.2 `(0.125, 0.5, 1)`, both passing on the right only |
+| 5 | 0.2, 0.8, 0.6 | depth cleared too (scene 4 wrote it), then scene 3's quad with linear filtering |
 
 Positions are in clip space with no matrix, and the clear colours differ, so a GPU job snapshot tells its scene by
-its PP clear colour. The program does no float arithmetic (no runtime library for it). With a file
+its PP clear colour. Scene 4 leaves the near quad's colour on the left and the last quad's on the right, which passes
+only because the quad before it did not write its depth. Scene 5 clears the depth buffer too: without that, after
+scene 4, libMali adds a draw of its own to the frame (PLBU mode 15, a vertex shader with a pass operation, which the
+GP model does not run) and the frame's PP job keeps scene 4's clear colour. The program does no float arithmetic (no runtime library for it). With a file
 `gltest.readback` next to it, each frame is read back with `glReadPixels` before its swap and written as
 `scene-N.rgba` (RGBA, bottom line first), with the centre pixel in the log. With a file `gltest.hold` next to it,
 the program logs `scene N held` after each swap and waits for a tap (`WM_LBUTTONDOWN`) before the next scene, so
@@ -341,15 +346,19 @@ not fit is left out of that block. Another draw, an unknown command or unmapped 
 (`medianav: mali gp plbu list: ...`). The commands `0xa00001xx` and `0xd0000000` that end the unit's lists are
 skipped.
 A PP job walks its render list (`vm/mali_pp.c`): each tile starts in the frame's clear colour, then the polygon
-lists it calls are run in order. A draw state command names the render state, kept in a cache of 32 per job, and
+lists it calls are run in order; its depth buffer (24 bits per pixel) starts at the frame's clear depth. A draw state command names the render state, kept in a cache of 32 per job, and
 the positions; each triangle covers the pixels whose centre is inside it (an edge owns a centre on it when it goes down,
-or left when flat), with one sample per pixel even when the render state asks for multisampling. For each covered
-pixel the single varying is interpolated and the fragment shader runs (`vm/mali_fs.c`): varying loads, 2D texture
-loads (BGR 565 or RGBA 8888 in 16 x 16 blocks, texel order as Mesa's `pan_tiling.c`, nearest, clamp to edge), vec4 uniform loads (16-bit floats), vec4
+or left when flat), with one sample per pixel even when the render state asks for multisampling. With the depth test
+`LEQUAL` (render state word 3, near and far clipping off), a covered pixel whose depth (the positions' window z,
+interpolated, clamped to 0 to 1) is greater than the buffer's is left out; with `ALWAYS` none is; the depth is
+written after blending when the word asks for it. For each pixel left in, the single varying is interpolated and the
+fragment shader runs (`vm/mali_fs.c`): varying loads, 2D texture
+loads (BGR 565 or RGBA 8888 in 16 x 16 blocks, texel order as Mesa's `pan_tiling.c`, nearest or linear without
+mipmaps, clamp to edge), vec4 uniform loads (16-bit floats), vec4
 multiply and accumulator move with swizzles, absolute value and negation. Its colour register is blended into the
 tile with ADD and the factors ZERO, ONE, SRC_ALPHA or ONE_MINUS_SRC_ALPHA. The tile is then written, each channel
 rounded to 8 bits and cut to 5-6-5 without dithering, into each colour write-back unit in B5G6R5 linear format,
-through the Mali MMU. Anything else in a render state (depth or stencil test, alpha test, other blend equations or
+through the Mali MMU. Anything else in a render state (other depth functions, clipping or offset, stencil test, alpha test, other blend equations or
 factors, more varyings) or a shader (other units or operations) leaves that draw out with one line naming it
 (`medianav: mali pp render state 0x...: ..., draw left out`); an unknown render list or polygon list command,
 unmapped memory or another kind of write-back unit is logged too (`medianav: mali pp render list: ...`,
@@ -431,16 +440,19 @@ matrix in their uniforms (the first draw at the screen corners) and their textur
 render list reaches, through each tile's block, the triangles under that tile (every tile those of the full-screen
 draw, no tile one whose bounding box misses its block); `gltest.exe` as
 `System\UpgradeManager.exe` with `mali=on,mali-dump` compiles and links its programs and gives one GP job then one PP
-job per scene: PP jobs clear to each scene's colour and draw its triangle or quad into three different RGB565 draw
-buffers of the LCD pool, the GP
+job per scene: PP jobs clear to each scene's colour and to depth 1.0 and draw into three RGB565 draw
+buffers of the LCD pool in turn, the GP
 jobs hold the triangle corners, the triangle's colour in the fragment uniforms, the quad's corners and texture
-coordinates and the texture's texels, the vertex shaders write the window positions of the corners and the quad's
+coordinates and the texture's texels, scene 4's render states the depth words `0x37` (`LEQUAL`, depth written)
+and `0x36` (not written), scene 5's texture descriptor linear filtering and no draw before its quad, the vertex
+shaders write the window positions of the corners (with scene 4's z as a window depth from 0 to 1) and the quad's
 texture coordinates, the tiles reach no triangle in scene 1, the triangle under them in scene 2 and the two
 triangles of the strip in scene 3, Lima reads both fragment shaders, and with `gltest.readback` the jobs and their
-targets stay the same and the three frames are written as the unit's `glReadPixels` returns them, bottom line
+targets stay the same and the five frames are written as the unit's `glReadPixels` returns them, bottom line
 first, each equal to the scene computed from its own constants (clear colour, then the triangle over the pixel
-centres inside it, or the texture's four quarters); with `gltest.hold`, the screen shows each scene over the whole
-panel and the draw buffer holds it in 5-6-5, a different buffer per scene. The tests that write to the eMMC check that no DDMA
+centres inside it, the texture's four quarters, scene 4's halves through the depth test, or the texture filtered
+linearly); with `gltest.hold`, the screen shows each scene over the whole
+panel and the draw buffer holds it in 5-6-5. The tests that write to the eMMC check that no DDMA
 interrupt merged into another. They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
 `~/.cache/voiture-ecu/`) exist; the eMMC boot also needs the MIPS build of `hello.exe` (`MEDIANAV_HELLO`) and mtools, the MICOM test that of
 `micomtest.exe` (`MEDIANAV_MICOMTEST`), the disk test that of `disktest.exe` (`MEDIANAV_DISKTEST`), the GL scenes that of `gltest.exe`
@@ -448,14 +460,14 @@ interrupt merged into another. They are skipped unless `MEDIANAV_QEMU` and `MEDI
 `tests/test_medianav_micom.py` the frames and tables of `vm/micom.py`, `tests/test_medianav_mali.py` the snapshots
 of `vm/mali_dump.py`, `tests/test_medianav_libvirt.py` the domain, `tests/test_medianav_gltest.py` `gltest.exe` under
 `tools/cerun.py` with emulated GL libraries (missing library or export, each EGL step from `eglInitialize` to
-`eglMakeCurrent`, no 5-6-5 config, overlay refused, shader compile and program link, GL error after a scene, failed
+`eglMakeCurrent`, no 5-6-5 config with a depth buffer, overlay refused, shader compile and program link, GL error after a scene, failed
 swap, hold mode and its message queue ending), and `tests/test_medianav_mali.py` also builds
 `tests/medianav_host/mali_pp_test.c` with AddressSanitizer against `vm/mali_pp.c` and `vm/mali_fs.c` (tiles written
 where the render list puts them, unknown command, unmapped list or target, write-back units left out, a quad blended
 at half alpha over the clear colour with each pixel of a shared edge, slanted or flat, drawn once in either winding,
-a flat and a textured quad (vec2 or vec4 coordinates, with or without the multisample bits), each refused render state word, polygon list errors, unmapped vertices, degenerate triangles, more
+a flat and a textured quad (vec2 or vec4 coordinates, with or without the multisample bits), depth tests `LEQUAL` and `ALWAYS` with and without writes, against the clear depth and its low 24 bits, depths beyond the near and far planes, each refused render state word, polygon list errors, unmapped vertices, degenerate triangles, more
 render states than the job's cache holds), `tests/medianav_host/mali_fs_test.c` against `vm/mali_fs.c` (16-bit
-floats, texel order and clamping, 5-6-5 texels, shaders written field by field, every refused field and table) and
+floats, texel order and clamping, 5-6-5 texels, linear filtering between texel centres, at the edges and for NaN, shaders written field by field, every refused field and table) and
 `tests/medianav_host/mali_gp_test.c` against `vm/mali_gp.c` (each operation and source of the shader interpreter on
 instructions written field by field, refused instructions, a VS list of two draws, its state and stream errors) and
 `tests/medianav_host/mali_plbu_test.c` against `vm/mali_plbu.c` (triangles, strip and indexed draws binned into

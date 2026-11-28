@@ -36,6 +36,8 @@
 #define TTABLE (DATA_VA + 0x3300)
 #define DESC (DATA_VA + 0x3340)
 #define TEXELS (DATA_VA + 0x4000)
+/* Per-draw uniform table and data of the depth cases. */
+#define DRAW_UTABLE(n) (DATA_VA + 0x5000 + 0x20 * (n))
 
 /* Blend words: gltest's (ADD, ONE, ZERO), nngnavi's (ADD, SRC_ALPHA, ONE_MINUS_SRC_ALPHA), a SUBTRACT. */
 #define BLEND_REPLACE 0xfc3b1ad2u
@@ -349,6 +351,17 @@ static MaliPpStats run_job(uint32_t clear)
     return mali_pp_run(regs, &memory);
 }
 
+/* A job with a clear depth; prints the pixels its depth test left out, then the histogram. */
+static void run_depth_job(uint32_t clear, uint32_t clear_depth)
+{
+    uint32_t regs[MALI_PP_REGS];
+    job(regs, TARGET_VA, clear);
+    regs[MALI_PP_FRAME_CLEAR_DEPTH / 4] = clear_depth;
+    MaliPpStats stats = mali_pp_run(regs, &memory);
+    printf("  depth failed %u\n", stats.depth_failed);
+    histogram(stats);
+}
+
 static void clear_cases(void)
 {
     uint32_t regs[MALI_PP_REGS];
@@ -539,6 +552,69 @@ static void quad_cases(void)
     histogram(run_job(0xff000000u));
 }
 
+/* Draw n of a depth case: render state RSW(n) with the depth word, its own flat colour (16-bit floats) and a
+ * rectangle from (x0, y0) to (x1, y1) at depth z, as positions n * 4 to n * 4 + 3. */
+static void depth_draw(unsigned n, uint32_t depth, const uint16_t *rgba, float x0, float y0, float x1, float y1,
+                       float z)
+{
+    render_state(RSW(n), BLEND_REPLACE, false);
+    put32(RSW(n) + 4 * 3, depth);
+    /* Word 10 as libMali writes it for a draw without varyings: 1 with a depth test, else 0. */
+    put32(RSW(n) + 4 * 10, (depth >> 1 & 7) != 7);
+    put32(RSW(n) + 4 * 11, DRAW_UTABLE(n));
+    put32(DRAW_UTABLE(n), DRAW_UTABLE(n) + 8);
+    put32(DRAW_UTABLE(n) + 8, rgba[0] | (uint32_t)rgba[1] << 16);
+    put32(DRAW_UTABLE(n) + 12, rgba[2] | (uint32_t)rgba[3] << 16);
+    const float corner[4][2] = {{x0, y1}, {x1, y1}, {x0, y0}, {x1, y0}};
+    for (unsigned i = 0; i < 4; i++) {
+        position(4 * n + i, corner[i][0], corner[i][1]);
+        putf(POSITIONS + 16 * (4 * n + i) + 8, z);
+    }
+    state(RSW(n), POSITIONS + 64 * n);
+    triangle(0, 1, 2);
+    triangle(2, 1, 3);
+}
+
+static const uint16_t RED[4] = {0x3c00, 0, 0, 0x3c00}, GREEN[4] = {0, 0x3c00, 0, 0x3c00},
+                      BLUE[4] = {0, 0, 0x3c00, 0x3c00}, WHITE[4] = {0x3c00, 0x3c00, 0x3c00, 0x3c00};
+
+static void depth_cases(void)
+{
+    /* LEQUAL with writes: the red left half at 0.25 hides the green frame at 0.75 there. Without writes: the white
+     * frame at 0.5 shows on the right only and leaves the depth at 0.75 there, so the blue frame at 0.6 passes on the
+     * right too (it would fail against 0.5 had the white frame written its depth). Left red, right blue. */
+    start("depth test");
+    plist(PLIST(0));
+    depth_draw(0, 0x37, RED, 0, 0, 24, HEIGHT, 0.25f);
+    depth_draw(1, 0x37, GREEN, 0, 0, WIDTH, HEIGHT, 0.75f);
+    depth_draw(2, 0x36, WHITE, 0, 0, WIDTH, HEIGHT, 0.5f);
+    depth_draw(3, 0x36, BLUE, 0, 0, WIDTH, HEIGHT, 0.6f);
+    end();
+    frame_calling(PLIST(0));
+    run_depth_job(0xff000000u, 0x00ffffffu);
+
+    /* ALWAYS with writes: green at 0.9 everywhere; red beyond the far plane (1.5, clamped to 1) fails; blue at 0.9
+     * passes, equal depths passing LEQUAL. */
+    start("depth always");
+    plist(PLIST(0));
+    depth_draw(0, 0x3f, GREEN, 0, 0, WIDTH, HEIGHT, 0.9f);
+    depth_draw(1, 0x37, RED, 0, 0, WIDTH, HEIGHT, 1.5f);
+    depth_draw(2, 0x36, BLUE, 0, 0, WIDTH, HEIGHT, 0.9f);
+    end();
+    frame_calling(PLIST(0));
+    run_depth_job(0xff000000u, 0x00ffffffu);
+
+    /* Clear depth 0, only its low 24 bits used: red in front of the near plane (-0.5, clamped to 0) passes, green at
+     * 0.25 fails. */
+    start("depth cleared to 0");
+    plist(PLIST(0));
+    depth_draw(0, 0x36, RED, 0, 0, WIDTH, HEIGHT, -0.5f);
+    depth_draw(1, 0x36, GREEN, 0, 0, WIDTH, HEIGHT, 0.25f);
+    end();
+    frame_calling(PLIST(0));
+    run_depth_job(0xff000000u, 0xff000000u);
+}
+
 /* One tile, one draw whose render state word `word` is set to value; the draw is refused. */
 static void refused_word(const char *name, unsigned word, uint32_t value, bool textured)
 {
@@ -567,7 +643,9 @@ static void refusals(void)
     refused_word("colour mask", 2, (BLEND_REPLACE & 0x0fffffffu) | 0x70000000u, false);
     refused_word("constant colour factor", 2, (BLEND_REPLACE & ~(0x1fu << 6)) | 0x02u << 6, false);
     refused_word("constant alpha factor", 2, (BLEND_OVER & ~(0xfu << 16)) | 0x2u << 16, false);
-    refused_word("depth test", 3, 0x3f, false);
+    refused_word("depth function", 3, 0x3d, false);
+    refused_word("depth clipping", 3, 0x0f, false);
+    refused_word("depth offset", 3, 0x00010036, false);
     refused_word("stencil", 5, 0xff000007u, false);
     refused_word("stencil back", 6, 0, false);
     refused_word("alpha reference", 7, 0x00800000u, false);
@@ -575,7 +653,7 @@ static void refusals(void)
     refused_word("colour register copies", 8, 0x1000f807u, false);
     refused_word("colour register 12", 8, 0xccccf807u, false);
     refused_word("second colour output", 13, 0x10000080u, false);
-    refused_word("varyings without address", 10, 1, false);
+    refused_word("varyings without address", 10, 2, false);
     refused_word("two varyings", 10, 1 | 1u << 3, true);
     refused_word("16-bit varyings", 10, 3, true);
     refused_word("varyings misaligned", 15, VARYINGS | 4, true);
@@ -699,6 +777,7 @@ int main(void)
            mali_pp_colour565(colours[2]));
     clear_cases();
     quad_cases();
+    depth_cases();
     refusals();
     polygon_list_cases();
     cache_case();

@@ -309,12 +309,16 @@ static bool load_texture(MaliTexture *t, const Context *c, unsigned n, uint32_t 
     if (layout != MALI_TEX_LAYOUT_BLOCKS) {
         return fail(c->why, c->len, "texture %u: layout %u not modelled", n, layout);
     }
-    /* 2D, normalised coordinates, no stride, one level, nearest filtering both ways, clamp to edge on s and t. */
+    /* 2D, normalised coordinates, no stride, one level, the same filtering both ways (bits 75 and 76: nearest when
+     * set, linear when clear; with one level, magnification and minification then need no level of detail), clamp
+     * to edge on s and t. */
+    unsigned filter = bits(d, 75, 2);
     if (bits(d, 39, 1) || bits(d, 41, 1) || bits(d, 42, 2) != 1 || bits(d, 44, 25) || bits(d, 72, 3) ||
-        bits(d, 75, 2) != 3 || bits(d, 77, 6) != 011) {
+        (filter != 0 && filter != 3) || bits(d, 77, 6) != 011) {
         return fail(c->why, c->len, "texture %u: sampling words %08x %08x %08x not modelled", n, d[1], d[2], d[3]);
     }
     t->format = format;
+    t->linear = filter == 0;
     t->width = bits(d, 86, 13);
     t->height = bits(d, 99, 13);
     t->texels = bits(d, 192 + 30, 26) << 6;
@@ -378,9 +382,9 @@ static unsigned nearest(float coordinate, unsigned size)
     return scaled >= (float)size ? size - 1 : (unsigned)scaled;
 }
 
-bool mali_texture_fetch(const MaliTexture *texture, float u, float v, const MaliMemory *mem, float out[4])
+/* Texel at (x, y), converted to floats. */
+static bool fetch_texel(const MaliTexture *texture, unsigned x, unsigned y, const MaliMemory *mem, float out[4])
 {
-    unsigned x = nearest(u, texture->width), y = nearest(v, texture->height);
     unsigned blocks_per_row = (texture->width + TEX_BLOCK - 1) / TEX_BLOCK;
     unsigned index = ((y / TEX_BLOCK) * blocks_per_row + x / TEX_BLOCK) * TEX_BLOCK * TEX_BLOCK +
                      interleave(x % TEX_BLOCK, y % TEX_BLOCK);
@@ -401,6 +405,51 @@ bool mali_texture_fetch(const MaliTexture *texture, float u, float v, const Mali
     }
     for (unsigned i = 0; i < 4; i++) {
         out[i] = (float)p[i] / 255.0f;
+    }
+    return true;
+}
+
+/* Linear filtering along one axis: the texel left of the sample point (texel centres at n + 0.5), the one right of
+ * it and the weight of the right one, both texels clamped to the edge (NaN goes to the first texel). */
+static void linear(float coordinate, unsigned size, unsigned *first, unsigned *second, float *weight)
+{
+    float scaled = coordinate * (float)size - 0.5f;
+    if (!(scaled > 0.0f)) {
+        *first = *second = 0;
+        *weight = 0.0f;
+        return;
+    }
+    if (scaled >= (float)(size - 1)) {
+        *first = *second = size - 1;
+        *weight = 0.0f;
+        return;
+    }
+    float base = floorf(scaled);
+    *first = (unsigned)base;
+    *second = *first + 1;
+    *weight = scaled - base;
+}
+
+bool mali_texture_fetch(const MaliTexture *texture, float u, float v, const MaliMemory *mem, float out[4])
+{
+    if (!texture->linear) {
+        return fetch_texel(texture, nearest(u, texture->width), nearest(v, texture->height), mem, out);
+    }
+    unsigned x[2], y[2];
+    float wx, wy, texel[2][2][4];
+    linear(u, texture->width, &x[0], &x[1], &wx);
+    linear(v, texture->height, &y[0], &y[1], &wy);
+    for (unsigned j = 0; j < 2; j++) {
+        for (unsigned i = 0; i < 2; i++) {
+            if (!fetch_texel(texture, x[i], y[j], mem, texel[j][i])) {
+                return false;
+            }
+        }
+    }
+    for (unsigned c = 0; c < 4; c++) {
+        float top = texel[0][0][c] + (texel[0][1][c] - texel[0][0][c]) * wx;
+        float bottom = texel[1][0][c] + (texel[1][1][c] - texel[1][0][c]) * wx;
+        out[c] = top + (bottom - top) * wy;
     }
     return true;
 }

@@ -22,8 +22,9 @@
  *
  * Textures: Lima's lima_tex_desc. Formats BGR 565 (0x0e) and RGBA 8888 (0x16, swap_r_b set: R, G, B, A in memory),
  * layout 3 (16 x 16 blocks, row after row; inside a block, the texel at (x, y) is number
- * sum over bit i of ((x_i ^ y_i) << 2i | y_i << (2i + 1)), as Panfrost's u-interleaved tiling), 2D, nearest
- * filtering both ways, clamp to edge, one level.
+ * sum over bit i of ((x_i ^ y_i) << 2i | y_i << (2i + 1)), as Panfrost's u-interleaved tiling), 2D, nearest or
+ * linear filtering (the same both ways), clamp to edge, one level. Linear filtering weighs the four texels around
+ * the sample point in single precision; the hardware's weights are not documented.
  */
 #ifndef MALI_FS_H
 #define MALI_FS_H
@@ -75,6 +76,7 @@ typedef struct MaliFsInstr {
 typedef struct MaliTexture {
     uint32_t texels;
     unsigned format, width, height;
+    bool linear; /* linear filtering (else nearest) */
 } MaliTexture;
 
 typedef struct MaliFsDraw {
@@ -96,7 +98,8 @@ bool mali_fs_load(MaliFsDraw *draw, const uint32_t *rsw, unsigned varying_count,
 bool mali_fs_run(const MaliFsDraw *draw, const float (*varyings)[4], unsigned colour_reg, const MaliMemory *mem,
                  float out[4], char *why, size_t why_len);
 
-/* One texel of a texture, RGBA from 0 to 1, coordinates clamped to the edge. False when it is not mapped. */
+/* The texture sampled at (u, v), RGBA from 0 to 1, nearest or linear, coordinates clamped to the edge. False when
+ * a texel is not mapped. */
 bool mali_texture_fetch(const MaliTexture *texture, float u, float v, const MaliMemory *mem, float out[4]);
 
 /* A 16-bit float (IEEE half precision) as a float. */

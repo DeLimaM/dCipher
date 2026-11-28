@@ -18,13 +18,21 @@ MEDIANAV = Path(__file__).resolve().parents[1]
 MODULE = "\\MD\\gltest.exe"
 LOG = "\\MD\\gltest.log"
 EGL_WIDTH, EGL_HEIGHT = 0x3057, 0x3056
-EGL_ALPHA_SIZE, EGL_BLUE_SIZE, EGL_GREEN_SIZE, EGL_RED_SIZE = 0x3021, 0x3022, 0x3023, 0x3024
+EGL_ALPHA_SIZE, EGL_BLUE_SIZE, EGL_GREEN_SIZE, EGL_RED_SIZE, EGL_DEPTH_SIZE = 0x3021, 0x3022, 0x3023, 0x3024, 0x3025
 GL_TRIANGLES, GL_TRIANGLE_STRIP = 4, 5
+GL_LEQUAL, GL_DEPTH_TEST, GL_NEAREST, GL_LINEAR = 0x0203, 0x0B71, 0x2600, 0x2601
+GL_TEXTURE_MAG_FILTER, GL_TEXTURE_MIN_FILTER = 0x2800, 0x2801
+GL_DEPTH_BUFFER_BIT, GL_COLOR_BUFFER_BIT = 0x0100, 0x4000
 LCD_OVERLAY_ENABLE, OGL_PLANE = 0x229C44, 2
 WM_LBUTTONDOWN, WM_QUIT = 0x0201, 0x0012
-# Configs that the emulated eglChooseConfig returns, more colour bits first as the unit's libEGL sorts them.
-CONFIGS = {0xC1: {EGL_RED_SIZE: 8, EGL_GREEN_SIZE: 8, EGL_BLUE_SIZE: 8, EGL_ALPHA_SIZE: 8},
-           0xC0: {EGL_RED_SIZE: 5, EGL_GREEN_SIZE: 6, EGL_BLUE_SIZE: 5, EGL_ALPHA_SIZE: 0}}  # fmt: skip
+# Configs that the emulated eglChooseConfig returns, more colour bits first then fewer depth bits first, as EGL sorts
+# them.
+CONFIGS = {
+    0xC1: {EGL_RED_SIZE: 8, EGL_GREEN_SIZE: 8, EGL_BLUE_SIZE: 8, EGL_ALPHA_SIZE: 8, EGL_DEPTH_SIZE: 16},
+    0xC2: {EGL_RED_SIZE: 5, EGL_GREEN_SIZE: 6, EGL_BLUE_SIZE: 5, EGL_ALPHA_SIZE: 0, EGL_DEPTH_SIZE: 0},
+    0xC0: {EGL_RED_SIZE: 5, EGL_GREEN_SIZE: 6, EGL_BLUE_SIZE: 5, EGL_ALPHA_SIZE: 0, EGL_DEPTH_SIZE: 16},
+}
+SCENES = (1, 2, 3, 4, 5)
 
 pytestmark = pytest.mark.skipif(
     not (all(shutil.which(t) for t in ("clang-20", "lld-link-20", "llvm-dlltool-20", "make", "qemu-system-mipsel"))),
@@ -139,6 +147,10 @@ def libraries(seen):
             "glViewport",
             "glClearColor",
             "glClear",
+            "glEnable",
+            "glDisable",
+            "glDepthFunc",
+            "glDepthMask",
             "glShaderSource",
             "glCompileShader",
             "glAttachShader",
@@ -193,35 +205,66 @@ def test_scenes_with_libraries_that_succeed(gltest):
     report, steps = run(gltest, libraries(seen))
     assert report.exit_code == 0
     assert steps[:5] == ["start", "readback off", "hold off", "entry points found", "egl 1.4"]
-    configs = steps.index("configs 2")
+    configs = steps.index("configs 3")
+    assert steps[configs - 1] == "depth bits 16"
     assert steps[configs + 1 : configs + 3] == ["overlay 2 enable 1", "surface 800x480"]
     assert "gl renderer Mali-200" in steps
     assert [s for s in steps if s.startswith("scene ")] == [
-        f"scene {n} {what}" for n in (1, 2, 3) for what in ("drawn", "swapped")
+        f"scene {n} {what}" for n in SCENES for what in ("drawn", "swapped")
     ]
     assert steps[-2:] == ["scenes done", "exit"]
+    # Each program is built once.
+    assert [s.split(":")[0] for s in steps if "linked" in s] == ["flat program linked 1", "textured program linked 1"]
     # Soft-float arguments in integer registers, then on the stack (glUniform4f's fifth word).
     assert [args[:4] for args in calls(report, "glClearColor")] == [
         floats(0.8, 0.4, 0.2, 1.0),
         floats(0.1, 0.2, 0.6, 1.0),
         floats(0.4, 0.6, 0.8, 1.0),
+        floats(0.6, 0.2, 0.4, 1.0),
+        floats(0.2, 0.8, 0.6, 1.0),
     ]
-    assert [args[1:5] for args in calls(report, "glUniform4f")] == [floats(0.2, 0.9, 0.4, 1.0)]
-    assert [args[:3] for args in calls(report, "glDrawArrays")] == [[GL_TRIANGLES, 0, 3], [GL_TRIANGLE_STRIP, 0, 4]]
-    assert [args[:5] for args in calls(report, "glVertexAttribPointer")] == [
+    assert [args[0] for args in calls(report, "glClear")] == [GL_COLOR_BUFFER_BIT] * 3 + [
+        GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT
+    ] * 2
+    assert [args[1:5] for args in calls(report, "glUniform4f")] == [
+        floats(0.2, 0.9, 0.4, 1.0),
+        floats(1.0, 0.25, 0.0, 1.0),
+        floats(0.0, 0.75, 0.0, 1.0),
+        floats(1.0, 1.0, 1.0, 1.0),
+        floats(0.125, 0.5, 1.0, 1.0),
+    ]
+    assert [args[:3] for args in calls(report, "glDrawArrays")] == [[GL_TRIANGLES, 0, 3]] + [
+        [GL_TRIANGLE_STRIP, 0, 4]
+    ] * 6
+    pointers = calls(report, "glVertexAttribPointer")
+    assert [args[:5] for args in pointers] == [
         [0, 2, 0x1406, 0, 8],
         [0, 2, 0x1406, 0, 16],
         [1, 2, 0x1406, 0, 16],
+        *[[0, 3, 0x1406, 0, 12]] * 4,
+        [0, 2, 0x1406, 0, 16],
+        [1, 2, 0x1406, 0, 16],
     ]
-    assert calls(report, "glVertexAttribPointer")[2][5] == calls(report, "glVertexAttribPointer")[1][5] + 8
+    assert pointers[2][5] == pointers[1][5] + 8 and pointers[8][5] == pointers[7][5] + 8
+    # Scene 4: depth test LEQUAL, the two far quads writing their depth, the last two not.
+    assert [args[0] for args in calls(report, "glEnable")] == [GL_DEPTH_TEST]
+    assert [args[0] for args in calls(report, "glDisable")] == [GL_DEPTH_TEST]
+    assert [args[0] for args in calls(report, "glDepthFunc")] == [GL_LEQUAL]
+    assert [args[0] for args in calls(report, "glDepthMask")] == [1, 0, 1]
+    assert [args[1:3] for args in calls(report, "glTexParameteri") if args[1] in (0x2800, 0x2801)] == [
+        [GL_TEXTURE_MIN_FILTER, GL_NEAREST],
+        [GL_TEXTURE_MAG_FILTER, GL_NEAREST],
+        [GL_TEXTURE_MIN_FILTER, GL_LINEAR],
+        [GL_TEXTURE_MAG_FILTER, GL_LINEAR],
+    ]
     assert seen["texels"] == bytes([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255])
-    # The exact 5-6-5 config, after the 8-8-8-8 one that comes first.
+    # The exact 5-6-5 config with a depth buffer, after the 8-8-8-8 one and the 5-6-5 one without depth.
     assert [args[:2] for args in calls(report, "eglCreateWindowSurface")] == [[1, 0xC0]]
     assert [args[:2] for args in calls(report, "eglCreateContext")] == [[1, 0xC0]]
     assert report.escapes == [(LCD_OVERLAY_ENABLE, struct.pack("<I", OGL_PLANE))]
     assert report.calls.index("eglMakeCurrent") < report.calls.index("ExtEscape") < report.calls.index("eglSwapBuffers")
     assert report.calls.count("GetDC") == report.calls.count("ReleaseDC")
-    assert len(calls(report, "eglSwapBuffers")) == 3
+    assert len(calls(report, "eglSwapBuffers")) == len(SCENES)
     assert not calls(report, "glReadPixels")
     assert report.calls.count("FreeLibrary") == 2
     assert report.calls.index("eglTerminate") < report.calls.index("DestroyWindow")
@@ -238,11 +281,11 @@ def test_readback_writes_each_scene_beside_the_program(gltest):
     report, steps = run(gltest, libs, {"\\MD\\gltest.readback": b""})
     assert report.exit_code == 0
     assert steps[1] == "readback on"
-    assert [s for s in steps if "centre" in s] == [f"scene {n} centre 123456ff" for n in (1, 2, 3)]
+    assert [s for s in steps if "centre" in s] == [f"scene {n} centre 123456ff" for n in SCENES]
     assert steps.index("scene 1 centre 123456ff") < steps.index("scene 1 swapped")
-    for n in (1, 2, 3):
+    for n in SCENES:
         assert len(report.files[f"\\MD\\scene-{n}.rgba"]) == 800 * 480 * 4
-    assert [args[:6] for args in calls(report, "glReadPixels")] == [[0, 0, 800, 480, 0x1908, 0x1401]] * 3
+    assert [args[:6] for args in calls(report, "glReadPixels")] == [[0, 0, 800, 480, 0x1908, 0x1401]] * len(SCENES)
 
 
 def test_readback_that_cannot_be_written_is_logged_and_the_scenes_go_on(gltest):
@@ -252,7 +295,7 @@ def test_readback_that_cannot_be_written_is_logged_and_the_scenes_go_on(gltest):
     report = cerun.run(gltest, [], MODULE, {"\\MD\\gltest.readback": b""}, conditions=conditions)
     steps = [line.split(" ", 1)[1] for line in report.files[LOG].decode().splitlines()]
     assert report.exit_code == 0
-    assert steps.count("readback: write failed") == 2
+    assert steps.count("readback: write failed") == len(SCENES) - 1
     assert steps.index("readback: write failed") > steps.index("scene 2 drawn")
     assert len(report.files["\\MD\\scene-1.rgba"]) == 800 * 480 * 4
     assert report.files["\\MD\\scene-2.rgba"] == b""
@@ -334,14 +377,17 @@ def test_gl_error_and_failed_swap(gltest):
     assert (report.exit_code, steps[-3]) == (4, "eglSwapBuffers failed, egl error 0x300d")
 
 
-def test_no_5_6_5_config(gltest):
+@pytest.mark.parametrize("config", [0xC1, 0xC2])
+def test_no_5_6_5_config_with_depth(gltest, config):
+    """Every config 8-8-8-8, or every config 5-6-5 without a depth buffer: no surface."""
     libs = libraries({})
     libs["libEGL.dll"]["eglGetConfigAttrib"] = lambda ce, args: (
-        ce.gdb.write(args[3], struct.pack("<i", CONFIGS[0xC1][args[2]])) or 1
+        ce.gdb.write(args[3], struct.pack("<i", CONFIGS[config][args[2]])) or 1
     )
     report, steps = run(gltest, libs)
     assert report.exit_code == 3
-    assert steps[-4:] == ["configs 2", "no 5-6-5 config", "failed", "exit"]
+    assert steps[-4:] == ["configs 3", "no 5-6-5 config with depth", "failed", "exit"]
+    assert "depth bits 16" not in steps
     assert not calls(report, "eglCreateWindowSurface")
 
 
@@ -352,12 +398,12 @@ def test_overlay_that_the_display_driver_refuses_is_logged_and_the_scenes_go_on(
 
 
 def test_hold_waits_for_a_tap_after_each_swap(gltest):
-    taps = [(WM_LBUTTONDOWN, 1, (240 << 16) | 400)] * 3
+    taps = [(WM_LBUTTONDOWN, 1, (240 << 16) | 400)] * len(SCENES)
     report, steps = run(gltest, libraries({}), {"\\MD\\gltest.hold": b""}, taps)
     assert report.exit_code == 0
     assert steps[2] == "hold on"
     assert [s for s in steps if s.startswith("scene ") and not s.endswith("drawn")] == [
-        f"scene {n} {what}" for n in (1, 2, 3) for what in ("swapped", "held")
+        f"scene {n} {what}" for n in SCENES for what in ("swapped", "held")
     ]
     assert steps[-2:] == ["scenes done", "exit"]
 

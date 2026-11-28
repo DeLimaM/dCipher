@@ -291,7 +291,7 @@ static void fetches(void)
 {
     clear();
     numbered_texels();
-    MaliTexture t = {TEXELS_VA, 0x16, 32, 32};
+    MaliTexture t = {TEXELS_VA, 0x16, 32, 32, false};
     /* Texel (x, y) at the centre of its square. */
     const unsigned at[][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}, {2, 0}, {0, 2}, {5, 9}, {15, 15}, {16, 0}, {0, 16},
                               {17, 18}};
@@ -311,7 +311,7 @@ static void fetches(void)
     }
     printf("\n");
     /* 5-6-5, width 4 (one partial block): texels (0, 0) to (3, 0) are numbers 0, 1, 4 and 5 in the block. */
-    MaliTexture c = {TEXELS_VA, 0x0e, 4, 1};
+    MaliTexture c = {TEXELS_VA, 0x0e, 4, 1, false};
     const uint16_t texels[] = {0xf800, 0x07e0, 0x001f, 0x8410};
     const unsigned number[] = {0, 1, 4, 5};
     for (unsigned i = 0; i < 4; i++) {
@@ -325,10 +325,39 @@ static void fetches(void)
         printf(" (%g %g %g %g)", out[0], out[1], out[2], out[3]);
     }
     printf("\n");
-    MaliTexture far = {UNMAPPED_VA, 0x0e, 3, 1}, far_rgba = {UNMAPPED_VA, 0x16, 3, 1};
+    /* Linear, 5-6-5: halfway between the red and green texel centres. */
+    c.linear = true;
+    float half_way[4];
+    mali_texture_fetch(&c, 0.25f, 0.5f, &memory, half_way);
+    printf("linear rgb565 (%g %g %g %g)\n", half_way[0], half_way[1], half_way[2], half_way[3]);
+    MaliTexture far = {UNMAPPED_VA, 0x0e, 3, 1, false}, far_rgba = {UNMAPPED_VA, 0x16, 3, 1, false};
     float out[4];
     printf("unmapped texels %d %d\n", mali_texture_fetch(&far, 0, 0, &memory, out),
            mali_texture_fetch(&far_rgba, 0, 0, &memory, out));
+    far.linear = far_rgba.linear = true;
+    printf("unmapped linear texels %d %d\n", mali_texture_fetch(&far, 0.5f, 0, &memory, out),
+           mali_texture_fetch(&far_rgba, 0.5f, 0, &memory, out));
+}
+
+/* Linear filtering of a 2 x 2 RGBA texture: red (0, 0), green (1, 0), blue (0, 1), white (1, 1), texel numbers 0,
+ * 1, 3 and 2 in the block. Texel centres, points between them, the edges and NaN. */
+static void linear_fetches(void)
+{
+    clear();
+    const uint32_t texel[4] = {0xff0000ffu, 0xff00ff00u, 0xffffffffu, 0xffff0000u};
+    for (unsigned i = 0; i < 4; i++) {
+        put32(TEXELS_VA + 4 * i, texel[i]);
+    }
+    MaliTexture t = {TEXELS_VA, 0x16, 2, 2, true};
+    const float uv[][2] = {{0.25f, 0.25f}, {0.5f, 0.25f}, {0.375f, 0.25f}, {0.5f, 0.5f},
+                           {0.75f, 0.625f}, {0.0f, 0.0f}, {1.0f, 1.0f}, {NAN, 0.75f}};
+    printf("linear");
+    for (unsigned i = 0; i < sizeof(uv) / sizeof(uv[0]); i++) {
+        float out[4];
+        mali_texture_fetch(&t, uv[i][0], uv[i][1], &memory, out);
+        printf(" (%g %g %g %g)", out[0], out[1], out[2], out[3]);
+    }
+    printf("\n");
 }
 
 /* nngnavi's shape: varying 0.xy straight to the sampler, texture 0, uniform 1, $0 = texture * uniform. */
@@ -671,7 +700,8 @@ static void data_refusals(void)
         unsigned offset, n, value;
     } sampling[] = {
         {"unnormalised", 39, 1, 1}, {"cube", 41, 1, 1},     {"3D", 42, 2, 2},          {"min lod", 44, 8, 1},
-        {"stride", 72, 1, 1},       {"mipmaps", 73, 2, 1}, {"linear min", 75, 1, 0},
+        {"stride", 72, 1, 1},       {"mipmaps", 73, 2, 1}, {"linear min", 75, 1, 0}, {"linear mag", 76, 1, 0},
+        {"linear", 75, 2, 0},
     };
     for (unsigned i = 0; i < sizeof(sampling) / sizeof(sampling[0]); i++) {
         texture(0, rgba32);
@@ -691,6 +721,7 @@ int main(void)
 {
     halves();
     fetches();
+    linear_fetches();
     textured_tint();
     flat_colour();
     registers();
