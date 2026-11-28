@@ -401,7 +401,7 @@ draws over the picture: the guest has no cursor and never sees it, and it is not
 
 virt-manager: `python3 -I vm/libvirt_domain.py [--image emmc.img]` defines the domain `medianav` in the user's
 libvirt session (`qemu:///session`, to add as a connection in virt-manager), with the same options as above,
-`micom=on` and a table with `boot 0004` (`micom-table.txt`, written next to the UART files), the LCD
+`micom=on` and a table with `boot 0004` (`micom-table.txt`, written next to the UART files), `mali=on`, the LCD
 over VNC and UART1 and UART2 written to `virt-uart1.bin` and `virt-uart2.txt` in `~/.cache/voiture-ecu/medianav-vm/`.
 On Ubuntu, the AppArmor profile of `libvirtd` only lets it run emulators from `/usr/bin`; the QEMU build needs a line
 in `/etc/apparmor.d/local/usr.sbin.libvirtd`, then a reload of the profile:
