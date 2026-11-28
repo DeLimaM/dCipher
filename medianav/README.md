@@ -19,8 +19,11 @@ make key HOOK=winprobe   # same, with winprobe.exe as ULC2_recovery.exe instead 
 wine ~/.cache/voiture-ecu/medianav-build/desktop/hello.exe
 ```
 
-The MIPS build defines `UNDER_CE`, which selects the CE layout of `WIN32_FIND_DATAW` and the zero access mask CE
-expects from `RegOpenKeyExW`.
+The MIPS build defines `UNDER_CE`, which selects the CE layout of `WIN32_FIND_DATAW`, the zero access mask CE
+expects from `RegOpenKeyExW` and `GetProcAddressW` (the desktop has the narrow `GetProcAddress`). clang 20 takes a
+MIPS COFF symbol that starts with `L` for an assembler-local label and refuses it undefined, so `wince.h` calls
+`LoadLibraryW` through its import slot `__imp_LoadLibraryW`. The desktop entry point defines `_fltused`, which the
+compiler references from any object that uses floating point.
 
 MIPS objects are compiled with `-fno-jump-tables`: clang 20 writes MIPS jump tables as gp-relative words,
 which COFF cannot encode, and aborts on a dense `switch` from `-O1`.
@@ -41,6 +44,7 @@ Requirements: `clang-20`, `lld-20` (for `lld-link-20` and `llvm-dlltool-20`), `q
 | `src/hello.c` | Full-screen window with a text; closes on a tap or after 60 s; logs each step |
 | `src/micomtest.c` | Virtual unit only (writes a MICOM item; `make key` leaves it out): exchanges frames with the MICOM on `COM2:` and logs the answers in hex |
 | `src/disktest.c` | Virtual unit only (`make key` leaves it out): writes 200 KiB next to itself in one call, flushes, reads it back and compares, then writes a second file; logs each step |
+| `src/gltest.c` | Virtual unit only (`make key` leaves it out): OpenGL ES 2.0 test scenes through the unit's GPU libraries (below) |
 | `src/probe.c`, `src/probe_registry.c` | Probe: system, folders, live registry, read and drawing timings (below) |
 | `src/dump.c` | Dump: inventory and copy of the unit's files to the USB key, live registry (below) |
 | `src/winprobe.c` | Window probe: the other programs' windows, the foreground, screen captures, a banner kept on top (below) |
@@ -140,6 +144,27 @@ It only observes the other programs: it imports no function that sends a message
 `ShowWindow`, `SetWindowPos`, `SetForegroundWindow` and `DestroyWindow` on its own windows only. The foreground
 is given back by destroying the panel, never by naming another window. Its files stay in its folder.
 
+## GL test scenes (`gltest.exe`)
+
+For the virtual unit with `mali=on`, as `System\UpgradeManager.exe` on a small eMMC image. It loads the unit's
+`libEGL.dll` and `libGLESv2.dll` (ROM modules) with `LoadLibraryW` and looks up every entry point with
+`GetProcAddressW`; the unit's GL functions take their `float` arguments in integer registers, as the soft-float
+build passes them. On a full-screen window surface (RGB565, OpenGL ES 2.0 context) it renders three scenes, one
+`eglSwapBuffers` each:
+
+| Scene | Clear colour (r, g, b) | Drawn |
+|---|---|---|
+| 1 | 0.8, 0.4, 0.2 | nothing |
+| 2 | 0.1, 0.2, 0.6 | triangle `(-0.5, -0.5)`, `(0.5, -0.5)`, `(0, 0.5)` in clip space, colour `(0.2, 0.9, 0.4)` from a uniform |
+| 3 | 0, 0, 0 | full-screen quad (triangle strip), texture coordinates 0 to 1, 2 x 2 RGBA texture (red, green; blue, white), nearest |
+
+Positions are in clip space with no matrix, and the clear colours differ, so a GPU job snapshot tells its scene by
+its PP clear colour. The program does no float arithmetic (no runtime library for it). With a file
+`gltest.readback` next to it, each frame is read back with `glReadPixels` before its swap and written as
+`scene-N.rgba` (RGBA, bottom line first), with the centre pixel in the log. The log gives each step, the EGL and GL
+strings, the shader and program logs and every error; the main thread has a 1 MB stack, for the unit's online
+shader compiler, which runs on the caller's thread.
+
 ## Linker (`tools/pelink.py`)
 
 No released `lld-link` links MIPS PE images, so the MIPS build uses this linker. It reads the COFF objects of
@@ -147,7 +172,8 @@ No released `lld-link` links MIPS PE images, so the MIPS build uses this linker.
 Commander CE):
 
 - base `0x10000`, relocations stripped (no `.reloc`: the CE loader maps each process at its preferred base);
-- machine R4000 (`0x166`), subsystem Windows CE GUI 2.0, OS version 4.0, 64 KB stack;
+- machine R4000 (`0x166`), subsystem Windows CE GUI 2.0, OS version 4.0, 64 KB stack (`--stack BYTES`, whole pages,
+  for a program that needs more: `STACK_<program>` in the Makefile);
 - sections `.text`, `.rdata`, `.data` (`.bss` at its end); 4 KB section and 512-byte file alignment;
 - imports by name from `COREDLL.dll`, address table at the start of `.data`. A call to an import goes through a
   thunk `lui $8; lw $8; jr $8; nop`; `__imp_NAME` addresses the table slot.
@@ -165,6 +191,11 @@ definition, a common symbol (`-fno-common`), linker directives, a missing entry 
 state (kuseg unmapped), so the image sits at `0x10000` without page tables. Each import is a breakpoint: Python
 reads the arguments (registers `a0`-`a3`, then the stack from `sp + 16`), performs the call and resumes at the
 return address. `DispatchMessageW`, `DestroyWindow` and `EnumWindows` call back into the program.
+
+Libraries other than COREDLL are described by the caller (`Conditions.libraries`: file name, then for each export
+the value it returns or a Python function of the emulated system and its argument words): `LoadLibraryW` finds
+them by name, `GetProcAddressW` gives each export a breakpoint, `FreeLibrary` forgets the handle, and every call is
+kept with its first ten argument words in `Report.library_calls`.
 
 What a run checks: PE headers and import tables, relocations, calling convention (stack arguments, varargs of
 `wsprintfW`), callbacks, the sequence of calls, the texts drawn and the files written. What it does not: the
@@ -282,7 +313,8 @@ failed`), and EGL clients such as `nngnavi.exe` get no display.
 With `mali-dump=DIR` as well, each job start writes `DIR/job-NNNN-gp.bin` or `-pp.bin` (64 at most): the core's
 registers and every page the Mali MMU maps present, read through its page directory and tables (format in
 `vm/mali_dump.py`). `python3 -I vm/mali_dump.py summary JOB` follows the VS and PLBU command lists of a GP job and
-lists their commands, render states and shaders, and gives a PP job's frame registers and write-back targets
+lists their commands, render states (with their fragment uniforms and texture descriptors: texel format, layout,
+texel address) and shaders, and gives a PP job's frame registers and write-back targets
 (format, pitch, physical address through the MMU); `extract JOB OUTDIR` writes the shaders as MBS1 files, which
 `lima_disasm` from Mesa's Lima driver disassembles: `vm/build_lima_disasm.sh [MESA_SRC [BUILD]]` builds it from a
 Mesa release tarball, by default into `~/.cache/voiture-ecu/lima-disasm/`.
@@ -339,8 +371,16 @@ with the image; with `mali=on,mali-dump`, the unit's files reach nngnavi's third
 the driver reports no error, and each PP job writes RGB565 lines of 800 pixels into one of the three EGL draw
 buffers, a different one each frame; the snapshot of the first GP job holds both
 command lists, a vertex shader of the size `shader_info` gives and a fragment shader that ends on its stop bit,
-and Lima's disassembler (`MEDIANAV_LIMA_DISASM`, test skipped without it) reads both shaders. They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
+and Lima's disassembler (`MEDIANAV_LIMA_DISASM`, test skipped without it) reads both shaders; `gltest.exe` as
+`System\UpgradeManager.exe` with `mali=on,mali-dump` compiles and links its programs and gives one GP job then one PP
+job per scene: PP jobs clear to each scene's colour into three different RGB565 draw buffers of the LCD pool, the GP
+jobs hold the triangle corners, the triangle's colour in the fragment uniforms, the quad's corners and texture
+coordinates and the texture's texels, Lima reads both fragment shaders, and with `gltest.readback` the jobs and their
+targets stay the same and the three frames are written. They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
 `~/.cache/voiture-ecu/`) exist; the eMMC boot also needs the MIPS build of `hello.exe` (`MEDIANAV_HELLO`) and mtools, the MICOM test that of
-`micomtest.exe` (`MEDIANAV_MICOMTEST`), the disk test that of `disktest.exe` (`MEDIANAV_DISKTEST`). `tests/test_medianav_emmc.py` covers the image builder,
+`micomtest.exe` (`MEDIANAV_MICOMTEST`), the disk test that of `disktest.exe` (`MEDIANAV_DISKTEST`), the GL scenes that of `gltest.exe`
+(`MEDIANAV_GLTEST`). `tests/test_medianav_emmc.py` covers the image builder,
 `tests/test_medianav_micom.py` the frames and tables of `vm/micom.py`, `tests/test_medianav_mali.py` the snapshots
-of `vm/mali_dump.py`, `tests/test_medianav_libvirt.py` the domain.
+of `vm/mali_dump.py`, `tests/test_medianav_libvirt.py` the domain, `tests/test_medianav_gltest.py` `gltest.exe` under
+`tools/cerun.py` with emulated GL libraries (missing library or export, each EGL step from `eglInitialize` to
+`eglMakeCurrent`, shader compile and program link, GL error after a scene, failed swap).

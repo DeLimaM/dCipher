@@ -146,6 +146,20 @@ def test_headers_follow_the_model_of_total_commander():
     assert image.imports == []
 
 
+@pytest.mark.parametrize("reserve", [0x10000, 0x100000])
+def test_stack_reserve_of_the_main_thread(reserve):
+    obj = coff([(".text", TEXT, words(0x03E00008, 0), [])], ENTRY_SYMBOLS)
+    _, optional, _ = headers(pelink.link([("o.obj", obj)], EXPORTS, stack_reserve=reserve))
+    assert optional[24:26] == (reserve, 0x1000)
+
+
+@pytest.mark.parametrize("reserve", [0x800, 0x10800])
+def test_stack_reserve_must_be_whole_pages(reserve):
+    obj = coff([(".text", TEXT, words(0x03E00008, 0), [])], ENTRY_SYMBOLS)
+    with pytest.raises(pelink.LinkError, match="whole number of pages"):
+        pelink.link([("o.obj", obj)], EXPORTS, stack_reserve=reserve)
+
+
 def test_imports_go_through_thunks_and_the_address_table():
     # jal GetTickCount ; lw $2, __imp_GetTickCount
     text = words(0x0C000000, 0, 0x3C020000, 0x8C420000, 0x03E00008, 0)
@@ -348,6 +362,9 @@ def test_main_writes_the_image_or_reports(tmp_path, capsys):
     out = tmp_path / "out.exe"
     assert pelink.main(["-o", str(out), str(good)]) == 0
     assert out.read_bytes()[:2] == b"MZ"
+    assert pelink.main(["-o", str(out), "--stack", "0x200000", str(good)]) == 0
+    pe = struct.unpack_from("<I", out.read_bytes(), 0x3C)[0]
+    assert struct.unpack_from("<I", out.read_bytes(), pe + 24 + 72)[0] == 0x200000
     bad = tmp_path / "bad.obj"
     bad.write_bytes(coff([(".text", TEXT, words(0), [])], [*ENTRY_SYMBOLS, ("Missing", 0, 0, 2, None)]))
     assert pelink.main(["-o", str(out), str(bad)]) == 1
@@ -395,7 +412,7 @@ def test_key_leaves_out_the_virtual_unit_programs(tmp_path):
     assert "HOOK=micomtest is not one of UNIT_PROGRAMS" in refused.stderr
 
 
-@pytest.mark.parametrize("program", ["hello", "selftest", "probe", "dump", "winprobe"])
+@pytest.mark.parametrize("program", ["hello", "selftest", "probe", "dump", "winprobe", "gltest"])
 def test_real_program_links_against_the_unit_coredll(built, program):
     image = (built / "mips" / f"{program}.exe").read_bytes()
     loaded = cerun.load_pe(image)
@@ -1310,6 +1327,51 @@ def test_model_only_the_programs_own_windows_can_be_acted_on():
     assert ce.GetForegroundWindow([]) == HOME.handle
     assert ce.scene().windows == [HOME, BLUETOOTH]
     assert cerun.FakeCE(MemGdb(), [], "\\MD\\p.exe").scene() == cerun.Scene()
+
+
+def test_libraries_are_found_by_name_and_their_exports_by_lookup():
+    gdb = MemGdb()
+    libraries = {"libEGL.dll": {"eglGetError": 0x3000, "eglTerminate": lambda ce, args: -1}}
+    ce = cerun.FakeCE(gdb, [], "\\MD\\p.exe", conditions=cerun.Conditions(libraries=libraries))
+    stubs = []
+    ce.add_stub = lambda name: stubs.append(name) or 0x240000 + 8 * len(stubs)
+    assert ce.LoadLibraryW([put_wide(gdb, 0x100, "libGLESv2.dll")]) == 0
+    assert ce.GetLastError([]) == cerun.ERROR_MOD_NOT_FOUND
+    egl = ce.LoadLibraryW([put_wide(gdb, 0x100, "LIBEGL.DLL")])
+    assert egl and ce.loaded == {egl: "libEGL.dll"}
+    assert ce.GetProcAddressW([egl, put_wide(gdb, 0x200, "eglSwapBuffers")]) == 0
+    assert ce.GetLastError([]) == cerun.ERROR_PROC_NOT_FOUND
+    assert ce.GetProcAddressW([egl, put_wide(gdb, 0x200, "eglTerminate")]) == 0x240008
+    assert stubs == ["libEGL.dll!eglTerminate"]
+    # A function's result is a register: negative values wrap to 32 bits.
+    assert ce.library_call("libEGL.dll!eglTerminate", [1, 2]) == 0xFFFFFFFF
+    assert ce.library_call("libEGL.dll!eglGetError", []) == 0x3000
+    assert ce.report.library_calls == [("eglTerminate", [1, 2]), ("eglGetError", [])]
+    assert ce.FreeLibrary([egl]) == 1
+    with pytest.raises(cerun.RunError, match="not a library the program loaded"):
+        ce.FreeLibrary([egl])
+    with pytest.raises(cerun.RunError, match="GetProcAddressW on 0x"):
+        ce.GetProcAddressW([egl, 0x200])
+
+
+class BreakpointGdb(MemGdb):
+    """MemGdb that accepts every breakpoint, for the stub table of a Machine."""
+
+    def command(self, _packet):
+        return "OK"
+
+
+def test_each_export_gets_one_breakpoint_until_the_table_is_full():
+    machine = object.__new__(cerun.Machine)
+    machine.gdb, machine.stubs = BreakpointGdb(), {}
+    first = machine.add_stub("libEGL.dll!eglGetError")
+    assert first == cerun.LIBRARY_STUB_BASE
+    assert machine.add_stub("libEGL.dll!eglTerminate") == first + 8
+    assert machine.add_stub("libEGL.dll!eglGetError") == first
+    for n in range(2, cerun.LIBRARY_STUBS):
+        machine.add_stub(f"lib!f{n}")
+    with pytest.raises(cerun.RunError, match="too many library exports"):
+        machine.add_stub("lib!one_more")
 
 
 def message(gdb, ce):
