@@ -2963,7 +2963,7 @@ static void mali_pp_write(void *opaque, hwaddr addr, uint64_t value, unsigned si
             m->pp_status |= PP_STATUS_BUS_STOPPED;
         }
         if (value & PP_CTRL_START_RENDERING) {
-            qemu_log_mask(LOG_UNIMP, "medianav: mali pp start frame 0x%08x rsw 0x%08x (polygon lists not run)\n",
+            qemu_log_mask(LOG_UNIMP, "medianav: mali pp start frame 0x%08x rsw 0x%08x\n",
                           m->pp[PP_FRAME / 4], m->pp[PP_RSW / 4]);
             mali_dump_job(m, MALI_DUMP_PP, value, m->pp, ARRAY_SIZE(m->pp));
             m->pp_status |= PP_STATUS_RENDERING_ACTIVE;
