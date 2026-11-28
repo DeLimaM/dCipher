@@ -443,7 +443,7 @@ matrix in their uniforms (the first draw at the screen corners) and their textur
 render list reaches, through each tile's block, the triangles under that tile (every tile those of the full-screen
 draw, no tile one whose bounding box misses its block); `gltest.exe` as
 `System\UpgradeManager.exe` with `mali=on,mali-dump` compiles and links its programs and gives one GP job and one PP
-job per scene (the GP job of scene 6 starts before the PP job of scene 5): PP jobs clear to each scene's colour and to depth 1.0 and draw into three RGB565 draw
+job per scene (the library may start a scene's GP job before the PP job of the scene before): PP jobs clear to each scene's colour and to depth 1.0 and draw into three RGB565 draw
 buffers of the LCD pool in turn, the GP
 jobs hold the triangle corners, the triangle's colour in the fragment uniforms, the quad's corners and texture
 coordinates and the texture's texels, scene 4's render states the depth words `0x37` (`LEQUAL`, depth written)

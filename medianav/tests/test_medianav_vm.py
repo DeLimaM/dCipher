@@ -1258,8 +1258,8 @@ def floats_at(snapshot, stream, vertices):
 
 
 def test_gltest_renders_its_scenes_through_the_unit_libraries(gltest_gpu):
-    """The unit's libEGL.dll and libGLESv2.dll start on our window, compile and link both programs, and the five
-    scenes give one GP job then one PP job each."""
+    """The unit's libEGL.dll and libGLESv2.dll start on our window, compile and link both programs, and the six
+    scenes give one GP job and one PP job each."""
     log, jobs, _, _, stderr = gltest_gpu
     steps = log_steps(log)
     assert steps[-2:] == ["scenes done", "exit"], f"log {steps}; qemu: {stderr}"
