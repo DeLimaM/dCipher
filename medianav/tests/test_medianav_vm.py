@@ -219,6 +219,97 @@ def test_smbus_and_touch_driver_start(boot):
     assert not any(re.search(r"SMBusWrite\w*\(\) (is failed|failure count)", line) for line in lines)
 
 
+MALI_BANNER = "Mali200/GP2."
+MALI_FAILED = "Mali device driver init failed"
+
+
+@pytest.fixture(scope="module")
+def mali_boot(tmp_path_factory):
+    """Boots with mali=on until the launcher starts; returns serial lines, unimp log and QEMU's error output."""
+    work = tmp_path_factory.mktemp("medianav-mali")
+    command = qemu_command(work, machine="medianav,mali=on")
+    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        wait_for(qemu, lambda: MILESTONES[-1] in serial_text(work), BOOT_TIMEOUT)
+    finally:
+        stderr = stop(qemu)
+    return serial_text(work).replace("\r", "").splitlines(), (work / "unimp.log").read_text(), stderr
+
+
+@pytest.mark.parametrize(
+    ("machine", "expected"),
+    [
+        # GP version, PP version, MMU status (idle, replay buffer empty), graphics memory readable
+        ("medianav,mali=on", ["0a070004", "c8070004", "00000018", "00000000"]),
+        ("medianav", ["00000000", "00000000", "00000000", None]),
+    ],
+)
+def test_mali_registers_at_power_on(tmp_path, machine, expected):
+    """Reads the identity and MMU status registers from the monitor before the guest runs."""
+    addresses = ["0x1050206c", "0x10501000", "0x10503004", "0x38000000"]
+    command = qemu_command(tmp_path, "-S", machine=machine)
+    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    script = "".join(f"xp /1wx {address}\n" for address in addresses) + "quit\n"
+    stdout, stderr = qemu.communicate(script.encode(), timeout=30)
+    text = stdout.decode(errors="replace")
+    values = []
+    for address in addresses:
+        found = re.search(rf"0*{address[2:]}: 0x([0-9a-f]{{8}})", text)
+        values.append(found[1] if found else None)
+    assert values == expected, f"monitor: {text[-400:]}; qemu: {stderr.decode(errors='replace')}"
+
+
+def test_mali_driver_finds_no_gpu_by_default(boot):
+    """Without mali=on the GPU registers read as zero: MaliDrv.dll reads 0 as the MaliGP2 version and gives up."""
+    lines, unimp, _, stderr = boot
+    assert any(MALI_BANNER in line for line in lines), f"qemu: {stderr}; serial tail: {lines[-5:]}"
+    assert any("maligp version register: 0x0" in line for line in lines)
+    assert any(MALI_FAILED in line for line in lines)
+    assert "medianav: read  0x1050206c" in unimp
+
+
+def test_mali_driver_starts_with_the_gpu(mali_boot):
+    """With mali=on, MaliDrv.dll accepts both cores (product ids 0x0a07 and 0xc807), stops their bus, resets them
+    and the MMU and reports no error; the boot reaches the launcher as without it, and every GPU access lands in the
+    model."""
+    lines, unimp, stderr = mali_boot
+    banner = next((i for i, line in enumerate(lines) if MALI_BANNER in line), None)
+    assert banner is not None, f"qemu: {stderr}; serial tail: {lines[-5:]}"
+    assert not any(line.startswith("Mali:") for line in lines), [line for line in lines if "Mali" in line]
+    assert any(MILESTONES[-1] in line for line in lines)
+    assert not any("Exception" in line for line in lines), lines[-3:]
+    assert not re.search(r"medianav: (read |write) 0x105", unimp)
+
+
+@pytest.mark.skipif(not UNIT_EMMC.is_file(), reason="eMMC image of the unit's files missing")
+def test_nngnavi_gets_past_egl_with_the_gpu(tmp_path):
+    """The unit's files with mali=on: eglInitialize succeeds in nngnavi.exe, which no longer dies on the NULL vendor
+    string; EGL takes LCD window 2 as its overlay and the first GP job reaches the GPU, where it is logged."""
+    table = tmp_path / "micom.txt"
+    load_tool("micom").write_table(table, {}, boot_flags=0x4)
+    command = qemu_command(
+        tmp_path,
+        "-drive",
+        f"if=none,id=emmc,format=raw,file={UNIT_EMMC},snapshot=on",
+        machine=f"medianav,micom=on,micom-table={table},mali=on",
+    )
+    unimp = tmp_path / "unimp.log"
+
+    def gp_job_logged():
+        return unimp.exists() and "medianav: mali gp start" in unimp.read_text(errors="replace")
+
+    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        wait_for(qemu, gp_job_logged, BOOT_TIMEOUT + 2 * PROGRAM_TIMEOUT)
+    finally:
+        stderr = stop(qemu)
+    lines = serial_text(tmp_path).replace("\r", "").splitlines()
+    assert gp_job_logged(), f"qemu: {stderr}; serial tail: {lines[-5:]}"
+    assert any("EGL Using Au13XXLCD Overlay #2" in line for line in lines)
+    assert any("Mali using overlay" in line for line in lines)
+    assert not any("Access Violation" in line and "nngnavi.exe" in line for line in lines)
+
+
 def test_lcd_screen_has_the_size_the_display_driver_set(boot):
     _, _, screen, stderr = boot
     data = screen.read_bytes() if screen.exists() else b""

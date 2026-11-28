@@ -11,7 +11,8 @@
  * registers), GPINT interrupt controller, LCD controller shown as a graphic console, SD0 controller with the eMMC
  * card (raw image given with -drive if=none,id=emmc) and the DDMA controller that feeds it, PSC3 as SMBus master
  * with the touch panel controller on it (absolute pointer input: the left button is the pen); with micom=on, a MICOM
- * on UART1 that answers MicomManager.exe from a table of items (micom-table). Register layouts:
+ * on UART1 that answers MicomManager.exe from a table of items (micom-table); with mali=on, the registers of the
+ * Mali-200 GPU (PP, GP and MMU, no job execution) and its graphics memory. Register layouts:
  * Alchemy Au13xx BSP for Windows CE (au1x00.h, au1x00.s, OAL sources and drivers) and Linux arch/mips/alchemy.
  *
  * This file is meant to be built inside the QEMU source tree (hw/mips/medianav.c), hence its licence.
@@ -373,6 +374,82 @@
 #define TOUCH_CAL_YX 11
 #define TOUCH_CAL_YY (-7245)
 
+/*
+ * Mali-200 GPU (machine option mali=on), as HKLM\Drivers\BuiltIn\MALI\Resources gives it to MaliDrv.dll: PP
+ * (fragment processor) at 0x10500000 with IRQ 78, GP (MaliGP2: vertex shader and polygon list builder) at 0x10502000
+ * with IRQ 77, MMU at 0x10503000 with IRQ 76, and the graphics memory at 0x38000000. Register offsets and bits: ARM's
+ * Utgard kernel driver (regs/mali_200_regs.h, regs/mali_gp_regs.h, common/mali_mmu.h); reset sequences and the
+ * registers they use as witnesses: the unit's MaliDrv.dll (r2p0).
+ */
+#define MALI_PP_BASE 0x10500000
+#define MALI_PP_SIZE 0x2000
+#define MALI_GP_BASE 0x10502000
+#define MALI_MMU_BASE 0x10503000
+#define MALI_CORE_SIZE 0x1000
+#define MALI_MEM_BASE 0x38000000
+#define MALI_MEM_SIZE (128 * MiB)
+#define CHANNEL_MALI_MMU 76
+#define CHANNEL_MALI_GP 77
+#define CHANNEL_MALI_PP 78
+/* Product ids that MaliDrv.dll requires (top half), revision r0p4 as its hardware variant line prints. */
+#define MALI_GP_VERSION 0x0a070004
+#define MALI_PP_VERSION 0xc8070004
+
+#define GP_BANK_SIZE 0x98
+#define GP_CMD 0x20
+#define GP_INT_RAWSTAT 0x24
+#define GP_INT_CLEAR 0x28
+#define GP_INT_MASK 0x2c
+#define GP_INT_STAT 0x30
+#define GP_STATUS 0x68
+#define GP_VERSION 0x6c
+#define GP_CMD_START_VS (1u << 0)
+#define GP_CMD_START_PLBU (1u << 1)
+#define GP_CMD_RESET (1u << 5)
+#define GP_CMD_STOP_BUS (1u << 9)
+#define GP_STATUS_BUS_STOPPED (1u << 2)
+#define GP_VSCL_START 0x00
+#define GP_VSCL_END 0x04
+#define GP_PLBUCL_START 0x08
+#define GP_PLBUCL_END 0x0c
+
+#define PP_BANK_SIZE 0x10f0
+#define PP_VERSION 0x1000
+#define PP_STATUS 0x1008
+#define PP_CTRL_MGMT 0x100c
+#define PP_INT_RAWSTAT 0x1020
+#define PP_INT_CLEAR 0x1024
+#define PP_INT_MASK 0x1028
+#define PP_INT_STATUS 0x102c
+#define PP_CTRL_STOP_BUS (1u << 0)
+#define PP_CTRL_FORCE_RESET (1u << 5)
+#define PP_CTRL_START_RENDERING (1u << 6)
+#define PP_STATUS_BUS_STOPPED (1u << 4)
+#define PP_FRAME 0x0000
+#define PP_RSW 0x0004
+
+#define MMU_DTE_ADDR 0x00
+#define MMU_STATUS 0x04
+#define MMU_COMMAND 0x08
+#define MMU_PAGE_FAULT_ADDR 0x0c
+#define MMU_ZAP_ONE_LINE 0x10
+#define MMU_INT_RAWSTAT 0x14
+#define MMU_INT_CLEAR 0x18
+#define MMU_INT_MASK 0x1c
+#define MMU_INT_STATUS 0x20
+#define MMU_CMD_ENABLE_PAGING 0
+#define MMU_CMD_DISABLE_PAGING 1
+#define MMU_CMD_ENABLE_STALL 2
+#define MMU_CMD_DISABLE_STALL 3
+#define MMU_CMD_ZAP_CACHE 4
+#define MMU_CMD_PAGE_FAULT_DONE 5
+#define MMU_CMD_HARD_RESET 6
+#define MMU_STATUS_PAGING (1u << 0)
+#define MMU_STATUS_PAGE_FAULT (1u << 1)
+#define MMU_STATUS_STALL (1u << 2)
+#define MMU_STATUS_IDLE (1u << 3)
+#define MMU_STATUS_REPLAY_EMPTY (1u << 4)
+
 /* An address and PC pair is logged this many times; polling loops would flood the log otherwise. */
 #define UNIMP_LOG_REPEAT 3
 
@@ -551,6 +628,29 @@ typedef struct {
     unsigned rx_count;
 } AuSmb;
 
+/* One Mali core's interrupt registers; the line is RAWSTAT & MASK, level high. */
+typedef struct {
+    uint32_t rawstat;
+    uint32_t mask;
+    int channel;
+} MaliIrq;
+
+typedef struct {
+    bool enabled;
+    AuGpint *gpint;
+    MemoryRegion pp_mmio, gp_mmio, mmu_mmio, mem;
+    uint32_t pp[PP_BANK_SIZE / 4];
+    uint32_t pp_status;
+    MaliIrq pp_irq;
+    uint32_t gp[GP_BANK_SIZE / 4];
+    uint32_t gp_status;
+    MaliIrq gp_irq;
+    uint32_t mmu_dte;
+    uint32_t mmu_status;
+    uint32_t mmu_fault_addr;
+    MaliIrq mmu_irq;
+} Mali;
+
 typedef struct {
     MIPSCPU *cpu;
     MemoryRegion boot;
@@ -566,6 +666,7 @@ typedef struct {
     AuSmb smb;
     Touch touch;
     Micom micom;
+    Mali mali;
 } MediaNavState;
 
 static MediaNavState medianav;
@@ -2484,6 +2585,292 @@ static void smb_reset(AuSmb *s)
     s->tx_count = s->rx_head = s->rx_count = 0;
 }
 
+/*
+ * Mali-200. The cores come out of a reset at once and keep their registers; RAWSTAT is writable, as the Utgard
+ * driver uses it to raise a test interrupt. A job start is logged (-d unimp) and does not run: no command list is
+ * executed, no interrupt follows.
+ */
+
+static void mali_update_irq(Mali *m, MaliIrq *irq)
+{
+    gpint_set_input(m->gpint, irq->channel, (irq->rawstat & irq->mask) != 0);
+}
+
+static void mali_irq_reset(Mali *m, MaliIrq *irq)
+{
+    irq->rawstat = 0;
+    irq->mask = 0;
+    mali_update_irq(m, irq);
+}
+
+static void mali_gp_reset(Mali *m)
+{
+    memset(m->gp, 0, sizeof(m->gp));
+    m->gp_status = 0;
+    mali_irq_reset(m, &m->gp_irq);
+}
+
+static void mali_pp_reset(Mali *m)
+{
+    memset(m->pp, 0, sizeof(m->pp));
+    m->pp_status = 0;
+    mali_irq_reset(m, &m->pp_irq);
+}
+
+static void mali_mmu_reset(Mali *m)
+{
+    m->mmu_dte = 0;
+    m->mmu_fault_addr = 0;
+    m->mmu_status = MMU_STATUS_IDLE | MMU_STATUS_REPLAY_EMPTY;
+    mali_irq_reset(m, &m->mmu_irq);
+}
+
+/* Interrupt registers shared by the three cores; returns false for any other offset. */
+static bool mali_irq_read(MaliIrq *irq, hwaddr addr, hwaddr rawstat, hwaddr mask, hwaddr status, uint64_t *value)
+{
+    if (addr == rawstat) {
+        *value = irq->rawstat;
+    } else if (addr == mask) {
+        *value = irq->mask;
+    } else if (addr == status) {
+        *value = irq->rawstat & irq->mask;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static bool mali_irq_write(Mali *m, MaliIrq *irq, hwaddr addr, hwaddr rawstat, hwaddr clear, hwaddr mask,
+                           uint32_t value)
+{
+    if (addr == rawstat) {
+        irq->rawstat |= value;
+    } else if (addr == clear) {
+        irq->rawstat &= ~value;
+    } else if (addr == mask) {
+        irq->mask = value;
+    } else {
+        return false;
+    }
+    mali_update_irq(m, irq);
+    return true;
+}
+
+static uint64_t mali_gp_read(void *opaque, hwaddr addr, unsigned size)
+{
+    Mali *m = opaque;
+    uint64_t value;
+    if (mali_irq_read(&m->gp_irq, addr, GP_INT_RAWSTAT, GP_INT_MASK, GP_INT_STAT, &value)) {
+        return value;
+    }
+    switch (addr) {
+    case GP_VERSION:
+        return MALI_GP_VERSION;
+    case GP_STATUS:
+        return m->gp_status;
+    }
+    if (addr < GP_BANK_SIZE && !(addr & 3)) {
+        return m->gp[addr / 4];
+    }
+    unimp_log("read ", MALI_GP_BASE + addr, size, 0);
+    return 0;
+}
+
+static void mali_gp_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    Mali *m = opaque;
+    if (mali_irq_write(m, &m->gp_irq, addr, GP_INT_RAWSTAT, GP_INT_CLEAR, GP_INT_MASK, value)) {
+        return;
+    }
+    if (addr == GP_CMD) {
+        if (value & GP_CMD_RESET) {
+            mali_gp_reset(m);
+        }
+        if (value & GP_CMD_STOP_BUS) {
+            m->gp_status |= GP_STATUS_BUS_STOPPED;
+        }
+        if (value & (GP_CMD_START_VS | GP_CMD_START_PLBU)) {
+            qemu_log_mask(LOG_UNIMP,
+                          "medianav: mali gp start 0x%" PRIx64 " vs 0x%08x-0x%08x plbu 0x%08x-0x%08x (not run)\n",
+                          value, m->gp[GP_VSCL_START / 4], m->gp[GP_VSCL_END / 4], m->gp[GP_PLBUCL_START / 4],
+                          m->gp[GP_PLBUCL_END / 4]);
+        }
+        return;
+    }
+    if (addr < GP_BANK_SIZE && !(addr & 3) && addr != GP_VERSION && addr != GP_STATUS) {
+        m->gp[addr / 4] = value;
+        return;
+    }
+    unimp_log("write", MALI_GP_BASE + addr, size, value);
+}
+
+static uint64_t mali_pp_read(void *opaque, hwaddr addr, unsigned size)
+{
+    Mali *m = opaque;
+    uint64_t value;
+    if (mali_irq_read(&m->pp_irq, addr, PP_INT_RAWSTAT, PP_INT_MASK, PP_INT_STATUS, &value)) {
+        return value;
+    }
+    switch (addr) {
+    case PP_VERSION:
+        return MALI_PP_VERSION;
+    case PP_STATUS:
+        return m->pp_status;
+    }
+    if (addr < PP_BANK_SIZE && !(addr & 3)) {
+        return m->pp[addr / 4];
+    }
+    unimp_log("read ", MALI_PP_BASE + addr, size, 0);
+    return 0;
+}
+
+static void mali_pp_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    Mali *m = opaque;
+    if (mali_irq_write(m, &m->pp_irq, addr, PP_INT_RAWSTAT, PP_INT_CLEAR, PP_INT_MASK, value)) {
+        return;
+    }
+    if (addr == PP_CTRL_MGMT) {
+        if (value & PP_CTRL_FORCE_RESET) {
+            mali_pp_reset(m);
+        }
+        if (value & PP_CTRL_STOP_BUS) {
+            m->pp_status |= PP_STATUS_BUS_STOPPED;
+        }
+        if (value & PP_CTRL_START_RENDERING) {
+            qemu_log_mask(LOG_UNIMP, "medianav: mali pp start frame 0x%08x rsw 0x%08x (not run)\n",
+                          m->pp[PP_FRAME / 4], m->pp[PP_RSW / 4]);
+        }
+        return;
+    }
+    if (addr < PP_BANK_SIZE && !(addr & 3) && addr != PP_VERSION && addr != PP_STATUS) {
+        m->pp[addr / 4] = value;
+        return;
+    }
+    unimp_log("write", MALI_PP_BASE + addr, size, value);
+}
+
+static uint64_t mali_mmu_read(void *opaque, hwaddr addr, unsigned size)
+{
+    Mali *m = opaque;
+    uint64_t value;
+    if (mali_irq_read(&m->mmu_irq, addr, MMU_INT_RAWSTAT, MMU_INT_MASK, MMU_INT_STATUS, &value)) {
+        return value;
+    }
+    switch (addr) {
+    case MMU_DTE_ADDR:
+        return m->mmu_dte;
+    case MMU_STATUS:
+        return m->mmu_status;
+    case MMU_PAGE_FAULT_ADDR:
+        return m->mmu_fault_addr;
+    }
+    unimp_log("read ", MALI_MMU_BASE + addr, size, 0);
+    return 0;
+}
+
+static void mali_mmu_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    Mali *m = opaque;
+    if (mali_irq_write(m, &m->mmu_irq, addr, MMU_INT_RAWSTAT, MMU_INT_CLEAR, MMU_INT_MASK, value)) {
+        return;
+    }
+    switch (addr) {
+    case MMU_DTE_ADDR:
+        m->mmu_dte = value & ~0xfffu;
+        return;
+    case MMU_ZAP_ONE_LINE:
+        return;
+    case MMU_COMMAND:
+        switch (value) {
+        case MMU_CMD_ENABLE_PAGING:
+            m->mmu_status |= MMU_STATUS_PAGING;
+            break;
+        case MMU_CMD_DISABLE_PAGING:
+            m->mmu_status &= ~(MMU_STATUS_PAGING | MMU_STATUS_STALL);
+            break;
+        case MMU_CMD_ENABLE_STALL:
+            /* Without paging the MMU is stalled implicitly and the bit stays clear. */
+            if (m->mmu_status & MMU_STATUS_PAGING) {
+                m->mmu_status |= MMU_STATUS_STALL;
+            }
+            break;
+        case MMU_CMD_DISABLE_STALL:
+            m->mmu_status &= ~MMU_STATUS_STALL;
+            break;
+        case MMU_CMD_ZAP_CACHE:
+            break;
+        case MMU_CMD_PAGE_FAULT_DONE:
+            m->mmu_status &= ~MMU_STATUS_PAGE_FAULT;
+            break;
+        case MMU_CMD_HARD_RESET:
+            mali_mmu_reset(m);
+            break;
+        default:
+            unimp_log("write", MALI_MMU_BASE + addr, size, value);
+        }
+        return;
+    }
+    unimp_log("write", MALI_MMU_BASE + addr, size, value);
+}
+
+static const MemoryRegionOps mali_pp_ops = {
+    .read = mali_pp_read,
+    .write = mali_pp_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {.min_access_size = 4, .max_access_size = 4},
+};
+
+static const MemoryRegionOps mali_gp_ops = {
+    .read = mali_gp_read,
+    .write = mali_gp_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {.min_access_size = 4, .max_access_size = 4},
+};
+
+static const MemoryRegionOps mali_mmu_ops = {
+    .read = mali_mmu_read,
+    .write = mali_mmu_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {.min_access_size = 4, .max_access_size = 4},
+};
+
+static void mali_reset(Mali *m)
+{
+    if (!m->enabled) {
+        return;
+    }
+    mali_pp_reset(m);
+    mali_gp_reset(m);
+    mali_mmu_reset(m);
+}
+
+static void mali_init(Mali *m, AuGpint *gpint, MemoryRegion *sysmem)
+{
+    m->gpint = gpint;
+    m->pp_irq.channel = CHANNEL_MALI_PP;
+    m->gp_irq.channel = CHANNEL_MALI_GP;
+    m->mmu_irq.channel = CHANNEL_MALI_MMU;
+    memory_region_init_io(&m->pp_mmio, NULL, &mali_pp_ops, m, "au1300.mali-pp", MALI_PP_SIZE);
+    memory_region_add_subregion(sysmem, MALI_PP_BASE, &m->pp_mmio);
+    memory_region_init_io(&m->gp_mmio, NULL, &mali_gp_ops, m, "au1300.mali-gp", MALI_CORE_SIZE);
+    memory_region_add_subregion(sysmem, MALI_GP_BASE, &m->gp_mmio);
+    memory_region_init_io(&m->mmu_mmio, NULL, &mali_mmu_ops, m, "au1300.mali-mmu", MALI_CORE_SIZE);
+    memory_region_add_subregion(sysmem, MALI_MMU_BASE, &m->mmu_mmio);
+    memory_region_init_ram(&m->mem, NULL, "medianav.mali-mem", MALI_MEM_SIZE, &error_fatal);
+    memory_region_add_subregion(sysmem, MALI_MEM_BASE, &m->mem);
+}
+
+static bool mali_get_enabled(Object *obj, Error **errp)
+{
+    return medianav.mali.enabled;
+}
+
+static void mali_set_enabled(Object *obj, bool value, Error **errp)
+{
+    medianav.mali.enabled = value;
+}
+
 static void medianav_reset(void *opaque)
 {
     MediaNavState *s = opaque;
@@ -2506,6 +2893,7 @@ static void medianav_reset(void *opaque)
     g->dma_sel = 0;
     smb_reset(&s->smb);
     touch_reset(&s->touch);
+    mali_reset(&s->mali);
 }
 
 static void medianav_init(MachineState *machine)
@@ -2628,6 +3016,10 @@ static void medianav_init(MachineState *machine)
     memory_region_init_io(&s->smb.mmio, NULL, &smb_ops, &s->smb, "au1300.psc3-smbus", PSC_SIZE);
     memory_region_add_subregion(sysmem, PSC3_BASE, &s->smb.mmio);
 
+    if (s->mali.enabled) {
+        mali_init(&s->mali, &s->gpint, sysmem);
+    }
+
     qemu_register_reset(medianav_reset, s);
 }
 
@@ -2644,6 +3036,8 @@ static void medianav_machine_init(MachineClass *mc)
     object_class_property_set_description(oc, "micom", "Answer MicomManager on UART1 in place of the MICOM");
     object_class_property_add_str(oc, "micom-table", micom_get_table, micom_set_table);
     object_class_property_set_description(oc, "micom-table", "Items and boot flags of the MICOM (needs micom=on)");
+    object_class_property_add_bool(oc, "mali", mali_get_enabled, mali_set_enabled);
+    object_class_property_set_description(oc, "mali", "Mali-200 GPU registers and graphics memory");
 }
 
 DEFINE_MACHINE("medianav", medianav_machine_init)

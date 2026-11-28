@@ -259,6 +259,16 @@ With `boot 0004`, the unit stays unlocked and `MicomManager.exe` keeps running. 
 holds personal data (VIN, radio code) and stays outside the repository. `python3 -I vm/micom.py decode CAPTURE`
 lists the frames of a UART1 capture.
 
+GPU: with `-M medianav,mali=on`, the machine adds the registers of the Mali-200 and its graphics memory, where
+`HKLM\Drivers\BuiltIn\MALI\Resources` puts them: PP at `0x10500000` (IRQ 78), GP at `0x10502000` (IRQ 77), MMU at
+`0x10503000` (IRQ 76), 128 MiB at `0x38000000`. The cores report the product ids that `MaliDrv.dll` requires
+(`0x0a07` and `0xc807`, revision r0p4), stop their bus and reset at once, keep their registers (the driver checks a
+reset by writing and reading back GP `+0x34` and PP `+0x1044`), and raise their interrupt line while
+`RAWSTAT & MASK` is non-zero. The MMU keeps its page directory address and the paging, stall and page fault state
+bits. A job start is logged under `-d unimp` (`medianav: mali gp start ...`, `mali pp start ...`) and does not run:
+nothing is drawn and no end-of-job interrupt follows. Without the option the driver reads 0 as the GP version and
+stops (`Mali device driver init failed`), and EGL clients such as `nngnavi.exe` get no display.
+
 Run it with `-icount`: the boot is then the same on every run, with or without `-d unimp`, and reaches the launcher
 in about 15 s. Without it, how far the boot gets depends on host timing.
 
