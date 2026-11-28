@@ -13,7 +13,12 @@ its first instruction in the low 5 bits. A fragment shader instruction starts wi
 (bits 0-4), stop (bit 5), length of the next instruction (bits 19-24, 0 after the last). Vertex shader instructions
 are 16 bytes. Command encodings: Mesa's Lima driver (lima_gpu.h, lima_parser.c, ir/pp/codegen.h).
 
-    python3 -I mali_dump.py summary JOB           commands of both lists, render states, shaders found
+The PP job is described by its frame registers (0x00 to 0x58, Lima's lima_pp_frame_reg: render list, RSW base,
+clear values, fragment stack...) and three write-back units at 0x100, 0x200 and 0x300 (lima_pp_wb_reg): type (0 off,
+1 depth and stencil, 2 colour), Mali address of the target, pixel format, layout (0 linear), pitch in 8-byte units.
+
+    python3 -I mali_dump.py summary JOB           GP: commands of both lists, render states, shaders found;
+                                                  PP: frame registers and write-back targets
     python3 -I mali_dump.py extract JOB OUTDIR    shaders as MBS1 files that Lima's lima_disasm reads
 """
 
@@ -35,6 +40,17 @@ GP_VSCL_END = 0x04
 GP_PLBUCL_START = 0x08
 GP_PLBUCL_END = 0x0C
 PP_RSW = 0x04
+# Frame registers of a PP job in bank order (Lima's lima_pp_frame_reg).
+PP_FRAME = (
+    "render_list", "rsw_base", "unused_0", "flags", "clear_depth", "clear_stencil",
+    "clear_color", "clear_color_1", "clear_color_2", "clear_color_3", "width", "height",
+    "fragment_stack", "fragment_stack_size", "unused_1", "unused_2", "one", "supersampled_height",
+    "dubya", "onscreen", "blocking", "scale", "channel_layout",
+)  # fmt: skip
+PP_WB_UNITS = (0x100, 0x200, 0x300)
+WB_TYPES = {1: "depth/stencil", 2: "colour"}
+# Lima's LIMA_PIXEL_FORMAT_* names for two of its values.
+PIXEL_FORMATS = {0x00: "B5G6R5", 0x03: "B8G8R8A8"}
 
 RSW_WORDS = 16
 RSW_SHADER = 9
@@ -245,6 +261,51 @@ class GpJob:
     problems: list = field(default_factory=list)
 
 
+@dataclass
+class WriteBack:
+    """One enabled write-back unit of a PP job."""
+
+    unit: int
+    type: int
+    va: int
+    pa: int | None  # physical address of the target through the MMU, None if unmapped
+    pixel_format: int
+    layout: int
+    pitch: int  # bytes per line
+    flags: int
+
+
+@dataclass
+class PpJob:
+    """What a PP job snapshot holds: its frame registers by name and its enabled write-back units."""
+
+    frame: dict
+    writebacks: list
+    problems: list = field(default_factory=list)
+
+
+def physical(snapshot, va):
+    """Physical address that the MMU gives a Mali virtual address, None if the page is not mapped."""
+    page = snapshot.pages.get(va & ~(PAGE - 1))
+    return None if page is None else (page[0] & ~(PAGE - 1)) | (va & (PAGE - 1))
+
+
+def pp_job(snapshot):
+    """Reads the frame registers and write-back units of a PP job snapshot."""
+    if snapshot.core != CORE_PP:
+        raise SnapshotError("not a PP job")
+    job = PpJob({name: snapshot.register(4 * i) for i, name in enumerate(PP_FRAME)}, [])
+    for unit, base in enumerate(PP_WB_UNITS):
+        kind, va, fmt, _, layout, pitch, flags = (snapshot.register(base + 4 * i) for i in range(7))
+        if not kind:
+            continue
+        pa = physical(snapshot, va)
+        if pa is None:
+            job.problems.append(f"write-back {unit}: target 0x{va:08x} is not mapped")
+        job.writebacks.append(WriteBack(unit, kind, va, pa, fmt, layout, pitch * 8, flags))
+    return job
+
+
 def fragment_shader(snapshot, word):
     """Fragment shader at an RSW shader word: its instructions up to the one with no successor."""
     va = word & ~0x1F
@@ -371,7 +432,16 @@ def summary(snapshot):
         f"dte 0x{snapshot.dte:08x}, {len(snapshot.pages)} pages mapped"
     ]
     if snapshot.core == CORE_PP:
-        lines.append(f"rsw 0x{snapshot.register(PP_RSW):08x}")
+        job = pp_job(snapshot)
+        lines += [f"{name} 0x{value:08x}" for name, value in job.frame.items() if not name.startswith("unused")]
+        for wb in job.writebacks:
+            pa = "unmapped" if wb.pa is None else f"0x{wb.pa:08x}"
+            lines.append(
+                f"write-back {wb.unit}: {WB_TYPES.get(wb.type, f'type {wb.type}')} at 0x{wb.va:08x} ({pa}), "
+                f"format {PIXEL_FORMATS.get(wb.pixel_format, hex(wb.pixel_format))}, layout {wb.layout}, "
+                f"pitch {wb.pitch} bytes, flags 0x{wb.flags:x}"
+            )
+        lines += [f"problem: {p}" for p in job.problems]
         return lines
     job = gp_job(snapshot)
     for title, commands, name in (("VS", job.vs, vs_name), ("PLBU", job.plbu, plbu_name)):

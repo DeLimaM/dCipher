@@ -11,6 +11,7 @@ personal data. The shaders of the first GPU job are disassembled when Mesa's lim
 """
 
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -283,10 +284,16 @@ def test_mali_driver_starts_with_the_gpu(mali_boot):
     assert not re.search(r"medianav: (read |write) 0x105", unimp)
 
 
+# Frames nngnavi renders before the home screen is touched: the first two come before any wait for the vertical
+# blank to end, so a third one shows the LCD model's SA at every frame.
+NNGNAVI_FRAMES = 3
+MALI_DRIVER_ERRORS = ("Interrupt from a core not running a job", "Aborting core", "too many jiffies")
+
+
 @pytest.fixture(scope="module")
 def nngnavi_gpu(tmp_path_factory):
-    """The unit's files with mali=on and mali-dump, until the first GP job starts; returns the work directory,
-    serial lines, unimp log and QEMU's error output."""
+    """The unit's files with mali=on and mali-dump, until nngnavi has started NNGNAVI_FRAMES PP jobs; returns the
+    work directory, serial lines, unimp log and QEMU's error output."""
     if not UNIT_EMMC.is_file():
         pytest.skip("eMMC image of the unit's files missing")
     work = tmp_path_factory.mktemp("medianav-nngnavi-gpu")
@@ -302,12 +309,12 @@ def nngnavi_gpu(tmp_path_factory):
     )
     unimp = work / "unimp.log"
 
-    def gp_job_logged():
-        return unimp.exists() and "medianav: mali gp start" in unimp.read_text(errors="replace")
+    def frames_logged():
+        return unimp.exists() and unimp.read_text(errors="replace").count("medianav: mali pp start") >= NNGNAVI_FRAMES
 
     qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
-        wait_for(qemu, gp_job_logged, BOOT_TIMEOUT + 2 * PROGRAM_TIMEOUT)
+        wait_for(qemu, frames_logged, BOOT_TIMEOUT + 2 * PROGRAM_TIMEOUT)
     finally:
         stderr = stop(qemu)
     lines = serial_text(work).replace("\r", "").splitlines()
@@ -322,6 +329,35 @@ def test_nngnavi_gets_past_egl_with_the_gpu(nngnavi_gpu):
     assert any("EGL Using Au13XXLCD Overlay #2" in line for line in lines)
     assert any("Mali using overlay" in line for line in lines)
     assert not any("Access Violation" in line and "nngnavi.exe" in line for line in lines)
+
+
+def test_gpu_jobs_end_and_nngnavi_renders_frames(nngnavi_gpu):
+    """Each GP job ends (VS and PLBU idle, end-of-list interrupts) and MaliDrv.dll takes it as done: the PP job of the
+    frame follows, then the next frame's GP job, and the driver reports no stray interrupt, abort or timeout."""
+    _, lines, unimp, stderr = nngnavi_gpu
+    starts = re.findall(r"medianav: mali (gp|pp) start", unimp)
+    assert starts.count("pp") >= NNGNAVI_FRAMES, f"qemu: {stderr}; serial tail: {lines[-5:]}"
+    assert starts[: 2 * NNGNAVI_FRAMES] == ["gp", "pp"] * NNGNAVI_FRAMES
+    assert not [line for line in lines if any(error in line for error in MALI_DRIVER_ERRORS)]
+
+
+def test_pp_jobs_write_into_the_egl_draw_buffers(nngnavi_gpu):
+    """The PP jobs write their colour buffer as RGB565 lines of 800 pixels, through the Mali MMU, into the draw
+    buffers that EGL reports in the LCD memory pool, one after the other."""
+    work, lines, _, _ = nngnavi_gpu
+    buffers = [int(m[1], 16) for line in lines if (m := re.search(r"RGB memory: \d+ size:\d+ Phys:([0-9a-f]+)", line))]
+    assert len(buffers) == 3, lines[-5:]
+    mali_dump = load_tool("mali_dump")
+    targets = []
+    for path in sorted((work / "dump").glob("job-*-pp.bin")):
+        job = mali_dump.pp_job(mali_dump.load(path))
+        assert job.problems == []
+        (wb,) = job.writebacks
+        assert (wb.type, mali_dump.PIXEL_FORMATS[wb.pixel_format], wb.layout, wb.pitch) == (2, "B5G6R5", 0, 1600)
+        targets.append(wb.pa)
+    assert len(targets) >= NNGNAVI_FRAMES
+    assert set(targets) <= set(buffers)
+    assert all(a != b for a, b in itertools.pairwise(targets))
 
 
 def first_gp_job(work):

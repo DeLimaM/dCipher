@@ -192,11 +192,66 @@ def test_unmapped_render_state_and_shader_are_problems():
     assert job.problems == ["vertex shader: 0x42000000 is not mapped", "render state: 0x41003000 is not mapped"]
 
 
-def test_pp_snapshot_is_not_a_gp_job():
-    snapshot = Memory().snapshot(core=md.CORE_PP, registers=[0, RSW] + [0] * 10)
+FRAME_LIST = 0x40020000
+TARGET = 0x40200000
+TARGET_PA = 0x30390000
+
+
+def pp_registers(writebacks):
+    """A PP register bank (0x10f0 bytes) with a render list, an RSW base and the given write-back units."""
+    registers = [0] * (0x10F0 // 4)
+    registers[0:2] = [FRAME_LIST, RSW]
+    registers[0x44 // 4] = 0x3BF  # supersampled_height, 2 x 480 - 1
+    for base, words in writebacks.items():
+        registers[base // 4 : base // 4 + len(words)] = words
+    return registers
+
+
+def pp_snapshot(writebacks):
+    mem = Memory()
+    mem.words(FRAME_LIST, 0)
+    snapshot = mem.snapshot(core=md.CORE_PP, registers=pp_registers(writebacks))
+    snapshot.pages[TARGET] = (TARGET_PA | PTE_FLAGS, bytes(md.PAGE))
+    return snapshot
+
+
+def test_pp_snapshot_is_not_a_gp_job_and_the_reverse():
+    snapshot = pp_snapshot({})
     with pytest.raises(md.SnapshotError, match="not a GP job"):
         md.gp_job(snapshot)
-    assert md.summary(snapshot)[1] == f"rsw 0x{RSW:08x}"
+    with pytest.raises(md.SnapshotError, match="not a PP job"):
+        md.pp_job(build_job())
+
+
+def test_pp_job_frame_registers_and_colour_write_back():
+    """Write-back 0 to an RGB565 target 800 pixels wide (pitch 200 x 8 bytes), units 1 and 2 off."""
+    job = md.pp_job(pp_snapshot({0x100: [2, TARGET + 0x40, 0, 0, 0, 200, 0]}))
+    assert job.frame["render_list"] == FRAME_LIST
+    assert job.frame["rsw_base"] == RSW
+    assert job.frame["supersampled_height"] == 0x3BF
+    assert len(job.frame) == len(md.PP_FRAME)
+    assert job.writebacks == [md.WriteBack(0, 2, TARGET + 0x40, TARGET_PA + 0x40, 0, 0, 1600, 0)]
+    assert job.problems == []
+
+
+def test_pp_job_unmapped_target_is_a_problem():
+    job = md.pp_job(pp_snapshot({0x200: [1, 0x50000000, 0, 0, 0, 100, 0]}))
+    assert job.writebacks[0].unit == 1
+    assert job.writebacks[0].pa is None
+    assert job.problems == ["write-back 1: target 0x50000000 is not mapped"]
+
+
+def test_pp_summary_names_registers_and_write_backs():
+    lines = md.summary(pp_snapshot({0x100: [2, TARGET, 0, 0, 0, 200, 0], 0x300: [9, 0x50000000, 7, 0, 2, 4, 1]}))
+    assert lines[1] == f"render_list 0x{FRAME_LIST:08x}"
+    assert f"rsw_base 0x{RSW:08x}" in lines
+    assert not any(line.startswith("unused") for line in lines)
+    assert (
+        f"write-back 0: colour at 0x{TARGET:08x} (0x{TARGET_PA:08x}), format B5G6R5, layout 0, pitch 1600 bytes,"
+        " flags 0x0"
+    ) in lines
+    assert "write-back 2: type 9 at 0x50000000 (unmapped), format 0x7, layout 2, pitch 32 bytes, flags 0x1" in lines
+    assert lines[-1] == "problem: write-back 2: target 0x50000000 is not mapped"
 
 
 def test_mbs1_wraps_the_code_as_lima_disasm_reads_it():
