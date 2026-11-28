@@ -12,8 +12,8 @@
  * card (raw image given with -drive if=none,id=emmc) and the DDMA controller that feeds it, PSC3 as SMBus master
  * with the touch panel controller on it (absolute pointer input: the left button is the pen); with micom=on, a MICOM
  * on UART1 that answers MicomManager.exe from a table of items (micom-table); with mali=on, the registers of the
- * Mali-200 GPU (PP, GP and MMU, no job execution) and its graphics memory. Register layouts:
- * Alchemy Au13xx BSP for Windows CE (au1x00.h, au1x00.s, OAL sources and drivers) and Linux arch/mips/alchemy.
+ * Mali-200 GPU (PP, GP and MMU, no job execution, job snapshots with mali-dump) and its graphics memory. Register
+ * layouts: Alchemy Au13xx BSP for Windows CE (au1x00.h, au1x00.s, OAL sources and drivers) and Linux arch/mips/alchemy.
  *
  * This file is meant to be built inside the QEMU source tree (hw/mips/medianav.c), hence its licence.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -449,6 +449,22 @@
 #define MMU_STATUS_STALL (1u << 2)
 #define MMU_STATUS_IDLE (1u << 3)
 #define MMU_STATUS_REPLAY_EMPTY (1u << 4)
+/* Page directory and page table entries: physical address of the next level or page, and flags. */
+#define MMU_ENTRY_PRESENT (1u << 0)
+#define MMU_ENTRY_ADDR_MASK 0xfffff000u
+#define MMU_TABLE_ENTRIES 1024
+#define MMU_PAGE_SIZE 4096
+
+/*
+ * Job snapshot (mali-dump=DIR), one file per job start, all words little-endian: header (magic "MALIJOB1", core
+ * 0 for GP and 1 for PP, the value written to the command register, MMU DTE, number of register words, number of
+ * pages), the core's register bank, then each page the MMU maps present: Mali virtual address, page table entry,
+ * 4096 bytes of content.
+ */
+#define MALI_DUMP_MAGIC "MALIJOB1"
+#define MALI_DUMP_MAX 64
+#define MALI_DUMP_GP 0
+#define MALI_DUMP_PP 1
 
 /* An address and PC pair is logged this many times; polling loops would flood the log otherwise. */
 #define UNIMP_LOG_REPEAT 3
@@ -649,6 +665,8 @@ typedef struct {
     uint32_t mmu_status;
     uint32_t mmu_fault_addr;
     MaliIrq mmu_irq;
+    char *dump_dir;
+    unsigned dump_count;
 } Mali;
 
 typedef struct {
@@ -2656,6 +2674,63 @@ static bool mali_irq_write(Mali *m, MaliIrq *irq, hwaddr addr, hwaddr rawstat, h
     return true;
 }
 
+static void put_le32(GByteArray *out, uint32_t value)
+{
+    uint32_t le = cpu_to_le32(value);
+    g_byte_array_append(out, (const guint8 *)&le, sizeof(le));
+}
+
+/* Writes the snapshot of a job start described above MALI_DUMP_MAGIC; a no-op without mali-dump. */
+static void mali_dump_job(Mali *m, uint32_t core, uint32_t command, const uint32_t *regs, size_t nregs)
+{
+    if (!m->dump_dir || !*m->dump_dir || m->dump_count >= MALI_DUMP_MAX) {
+        return;
+    }
+    g_autoptr(GByteArray) pages = g_byte_array_new();
+    uint32_t count = 0;
+    uint32_t dir[MMU_TABLE_ENTRIES];
+    uint32_t table[MMU_TABLE_ENTRIES];
+    uint8_t page[MMU_PAGE_SIZE];
+    cpu_physical_memory_read(m->mmu_dte, dir, sizeof(dir));
+    for (unsigned i = 0; i < MMU_TABLE_ENTRIES; i++) {
+        uint32_t pde = le32_to_cpu(dir[i]);
+        if (!(pde & MMU_ENTRY_PRESENT)) {
+            continue;
+        }
+        cpu_physical_memory_read(pde & MMU_ENTRY_ADDR_MASK, table, sizeof(table));
+        for (unsigned j = 0; j < MMU_TABLE_ENTRIES; j++) {
+            uint32_t pte = le32_to_cpu(table[j]);
+            if (!(pte & MMU_ENTRY_PRESENT)) {
+                continue;
+            }
+            cpu_physical_memory_read(pte & MMU_ENTRY_ADDR_MASK, page, sizeof(page));
+            put_le32(pages, (i << 22) | (j << 12));
+            put_le32(pages, pte);
+            g_byte_array_append(pages, page, sizeof(page));
+            count++;
+        }
+    }
+    g_autoptr(GByteArray) out = g_byte_array_new();
+    g_byte_array_append(out, (const guint8 *)MALI_DUMP_MAGIC, 8);
+    put_le32(out, core);
+    put_le32(out, command);
+    put_le32(out, m->mmu_dte);
+    put_le32(out, nregs);
+    put_le32(out, count);
+    for (size_t i = 0; i < nregs; i++) {
+        put_le32(out, regs[i]);
+    }
+    g_byte_array_append(out, pages->data, pages->len);
+    g_autofree char *path = g_strdup_printf("%s/job-%04u-%s.bin", m->dump_dir, m->dump_count,
+                                            core == MALI_DUMP_GP ? "gp" : "pp");
+    g_autoptr(GError) error = NULL;
+    if (!g_file_set_contents(path, (const char *)out->data, out->len, &error)) {
+        error_report("mali-dump: %s", error->message);
+        return;
+    }
+    m->dump_count++;
+}
+
 static uint64_t mali_gp_read(void *opaque, hwaddr addr, unsigned size)
 {
     Mali *m = opaque;
@@ -2694,6 +2769,7 @@ static void mali_gp_write(void *opaque, hwaddr addr, uint64_t value, unsigned si
                           "medianav: mali gp start 0x%" PRIx64 " vs 0x%08x-0x%08x plbu 0x%08x-0x%08x (not run)\n",
                           value, m->gp[GP_VSCL_START / 4], m->gp[GP_VSCL_END / 4], m->gp[GP_PLBUCL_START / 4],
                           m->gp[GP_PLBUCL_END / 4]);
+            mali_dump_job(m, MALI_DUMP_GP, value, m->gp, ARRAY_SIZE(m->gp));
         }
         return;
     }
@@ -2740,6 +2816,7 @@ static void mali_pp_write(void *opaque, hwaddr addr, uint64_t value, unsigned si
         if (value & PP_CTRL_START_RENDERING) {
             qemu_log_mask(LOG_UNIMP, "medianav: mali pp start frame 0x%08x rsw 0x%08x (not run)\n",
                           m->pp[PP_FRAME / 4], m->pp[PP_RSW / 4]);
+            mali_dump_job(m, MALI_DUMP_PP, value, m->pp, ARRAY_SIZE(m->pp));
         }
         return;
     }
@@ -2869,6 +2946,17 @@ static bool mali_get_enabled(Object *obj, Error **errp)
 static void mali_set_enabled(Object *obj, bool value, Error **errp)
 {
     medianav.mali.enabled = value;
+}
+
+static char *mali_get_dump(Object *obj, Error **errp)
+{
+    return g_strdup(medianav.mali.dump_dir ? medianav.mali.dump_dir : "");
+}
+
+static void mali_set_dump(Object *obj, const char *value, Error **errp)
+{
+    g_free(medianav.mali.dump_dir);
+    medianav.mali.dump_dir = g_strdup(value);
 }
 
 static void medianav_reset(void *opaque)
@@ -3016,6 +3104,10 @@ static void medianav_init(MachineState *machine)
     memory_region_init_io(&s->smb.mmio, NULL, &smb_ops, &s->smb, "au1300.psc3-smbus", PSC_SIZE);
     memory_region_add_subregion(sysmem, PSC3_BASE, &s->smb.mmio);
 
+    if (s->mali.dump_dir && *s->mali.dump_dir && !s->mali.enabled) {
+        error_report("mali-dump needs mali=on");
+        exit(1);
+    }
     if (s->mali.enabled) {
         mali_init(&s->mali, &s->gpint, sysmem);
     }
@@ -3038,6 +3130,9 @@ static void medianav_machine_init(MachineClass *mc)
     object_class_property_set_description(oc, "micom-table", "Items and boot flags of the MICOM (needs micom=on)");
     object_class_property_add_bool(oc, "mali", mali_get_enabled, mali_set_enabled);
     object_class_property_set_description(oc, "mali", "Mali-200 GPU registers and graphics memory");
+    object_class_property_add_str(oc, "mali-dump", mali_get_dump, mali_set_dump);
+    object_class_property_set_description(oc, "mali-dump",
+                                          "Directory for a snapshot of each GPU job start (needs mali=on)");
 }
 
 DEFINE_MACHINE("medianav", medianav_machine_init)

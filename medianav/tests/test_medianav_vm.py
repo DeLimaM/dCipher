@@ -6,7 +6,8 @@ so the tests are skipped when either is missing. The machine runs with -icount, 
 The eMMC boot also needs the MIPS build of hello.exe (`make` in medianav/) and the tools of make_emmc.py; the MICOM
 responder test needs micomtest.exe. The boot of the unit's own files with the responder needs their eMMC image
 (make_emmc.py from a copy of the unit, MEDIANAV_UNIT_EMMC), which stays outside the repository: it holds the unit's
-personal data.
+personal data. The shaders of the first GPU job are disassembled when Mesa's lima_disasm is built
+(MEDIANAV_LIMA_DISASM), a check skipped otherwise.
 """
 
 import importlib.util
@@ -29,6 +30,7 @@ HELLO = Path(os.environ.get("MEDIANAV_HELLO", CACHE / "medianav-build" / "mips" 
 MICOMTEST = Path(os.environ.get("MEDIANAV_MICOMTEST", CACHE / "medianav-build" / "mips" / "micomtest.exe"))
 DISKTEST = Path(os.environ.get("MEDIANAV_DISKTEST", CACHE / "medianav-build" / "mips" / "disktest.exe"))
 UNIT_EMMC = Path(os.environ.get("MEDIANAV_UNIT_EMMC", CACHE / "medianav-vm" / "emmc-528.img"))
+LIMA_DISASM = Path(os.environ.get("MEDIANAV_LIMA_DISASM", CACHE / "lima-disasm" / "lima_disasm"))
 VM = Path(__file__).resolve().parents[1] / "vm"
 MAKE_EMMC = VM / "make_emmc.py"
 EMMC_TOOLS = all(shutil.which(tool) for tool in ("sfdisk", "mkfs.fat", "mcopy", "mtype"))
@@ -281,19 +283,24 @@ def test_mali_driver_starts_with_the_gpu(mali_boot):
     assert not re.search(r"medianav: (read |write) 0x105", unimp)
 
 
-@pytest.mark.skipif(not UNIT_EMMC.is_file(), reason="eMMC image of the unit's files missing")
-def test_nngnavi_gets_past_egl_with_the_gpu(tmp_path):
-    """The unit's files with mali=on: eglInitialize succeeds in nngnavi.exe, which no longer dies on the NULL vendor
-    string; EGL takes LCD window 2 as its overlay and the first GP job reaches the GPU, where it is logged."""
-    table = tmp_path / "micom.txt"
+@pytest.fixture(scope="module")
+def nngnavi_gpu(tmp_path_factory):
+    """The unit's files with mali=on and mali-dump, until the first GP job starts; returns the work directory,
+    serial lines, unimp log and QEMU's error output."""
+    if not UNIT_EMMC.is_file():
+        pytest.skip("eMMC image of the unit's files missing")
+    work = tmp_path_factory.mktemp("medianav-nngnavi-gpu")
+    table = work / "micom.txt"
     load_tool("micom").write_table(table, {}, boot_flags=0x4)
+    dump = work / "dump"
+    dump.mkdir()
     command = qemu_command(
-        tmp_path,
+        work,
         "-drive",
         f"if=none,id=emmc,format=raw,file={UNIT_EMMC},snapshot=on",
-        machine=f"medianav,micom=on,micom-table={table},mali=on",
+        machine=f"medianav,micom=on,micom-table={table},mali=on,mali-dump={dump}",
     )
-    unimp = tmp_path / "unimp.log"
+    unimp = work / "unimp.log"
 
     def gp_job_logged():
         return unimp.exists() and "medianav: mali gp start" in unimp.read_text(errors="replace")
@@ -303,11 +310,64 @@ def test_nngnavi_gets_past_egl_with_the_gpu(tmp_path):
         wait_for(qemu, gp_job_logged, BOOT_TIMEOUT + 2 * PROGRAM_TIMEOUT)
     finally:
         stderr = stop(qemu)
-    lines = serial_text(tmp_path).replace("\r", "").splitlines()
-    assert gp_job_logged(), f"qemu: {stderr}; serial tail: {lines[-5:]}"
+    lines = serial_text(work).replace("\r", "").splitlines()
+    return work, lines, unimp.read_text(errors="replace") if unimp.exists() else "", stderr
+
+
+def test_nngnavi_gets_past_egl_with_the_gpu(nngnavi_gpu):
+    """eglInitialize succeeds in nngnavi.exe, which no longer dies on the NULL vendor string; EGL takes LCD window 2
+    as its overlay and the first GP job reaches the GPU, where it is logged."""
+    _, lines, unimp, stderr = nngnavi_gpu
+    assert "medianav: mali gp start" in unimp, f"qemu: {stderr}; serial tail: {lines[-5:]}"
     assert any("EGL Using Au13XXLCD Overlay #2" in line for line in lines)
     assert any("Mali using overlay" in line for line in lines)
     assert not any("Access Violation" in line and "nngnavi.exe" in line for line in lines)
+
+
+def first_gp_job(work):
+    mali_dump = load_tool("mali_dump")
+    jobs = sorted((work / "dump").glob("job-*-gp.bin"))
+    assert jobs, "no GP job snapshot"
+    return mali_dump, mali_dump.gp_job(mali_dump.load(jobs[0]))
+
+
+def test_first_gp_job_snapshot_holds_its_lists_and_shaders(nngnavi_gpu):
+    """The snapshot of nngnavi's first GP job: the MMU tables lead to both command lists, which end where the GP
+    registers say; the vertex shader has the size shader_info gives and the fragment shader ends on its stop bit."""
+    mali_dump, job = first_gp_job(nngnavi_gpu[0])
+    assert job.problems == []
+    assert any(mali_dump.vs_name(c) == "draw" for c in job.vs)
+    assert mali_dump.plbu_name(job.plbu[-1]) == "end"
+    assert job.rsws
+    kinds = {s.kind: s for s in job.shaders}
+    assert set(kinds) == {"vertex", "fragment"}
+    assert kinds["vertex"].note == ""
+    assert len(kinds["vertex"].code) % mali_dump.GP_INSTR_SIZE == 0
+    assert kinds["fragment"].note == "stop"
+
+
+@pytest.mark.skipif(not LIMA_DISASM.is_file(), reason="Mesa's lima_disasm is not built")
+def test_lima_disassembles_the_first_gp_job_shaders(nngnavi_gpu, tmp_path):
+    """Lima's disassembler reads both shaders, and what it reads agrees with the VS list: one numbered line per
+    vertex shader instruction (16 bytes each); the attributes, varyings and uniform vectors the vertex shader names
+    are as many as varying_attribute_count and uniforms_address give; the fragment shader's last instruction
+    stops."""
+    mali_dump, job = first_gp_job(nngnavi_gpu[0])
+    draw = job.draws[0]
+    for shader in job.shaders:
+        path = tmp_path / f"{shader.kind}.mbs"
+        path.write_bytes(mali_dump.mbs1(shader))
+        result = subprocess.run([str(LIMA_DISASM), str(path)], check=True, capture_output=True, timeout=30)
+        text = result.stdout.decode(errors="replace")
+        if shader.kind == "vertex":
+            numbered = re.findall(r"^(\d{3}):", text, re.MULTILINE)
+            assert len(numbered) == len(shader.code) // mali_dump.GP_INSTR_SIZE, text
+            assert len(set(re.findall(r"\ba(\d+)\.", text))) == draw.attributes, text
+            assert len(set(re.findall(r"/v(\d+)\.", text))) == draw.varyings, text
+            uniforms = max(int(n) for n in re.findall(r"\bt\[(\d+)\]", text)) + 1
+            assert uniforms * 16 == draw.uniform_bytes, text
+        else:
+            assert text.rstrip().endswith("stop"), text
 
 
 def test_lcd_screen_has_the_size_the_display_driver_set(boot):
@@ -727,3 +787,10 @@ def test_machine_refuses_a_bad_micom_table(tmp_path, table, machine, message):
     result = subprocess.run(command, check=False, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
     assert result.returncode != 0
     assert message in result.stderr.decode(errors="replace")
+
+
+def test_machine_refuses_mali_dump_without_the_gpu(tmp_path):
+    command = qemu_command(tmp_path, machine=f"medianav,mali-dump={tmp_path}")
+    result = subprocess.run(command, check=False, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    assert result.returncode != 0
+    assert "mali-dump needs mali=on" in result.stderr.decode(errors="replace")
