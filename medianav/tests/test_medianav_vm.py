@@ -1064,12 +1064,20 @@ def test_machine_refuses_mali_dump_without_the_gpu(tmp_path):
 # What gltest.c draws: clear colours per scene as the PP job packs them (alpha, blue, green, red from the top byte),
 # triangle corners, quad positions and texture coordinates, the triangle's colour as 16-bit floats, and the 2 x 2
 # texture as the unit's library lays it out in a 16 x 16 block: (0, 0), (1, 0), (1, 1), (0, 1).
-GLTEST_CLEARS = [0xFF3366CC, 0xFF99331A, 0xFFCC9966]
+GLTEST_CLEARS = [0xFF3366CC, 0xFF99331A, 0xFFCC9966, 0xFF663399, 0xFF99CC33]
+GLTEST_SCENES = (1, 2, 3, 4, 5)
 GLTEST_TRIANGLE = [-0.5, -0.5, 0.5, -0.5, 0.0, 0.5]
 GLTEST_QUAD_XY = [-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0]
 GLTEST_QUAD_UV = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]
 GLTEST_COLOUR = struct.pack("<4H", 0x3266, 0x3B33, 0x3666, 0x3C00)
 GLTEST_TEXELS = bytes.fromhex("ff0000ff00ff00ffffffffff0000ffff")
+# Scene 4's quads in order, depth test LEQUAL: x from and to (full height), z, colour, depth written.
+GLTEST_DEPTH_QUADS = [
+    ((-1.0, 0.0), -0.5, (1.0, 0.25, 0.0), True),
+    ((-1.0, 1.0), 0.5, (0.0, 0.75, 0.0), True),
+    ((-1.0, 1.0), 0.0, (1.0, 1.0, 1.0), False),
+    ((-1.0, 1.0), 0.2, (0.125, 0.5, 1.0), False),
+]
 LCD_POOL = range(0x30000000, 0x38000000)
 
 
@@ -1130,11 +1138,50 @@ def gltest_scene(n):
         corners = [(round((xy[i] + 1) * 800), round((1 - xy[i + 1]) * 480)) for i in (0, 2, 4)]
         colour = float565(struct.unpack("<4e", GLTEST_COLOUR))
         return [colour if covers(corners, 2 * x + 1, 2 * y + 1) else clear for y in range(480) for x in range(800)]
+    if n == 4:
+        return [depth_scene_half(x >= 400) for _ in range(480) for x in range(800)]
+    if n == 5:
+        return [float565(linear_sample((x + 0.5) / 800, 1 - (y + 0.5) / 480)) for y in range(480) for x in range(800)]
     # Texture coordinate (0, 0) at the bottom left: texel row 0 (red, green) below the middle, row 1 (blue, white)
     # above it.
     texels = [float565([b / 255 for b in GLTEST_TEXELS[i : i + 4]]) for i in range(0, 16, 4)]
     red, green, white, blue = texels  # memory order of a 2 x 2 texture in blocks: (0, 0), (1, 0), (1, 1), (0, 1)
     return [((blue, white) if y < 240 else (red, green))[x >= 400] for y in range(480) for x in range(800)]
+
+
+def depth_scene_half(right):
+    """The pixel of scene 4 in its left or right half: depth cleared to 1, each quad that covers the half passing
+    when its window depth is less than or equal to the depth there, and writing it when it does."""
+    colour, depth = rgb565(GLTEST_CLEARS[3]), 1.0
+    for (x0, x1), z, rgb, write in GLTEST_DEPTH_QUADS:
+        if (x1 > 0 if right else x0 < 0) and (1 + z) / 2 <= depth:
+            colour = float565([*rgb, 1.0])
+            depth = (1 + z) / 2 if write else depth
+    return colour
+
+
+def linear_sample(u, v):
+    """Scene 5's texture at (u, v), linear filtering: the four texels around the point, weighed by distance to their
+    centres, clamped to the edge."""
+    texel = {(x, y): [b / 255 for b in GLTEST_TEXELS[4 * i : 4 * i + 4]] for i, (x, y) in enumerate(BLOCK_ORDER)}
+
+    def around(c):
+        scaled = 2 * c - 0.5
+        if not scaled > 0:
+            return 0, 0, 0.0
+        if scaled >= 1:
+            return 1, 1, 0.0
+        return 0, 1, scaled
+
+    x0, x1, wx = around(u)
+    y0, y1, wy = around(v)
+    top = [a + (b - a) * wx for a, b in zip(texel[x0, y0], texel[x1, y0], strict=True)]
+    bottom = [a + (b - a) * wx for a, b in zip(texel[x0, y1], texel[x1, y1], strict=True)]
+    return [a + (b - a) * wy for a, b in zip(top, bottom, strict=True)]
+
+
+# Texel coordinates of a 2 x 2 texture in memory order (16 x 16 blocks).
+BLOCK_ORDER = [(0, 0), (1, 0), (1, 1), (0, 1)]
 
 
 def readback_rgba(pixel):
@@ -1183,7 +1230,7 @@ def floats_at(snapshot, stream, vertices):
 
 
 def test_gltest_renders_its_scenes_through_the_unit_libraries(gltest_gpu):
-    """The unit's libEGL.dll and libGLESv2.dll start on our window, compile and link both programs, and the three
+    """The unit's libEGL.dll and libGLESv2.dll start on our window, compile and link both programs, and the five
     scenes give one GP job then one PP job each."""
     log, jobs, _, _, stderr = gltest_gpu
     steps = log_steps(log)
@@ -1198,23 +1245,24 @@ def test_gltest_renders_its_scenes_through_the_unit_libraries(gltest_gpu):
         "textured program linked 1",
     ]
     mali_dump = load_tool("mali_dump")
-    assert [j.core for j in jobs] == [mali_dump.CORE_GP, mali_dump.CORE_PP] * 3
+    assert [j.core for j in jobs] == [mali_dump.CORE_GP, mali_dump.CORE_PP] * len(GLTEST_SCENES)
 
 
 def test_gltest_pp_jobs_clear_to_each_scene_colour(gltest_gpu):
-    """Each PP job clears to its scene's colour and writes RGB565 lines of 800 pixels into a draw buffer of the LCD
-    pool, a different one per frame."""
+    """Each PP job clears to its scene's colour and depth 1.0 (24 bits) and writes RGB565 lines of 800 pixels into a
+    draw buffer of the LCD pool, three buffers in turn."""
     _, jobs, _, _, _ = gltest_gpu
     mali_dump = load_tool("mali_dump")
     pp = [mali_dump.pp_job(j) for j in jobs[1::2]]
     assert [job.frame["clear_color"] for job in pp] == GLTEST_CLEARS
+    assert [job.frame["clear_depth"] for job in pp] == [0xFFFFFF] * len(GLTEST_SCENES)
     targets = []
     for job in pp:
         (wb,) = job.writebacks
         assert (mali_dump.PIXEL_FORMATS[wb.pixel_format], wb.layout, wb.pitch) == ("B5G6R5", 0, 1600)
         assert wb.pa in LCD_POOL
         targets.append(wb.pa)
-    assert len(set(targets)) == 3
+    assert len(set(targets)) == 3 and targets[3:] == targets[:2]
 
 
 def test_gltest_gp_jobs_hold_each_scene(gltest_gpu):
@@ -1223,7 +1271,7 @@ def test_gltest_gp_jobs_hold_each_scene(gltest_gpu):
     texture's texels in memory."""
     _, jobs, _, _, _ = gltest_gpu
     mali_dump = load_tool("mali_dump")
-    clear, flat, textured = (mali_dump.gp_job(j) for j in jobs[0::2])
+    clear, flat, textured = (mali_dump.gp_job(j) for j in jobs[0:6:2])
     assert clear.vs == [] and clear.draws == []
     (draw,) = flat.draws
     assert (draw.vertices, draw.attributes) == (3, 1)
@@ -1244,6 +1292,33 @@ def test_gltest_gp_jobs_hold_each_scene(gltest_gpu):
     assert flat.problems == textured.problems == []
 
 
+def test_gltest_gp_jobs_hold_the_depth_and_linear_scenes(gltest_gpu):
+    """Scene 4: one draw per quad with its corners and z, render state depth word 0x37 (LEQUAL, depth written, near
+    and far clipping off) for the two quads that write their depth and 0x36 for the two that do not; word 10 is 1
+    without varyings. Scene 5: scene 3's texture with descriptor bits 75-76 cleared (linear, not nearest), no mipmap
+    filter, and its quad as the frame's only draw."""
+    _, jobs, _, _, _ = gltest_gpu
+    mali_dump = load_tool("mali_dump")
+    depth, linear = mali_dump.gp_job(jobs[6]), mali_dump.gp_job(jobs[8])
+    assert len(depth.draws) == len(GLTEST_DEPTH_QUADS)
+    for draw, ((x0, x1), z, _, _) in zip(depth.draws, GLTEST_DEPTH_QUADS, strict=True):
+        assert (draw.vertices, draw.attributes) == (4, 1)
+        assert floats_at(jobs[6], draw.streams[0], 4) == pytest.approx([x0, -1, z, x1, -1, z, x0, 1, z, x1, 1, z])
+    words = [w for _, w in depth.rsws]
+    assert [w[3] for w in words] == [0x37 if write else 0x36 for *_, write in GLTEST_DEPTH_QUADS]
+    assert [(w[10], w[15]) for w in words] == [(1, 0)] * len(GLTEST_DEPTH_QUADS)
+    (draw,) = linear.draws
+    assert floats_at(jobs[8], draw.streams[1], 4) == GLTEST_QUAD_UV
+    descriptors = []
+    for gp, snapshot in ((mali_dump.gp_job(jobs[4]), jobs[4]), (linear, jobs[8])):
+        ((texture,),) = gp.textures.values()
+        descriptors.append(snapshot.words(texture.descriptor, 4)[2])
+        assert snapshot.read(texture.va, 16) == GLTEST_TEXELS
+    assert [(d >> 9 & 3, d >> 11 & 3) for d in descriptors] == [(0, 3), (0, 0)]
+    assert [mali_dump.plbu_name(c) for c in linear.plbu if mali_dump.plbu_name(c).startswith("draw")] == ["draw_arrays"]
+    assert depth.problems == linear.problems == []
+
+
 def test_gltest_vertex_shaders_write_window_positions(gltest_gpu):
     """The GP runs the vertex shader of scenes 2 and 3: in the next PP job's snapshot, the position output of each
     vertex holds the window coordinates of gltest's corners and the quad's varying its texture coordinates."""
@@ -1260,6 +1335,13 @@ def test_gltest_vertex_shaders_write_window_positions(gltest_gpu):
         flat(window(x, y) for x, y in corners)
     )
     assert flat(vectors_at(jobs[5], uv.va, uv.stride, 4, 2)) == pytest.approx(GLTEST_QUAD_UV)
+    # Scene 4: z from -1 to 1 becomes a window depth from 0 to 1, which the PP tests.
+    for draw, ((x0, x1), z, _, _) in zip(mali_dump.gp_job(jobs[6]).draws, GLTEST_DEPTH_QUADS, strict=True):
+        out = draw.streams[mali_dump.GP_OUTPUTS]
+        corners = [(x0, -1), (x1, -1), (x0, 1), (x1, 1)]
+        assert flat(vectors_at(jobs[7], out.va, out.stride, 4, 4)) == pytest.approx(
+            flat(window(x, y, z) for x, y in corners)
+        )
     assert gp_refusals((image.parent / "unimp.log").read_text(errors="replace")) == []
 
 
@@ -1272,7 +1354,7 @@ def test_gltest_tiles_reach_each_scene_triangles(gltest_gpu):
         check_tile_lists(mali_dump, pp, block_shifts(mali_dump, mali_dump.gp_job(gp)))
         for gp, pp in zip(jobs[0::2], jobs[1::2], strict=True)
     ]
-    assert [len(tiles) for tiles, _ in lists] == [50 * 30] * 3
+    assert [len(tiles) for tiles, _ in lists] == [50 * 30] * len(GLTEST_SCENES)
     assert lists[0][1] == {}
     ((triangle, corners),) = lists[1][1].items()
     expected = sorted(
@@ -1308,7 +1390,7 @@ def test_gltest_readback_adds_no_gpu_job(gltest_gpu, tmp_path):
     log, jobs, image, start, stderr = run_gltest(tmp_path, readback=True)
     steps = log_steps(log)
     assert steps[1] == "readback on" and steps[-2:] == ["scenes done", "exit"], f"log {steps}; qemu: {stderr}"
-    for n in (1, 2, 3):
+    for n in GLTEST_SCENES:
         centre = [i for i, s in enumerate(steps) if s.startswith(f"scene {n} centre ")]
         assert len(centre) == 1 and centre[0] < steps.index(f"scene {n} swapped")
     mali_dump = load_tool("mali_dump")
@@ -1317,7 +1399,7 @@ def test_gltest_readback_adds_no_gpu_job(gltest_gpu, tmp_path):
     targets = [[wb.pa for wb in mali_dump.pp_job(j).writebacks] for j in jobs[1::2]]
     assert targets == [[wb.pa for wb in mali_dump.pp_job(j).writebacks] for j in gltest_gpu[1][1::2]]
     env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
-    for n in (1, 2, 3):
+    for n in GLTEST_SCENES:
         pixels = gltest_scene(n)
         rgba = {p: readback_rgba(p) for p in set(pixels)}
         # GL's line 240 from the bottom is line 239 from the top.
@@ -1336,10 +1418,16 @@ def test_gltest_readback_adds_no_gpu_job(gltest_gpu, tmp_path):
 
 def test_rgb565_and_lcd_expansion():
     """The packing the tests expect: scene 1's (0.8, 0.4, 0.2) is 25, 25, 6 in 5-6-5, shown as ce, 65, 31."""
-    assert [rgb565(c) for c in GLTEST_CLEARS] == [0xCB26, 0x1993, 0x64D9]
+    assert [rgb565(c) for c in GLTEST_CLEARS] == [0xCB26, 0x1993, 0x64D9, 0x998C, 0x3673]
     assert lcd_rgb(0xCB26) == bytes.fromhex("ce6531")
     assert lcd_rgb(0xFFFF) == b"\xff\xff\xff" and lcd_rgb(0) == b"\0\0\0"
-    assert [readback_rgba(rgb565(c)).hex() for c in GLTEST_CLEARS] == ["ce6531ff", "19319cff", "639aceff"]
+    assert [readback_rgba(rgb565(c)).hex() for c in GLTEST_CLEARS] == [
+        "ce6531ff",
+        "19319cff",
+        "639aceff",
+        "9c3163ff",
+        "31ce9cff",
+    ]
     assert readback_rgba(0xFFFF) == b"\xff" * 4 and readback_rgba(0) == b"\0\0\0\xff"
     assert float565(struct.unpack("<4e", GLTEST_COLOUR)) == 0x372C  # 51, 229, 102
     assert float565([0.5, -1.0, 2.0, 1.0]) == 0x801F
@@ -1347,7 +1435,9 @@ def test_rgb565_and_lcd_expansion():
 
 def test_gltest_expected_scenes():
     """Scene 2's triangle covers half of 400 x 240 pixels, centred, apex up; scene 3's four quarters follow the
-    texture, blue and white on top."""
+    texture, blue and white on top. Scene 4: the near quad's colour on the left, the last quad's on the right (it
+    passes because the quad before it did not write its depth). Scene 5: the texels in the corners, constant within
+    a quarter of the width or height of each edge, the four texels' mean in the centre."""
     clear = rgb565(GLTEST_CLEARS[1])
     scene = gltest_scene(2)
     assert sum(p != clear for p in scene) == 400 * 240 // 2
@@ -1356,6 +1446,15 @@ def test_gltest_expected_scenes():
     scene = gltest_scene(3)
     assert [scene[0], scene[799], scene[479 * 800], scene[480 * 800 - 1]] == [0x001F, 0xFFFF, 0xF800, 0x07E0]
     assert len(set(scene[0 : 240 * 800 : 800])) == 1 and scene[239 * 800 + 399] == 0x001F and scene[240 * 800] == 0xF800
+    scene = gltest_scene(4)
+    assert scene == ([0xFA00] * 400 + [0x241F] * 400) * 480
+    scene = gltest_scene(5)
+    assert [scene[0], scene[799], scene[479 * 800], scene[480 * 800 - 1]] == [0x001F, 0xFFFF, 0xF800, 0x07E0]
+    assert set(scene[0:200]) == {0x001F} and set(scene[0 : 120 * 800 : 800]) == {0x001F}
+    assert scene[300] != 0x001F and scene[180 * 800] != 0x001F
+    # The centre pixel is half a pixel from the texture's centre: red and blue fall just under the mean.
+    assert scene[240 * 800 + 400] == float565(linear_sample(400.5 / 800, 239.5 / 480)) == 0x7C0F
+    assert linear_sample(0.5, 0.5) == [0.5, 0.5, 0.5, 1.0]
 
 
 @pytest.mark.skipif(not (GLTEST.is_file() and EMMC_TOOLS), reason="gltest.exe MIPS build or eMMC tools missing")
@@ -1395,7 +1494,7 @@ def test_gltest_scenes_show_on_the_screen_one_after_the_other(tmp_path):
     try:
         qmp = Qmp(port)
         wait_for(qemu, lambda: "Start launcher" in serial_text(work=tmp_path), BOOT_TIMEOUT)
-        for n in (1, 2, 3):
+        for n in GLTEST_SCENES:
             pixels = gltest_scene(n)
             shown = wait_for(qemu, showing(lcd_frame(pixels)), PROGRAM_TIMEOUT)
             assert shown, f"scene {n}: screen colours {seen[-1:]}, log {log_steps(program_log(image, start))}"
@@ -1410,7 +1509,7 @@ def test_gltest_scenes_show_on_the_screen_one_after_the_other(tmp_path):
             # A tap can be lost: tap again if the scene is still held after a while.
             for _ in range(2):
                 held = f"scene {n + 1} held"
-                if n == 3 or wait_for(qemu, lambda held=held: held in program_log(image, start), 20):
+                if n == GLTEST_SCENES[-1] or wait_for(qemu, lambda held=held: held in program_log(image, start), 20):
                     break
                 qmp.tap(400, 240)
         wait_for(qemu, lambda: gltest_finished(program_log(image, start)), PROGRAM_TIMEOUT)
@@ -1421,7 +1520,7 @@ def test_gltest_scenes_show_on_the_screen_one_after_the_other(tmp_path):
     steps = log_steps(program_log(image, start))
     assert steps[-2:] == ["scenes done", "exit"], f"log {steps}; qemu: {stderr}"
     assert "hold on" in steps and "overlay 2 enable 1" in steps
-    assert [s for s in steps if s.endswith(" held")] == [f"scene {n} held" for n in (1, 2, 3)]
+    assert [s for s in steps if s.endswith(" held")] == [f"scene {n} held" for n in GLTEST_SCENES]
     assert len(set(targets)) == 3 and all(pa in LCD_POOL for pa in targets)
     unimp = (tmp_path / "unimp.log").read_text(errors="replace")
     assert pp_refusals(unimp) == []

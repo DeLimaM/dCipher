@@ -2,16 +2,21 @@
  * Virtual unit only: OpenGL ES 2.0 test scenes through the unit's own libEGL.dll and libGLESv2.dll.
  *
  * The libraries are ROM modules, loaded at run time (the linker only imports from COREDLL.dll). On a full-screen
- * window surface it renders three scenes, one eglSwapBuffers each, so that every scene maps to its own GPU jobs:
+ * window surface it renders five scenes, one eglSwapBuffers each, so that every scene maps to its own GPU jobs:
  *   1. clear only, to an unsaturated colour whose channels all differ (shows channel order and 5-6-5 rounding);
  *   2. clear, then a triangle of one colour (uniform) with corners given in clip space;
- *   3. clear, then a full-screen quad textured with a 2 x 2 texture of four different texels, nearest filtering.
+ *   3. clear, then a full-screen quad textured with a 2 x 2 texture of four different texels, nearest filtering;
+ *   4. depth test LEQUAL, colour and depth cleared: the left half near (z -0.5), then the full screen far (0.5),
+ *      both writing their depth; then, without depth writes, the full screen at 0 and at 0.2, both passing on the
+ *      right only (the second passes because the first did not write): left half the first colour, right half the
+ *      last;
+ *   5. colour and depth cleared, then scene 3's quad with linear filtering (scene 4 wrote the depth buffer).
  * Clear colours differ per scene and none is black, so the PP job's clear colour tells which scene a job belongs to
  * and a cleared frame is told from an empty buffer. Positions are in clip space with no matrix, so the vertex shader
  * outputs can be computed by hand.
  *
- * The surface takes the first config with exactly 5-6-5 bits and no alpha, the format of the panel and of nngnavi's
- * surface: eglChooseConfig sorts configs with more colour bits first. EGL renders into overlay plane 2 of the LCD
+ * The surface takes the first config with exactly 5-6-5 bits, no alpha and a depth buffer, the format of the panel and
+ * of nngnavi's surface: eglChooseConfig sorts configs with more colour bits first. EGL renders into overlay plane 2 of the LCD
  * and leaves it disabled (on the unit, AppMain enables it for nngnavi), so the program enables it itself with the
  * display driver's LCD_OVERLAY_ENABLE escape (lcd_ioctl.h of the BSP).
  *
@@ -57,6 +62,7 @@ typedef unsigned char GLboolean;
 #define EGL_BLUE_SIZE 0x3022
 #define EGL_GREEN_SIZE 0x3023
 #define EGL_RED_SIZE 0x3024
+#define EGL_DEPTH_SIZE 0x3025
 #define EGL_SURFACE_TYPE 0x3033
 #define EGL_NONE 0x3038
 #define EGL_RENDERABLE_TYPE 0x3040
@@ -81,11 +87,15 @@ typedef unsigned char GLboolean;
 #define GL_VENDOR 0x1F00
 #define GL_RENDERER 0x1F01
 #define GL_VERSION 0x1F02
+#define GL_LEQUAL 0x0203
+#define GL_DEPTH_TEST 0x0B71
 #define GL_NEAREST 0x2600
+#define GL_LINEAR 0x2601
 #define GL_TEXTURE_MAG_FILTER 0x2800
 #define GL_TEXTURE_MIN_FILTER 0x2801
 #define GL_TEXTURE_WRAP_S 0x2802
 #define GL_TEXTURE_WRAP_T 0x2803
+#define GL_DEPTH_BUFFER_BIT 0x0100
 #define GL_COLOR_BUFFER_BIT 0x4000
 #define GL_CLAMP_TO_EDGE 0x812F
 #define GL_TEXTURE0 0x84C0
@@ -117,6 +127,10 @@ typedef unsigned char GLboolean;
     X(1, void, glViewport, (GLint, GLint, GLsizei, GLsizei))                                                       \
     X(1, void, glClearColor, (GLfloat, GLfloat, GLfloat, GLfloat))                                                 \
     X(1, void, glClear, (GLbitfield))                                                                              \
+    X(1, void, glEnable, (GLenum))                                                                                 \
+    X(1, void, glDisable, (GLenum))                                                                                \
+    X(1, void, glDepthFunc, (GLenum))                                                                              \
+    X(1, void, glDepthMask, (GLboolean))                                                                           \
     X(1, GLuint, glCreateShader, (GLenum))                                                                         \
     X(1, void, glShaderSource, (GLuint, GLsizei, const GLchar *const *, const GLint *))                            \
     X(1, void, glCompileShader, (GLuint))                                                                          \
@@ -180,6 +194,12 @@ static const GLfloat triangle[] = {-0.5f, -0.5f, 0.5f, -0.5f, 0.0f, 0.5f};
 static const GLfloat quad[] = {
     -1.0f, -1.0f, 0.0f, 0.0f, 1.0f, -1.0f, 1.0f, 0.0f, -1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
 };
+/* Full-screen quads of scene 4 as strips, x, y, z per vertex: the left half near, then the full screen at 0.5, 0 and
+ * 0.2. */
+static const GLfloat depth_left[] = {-1.0f, -1.0f, -0.5f, 0.0f, -1.0f, -0.5f, -1.0f, 1.0f, -0.5f, 0.0f, 1.0f, -0.5f};
+static const GLfloat depth_far[] = {-1.0f, -1.0f, 0.5f, 1.0f, -1.0f, 0.5f, -1.0f, 1.0f, 0.5f, 1.0f, 1.0f, 0.5f};
+static const GLfloat depth_middle[] = {-1.0f, -1.0f, 0.0f, 1.0f, -1.0f, 0.0f, -1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f};
+static const GLfloat depth_near[] = {-1.0f, -1.0f, 0.2f, 1.0f, -1.0f, 0.2f, -1.0f, 1.0f, 0.2f, 1.0f, 1.0f, 0.2f};
 /* 2 x 2 RGBA texture, bottom line first: red, green, then blue, white. */
 static const BYTE texels[] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
 
@@ -268,8 +288,8 @@ static BOOL load_entry_points(void)
 static BOOL start_egl(HWND window)
 {
     static const EGLint config_wanted[] = {
-        EGL_RED_SIZE,     5, EGL_GREEN_SIZE, 6, EGL_BLUE_SIZE, 5, EGL_ALPHA_SIZE, 0, EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_NONE,
+        EGL_RED_SIZE,       5, EGL_GREEN_SIZE, 6, EGL_BLUE_SIZE, 5, EGL_ALPHA_SIZE, 0, EGL_DEPTH_SIZE, 16,
+        EGL_SURFACE_TYPE,   EGL_WINDOW_BIT,     EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_NONE,
     };
     static const EGLint context_wanted[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
     EGLint major = 0, minor = 0, count = 0;
@@ -299,18 +319,22 @@ static BOOL start_egl(HWND window)
         return FALSE;
     }
     for (EGLint i = 0; i < count && i < CONFIGS_WANTED && !config; i++) {
-        EGLint r = 0, g = 0, b = 0, a = 0;
+        EGLint r = 0, g = 0, b = 0, a = 0, depth = 0;
         eglGetConfigAttrib(display, configs[i], EGL_RED_SIZE, &r);
         eglGetConfigAttrib(display, configs[i], EGL_GREEN_SIZE, &g);
         eglGetConfigAttrib(display, configs[i], EGL_BLUE_SIZE, &b);
         eglGetConfigAttrib(display, configs[i], EGL_ALPHA_SIZE, &a);
-        if (r == 5 && g == 6 && b == 5 && a == 0)
+        eglGetConfigAttrib(display, configs[i], EGL_DEPTH_SIZE, &depth);
+        if (r == 5 && g == 6 && b == 5 && a == 0 && depth > 0) {
             config = configs[i];
+            wsprintfW(line, L"depth bits %d", depth);
+            log_wide(line);
+        }
     }
     wsprintfW(line, L"configs %d", count);
     log_wide(line);
     if (!config) {
-        log_line("no 5-6-5 config");
+        log_line("no 5-6-5 config with depth");
         return FALSE;
     }
     surface = eglCreateWindowSurface(display, config, window, NULL);
@@ -468,9 +492,26 @@ static BOOL scene_clear(void)
     return finish_scene(1);
 }
 
+/* Programs built once, by the first scene that uses them. */
+static GLuint flat_program, textured_program;
+
+static GLuint flat(void)
+{
+    if (!flat_program)
+        flat_program = build_program(vertex_flat, fragment_flat, L"flat program");
+    return flat_program;
+}
+
+static GLuint textured(void)
+{
+    if (!textured_program)
+        textured_program = build_program(vertex_textured, fragment_textured, L"textured program");
+    return textured_program;
+}
+
 static BOOL scene_triangle(void)
 {
-    GLuint program = build_program(vertex_flat, fragment_flat, L"flat program");
+    GLuint program = flat();
     if (!program)
         return FALSE;
     glUseProgram(program);
@@ -484,9 +525,11 @@ static BOOL scene_triangle(void)
     return finish_scene(2);
 }
 
-static BOOL scene_textured(void)
+/* Scene 3 (nearest) or 5 (linear): clear (the buffers of `clear`), then the full-screen quad textured with the 2 x 2
+ * texture. */
+static BOOL scene_textured(int scene, GLint filter, GLbitfield clear, GLfloat red, GLfloat green, GLfloat blue)
 {
-    GLuint program = build_program(vertex_textured, fragment_textured, L"textured program");
+    GLuint program = textured();
     if (!program)
         return FALSE;
     GLuint texture = 0;
@@ -495,16 +538,16 @@ static BOOL scene_textured(void)
     glBindTexture(GL_TEXTURE_2D, texture);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     if (!gl_ok(L"texture"))
         return FALSE;
     glUseProgram(program);
     glUniform1i(glGetUniformLocation(program, "picture"), 0);
-    glClearColor(0.4f, 0.6f, 0.8f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
+    glClearColor(red, green, blue, 1.0f);
+    glClear(clear);
     glVertexAttribPointer(0, 2, GL_FLOAT, 0, 16, quad);
     glVertexAttribPointer(1, 2, GL_FLOAT, 0, 16, quad + 2);
     glEnableVertexAttribArray(0);
@@ -512,8 +555,52 @@ static BOOL scene_textured(void)
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glDisableVertexAttribArray(0);
     glDisableVertexAttribArray(1);
-    return finish_scene(3);
+    return finish_scene(scene);
 }
+
+/* One quad of scene 4 in one colour. */
+static void depth_quad(GLuint program, const GLfloat *corners, GLfloat r, GLfloat g, GLfloat b)
+{
+    glUniform4f(glGetUniformLocation(program, "colour"), r, g, b, 1.0f);
+    glVertexAttribPointer(0, 3, GL_FLOAT, 0, 12, corners);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+static BOOL scene_depth(void)
+{
+    GLuint program = flat();
+    if (!program)
+        return FALSE;
+    glUseProgram(program);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(1);
+    glClearColor(0.6f, 0.2f, 0.4f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glEnableVertexAttribArray(0);
+    depth_quad(program, depth_left, 1.0f, 0.25f, 0.0f);
+    depth_quad(program, depth_far, 0.0f, 0.75f, 0.0f);
+    glDepthMask(0);
+    depth_quad(program, depth_middle, 1.0f, 1.0f, 1.0f);
+    depth_quad(program, depth_near, 0.125f, 0.5f, 1.0f);
+    glDisableVertexAttribArray(0);
+    glDepthMask(1);
+    glDisable(GL_DEPTH_TEST);
+    return finish_scene(4);
+}
+
+static BOOL scene_nearest(void)
+{
+    return scene_textured(3, GL_NEAREST, GL_COLOR_BUFFER_BIT, 0.4f, 0.6f, 0.8f);
+}
+
+static BOOL scene_linear(void)
+{
+    return scene_textured(5, GL_LINEAR, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, 0.2f, 0.8f, 0.6f);
+}
+
+/* The scenes in order; each one stops the program when it fails. */
+static BOOL (*const scenes[])(void) = {scene_clear, scene_triangle, scene_nearest, scene_depth, scene_linear};
 
 /* Hands pending messages to the window procedure. */
 static void pump(void)
@@ -577,14 +664,12 @@ int app_main(HINSTANCE instance)
     } else if (start_egl(window)) {
         pump();
         glViewport(0, 0, width, height);
-        code = 4;
-        if (scene_clear()) {
-            pump();
-            if (scene_triangle()) {
+        code = 0;
+        for (unsigned i = 0; i < sizeof scenes / sizeof scenes[0] && !code; i++) {
+            if (i)
                 pump();
-                if (scene_textured())
-                    code = 0;
-            }
+            if (!scenes[i]())
+                code = 4;
         }
     }
     stop_egl();

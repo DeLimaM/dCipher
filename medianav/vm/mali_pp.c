@@ -17,12 +17,17 @@
  * Render state words modelled (Lima's lima_render_state), anything else refuses the draw with one logged line:
  *   2  blending: equation ADD for colour and alpha, factors ZERO, ONE, SRC_ALPHA or ONE_MINUS_SRC_ALPHA, colour
  *      mask RGBA (0xc in bits 24-27, as every word seen);
- *   3  depth test 0x3e (function ALWAYS, no depth clipping): the only one seen, nothing to test;
+ *   3  depth test: function ALWAYS or LEQUAL (bits 1-3), depth write (bit 0), near and far clipping off (0x30),
+ *      no polygon offset nor shader depth; the depth range of word 4 is then not used. Each tile has a depth buffer
+ *      of 24-bit values, filled with the frame's clear depth; a fragment's depth is the positions' z interpolated
+ *      linearly in window space, clamped to 0..1 and rounded to 24 bits, tested before the shader runs and written
+ *      after it, when the colour is blended;
  *   5-7 stencil 7, 7, 0 (function ALWAYS, masks 0, no alpha test reference);
  *   8  multisample: low 12 bits 0x807 or 0x86f (triangles, alpha test ALWAYS, with or without multisampling), the
  *      colour register in bits 16-19, 20-23, 24-27 and 28-31 alike;
- *   10, 15 varyings: none (address 0), or one of type 0 (vec4 of floats) or 1 (vec2 of floats) at the address of
- *      word 15, vertex n at n times the stride of aux0 bits 0-4 (in 8-byte units);
+ *   10, 15 varyings: none (address 0, word 10 then 0 or 1 and not read: libMali sets 1 with a depth test), or one
+ *      of type 0 (vec4 of floats) or 1 (vec2 of floats) at the address of word 15, vertex n at n times the stride
+ *      of aux0 bits 0-4 (in 8-byte units);
  *   13 aux0: no second colour output (bits 28-31);
  *   9, 11, 12: the shader, uniforms and textures, mali_fs.h.
  */
@@ -48,7 +53,12 @@ enum {
     RSW_VARYINGS = 15,
 };
 
-#define DEPTH_ALWAYS 0x3e
+#define DEPTH_WRITE 0x1u
+#define DEPTH_FUNC(word) (((word) >> 1) & 7)
+#define DEPTH_FUNC_LEQUAL 3
+#define DEPTH_FUNC_ALWAYS 7
+#define DEPTH_NO_CLIP 0x30u
+#define DEPTH_MAX 0xffffffu
 #define STENCIL_ALWAYS 7
 #define MULTI_SAMPLE_SINGLE 0x807
 #define MULTI_SAMPLE_MSAA 0x86f
@@ -65,6 +75,7 @@ typedef struct {
     bool ok;
     bool run_logged; /* a fragment of this draw has failed and been logged */
     Factor src_rgb, dst_rgb, src_alpha, dst_alpha;
+    bool depth_test, depth_write;
     unsigned colour_reg;
     unsigned varying_count, varying_bytes, varying_stride;
     uint32_t varyings;
@@ -77,7 +88,9 @@ typedef struct {
     MaliPpStats *stats;
     bool units[MALI_PP_WB_UNITS];
     float clear[4];
+    uint32_t clear_depth;
     float tile[MALI_PP_TILE][MALI_PP_TILE][4]; /* [row][column] */
+    uint32_t depth[MALI_PP_TILE][MALI_PP_TILE];
     unsigned x, y;
     Draw *draws;
     unsigned draw_count, next_slot;
@@ -208,10 +221,14 @@ static bool check_state(Draw *d, const uint32_t *rsw, char *why, size_t len)
         snprintf(why, len, "blending 0x%08x not modelled", rsw[RSW_BLEND]);
         return false;
     }
-    if (rsw[RSW_DEPTH] != DEPTH_ALWAYS) {
-        snprintf(why, len, "depth test 0x%08x not modelled", rsw[RSW_DEPTH]);
+    uint32_t depth = rsw[RSW_DEPTH];
+    if ((depth & ~0xfu) != DEPTH_NO_CLIP ||
+        (DEPTH_FUNC(depth) != DEPTH_FUNC_ALWAYS && DEPTH_FUNC(depth) != DEPTH_FUNC_LEQUAL)) {
+        snprintf(why, len, "depth test 0x%08x not modelled", depth);
         return false;
     }
+    d->depth_test = DEPTH_FUNC(depth) == DEPTH_FUNC_LEQUAL;
+    d->depth_write = depth & DEPTH_WRITE;
     if (rsw[RSW_STENCIL_FRONT] != STENCIL_ALWAYS || rsw[RSW_STENCIL_BACK] != STENCIL_ALWAYS ||
         rsw[RSW_STENCIL_TEST]) {
         snprintf(why, len, "stencil 0x%08x 0x%08x 0x%08x not modelled", rsw[RSW_STENCIL_FRONT],
@@ -234,7 +251,7 @@ static bool check_state(Draw *d, const uint32_t *rsw, char *why, size_t len)
     d->varying_count = address ? 1 : 0;
     d->varying_bytes = types == VARYING_VEC4 ? 16 : 8;
     if (address ? (types >> 3 || (types & 7) > VARYING_VEC2 || address & 0xf || d->varying_stride < d->varying_bytes)
-                : types != 0) {
+                : types > VARYING_VEC2) {
         snprintf(why, len, "varyings 0x%08x at 0x%08x, stride %u, not modelled", types, address, d->varying_stride);
         return false;
     }
@@ -337,8 +354,23 @@ static bool read_vertex(Pp *p, Draw *d, unsigned vertex, float *position, float 
     return true;
 }
 
-static void shade(Pp *p, Draw *d, unsigned row, unsigned col, const double *weight, float (*varying)[4])
+/* 24-bit depth of a window-space z. */
+static uint32_t depth24(double z)
 {
+    if (!(z > 0.0)) {
+        return 0;
+    }
+    return z >= 1.0 ? DEPTH_MAX : (uint32_t)lrint(z * DEPTH_MAX);
+}
+
+static void shade(Pp *p, Draw *d, unsigned row, unsigned col, const double *weight, float (*pos)[4],
+                  float (*varying)[4])
+{
+    uint32_t z = depth24(weight[0] * pos[0][2] + weight[1] * pos[1][2] + weight[2] * pos[2][2]);
+    if (d->depth_test && z > p->depth[row][col]) {
+        p->stats->depth_failed++;
+        return;
+    }
     float interpolated[MALI_FS_MAX_VARYINGS][4], colour[4];
     for (unsigned i = 0; i < 4; i++) {
         interpolated[0][i] = (float)(weight[0] * varying[0][i] + weight[1] * varying[1][i] + weight[2] * varying[2][i]);
@@ -352,6 +384,9 @@ static void shade(Pp *p, Draw *d, unsigned row, unsigned col, const double *weig
         return;
     }
     blend(d, colour, p->tile[row][col]);
+    if (d->depth_write) {
+        p->depth[row][col] = z;
+    }
     p->stats->fragments++;
 }
 
@@ -392,7 +427,7 @@ static void triangle(Pp *p, Draw *d, const unsigned *vertex)
             }
             if (inside) {
                 double weight[3] = {w[0] / area, w[1] / area, w[2] / area};
-                shade(p, d, row, col, weight, varying);
+                shade(p, d, row, col, weight, pos, varying);
             }
         }
     }
@@ -434,6 +469,7 @@ static void start_tile(Pp *p, uint32_t command)
     for (unsigned row = 0; row < MALI_PP_TILE; row++) {
         for (unsigned col = 0; col < MALI_PP_TILE; col++) {
             memcpy(p->tile[row][col], p->clear, sizeof(p->clear));
+            p->depth[row][col] = p->clear_depth;
         }
     }
 }
@@ -458,6 +494,7 @@ MaliPpStats mali_pp_run(const uint32_t *regs, const MaliMemory *mem)
     for (unsigned i = 0; i < 4; i++) {
         p->clear[i] = (float)((clear >> (8 * i)) & 0xff) / 255.0f;
     }
+    p->clear_depth = reg(regs, MALI_PP_FRAME_CLEAR_DEPTH) & DEPTH_MAX;
     uint32_t va = reg(regs, MALI_PP_FRAME_RENDER_LIST);
     bool in_tile = false, done = false;
     for (unsigned n = 0; n < MALI_PP_MAX_COMMANDS && !done; n++, va += 8) {

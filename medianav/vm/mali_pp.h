@@ -1,6 +1,6 @@
 /*
  * Mali-200 PP (fragment processor) job, run on the job's registers: the render list is walked tile by tile; each
- * tile starts from the clear colour, its polygon lists (the PLBU model's format, mali_plbu.h) are rasterised with
+ * tile starts from the clear colour and the clear depth, its polygon lists (the PLBU model's format, mali_plbu.h) are rasterised with
  * the fragment shader of each draw (mali_fs.h), and the tile is written to the colour write-back targets. This part
  * has no QEMU dependency, so that it is tested on the host (tests/medianav_host/mali_pp_test.c); medianav.c gives it
  * the GPU's view of memory through the Mali MMU.
@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #define MALI_PP_FRAME_RENDER_LIST 0x00
+#define MALI_PP_FRAME_CLEAR_DEPTH 0x10
 #define MALI_PP_FRAME_CLEAR_COLOR 0x18
 #define MALI_PP_WB_UNITS 3
 #define MALI_PP_WB_BASE(unit) (0x100 + 0x100 * (unit))
@@ -55,6 +56,7 @@ typedef struct MaliPpStats {
     unsigned calls;     /* polygon list calls */
     unsigned triangles; /* triangles rasterised in a tile, those of refused draws not counted */
     unsigned fragments; /* pixels shaded and blended */
+    unsigned depth_failed; /* pixels of a triangle that the depth test left out */
     unsigned refused;   /* draw states refused (render state or shader not modelled, memory not mapped) */
     bool ended;         /* the list reached its end command */
 } MaliPpStats;
