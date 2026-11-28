@@ -193,14 +193,16 @@
 #define LCD_WINDOWS 4
 #define LCD_SCREEN_SEN (1u << 31)
 #define LCD_INT_SD (1u << 2) /* screen disabled */
-#define LCD_INT_SA (1u << 1) /* screen activated */
-#define LCD_INT_SS (1u << 0) /* start of frame */
+#define LCD_INT_SA (1u << 1) /* start of active video, end of the vertical blank */
+#define LCD_INT_SS (1u << 0) /* start of sync, start of the vertical blank */
 #define LCD_WINBUFCTRL_DB (1u << 1)
 #define LCD_WINBUFCTRL_DBN (1u << 0)
 #define LCD_FRM_RGB565 6
 #define LCD_FRM_24BPP 12
 #define LCD_FRM_32BPP 13
 #define LCD_FRAME_NS (NANOSECONDS_PER_SECOND / 60)
+/* Vertical blank within each frame; chosen, the panel timing registers are not read. */
+#define LCD_VBLANK_NS (1000 * 1000)
 #define CHANNEL_LCD 91
 
 /* SD0 controller (Au1100 SD layout, au1x00.h), the unit's eMMC slot. */
@@ -407,7 +409,11 @@
 #define GP_CMD_START_PLBU (1u << 1)
 #define GP_CMD_RESET (1u << 5)
 #define GP_CMD_STOP_BUS (1u << 9)
+#define GP_STATUS_VS_ACTIVE (1u << 1)
 #define GP_STATUS_BUS_STOPPED (1u << 2)
+#define GP_STATUS_PLBU_ACTIVE (1u << 3)
+#define GP_IRQ_VS_END_CMD_LST (1u << 0)
+#define GP_IRQ_PLBU_END_CMD_LST (1u << 1)
 #define GP_VSCL_START 0x00
 #define GP_VSCL_END 0x04
 #define GP_PLBUCL_START 0x08
@@ -424,7 +430,9 @@
 #define PP_CTRL_STOP_BUS (1u << 0)
 #define PP_CTRL_FORCE_RESET (1u << 5)
 #define PP_CTRL_START_RENDERING (1u << 6)
+#define PP_STATUS_RENDERING_ACTIVE (1u << 0)
 #define PP_STATUS_BUS_STOPPED (1u << 4)
+#define PP_IRQ_END_OF_FRAME (1u << 0)
 #define PP_FRAME 0x0000
 #define PP_RSW 0x0004
 
@@ -461,6 +469,14 @@
  * pages), the core's register bank, then each page the MMU maps present: Mali virtual address, page table entry,
  * 4096 bytes of content.
  */
+/*
+ * Guest time a job takes before its end-of-job interrupt; chosen, not measured. MaliDrv.dll's hang check runs at an
+ * interval it clamps to 100 ms at least, and takes a GP job whose command list addresses have not moved by then for
+ * hung, so a job ends well within it.
+ */
+#define MALI_GP_JOB_NS (1 * 1000 * 1000)
+#define MALI_PP_JOB_NS (4 * 1000 * 1000)
+
 #define MALI_DUMP_MAGIC "MALIJOB1"
 #define MALI_DUMP_MAX 64
 #define MALI_DUMP_GP 0
@@ -544,6 +560,7 @@ typedef struct {
     AuGpint *gpint;
     uint32_t regs[LCD_SIZE / 4];
     uint32_t status; /* latched interrupt status, write one to clear */
+    bool vblank; /* between SS and SA of the current frame */
     bool cursor_defined;
 } AuLcd;
 
@@ -658,9 +675,11 @@ typedef struct {
     uint32_t pp[PP_BANK_SIZE / 4];
     uint32_t pp_status;
     MaliIrq pp_irq;
+    QEMUTimer *pp_job;
     uint32_t gp[GP_BANK_SIZE / 4];
     uint32_t gp_status;
     MaliIrq gp_irq;
+    QEMUTimer *gp_job;
     uint32_t mmu_dte;
     uint32_t mmu_status;
     uint32_t mmu_fault_addr;
@@ -1426,10 +1445,11 @@ static void sys_reset(AuSys *s)
 
 /*
  * LCD. Registers keep what is written, in any access size: the driver uses lwl/lwr and swl/swr, which QEMU
- * performs as one word read and byte writes. Interrupt status: SA latches when SEN rises, SD when it falls, SS once
- * per 60 Hz frame while the screen is on; SD also reads as 1 for as long as the screen is off, because the driver
- * clears the status and then waits for SD after clearing SEN, even when SEN was already clear. That level behaviour
- * and the frame rate are a model choice, not taken from a datasheet.
+ * performs as one word read and byte writes. Interrupt status: SA latches when SEN rises, SD when it falls; while the
+ * screen is on, SS at the start of each 60 Hz frame's vertical blank and SA at its end; SD also reads as 1 for as
+ * long as the screen is off, because the driver clears the status and then waits for SD after clearing SEN, even
+ * when SEN was already clear. That level behaviour, the frame rate and the blank's length are a model choice, not
+ * taken from a datasheet.
  *
  * Display: the enabled windows are drawn over the background colour in ascending priority (higher priority on
  * top), each from its buffer in physical memory (winbuf1 when double buffering selects it), with the line length in
@@ -1447,12 +1467,18 @@ static void lcd_update_irq(AuLcd *l)
     gpint_set_input(l->gpint, CHANNEL_LCD, (l->status & l->regs[LCD_INTENABLE / 4]) != 0);
 }
 
+/*
+ * Each frame starts with the vertical blank (SS), then active video (SA). The display driver waits for the end of
+ * the blank (Au12::InVBlank in the BSP's display.cpp: SS enters it, SA leaves it), so both come at every frame.
+ */
 static void lcd_frame(void *opaque)
 {
     AuLcd *l = opaque;
-    l->status |= LCD_INT_SS;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    l->vblank = !l->vblank;
+    l->status |= l->vblank ? LCD_INT_SS : LCD_INT_SA;
     lcd_update_irq(l);
-    timer_mod(l->frame, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + LCD_FRAME_NS);
+    timer_mod(l->frame, now + (l->vblank ? LCD_VBLANK_NS : LCD_FRAME_NS - LCD_VBLANK_NS));
 }
 
 static uint64_t lcd_read(void *opaque, hwaddr addr, unsigned size)
@@ -1481,7 +1507,8 @@ static void lcd_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
     if (reg == LCD_SCREEN && ((old ^ new) & LCD_SCREEN_SEN)) {
         if (new & LCD_SCREEN_SEN) {
             l->status |= LCD_INT_SA;
-            timer_mod(l->frame, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + LCD_FRAME_NS);
+            l->vblank = false;
+            timer_mod(l->frame, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + LCD_FRAME_NS - LCD_VBLANK_NS);
         } else {
             l->status |= LCD_INT_SD;
             timer_del(l->frame);
@@ -1598,6 +1625,7 @@ static void lcd_reset(AuLcd *l)
 {
     memset(l->regs, 0, sizeof(l->regs));
     l->status = 0;
+    l->vblank = false;
     timer_del(l->frame);
 }
 
@@ -2605,8 +2633,11 @@ static void smb_reset(AuSmb *s)
 
 /*
  * Mali-200. The cores come out of a reset at once and keep their registers; RAWSTAT is writable, as the Utgard
- * driver uses it to raise a test interrupt. A job start is logged (-d unimp) and does not run: no command list is
- * executed, no interrupt follows.
+ * driver uses it to raise a test interrupt. A job start is logged (-d unimp) and its command lists are not executed:
+ * the core shows itself active for a fixed guest time (MALI_GP_JOB_NS, MALI_PP_JOB_NS), then goes idle and raises
+ * its end-of-job interrupt, as MaliDrv.dll's bottom halves read it. GP: the job ends when STATUS shows neither the
+ * vertex shader nor the PLBU active; the end-of-list bits are those of the units the command started. PP: END_OF_FRAME.
+ * Nothing is written to memory, so the PLBU's tile lists and the frame stay as they were.
  */
 
 static void mali_update_irq(Mali *m, MaliIrq *irq)
@@ -2623,6 +2654,7 @@ static void mali_irq_reset(Mali *m, MaliIrq *irq)
 
 static void mali_gp_reset(Mali *m)
 {
+    timer_del(m->gp_job);
     memset(m->gp, 0, sizeof(m->gp));
     m->gp_status = 0;
     mali_irq_reset(m, &m->gp_irq);
@@ -2630,6 +2662,7 @@ static void mali_gp_reset(Mali *m)
 
 static void mali_pp_reset(Mali *m)
 {
+    timer_del(m->pp_job);
     memset(m->pp, 0, sizeof(m->pp));
     m->pp_status = 0;
     mali_irq_reset(m, &m->pp_irq);
@@ -2731,6 +2764,29 @@ static void mali_dump_job(Mali *m, uint32_t core, uint32_t command, const uint32
     m->dump_count++;
 }
 
+static void mali_gp_job_done(void *opaque)
+{
+    Mali *m = opaque;
+    uint32_t ended = 0;
+    if (m->gp_status & GP_STATUS_VS_ACTIVE) {
+        ended |= GP_IRQ_VS_END_CMD_LST;
+    }
+    if (m->gp_status & GP_STATUS_PLBU_ACTIVE) {
+        ended |= GP_IRQ_PLBU_END_CMD_LST;
+    }
+    m->gp_status &= ~(GP_STATUS_VS_ACTIVE | GP_STATUS_PLBU_ACTIVE);
+    m->gp_irq.rawstat |= ended;
+    mali_update_irq(m, &m->gp_irq);
+}
+
+static void mali_pp_job_done(void *opaque)
+{
+    Mali *m = opaque;
+    m->pp_status &= ~PP_STATUS_RENDERING_ACTIVE;
+    m->pp_irq.rawstat |= PP_IRQ_END_OF_FRAME;
+    mali_update_irq(m, &m->pp_irq);
+}
+
 static uint64_t mali_gp_read(void *opaque, hwaddr addr, unsigned size)
 {
     Mali *m = opaque;
@@ -2766,10 +2822,17 @@ static void mali_gp_write(void *opaque, hwaddr addr, uint64_t value, unsigned si
         }
         if (value & (GP_CMD_START_VS | GP_CMD_START_PLBU)) {
             qemu_log_mask(LOG_UNIMP,
-                          "medianav: mali gp start 0x%" PRIx64 " vs 0x%08x-0x%08x plbu 0x%08x-0x%08x (not run)\n",
+                          "medianav: mali gp start 0x%" PRIx64 " vs 0x%08x-0x%08x plbu 0x%08x-0x%08x (lists not run)\n",
                           value, m->gp[GP_VSCL_START / 4], m->gp[GP_VSCL_END / 4], m->gp[GP_PLBUCL_START / 4],
                           m->gp[GP_PLBUCL_END / 4]);
             mali_dump_job(m, MALI_DUMP_GP, value, m->gp, ARRAY_SIZE(m->gp));
+            if (value & GP_CMD_START_VS) {
+                m->gp_status |= GP_STATUS_VS_ACTIVE;
+            }
+            if (value & GP_CMD_START_PLBU) {
+                m->gp_status |= GP_STATUS_PLBU_ACTIVE;
+            }
+            timer_mod(m->gp_job, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + MALI_GP_JOB_NS);
         }
         return;
     }
@@ -2814,9 +2877,11 @@ static void mali_pp_write(void *opaque, hwaddr addr, uint64_t value, unsigned si
             m->pp_status |= PP_STATUS_BUS_STOPPED;
         }
         if (value & PP_CTRL_START_RENDERING) {
-            qemu_log_mask(LOG_UNIMP, "medianav: mali pp start frame 0x%08x rsw 0x%08x (not run)\n",
+            qemu_log_mask(LOG_UNIMP, "medianav: mali pp start frame 0x%08x rsw 0x%08x (lists not run)\n",
                           m->pp[PP_FRAME / 4], m->pp[PP_RSW / 4]);
             mali_dump_job(m, MALI_DUMP_PP, value, m->pp, ARRAY_SIZE(m->pp));
+            m->pp_status |= PP_STATUS_RENDERING_ACTIVE;
+            timer_mod(m->pp_job, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + MALI_PP_JOB_NS);
         }
         return;
     }
@@ -2928,6 +2993,8 @@ static void mali_init(Mali *m, AuGpint *gpint, MemoryRegion *sysmem)
     m->pp_irq.channel = CHANNEL_MALI_PP;
     m->gp_irq.channel = CHANNEL_MALI_GP;
     m->mmu_irq.channel = CHANNEL_MALI_MMU;
+    m->gp_job = timer_new_ns(QEMU_CLOCK_VIRTUAL, mali_gp_job_done, m);
+    m->pp_job = timer_new_ns(QEMU_CLOCK_VIRTUAL, mali_pp_job_done, m);
     memory_region_init_io(&m->pp_mmio, NULL, &mali_pp_ops, m, "au1300.mali-pp", MALI_PP_SIZE);
     memory_region_add_subregion(sysmem, MALI_PP_BASE, &m->pp_mmio);
     memory_region_init_io(&m->gp_mmio, NULL, &mali_gp_ops, m, "au1300.mali-gp", MALI_CORE_SIZE);

@@ -210,6 +210,10 @@ GPINT interrupt controller, the LCD controller as a graphic console, the SD0 con
 DDMA channels that move the card's data, and PSC3 as SMBus master with the touch panel controller on it. Every other SoC access reads as zero and is logged with the guest PC under
 `-d unimp`, so the kernel shows what to model next.
 
+While the screen is on, the LCD controller latches its start-of-sync status bit (SS) at the start of each 60 Hz
+frame's vertical blank and its start-of-active bit (SA) 1 ms later, at its end: the display driver waits for the
+vertical blank by polling both, as `Au12::InVBlank` does in the BSP, before it shows a new EGL frame.
+
 A DDMA descriptor completes after a delay proportional to its size (`DDMA_NS_PER_BYTE`, 20 MB/s of guest time), one
 at a time: the unit's SD driver ping-pongs between two 16 KiB DMA buffers and refills the one whose interrupt it
 handles; when it finds both finished at once it refills the wrong one, and a write longer than both never ends.
@@ -267,14 +271,19 @@ GPU: with `-M medianav,mali=on`, the machine adds the registers of the Mali-200 
 (`0x0a07` and `0xc807`, revision r0p4), stop their bus and reset at once, keep their registers (the driver checks a
 reset by writing and reading back GP `+0x34` and PP `+0x1044`), and raise their interrupt line while
 `RAWSTAT & MASK` is non-zero. The MMU keeps its page directory address and the paging, stall and page fault state
-bits. A job start is logged under `-d unimp` (`medianav: mali gp start ...`, `mali pp start ...`) and does not run:
-nothing is drawn and no end-of-job interrupt follows. Without the option the driver reads 0 as the GP version and
-stops (`Mali device driver init failed`), and EGL clients such as `nngnavi.exe` get no display.
+bits. A job start is logged under `-d unimp` (`medianav: mali gp start ...`, `mali pp start ...`); its command lists
+are not executed. The core reads as busy for a fixed guest time (1 ms for the GP, 4 ms for the PP), then goes idle and
+raises its end-of-job interrupt: GP `STATUS` without the VS and PLBU active bits, `RAWSTAT` with the end-of-list
+bits of the units the command started; PP `END_OF_FRAME`. `MaliDrv.dll` takes the job as done and the client goes
+on to its next job, but nothing is written to memory: the PLBU's tile lists and the frames stay as they were (the
+PP jobs of `nngnavi.exe` target the EGL draw buffers in the LCD pool, which LCD window 2 reads). Without the option the driver reads 0 as the GP version and stops (`Mali device driver init
+failed`), and EGL clients such as `nngnavi.exe` get no display.
 
 With `mali-dump=DIR` as well, each job start writes `DIR/job-NNNN-gp.bin` or `-pp.bin` (64 at most): the core's
 registers and every page the Mali MMU maps present, read through its page directory and tables (format in
 `vm/mali_dump.py`). `python3 -I vm/mali_dump.py summary JOB` follows the VS and PLBU command lists of a GP job and
-lists their commands, render states and shaders; `extract JOB OUTDIR` writes the shaders as MBS1 files, which
+lists their commands, render states and shaders, and gives a PP job's frame registers and write-back targets
+(format, pitch, physical address through the MMU); `extract JOB OUTDIR` writes the shaders as MBS1 files, which
 `lima_disasm` from Mesa's Lima driver disassembles: `vm/build_lima_disasm.sh [MESA_SRC [BUILD]]` builds it from a
 Mesa release tarball, by default into `~/.cache/voiture-ecu/lima-disasm/`.
 
@@ -326,7 +335,9 @@ spoiled frame over `COM2:` and logs the answers; with the image of the unit's ow
 reaches the LCD (colours of the six tiles) once `AppMain` has started `Blue.exe`, and taps sent through QMP close
 the "Nav / System Error" box and open the system settings from the home screen; `disktest.exe` as
 `System\UpgradeManager.exe` writes a large file through the eMMC model and reads it back, and the test compares it
-with the image; with `mali=on,mali-dump`, the unit's files reach their first GP job, whose snapshot holds both
+with the image; with `mali=on,mali-dump`, the unit's files reach nngnavi's third frame: GP and PP jobs alternate,
+the driver reports no error, and each PP job writes RGB565 lines of 800 pixels into one of the three EGL draw
+buffers, a different one each frame; the snapshot of the first GP job holds both
 command lists, a vertex shader of the size `shader_info` gives and a fragment shader that ends on its stop bit,
 and Lima's disassembler (`MEDIANAV_LIMA_DISASM`, test skipped without it) reads both shaders. They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
 `~/.cache/voiture-ecu/`) exist; the eMMC boot also needs the MIPS build of `hello.exe` (`MEDIANAV_HELLO`) and mtools, the MICOM test that of
