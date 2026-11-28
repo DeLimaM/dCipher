@@ -32,7 +32,7 @@ CONFIGS = {
     0xC2: {EGL_RED_SIZE: 5, EGL_GREEN_SIZE: 6, EGL_BLUE_SIZE: 5, EGL_ALPHA_SIZE: 0, EGL_DEPTH_SIZE: 0},
     0xC0: {EGL_RED_SIZE: 5, EGL_GREEN_SIZE: 6, EGL_BLUE_SIZE: 5, EGL_ALPHA_SIZE: 0, EGL_DEPTH_SIZE: 16},
 }
-SCENES = (1, 2, 3, 4, 5)
+SCENES = (1, 2, 3, 4, 5, 6)
 
 pytestmark = pytest.mark.skipif(
     not (all(shutil.which(t) for t in ("clang-20", "lld-link-20", "llvm-dlltool-20", "make", "qemu-system-mipsel"))),
@@ -222,20 +222,23 @@ def test_scenes_with_libraries_that_succeed(gltest):
         floats(0.4, 0.6, 0.8, 1.0),
         floats(0.6, 0.2, 0.4, 1.0),
         floats(0.2, 0.8, 0.6, 1.0),
+        floats(0.8, 0.6, 0.4, 1.0),
     ]
     assert [args[0] for args in calls(report, "glClear")] == [GL_COLOR_BUFFER_BIT] * 3 + [
         GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT
-    ] * 2
+    ] * 2 + [GL_COLOR_BUFFER_BIT]
     assert [args[1:5] for args in calls(report, "glUniform4f")] == [
         floats(0.2, 0.9, 0.4, 1.0),
         floats(1.0, 0.25, 0.0, 1.0),
         floats(0.0, 0.75, 0.0, 1.0),
         floats(1.0, 1.0, 1.0, 1.0),
         floats(0.125, 0.5, 1.0, 1.0),
+        floats(0.375, 0.625, 0.875, 1.0),
     ]
+    # Scene 6: one strip of 200 slices, 402 vertices.
     assert [args[:3] for args in calls(report, "glDrawArrays")] == [[GL_TRIANGLES, 0, 3]] + [
         [GL_TRIANGLE_STRIP, 0, 4]
-    ] * 6
+    ] * 6 + [[GL_TRIANGLE_STRIP, 0, 402]]
     pointers = calls(report, "glVertexAttribPointer")
     assert [args[:5] for args in pointers] == [
         [0, 2, 0x1406, 0, 8],
@@ -244,6 +247,7 @@ def test_scenes_with_libraries_that_succeed(gltest):
         *[[0, 3, 0x1406, 0, 12]] * 4,
         [0, 2, 0x1406, 0, 16],
         [1, 2, 0x1406, 0, 16],
+        [0, 2, 0x1406, 0, 8],
     ]
     assert pointers[2][5] == pointers[1][5] + 8 and pointers[8][5] == pointers[7][5] + 8
     # Scene 4: depth test LEQUAL, the two far quads writing their depth, the last two not.

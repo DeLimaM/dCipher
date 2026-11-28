@@ -2,7 +2,7 @@
  * Virtual unit only: OpenGL ES 2.0 test scenes through the unit's own libEGL.dll and libGLESv2.dll.
  *
  * The libraries are ROM modules, loaded at run time (the linker only imports from COREDLL.dll). On a full-screen
- * window surface it renders five scenes, one eglSwapBuffers each, so that every scene maps to its own GPU jobs:
+ * window surface it renders six scenes, one eglSwapBuffers each, so that every scene maps to its own GPU jobs:
  *   1. clear only, to an unsaturated colour whose channels all differ (shows channel order and 5-6-5 rounding);
  *   2. clear, then a triangle of one colour (uniform) with corners given in clip space;
  *   3. clear, then a full-screen quad textured with a 2 x 2 texture of four different texels, nearest filtering;
@@ -10,7 +10,10 @@
  *      both writing their depth; then, without depth writes, the full screen at 0 and at 0.2, both passing on the
  *      right only (the second passes because the first did not write): left half the first colour, right half the
  *      last;
- *   5. colour and depth cleared, then scene 3's quad with linear filtering (scene 4 wrote the depth buffer).
+ *   5. colour and depth cleared, then scene 3's quad with linear filtering (scene 4 wrote the depth buffer);
+ *   6. clear, then one triangle strip of 200 slices 4 pixels wide over the lower three quarters of the screen, in one
+ *      colour: some 34 triangles reach each block of tiles, more than a block's polygon list holds, so that the
+ *      GPU continues the lists in its heap.
  * Clear colours differ per scene and none is black, so the PP job's clear colour tells which scene a job belongs to
  * and a cleared frame is told from an empty buffer. Positions are in clip space with no matrix, so the vertex shader
  * outputs can be computed by hand.
@@ -200,6 +203,16 @@ static const GLfloat depth_left[] = {-1.0f, -1.0f, -0.5f, 0.0f, -1.0f, -0.5f, -1
 static const GLfloat depth_far[] = {-1.0f, -1.0f, 0.5f, 1.0f, -1.0f, 0.5f, -1.0f, 1.0f, 0.5f, 1.0f, 1.0f, 0.5f};
 static const GLfloat depth_middle[] = {-1.0f, -1.0f, 0.0f, 1.0f, -1.0f, 0.0f, -1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f};
 static const GLfloat depth_near[] = {-1.0f, -1.0f, 0.2f, 1.0f, -1.0f, 0.2f, -1.0f, 1.0f, 0.2f, 1.0f, 1.0f, 0.2f};
+/* Scene 6's strip, x, y per vertex: the bottom then the top of slice edge i, at x = -1 + i / 100, from y = -1 to 0.5.
+ * The compiler computes the constants. */
+#define STRIP_SLICES 200
+#define STRIP_EDGE(i) -1.0f + (i) / 100.0f, -1.0f, -1.0f + (i) / 100.0f, 0.5f
+#define STRIP_EDGES4(i) STRIP_EDGE(i), STRIP_EDGE((i) + 1), STRIP_EDGE((i) + 2), STRIP_EDGE((i) + 3)
+#define STRIP_EDGES16(i) STRIP_EDGES4(i), STRIP_EDGES4((i) + 4), STRIP_EDGES4((i) + 8), STRIP_EDGES4((i) + 12)
+#define STRIP_EDGES64(i) STRIP_EDGES16(i), STRIP_EDGES16((i) + 16), STRIP_EDGES16((i) + 32), STRIP_EDGES16((i) + 48)
+static const GLfloat strip[] = {
+    STRIP_EDGES64(0), STRIP_EDGES64(64), STRIP_EDGES64(128), STRIP_EDGES4(192), STRIP_EDGES4(196), STRIP_EDGE(200),
+};
 /* 2 x 2 RGBA texture, bottom line first: red, green, then blue, white. */
 static const BYTE texels[] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
 
@@ -599,8 +612,26 @@ static BOOL scene_linear(void)
     return scene_textured(5, GL_LINEAR, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, 0.2f, 0.8f, 0.6f);
 }
 
+static BOOL scene_strip(void)
+{
+    GLuint program = flat();
+    if (!program)
+        return FALSE;
+    glUseProgram(program);
+    glUniform4f(glGetUniformLocation(program, "colour"), 0.375f, 0.625f, 0.875f, 1.0f);
+    glClearColor(0.8f, 0.6f, 0.4f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glVertexAttribPointer(0, 2, GL_FLOAT, 0, 8, strip);
+    glEnableVertexAttribArray(0);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 2 * (STRIP_SLICES + 1));
+    glDisableVertexAttribArray(0);
+    return finish_scene(6);
+}
+
 /* The scenes in order; each one stops the program when it fails. */
-static BOOL (*const scenes[])(void) = {scene_clear, scene_triangle, scene_nearest, scene_depth, scene_linear};
+static BOOL (*const scenes[])(void) = {
+    scene_clear, scene_triangle, scene_nearest, scene_depth, scene_linear, scene_strip,
+};
 
 /* Hands pending messages to the window procedure. */
 static void pump(void)

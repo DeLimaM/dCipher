@@ -170,6 +170,10 @@ static void end(void)
 {
     plist_command(0, MALI_PLB_CMD_END);
 }
+static void link(uint32_t chunk)
+{
+    plist_command(chunk, MALI_PLB_CMD_LINK);
+}
 
 static void position(unsigned n, float x, float y)
 {
@@ -453,6 +457,31 @@ static void quad_cases(void)
         histogram(run_job(0xffff0000u));
     }
 
+    /* The blended quad again, its polygon list continued in chunks as the PLBU model writes a full block: the draw
+     * state holds across the link. In the second case the link takes the last slot of a chunk filled with states. */
+    for (unsigned n = 0; n < 2; n++) {
+        start(n ? "blended quad, linked from the last slot" : "blended quad, linked");
+        quad_positions();
+        colour(0x3c00, 0, 0, 0x3800);
+        render_state(RSW(0), BLEND_OVER, false);
+        plist(PLIST(0));
+        for (unsigned i = 0; i < (n ? MALI_PLB_BLOCK_COMMANDS - 1 : 1); i++) {
+            state(RSW(0), POSITIONS);
+        }
+        if (!n) {
+            triangle(0, 1, 2);
+        }
+        link(PLIST(2));
+        plist(PLIST(2));
+        if (n) {
+            triangle(0, 1, 2);
+        }
+        triangle(2, 1, 3);
+        end();
+        frame_calling(PLIST(0));
+        histogram(run_job(0xffff0000u));
+    }
+
     /* The same quad replacing the clear colour: 0.2, 0.9, 0.4 as gltest's triangle (16-bit floats 3266 3b33 3666). */
     start("replaced quad");
     quad_positions();
@@ -682,7 +711,7 @@ static void polygon_list_cases(void)
 
     start("polygon list command");
     plist(PLIST(0));
-    plist_command(0x1234, 0x03000000u);
+    plist_command(0x1234, 0x04000000u);
     tile_calling(0, 0, PLIST(0));
     command(0, MALI_PP_CMD_END);
     stats_line(run_job(0xff000000u));
@@ -707,6 +736,35 @@ static void polygon_list_cases(void)
 
     /* The positions of vertex 2000 are past the data region; the varyings start 16 bytes before its end, so those of
      * vertex 3 are past it too. */
+    start("chunk without end");
+    colour(0x3c00, 0, 0, 0x3c00);
+    render_state(RSW(0), BLEND_REPLACE, false);
+    plist(PLIST(0));
+    link(PLIST(1));
+    plist(PLIST(1));
+    for (unsigned i = 0; i < MALI_PLB_BLOCK_COMMANDS; i++) {
+        state(RSW(0), POSITIONS);
+    }
+    tile_calling(0, 0, PLIST(0));
+    command(0, MALI_PP_CMD_END);
+    stats_line(run_job(0xff000000u));
+
+    start("link not mapped");
+    plist(PLIST(0));
+    link(UNMAPPED_VA);
+    tile_calling(0, 0, PLIST(0));
+    command(0, MALI_PP_CMD_END);
+    stats_line(run_job(0xff000000u));
+
+    start("chunks linked in a loop");
+    plist(PLIST(0));
+    link(PLIST(1));
+    plist(PLIST(1));
+    link(PLIST(0));
+    tile_calling(0, 0, PLIST(0));
+    command(0, MALI_PP_CMD_END);
+    stats_line(run_job(0xff000000u));
+
     start("vertices not mapped");
     texture(TEXELS);
     render_state(RSW(0), BLEND_REPLACE, true);
