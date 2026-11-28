@@ -1,0 +1,425 @@
+"""Mali-200 job snapshots of the `medianav` machine (mali=on,mali-dump=DIR): command lists, state and shaders.
+
+A snapshot is written at each GP or PP job start. All words are little-endian: magic "MALIJOB1", core (0 GP, 1 PP),
+value written to the command register, MMU page directory address, number of register words R, number of pages P;
+then the R words of the core's register bank; then P records of Mali virtual address, page table entry and 4096
+bytes of content, one per page that the MMU maps present.
+
+The GP job runs two command lists, each a series of two-word commands: the vertex shader list (VS) from GP registers
+0x00 to 0x04, the polygon list builder list (PLBU) from 0x08 to 0x0c. A command with 0xf in the top nibble of its
+second word continues at the address in its first word. The VS list gives the vertex shader (address and size); the
+PLBU list gives the render state (RSW, 16 words), whose word 9 holds the fragment shader address with the length of
+its first instruction in the low 5 bits. A fragment shader instruction starts with a control word: length in words
+(bits 0-4), stop (bit 5), length of the next instruction (bits 19-24, 0 after the last). Vertex shader instructions
+are 16 bytes. Command encodings: Mesa's Lima driver (lima_gpu.h, lima_parser.c, ir/pp/codegen.h).
+
+    python3 -I mali_dump.py summary JOB           commands of both lists, render states, shaders found
+    python3 -I mali_dump.py extract JOB OUTDIR    shaders as MBS1 files that Lima's lima_disasm reads
+"""
+
+import argparse
+import struct
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+MAGIC = b"MALIJOB1"
+CORE_GP = 0
+CORE_PP = 1
+PAGE = 4096
+HEADER = struct.Struct("<8s5I")
+PAGE_RECORD = struct.Struct("<2I")
+
+GP_VSCL_START = 0x00
+GP_VSCL_END = 0x04
+GP_PLBUCL_START = 0x08
+GP_PLBUCL_END = 0x0C
+PP_RSW = 0x04
+
+RSW_WORDS = 16
+RSW_SHADER = 9
+GP_INSTR_SIZE = 16
+# Commands followed before a list is taken for a loop.
+MAX_COMMANDS = 1 << 16
+# Core version word of an MBS1 shader chunk; lima_disasm skips it.
+MBS_VERSION = 0
+
+
+class SnapshotError(ValueError):
+    """A snapshot that cannot be read, or a list or shader that leaves the mapped memory."""
+
+
+@dataclass
+class Snapshot:
+    """One job start: the core's registers and the pages its MMU maps."""
+
+    core: int
+    command: int
+    dte: int
+    registers: list
+    pages: dict  # Mali virtual page address -> (page table entry, 4096 bytes)
+
+    def register(self, offset):
+        """Register at a byte offset in the core's bank."""
+        return self.registers[offset // 4]
+
+    def read(self, va, size):
+        """Bytes at a Mali virtual address; SnapshotError if any page in the range is not mapped."""
+        out = bytearray()
+        while size > 0:
+            base = va & ~(PAGE - 1)
+            if base not in self.pages:
+                raise SnapshotError(f"0x{va:08x} is not mapped")
+            offset = va - base
+            n = min(size, PAGE - offset)
+            out += self.pages[base][1][offset : offset + n]
+            va += n
+            size -= n
+        return bytes(out)
+
+    def words(self, va, count):
+        """count 32-bit words at a Mali virtual address."""
+        return list(struct.unpack(f"<{count}I", self.read(va, count * 4)))
+
+
+def load(path):
+    """Reads a snapshot file; SnapshotError if it is not one or is cut short."""
+    data = Path(path).read_bytes()
+    if len(data) < HEADER.size:
+        raise SnapshotError(f"{path}: too short")
+    magic, core, command, dte, nregs, npages = HEADER.unpack_from(data)
+    if magic != MAGIC:
+        raise SnapshotError(f"{path}: not a Mali job snapshot")
+    pos = HEADER.size
+    expected = pos + nregs * 4 + npages * (PAGE_RECORD.size + PAGE)
+    if len(data) != expected:
+        raise SnapshotError(f"{path}: {len(data)} bytes, header says {expected}")
+    registers = list(struct.unpack_from(f"<{nregs}I", data, pos))
+    pos += nregs * 4
+    pages = {}
+    for _ in range(npages):
+        va, pte = PAGE_RECORD.unpack_from(data, pos)
+        pos += PAGE_RECORD.size
+        pages[va] = (pte, data[pos : pos + PAGE])
+        pos += PAGE
+    return Snapshot(core, command, dte, registers, pages)
+
+
+def write(path, snapshot):
+    """Writes a snapshot in the machine's format (used to build test snapshots)."""
+    out = bytearray(
+        HEADER.pack(MAGIC, snapshot.core, snapshot.command, snapshot.dte, len(snapshot.registers), len(snapshot.pages))
+    )
+    out += struct.pack(f"<{len(snapshot.registers)}I", *snapshot.registers)
+    for va, (pte, content) in sorted(snapshot.pages.items()):
+        out += PAGE_RECORD.pack(va, pte) + content.ljust(PAGE, b"\0")
+    Path(path).write_bytes(out)
+
+
+@dataclass(frozen=True)
+class Command:
+    """A two-word command of a VS or PLBU list, with its address."""
+
+    va: int
+    first: int
+    second: int
+
+
+def command_list(snapshot, start, end, stop=None):
+    """Commands from start until end, following continues; stop(command) ends the list early when true."""
+    commands = []
+    va = start
+    while va != end:
+        if len(commands) >= MAX_COMMANDS:
+            raise SnapshotError(f"list from 0x{start:08x} does not reach 0x{end:08x}")
+        first, second = snapshot.words(va, 2)
+        command = Command(va, first, second)
+        commands.append(command)
+        if stop and stop(command):
+            break
+        va = first if second >> 28 == 0xF else va + 8
+    return commands
+
+
+def vs_name(c):
+    """Name of a VS list command, as Lima's parser tells them apart."""
+    s = c.second
+    if s & 0xFFFF0000 == 0:
+        return "draw" if (c.first, s) != (0, 0) else "empty"
+    if s & 0xFF0000FF == 0x10000040:
+        return "shader_info"
+    if s & 0xFF0000FF == 0x10000041:
+        return "unknown1"
+    if s & 0xFF0000FF == 0x10000042:
+        return "varying_attribute_count"
+    if s & 0xFF0000FF == 0x20000000:
+        return "attributes_address"
+    if s & 0xFF0000FF == 0x20000008:
+        return "varyings_address"
+    top = s >> 24
+    return {
+        0x30: "uniforms_address",
+        0x40: "shader_address",
+        0x50: "semaphore",
+        0x60: "unknown2",
+        0xF0: "continue",
+    }.get(top, "unknown")
+
+
+def plbu_name(c):
+    """Name of a PLBU list command, as Lima's parser tells them apart."""
+    s = c.second
+    if s & 0xFFE00000 == 0:
+        return "draw_arrays" if (c.first, s) != (0, 0) else "empty"
+    if s & 0xFFE00000 == 0x00200000:
+        return "draw_elements"
+    if s & 0xFF000F00 == 0x10000100:
+        return {
+            0x100: "indexed_dest",
+            0x101: "indices",
+            0x102: "indexed_pt_size",
+            0x105: "viewport_bottom",
+            0x106: "viewport_top",
+            0x107: "viewport_left",
+            0x108: "viewport_right",
+            0x109: "tiled_dimensions",
+            0x10A: "unknown1",
+            0x10B: "primitive_setup",
+            0x10C: "block_step",
+            0x10D: "low_prim_size",
+            0x10E: "depth_range_near",
+            0x10F: "depth_range_far",
+        }.get(s & 0xFFF, "unknown")
+    if s & 0xFF000000 == 0x28000000:
+        return "array_address"
+    if s == 0x50000000:
+        return "end"
+    return {0x3: "block_stride", 0x6: "semaphore", 0x7: "scissors", 0x8: "rsw_vertex_array", 0xF: "continue"}.get(
+        s >> 28, "unknown"
+    )
+
+
+@dataclass
+class Shader:
+    """Shader code found in a job, with a note on how its end or size was checked."""
+
+    kind: str  # "vertex" or "fragment"
+    va: int
+    code: bytes
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class Stream:
+    """An attribute stream of a draw: address of its first vertex, stride in bytes, Lima's attribute type code
+    (0x000 float, 0x101 16.16 fixed point, others in lima_draw.c), components."""
+
+    va: int
+    stride: int
+    type: int
+    components: int
+
+
+@dataclass
+class Draw:
+    """What the VS list sets up for one draw: counts from varying_attribute_count, size of the uniforms in bytes,
+    attribute streams, and the number of vertices the draw command gives."""
+
+    shader: int = 0
+    varyings: int = 0
+    attributes: int = 0
+    uniform_bytes: int = 0
+    streams: list = field(default_factory=list)
+    vertices: int = 0
+
+
+@dataclass
+class GpJob:
+    """What a GP job snapshot holds: both command lists, render states, shaders, and what could not be read."""
+
+    vs: list
+    plbu: list
+    rsws: list = field(default_factory=list)  # (va, 16 words)
+    shaders: list = field(default_factory=list)
+    draws: list = field(default_factory=list)
+    problems: list = field(default_factory=list)
+
+
+def fragment_shader(snapshot, word):
+    """Fragment shader at an RSW shader word: its instructions up to the one with no successor."""
+    va = word & ~0x1F
+    length = word & 0x1F
+    code = bytearray()
+    pos = va
+    while True:
+        if length == 0:
+            raise SnapshotError(f"fragment shader at 0x{va:08x}: zero-length instruction")
+        (ctrl,) = snapshot.words(pos, 1)
+        if ctrl & 0x1F != length:
+            raise SnapshotError(
+                f"fragment shader at 0x{va:08x}: control word 0x{ctrl:08x} at 0x{pos:08x} says {ctrl & 0x1F} words,"
+                f" {length} expected"
+            )
+        code += snapshot.read(pos, length * 4)
+        pos += length * 4
+        length = (ctrl >> 19) & 0x3F
+        if length == 0:
+            return Shader("fragment", va, bytes(code), "stop" if ctrl & 0x20 else "no stop bit on the last instruction")
+
+
+def vertex_shader(snapshot, job, address, info):
+    """Adds the shader of a shader_address command, once per address; info is the size shader_info gives."""
+    size = (address.second & 0x0FFFFFFF) >> 12
+    note = ""
+    if info is not None and info != size:
+        note = f"shader_info says {info} bytes"
+        job.problems.append(f"vertex shader at 0x{address.first:08x}: {size} bytes, {note}")
+    if any(s.va == address.first for s in job.shaders):
+        return
+    try:
+        job.shaders.append(Shader("vertex", address.first, snapshot.read(address.first, size), note))
+    except SnapshotError as e:
+        job.problems.append(f"vertex shader: {e}")
+
+
+def streams(snapshot, job, command):
+    """Attribute streams of an attributes_address command: two words each, address then
+    stride << 11 | type << 2 | (components - 1)."""
+    count = (command.second & 0x0FFFFFFF) >> 17
+    try:
+        words = snapshot.words(command.first, 2 * count)
+    except SnapshotError as e:
+        job.problems.append(f"attributes: {e}")
+        return []
+    return [
+        Stream(words[i], words[i + 1] >> 11, (words[i + 1] >> 2) & 0x1FF, (words[i + 1] & 3) + 1)
+        for i in range(0, len(words), 2)
+    ]
+
+
+def gp_job(snapshot):
+    """Follows both command lists of a GP job snapshot and collects its render states and shaders."""
+    if snapshot.core != CORE_GP:
+        raise SnapshotError("not a GP job")
+    vs = command_list(snapshot, snapshot.register(GP_VSCL_START), snapshot.register(GP_VSCL_END))
+    plbu = command_list(
+        snapshot,
+        snapshot.register(GP_PLBUCL_START),
+        snapshot.register(GP_PLBUCL_END),
+        stop=lambda c: plbu_name(c) == "end",
+    )
+    job = GpJob(vs, plbu)
+    # Each draw is set up by the commands before it, shader address and shader info in either order.
+    address = info = None
+    draw = Draw()
+    for c in vs:
+        name = vs_name(c)
+        if name == "shader_info":
+            info = (((c.first & 0xFFFFF) >> 10) + 1) * GP_INSTR_SIZE
+        elif name == "shader_address":
+            address = c
+            draw.shader = c.first
+        elif name == "varying_attribute_count":
+            draw.varyings = ((c.first & 0x00FFFFFF) >> 8) + 1
+            draw.attributes = (c.first >> 24) + 1
+        elif name == "uniforms_address":
+            draw.uniform_bytes = (c.second & 0x0FFFFFFF) >> 12
+        elif name == "attributes_address":
+            draw.streams = streams(snapshot, job, c)
+        elif name == "draw":
+            draw.vertices = (c.first >> 24) | (c.second & 0xFF) << 8
+            job.draws.append(draw)
+            draw = Draw()
+            if address is not None:
+                vertex_shader(snapshot, job, address, info)
+            address = info = None
+    if address is not None:
+        vertex_shader(snapshot, job, address, info)
+    seen = set()
+    for c in plbu:
+        # A command with RSW address 0 is skipped.
+        if plbu_name(c) != "rsw_vertex_array" or c.first == 0 or c.first in seen:
+            continue
+        seen.add(c.first)
+        try:
+            rsw = snapshot.words(c.first, RSW_WORDS)
+        except SnapshotError as e:
+            job.problems.append(f"render state: {e}")
+            continue
+        job.rsws.append((c.first, rsw))
+        if rsw[RSW_SHADER] & ~0x1F in {s.va for s in job.shaders}:
+            continue
+        try:
+            job.shaders.append(fragment_shader(snapshot, rsw[RSW_SHADER]))
+        except SnapshotError as e:
+            job.problems.append(str(e))
+    return job
+
+
+def mbs1(shader):
+    """The shader as an MBS1 file: CVER (vertex) or CFRA (fragment) holding the core version and a DBIN chunk."""
+    tag = b"CVER" if shader.kind == "vertex" else b"CFRA"
+    body = struct.pack("<I", MBS_VERSION) + b"DBIN" + struct.pack("<I", len(shader.code)) + shader.code
+    inner = tag + struct.pack("<I", len(body)) + body
+    return b"MBS1" + struct.pack("<I", len(inner)) + inner
+
+
+def summary(snapshot):
+    """Lines describing a snapshot: lists, render states, shaders, problems."""
+    lines = [
+        f"core {'GP' if snapshot.core == CORE_GP else 'PP'}, command 0x{snapshot.command:x}, "
+        f"dte 0x{snapshot.dte:08x}, {len(snapshot.pages)} pages mapped"
+    ]
+    if snapshot.core == CORE_PP:
+        lines.append(f"rsw 0x{snapshot.register(PP_RSW):08x}")
+        return lines
+    job = gp_job(snapshot)
+    for title, commands, name in (("VS", job.vs, vs_name), ("PLBU", job.plbu, plbu_name)):
+        lines.append(f"{title} list, {len(commands)} commands:")
+        lines += [f"  0x{c.va:08x}  {c.first:08x} {c.second:08x}  {name(c)}" for c in commands]
+    for va, rsw in job.rsws:
+        lines.append(f"RSW 0x{va:08x}: " + " ".join(f"{w:08x}" for w in rsw))
+    for d in job.draws:
+        lines.append(
+            f"draw: shader 0x{d.shader:08x}, {d.vertices} vertices, {d.attributes} attributes, {d.varyings} varyings,"
+            f" {d.uniform_bytes} bytes of uniforms; streams "
+            + ", ".join(
+                f"[{i}] 0x{t.va:08x} stride {t.stride} type 0x{t.type:x} x{t.components}"
+                for i, t in enumerate(d.streams)
+                if t.va
+            )
+        )
+    for s in job.shaders:
+        lines.append(f"{s.kind} shader 0x{s.va:08x}, {len(s.code)} bytes" + (f" ({s.note})" if s.note else ""))
+    lines += [f"problem: {p}" for p in job.problems]
+    return lines
+
+
+def main(argv=None):
+    """Command line; returns the exit status."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("summary")
+    p.add_argument("job", type=Path)
+    p = sub.add_parser("extract")
+    p.add_argument("job", type=Path)
+    p.add_argument("outdir", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        snapshot = load(args.job)
+        if args.command == "summary":
+            print("\n".join(summary(snapshot)))
+            return 0
+        args.outdir.mkdir(parents=True, exist_ok=True)
+        for s in gp_job(snapshot).shaders:
+            path = args.outdir / f"{s.kind}-{s.va:08x}.mbs"
+            path.write_bytes(mbs1(s))
+            print(path)
+    except SnapshotError as e:
+        print(f"mali_dump: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

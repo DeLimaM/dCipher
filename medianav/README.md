@@ -53,6 +53,8 @@ Requirements: `clang-20`, `lld-20` (for `lld-link-20` and `llvm-dlltool-20`), `q
 | `vm/build.sh` | Adds the machine to a QEMU 8.2 source tree and builds `qemu-system-mipsel` |
 | `vm/make_emmc.py` | Raw eMMC image for the machine: MBR, four FAT32 volumes filled from a folder |
 | `vm/micom.py` | MICOM frames: encoding, decoding of a UART1 capture, tables for the machine's responder |
+| `vm/mali_dump.py` | Mali-200 job snapshots: command lists, render states, shaders as MBS1 files for Lima's disassembler |
+| `vm/build_lima_disasm.sh` | Builds `lima_disasm` from a Mesa source tree, without the NIR compiler |
 | `vm/libvirt_domain.py` | Libvirt session domain `medianav`, to start the machine and watch its LCD in virt-manager |
 
 ## Probe (`probe.exe`)
@@ -269,6 +271,13 @@ bits. A job start is logged under `-d unimp` (`medianav: mali gp start ...`, `ma
 nothing is drawn and no end-of-job interrupt follows. Without the option the driver reads 0 as the GP version and
 stops (`Mali device driver init failed`), and EGL clients such as `nngnavi.exe` get no display.
 
+With `mali-dump=DIR` as well, each job start writes `DIR/job-NNNN-gp.bin` or `-pp.bin` (64 at most): the core's
+registers and every page the Mali MMU maps present, read through its page directory and tables (format in
+`vm/mali_dump.py`). `python3 -I vm/mali_dump.py summary JOB` follows the VS and PLBU command lists of a GP job and
+lists their commands, render states and shaders; `extract JOB OUTDIR` writes the shaders as MBS1 files, which
+`lima_disasm` from Mesa's Lima driver disassembles: `vm/build_lima_disasm.sh [MESA_SRC [BUILD]]` builds it from a
+Mesa release tarball, by default into `~/.cache/voiture-ecu/lima-disasm/`.
+
 Run it with `-icount`: the boot is then the same on every run, with or without `-d unimp`, and reaches the launcher
 in about 15 s. Without it, how far the boot gets depends on host timing.
 
@@ -317,7 +326,10 @@ spoiled frame over `COM2:` and logs the answers; with the image of the unit's ow
 reaches the LCD (colours of the six tiles) once `AppMain` has started `Blue.exe`, and taps sent through QMP close
 the "Nav / System Error" box and open the system settings from the home screen; `disktest.exe` as
 `System\UpgradeManager.exe` writes a large file through the eMMC model and reads it back, and the test compares it
-with the image. They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
+with the image; with `mali=on,mali-dump`, the unit's files reach their first GP job, whose snapshot holds both
+command lists, a vertex shader of the size `shader_info` gives and a fragment shader that ends on its stop bit,
+and Lima's disassembler (`MEDIANAV_LIMA_DISASM`, test skipped without it) reads both shaders. They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
 `~/.cache/voiture-ecu/`) exist; the eMMC boot also needs the MIPS build of `hello.exe` (`MEDIANAV_HELLO`) and mtools, the MICOM test that of
 `micomtest.exe` (`MEDIANAV_MICOMTEST`), the disk test that of `disktest.exe` (`MEDIANAV_DISKTEST`). `tests/test_medianav_emmc.py` covers the image builder,
-`tests/test_medianav_micom.py` the frames and tables of `vm/micom.py`, `tests/test_medianav_libvirt.py` the domain.
+`tests/test_medianav_micom.py` the frames and tables of `vm/micom.py`, `tests/test_medianav_mali.py` the snapshots
+of `vm/mali_dump.py`, `tests/test_medianav_libvirt.py` the domain.
