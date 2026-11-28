@@ -43,6 +43,13 @@ def repere(delai, unix_ms):
 # ------------------------------------------------------- status summary ----
 
 
+def test_memoire_interne():
+    resume = summarize(etat(heap={"internal_free": 81920, "internal_min": 52000}), NOW)
+    assert faits(resume)["Internal RAM free"]["value"] == "80 KiB, 50 KiB at least"
+    assert "Internal RAM free" not in faits(summarize(etat(), NOW))
+    assert "Internal RAM free" not in faits(summarize(etat(heap="x"), NOW))
+
+
 def test_jamais_de_contact():
     assert summarize(None, NOW) == {"state": "never", "label": "Board: no contact yet", "age": "", "facts": []}
 
