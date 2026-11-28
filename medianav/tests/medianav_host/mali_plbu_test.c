@@ -3,7 +3,8 @@
  * (encodings of Lima's lima_gpu.h and of the unit's libMali); the GPU's memory is two regions of host memory, the
  * command list and the data (block table, blocks, positions, indices), and an access that does not fit in one of them
  * is unmapped. The frame is 8 x 4 tiles (128 x 64 pixels) in blocks of 2 x 2 tiles: 4 blocks across, 2 down. Each case
- * prints what the model logged, its stats, and each block's polygon list (- for a block never written).
+ * prints what the model logged, its stats, and each block's polygon list (- for a block never written, l and the
+ * chunk's offset in the heap for a link).
  */
 #include "mali_plbu.h"
 
@@ -21,8 +22,10 @@
 #define DEST_VA (DATA_VA + 0x3000)
 #define INDICES_VA (DATA_VA + 0x4000)
 #define RSW_VA 0x40200040u
+#define HEAP_VA (DATA_VA + 0x104000) /* past 65537 positions, for the vertex limit of draw_arrays */
+#define HEAP_SIZE 0xc000u
 #define BLOCKS 8
-#define DATA_SIZE 0x110000u /* room for 65537 positions, for the vertex limit of draw_arrays */
+#define DATA_SIZE (HEAP_VA + HEAP_SIZE - DATA_VA)
 #define FILL 0xaa
 
 typedef struct {
@@ -129,7 +132,7 @@ static void index16(unsigned n, unsigned index)
 }
 
 /* Frame setup as the unit's libMali writes it: block step, tiled dimensions, stride, table, viewport, heap. */
-static void head(float left, float right, float bottom, float top)
+static void head_heap(float left, float right, float bottom, float top, uint32_t heap_start, uint32_t heap_end)
 {
     cmd(0x00000000, 0x1000010b);
     cmd(0x00010001, 0x1000010c);
@@ -140,8 +143,13 @@ static void head(float left, float right, float bottom, float top)
     cmd(fbits(right), 0x10000108);
     cmd(fbits(bottom), 0x10000105);
     cmd(fbits(top), 0x10000106);
-    cmd(0x40400000, 0x10000103);
-    cmd(0x40450000, 0x10000104);
+    cmd(heap_start, 0x10000103);
+    cmd(heap_end, 0x10000104);
+}
+
+static void head(float left, float right, float bottom, float top)
+{
+    head_heap(left, right, bottom, top, HEAP_VA, HEAP_VA + HEAP_SIZE);
 }
 
 static void draw_state(uint32_t positions)
@@ -179,6 +187,15 @@ static void print_blocks(void)
         printf("  block %u:", b);
         for (unsigned i = 0; i < MALI_PLB_BLOCK_COMMANDS; i++) {
             uint32_t low = get32(p + 8 * i), high = get32(p + 8 * i + 4);
+            if (high == MALI_PLB_CMD_LINK) {
+                printf(" l%x", low - HEAP_VA);
+                if (low < HEAP_VA || low - HEAP_VA > HEAP_SIZE - MALI_PLB_BLOCK_SIZE) {
+                    break;
+                }
+                p = data + (low - DATA_VA);
+                i = (unsigned)-1;
+                continue;
+            }
             if (low == 0xaaaaaaaau && high == 0xaaaaaaaau) {
                 printf(" -");
                 break;
@@ -211,8 +228,8 @@ static void run_mem(const MaliMemory *mem, uint32_t end)
     regs[MALI_PLBU_CL_START / 4] = LIST_VA;
     regs[MALI_PLBU_CL_END / 4] = end;
     MaliPlbuStats s = mali_plbu_run(regs, mem);
-    printf("  commands %u draws %u triangles %u outside %u refs %u lost %u skipped %u ended %d\n", s.commands,
-           s.draws, s.triangles, s.outside, s.refs, s.lost, s.skipped, s.ended);
+    printf("  commands %u draws %u triangles %u outside %u refs %u chunks %u lost %u skipped %u ended %d\n",
+           s.commands, s.draws, s.triangles, s.outside, s.refs, s.chunks, s.lost, s.skipped, s.ended);
     print_blocks();
 }
 
@@ -319,13 +336,56 @@ int main(void)
     tail();
     run();
 
-    begin("full block");
+    /* 20 triangles in block 0: 15 commands in the block, the rest in a heap chunk. Then the same with a heap of one
+     * chunk and 40 triangles; a heap with no room; none at all; a heap start off 8 bytes; a heap chunk not mapped. */
+    struct {
+        const char *name;
+        unsigned triangles;
+        uint32_t heap_start, heap_end;
+        bool heap;
+    } full[] = {
+        {"full block", 20, HEAP_VA, HEAP_VA + HEAP_SIZE, true},
+        {"heap of one chunk", 40, HEAP_VA, HEAP_VA + MALI_PLB_BLOCK_SIZE, true},
+        {"heap with no room", 20, HEAP_VA, HEAP_VA + MALI_PLB_BLOCK_SIZE - 8, true},
+        {"heap end before its start", 20, HEAP_VA, HEAP_VA - MALI_PLB_BLOCK_SIZE, true},
+        {"no heap", 20, 0, 0, false},
+        {"heap off 8 bytes", 20, HEAP_VA + 4, HEAP_VA + HEAP_SIZE, true},
+        {"heap not mapped", 20, UNMAPPED_VA, UNMAPPED_VA + HEAP_SIZE, true},
+    };
+    for (unsigned i = 0; i < sizeof(full) / sizeof(full[0]); i++) {
+        begin(full[i].name);
+        if (full[i].heap) {
+            head_heap(0, 128, 0, 64, full[i].heap_start, full[i].heap_end);
+        } else {
+            cmd(0x00010001, 0x1000010c);
+            cmd(7u << 24 | 3u << 8, 0x10000109);
+            cmd(4, 0x30000000);
+            cmd(TABLE_VA, 0x20000000);
+            cmd(fbits(0), 0x10000107);
+            cmd(fbits(128), 0x10000108);
+            cmd(fbits(0), 0x10000105);
+            cmd(fbits(64), 0x10000106);
+        }
+        for (unsigned n = 0; n < 3 * full[i].triangles; n++) {
+            position(POSITIONS_VA, n, 1 + n % 3, 1 + n % 3 * 2);
+        }
+        draw_state(POSITIONS_VA);
+        draw_arrays(MALI_PLBU_MODE_TRIANGLES, 0, 3 * full[i].triangles);
+        tail();
+        run();
+    }
+
+    /* A second draw that needs its state and a triangle in a block holding 14 commands: both go to a chunk, the
+     * block's last slot left unused. */
+    begin("second draw into a nearly full block");
     head(0, 128, 0, 64);
-    for (unsigned n = 0; n < 60; n++) {
+    for (unsigned n = 0; n < 39; n++) {
         position(POSITIONS_VA, n, 1 + n % 3, 1 + n % 3 * 2);
     }
     draw_state(POSITIONS_VA);
-    draw_arrays(MALI_PLBU_MODE_TRIANGLES, 0, 60);
+    draw_arrays(MALI_PLBU_MODE_TRIANGLES, 0, 39);
+    draw_state(POSITIONS_VA);
+    draw_arrays(MALI_PLBU_MODE_TRIANGLES, 0, 3);
     tail();
     run();
 

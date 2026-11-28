@@ -510,7 +510,12 @@ def check_tile_lists(mali_dump, pp, shifts):
         bx, by = (x >> shifts[0]) * width, (y >> shifts[1]) * height
         for t, c in corners.items():
             xs, ys = [p[0] for p in c], [p[1] for p in c]
-            hit = any(covers(c, x * TILE + i + 0.5, y * TILE + j + 0.5) for i in range(TILE) for j in range(TILE))
+            # A box that misses the tile's pixel centres covers none of them.
+            box = min(xs) <= x * TILE + TILE - 0.5 and max(xs) >= x * TILE + 0.5
+            box = box and min(ys) <= y * TILE + TILE - 0.5 and max(ys) >= y * TILE + 0.5
+            hit = box and any(
+                covers(c, x * TILE + i + 0.5, y * TILE + j + 0.5) for i in range(TILE) for j in range(TILE)
+            )
             assert t in triangles or not hit, (x, y, t)
             near = min(xs) <= bx + width and max(xs) >= bx and min(ys) <= by + height and max(ys) >= by
             assert t not in triangles or near, (x, y, t)
@@ -1064,8 +1069,8 @@ def test_machine_refuses_mali_dump_without_the_gpu(tmp_path):
 # What gltest.c draws: clear colours per scene as the PP job packs them (alpha, blue, green, red from the top byte),
 # triangle corners, quad positions and texture coordinates, the triangle's colour as 16-bit floats, and the 2 x 2
 # texture as the unit's library lays it out in a 16 x 16 block: (0, 0), (1, 0), (1, 1), (0, 1).
-GLTEST_CLEARS = [0xFF3366CC, 0xFF99331A, 0xFFCC9966, 0xFF663399, 0xFF99CC33]
-GLTEST_SCENES = (1, 2, 3, 4, 5)
+GLTEST_CLEARS = [0xFF3366CC, 0xFF99331A, 0xFFCC9966, 0xFF663399, 0xFF99CC33, 0xFF6699CC]
+GLTEST_SCENES = (1, 2, 3, 4, 5, 6)
 GLTEST_TRIANGLE = [-0.5, -0.5, 0.5, -0.5, 0.0, 0.5]
 GLTEST_QUAD_XY = [-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0]
 GLTEST_QUAD_UV = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]
@@ -1078,7 +1083,22 @@ GLTEST_DEPTH_QUADS = [
     ((-1.0, 1.0), 0.0, (1.0, 1.0, 1.0), False),
     ((-1.0, 1.0), 0.2, (0.125, 0.5, 1.0), False),
 ]
+# Scene 6's strip: x of slice edge i as the compiler computes -1.0f + i / 100.0f in single precision, y from -1 (bottom
+# vertex) to 0.5 (top vertex); its colour.
+GLTEST_STRIP_SLICES = 200
+GLTEST_STRIP_TOP = 0.5
+GLTEST_STRIP_COLOUR = (0.375, 0.625, 0.875, 1.0)
 LCD_POOL = range(0x30000000, 0x38000000)
+
+
+def single(value):
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
+def gltest_strip():
+    """Scene 6's vertices, x and y each."""
+    xs = [single(-1.0 + single(i / 100)) for i in range(GLTEST_STRIP_SLICES + 1)]
+    return [v for x in xs for v in (x, -1.0, x, GLTEST_STRIP_TOP)]
 
 
 def gltest_finished(log):
@@ -1142,6 +1162,11 @@ def gltest_scene(n):
         return [depth_scene_half(x >= 400) for _ in range(480) for x in range(800)]
     if n == 5:
         return [float565(linear_sample((x + 0.5) / 800, 1 - (y + 0.5) / 480)) for y in range(480) for x in range(800)]
+    if n == 6:
+        # The slices tile the rectangle from the left edge to the right one and from the bottom up to y = 0.5, a line
+        # between pixels: every pixel centre below it is in exactly one triangle or on an edge between two.
+        top = round((1 - GLTEST_STRIP_TOP) * 240)
+        return [clear] * (800 * top) + [float565(GLTEST_STRIP_COLOUR)] * (800 * (480 - top))
     # Texture coordinate (0, 0) at the bottom left: texel row 0 (red, green) below the middle, row 1 (blue, white)
     # above it.
     texels = [float565([b / 255 for b in GLTEST_TEXELS[i : i + 4]]) for i in range(0, 16, 4)]
@@ -1191,8 +1216,9 @@ def readback_rgba(pixel):
 
 
 def run_gltest(work, readback):
-    """gltest.exe as System\\UpgradeManager.exe with mali=on,mali-dump; returns its log, the snapshots in start
-    order, the image and its first volume's start sector, and QEMU's error output."""
+    """gltest.exe as System\\UpgradeManager.exe with mali=on,mali-dump; returns its log, the snapshots by scene (its
+    GP job, then its PP job: the library may start the GP job of a scene before the PP job of the scene before), the
+    image and its first volume's start sector, and QEMU's error output."""
     image, start = gltest_image(work, *(["gltest.readback"] if readback else []))
     dump = work / "dump"
     dump.mkdir()
@@ -1206,7 +1232,9 @@ def run_gltest(work, readback):
     finally:
         stderr = stop(qemu)
     mali_dump = load_tool("mali_dump")
-    jobs = [mali_dump.load(path) for path in sorted(dump.glob("job-*.bin"))]
+    paths = sorted(dump.glob("job-*.bin"))
+    gp, pp = ([mali_dump.load(p) for p in paths if p.name.endswith(f"-{core}.bin")] for core in ("gp", "pp"))
+    jobs = [job for pair in zip(gp, pp, strict=False) for job in pair] + gp[len(pp) :] + pp[len(gp) :]
     return program_log(image, start), jobs, image, start, stderr
 
 
@@ -1262,7 +1290,7 @@ def test_gltest_pp_jobs_clear_to_each_scene_colour(gltest_gpu):
         assert (mali_dump.PIXEL_FORMATS[wb.pixel_format], wb.layout, wb.pitch) == ("B5G6R5", 0, 1600)
         assert wb.pa in LCD_POOL
         targets.append(wb.pa)
-    assert len(set(targets)) == 3 and targets[3:] == targets[:2]
+    assert len(set(targets)) == 3 and targets[3:] == targets[:3]
 
 
 def test_gltest_gp_jobs_hold_each_scene(gltest_gpu):
@@ -1319,6 +1347,19 @@ def test_gltest_gp_jobs_hold_the_depth_and_linear_scenes(gltest_gpu):
     assert depth.problems == linear.problems == []
 
 
+def test_gltest_gp_job_holds_the_dense_strip(gltest_gpu):
+    """Scene 6: one draw of the strip's 402 vertices, as the compiler laid out gltest's constants, in one PLBU
+    draw_arrays."""
+    _, jobs, _, _, _ = gltest_gpu
+    mali_dump = load_tool("mali_dump")
+    job = mali_dump.gp_job(jobs[10])
+    (draw,) = job.draws
+    assert (draw.vertices, draw.attributes) == (2 * (GLTEST_STRIP_SLICES + 1), 1)
+    assert floats_at(jobs[10], draw.streams[0], draw.vertices) == gltest_strip()
+    assert [mali_dump.plbu_name(c) for c in job.plbu if mali_dump.plbu_name(c).startswith("draw")] == ["draw_arrays"]
+    assert job.problems == []
+
+
 def test_gltest_vertex_shaders_write_window_positions(gltest_gpu):
     """The GP runs the vertex shader of scenes 2 and 3: in the next PP job's snapshot, the position output of each
     vertex holds the window coordinates of gltest's corners and the quad's varying its texture coordinates."""
@@ -1365,6 +1406,11 @@ def test_gltest_tiles_reach_each_scene_triangles(gltest_gpu):
     strip = sorted(lists[2][1], key=lambda t: t.vertices)
     assert [t.vertices for t in strip] == [(0, 1, 2), (2, 1, 3)]
     assert all(set(strip) <= set(triangles) for triangles in lists[2][0].values())
+    # Scene 6: the 400 triangles of the strip; a tile under it reaches more than the 14 triangles that a block's own
+    # polygon list holds after its draw state, so its list goes on in the heap.
+    tiles, corners = lists[5]
+    assert len(corners) == 2 * GLTEST_STRIP_SLICES
+    assert min(len(tiles[x, 29]) for x in range(50)) > 14
 
 
 @pytest.mark.skipif(not LIMA_DISASM.is_file(), reason="Lima's disassembler not built")
@@ -1418,7 +1464,7 @@ def test_gltest_readback_adds_no_gpu_job(gltest_gpu, tmp_path):
 
 def test_rgb565_and_lcd_expansion():
     """The packing the tests expect: scene 1's (0.8, 0.4, 0.2) is 25, 25, 6 in 5-6-5, shown as ce, 65, 31."""
-    assert [rgb565(c) for c in GLTEST_CLEARS] == [0xCB26, 0x1993, 0x64D9, 0x998C, 0x3673]
+    assert [rgb565(c) for c in GLTEST_CLEARS] == [0xCB26, 0x1993, 0x64D9, 0x998C, 0x3673, 0xCCCC]
     assert lcd_rgb(0xCB26) == bytes.fromhex("ce6531")
     assert lcd_rgb(0xFFFF) == b"\xff\xff\xff" and lcd_rgb(0) == b"\0\0\0"
     assert [readback_rgba(rgb565(c)).hex() for c in GLTEST_CLEARS] == [
@@ -1427,6 +1473,7 @@ def test_rgb565_and_lcd_expansion():
         "639aceff",
         "9c3163ff",
         "31ce9cff",
+        "ce9a63ff",
     ]
     assert readback_rgba(0xFFFF) == b"\xff" * 4 and readback_rgba(0) == b"\0\0\0\xff"
     assert float565(struct.unpack("<4e", GLTEST_COLOUR)) == 0x372C  # 51, 229, 102
@@ -1455,6 +1502,11 @@ def test_gltest_expected_scenes():
     # The centre pixel is half a pixel from the texture's centre: red and blue fall just under the mean.
     assert scene[240 * 800 + 400] == float565(linear_sample(400.5 / 800, 239.5 / 480)) == 0x7C0F
     assert linear_sample(0.5, 0.5) == [0.5, 0.5, 0.5, 1.0]
+    # Scene 6: the clear colour on the top quarter, the strip's colour (96, 159, 223) below; slice edges every 4 pixels.
+    scene = gltest_scene(6)
+    assert set(scene[: 120 * 800]) == {0xCCCC} and set(scene[120 * 800 :]) == {0x64FB}
+    assert [round(window(x, 0)[0], 3) for x in gltest_strip()[0:12:4]] == [0, 4, 8]
+    assert gltest_strip()[-4:] == [1.0, -1.0, 1.0, 0.5]
 
 
 @pytest.mark.skipif(not (GLTEST.is_file() and EMMC_TOOLS), reason="gltest.exe MIPS build or eMMC tools missing")

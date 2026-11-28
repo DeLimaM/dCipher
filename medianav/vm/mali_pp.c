@@ -433,18 +433,30 @@ static void triangle(Pp *p, Draw *d, const unsigned *vertex)
     }
 }
 
-/* Runs the polygon list that a render list call names, in the current tile. */
+/* Runs the polygon list that a render list call names, in the current tile, following its links from chunk to
+ * chunk. */
 static void call(Pp *p, uint32_t low)
 {
     uint32_t va = MALI_PP_CALL_TARGET(low);
     Draw *d = NULL;
-    for (unsigned n = 0; n < MALI_PLB_BLOCK_COMMANDS; n++, va += 8) {
+    unsigned slot = 0;
+    for (unsigned total = 0; total < MALI_PLB_MAX_LIST_COMMANDS; total++) {
+        if (slot == MALI_PLB_BLOCK_COMMANDS) {
+            say(p->mem, "polygon list 0x%08x: chunk with no end or link at 0x%08x", MALI_PP_CALL_TARGET(low),
+                va - MALI_PLB_BLOCK_SIZE);
+            return;
+        }
         uint32_t command[2];
         if (!p->mem->read(p->mem->opaque, va, command, sizeof(command))) {
             say(p->mem, "polygon list: 0x%08x not mapped, tile (%u, %u)", va, p->x, p->y);
             return;
         }
         uint32_t first = command[0], second = command[1];
+        if ((second & MALI_PLB_CMD_MASK) == MALI_PLB_CMD_LINK) {
+            va = first;
+            slot = 0;
+            continue;
+        }
         if ((second & 0xf0000000u) == MALI_PLB_CMD_STATE) {
             d = draw_state(p, first, (second & 0x0fffffffu) << 4);
         } else if ((second & MALI_PLB_CMD_MASK) == MALI_PLB_CMD_END) {
@@ -458,8 +470,11 @@ static void call(Pp *p, uint32_t low)
             say(p->mem, "polygon list: command 0x%08x 0x%08x at 0x%08x not modelled", second, first, va);
             return;
         }
+        va += 8;
+        slot++;
     }
-    say(p->mem, "polygon list 0x%08x: no end within %u commands", MALI_PP_CALL_TARGET(low), MALI_PLB_BLOCK_COMMANDS);
+    say(p->mem, "polygon list 0x%08x: no end within %u commands", MALI_PP_CALL_TARGET(low),
+        MALI_PLB_MAX_LIST_COMMANDS);
 }
 
 static void start_tile(Pp *p, uint32_t command)

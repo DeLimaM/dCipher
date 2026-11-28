@@ -22,7 +22,8 @@ The PP job is described by its frame registers (0x00 to 0x58, Lima's lima_pp_fra
 clear values, fragment stack...) and three write-back units at 0x100, 0x200 and 0x300 (lima_pp_wb_reg): type (0 off,
 1 depth and stencil, 2 colour), Mali address of the target, pixel format, layout (0 linear), pitch in 8-byte units.
 Its render list names each tile, then calls the polygon list of the tile's block; the snapshot is taken after the GP
-job that filled those lists, in the model's own format (mali_plbu.h: draw state, triangle, end).
+job that filled those lists, in the model's own format (mali_plbu.h: draw state, triangle, link to a heap chunk,
+end).
 
     python3 -I mali_dump.py summary JOB           GP: commands of both lists, render states, shaders found;
                                                   PP: frame registers and write-back targets
@@ -55,7 +56,9 @@ PP_CMD_END = 0xBC000000
 PLB_CMD_STATE = 0x80000000
 PLB_CMD_TRIANGLE = 0x01000000
 PLB_CMD_END = 0x02000000
-PLB_MAX_COMMANDS = 16
+PLB_CMD_LINK = 0x03000000
+PLB_MAX_COMMANDS = 16  # in a block or a heap chunk
+PLB_MAX_LIST_COMMANDS = 1 << 16  # in a whole list, links included
 # Frame registers of a PP job in bank order (Lima's lima_pp_frame_reg).
 PP_FRAME = (
     "render_list", "rsw_base", "unused_0", "flags", "clear_depth", "clear_stencil",
@@ -516,11 +519,16 @@ def call_target(low):
 
 
 def polygon_list(snapshot, va):
-    """Triangles of a polygon list in the model's format (mali_plbu.h), up to its end."""
-    triangles, state = [], None
-    for _ in range(PLB_MAX_COMMANDS):
+    """Triangles of a polygon list in the model's format (mali_plbu.h), up to its end, across its links."""
+    triangles, state, slot = [], None, 0
+    for _ in range(PLB_MAX_LIST_COMMANDS):
+        if slot == PLB_MAX_COMMANDS:
+            raise SnapshotError(f"polygon list: no end or link within {PLB_MAX_COMMANDS} commands")
         low, high = snapshot.words(va, 2)
         op = high & 0xFF000000
+        if op == PLB_CMD_LINK:
+            va, slot = low, 0
+            continue
         if op == PLB_CMD_END:
             return triangles
         if op & 0xF0000000 == PLB_CMD_STATE:
@@ -530,7 +538,8 @@ def polygon_list(snapshot, va):
         else:
             raise SnapshotError(f"polygon list: command 0x{high:08x} 0x{low:08x} at 0x{va:08x}")
         va += 8
-    raise SnapshotError(f"polygon list: no end within {PLB_MAX_COMMANDS} commands")
+        slot += 1
+    raise SnapshotError(f"polygon list: no end within {PLB_MAX_LIST_COMMANDS} commands")
 
 
 def tile_lists(snapshot):

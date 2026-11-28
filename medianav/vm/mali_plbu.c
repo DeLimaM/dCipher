@@ -5,7 +5,8 @@
  * draw_arrays starting at vertex 0 or draw_elements with 16-bit indices, without culling. Any other draw is refused
  * with one logged line and left out; an unknown command stops the list. A triangle goes to every block that its
  * bounding box touches, clipped to the viewport and the frame: the PP will rasterise it within each tile, so the
- * binning only has to be conservative. A box edge that falls on a tile edge counts the tile beyond it.
+ * binning only has to be conservative. A box edge that falls on a tile edge counts the tile beyond it. A block whose
+ * last slot is needed takes a chunk from the heap (0x10000103 to 0x10000104) and links to it.
  *
  * Vertices: draw_arrays reads them from the positions of rsw_vertex_array, vertex n at n * 16; draw_elements from
  * indexed_dest, index i at (i - start) * 16, start being the draw's own field (the lowest index, as Lima sets it).
@@ -52,8 +53,8 @@ typedef struct {
     unsigned shift_w, shift_h, tiled_w, tiled_h, block_w;
     bool step_set, dimensions_set, stride_set;
     unsigned block_count;
-    uint32_t *blocks;     /* list address of each block; NULL until the block table command */
-    unsigned *used;       /* commands written in each block, its end not counted */
+    uint32_t *blocks;     /* address of each block's last chunk (the block itself at first); NULL until the table */
+    unsigned *used;       /* commands written in each block's last chunk, its end not counted */
     unsigned *state_draw; /* number of the draw whose state each block holds last, 0 for none */
     float viewport[VIEWPORT_SIDES];
     unsigned viewport_set; /* one bit per side */
@@ -61,6 +62,7 @@ typedef struct {
     uint32_t rsw, positions;
     uint32_t indexed_dest, indices;
     bool indexed_dest_set, indices_set;
+    uint32_t heap_next, heap_end; /* next free chunk; both 0 until the heap commands */
     unsigned draw_number;
 } Plbu;
 
@@ -117,6 +119,30 @@ static bool write_command(Plbu *p, unsigned block, unsigned slot, uint32_t low, 
         return false;
     }
     return true;
+}
+
+/* Continues a full block in a heap chunk: the chunk starts with an end, then the block's end becomes a link to it.
+ * 1 when linked, 0 when the heap has no room left, -1 when the chunk cannot be written (logged). */
+static int chain(Plbu *p, unsigned block)
+{
+    /* A heap off 8 bytes, where commands could not be read back, counts as one with no room. */
+    if ((p->heap_next & 7) || p->heap_end < p->heap_next || p->heap_end - p->heap_next < MALI_PLB_BLOCK_SIZE) {
+        return 0;
+    }
+    uint32_t last = p->blocks[block], chunk = p->heap_next;
+    unsigned slot = p->used[block];
+    p->blocks[block] = chunk;
+    if (!write_command(p, block, 0, 0, MALI_PLB_CMD_END)) {
+        return -1;
+    }
+    /* The slot holds the block's end, written earlier, so it is mapped. */
+    p->blocks[block] = last;
+    (void)write_command(p, block, slot, chunk, MALI_PLB_CMD_LINK);
+    p->blocks[block] = chunk;
+    p->used[block] = 0;
+    p->heap_next += MALI_PLB_BLOCK_SIZE;
+    p->stats->chunks++;
+    return 1;
 }
 
 /* Writes a command at the block's next slot, then an end after it. */
@@ -199,9 +225,16 @@ static bool bin(Plbu *p, const float pos[3][4], const unsigned vertex[3], uint32
         for (unsigned bx = tile_x0 >> p->shift_w; bx <= tile_x1 >> p->shift_w; bx++) {
             unsigned block = by * p->block_w + bx;
             bool state = p->state_draw[block] != p->draw_number;
-            if (p->used[block] + state + 1 >= MALI_PLB_BLOCK_COMMANDS) {
-                (*lost)++;
-                continue;
+            /* The commands, then an end or a link in the slot after them. */
+            if (p->used[block] + state + 2 > MALI_PLB_BLOCK_COMMANDS) {
+                int chained = chain(p, block);
+                if (chained < 0) {
+                    return false;
+                }
+                if (!chained) {
+                    (*lost)++;
+                    continue;
+                }
             }
             if (state) {
                 if (!append(p, block, p->rsw, MALI_PLB_CMD_STATE | positions >> 4)) {
@@ -305,7 +338,8 @@ static bool draw(Plbu *p, uint32_t first, uint32_t second, bool indexed)
         ok = ok && bin(p, pos, vertex, positions, &lost);
     }
     if (lost) {
-        say(p->mem, "plbu list: draw %u, %u triangle references left out of full blocks", p->draw_number, lost);
+        say(p->mem, "plbu list: draw %u, %u triangle references left out, heap full at 0x%08x", p->draw_number, lost,
+            p->heap_next);
         p->stats->lost += lost;
     }
     return ok;
@@ -348,7 +382,11 @@ static int set_register(Plbu *p, unsigned reg, uint32_t value)
         p->step_set = true;
         return 1;
     case REG_ALLOC_START:
+        p->heap_next = value;
+        return 1;
     case REG_ALLOC_END:
+        p->heap_end = value;
+        return 1;
     case REG_UNKNOWN1:
     case REG_DEPTH_NEAR:
     case REG_DEPTH_FAR:
