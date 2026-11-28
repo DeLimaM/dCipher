@@ -13,15 +13,21 @@ build=${2:-$HOME/.cache/voiture-ecu/qemu-build}
 [ -f "$src/hw/mips/meson.build" ] || { echo "no QEMU source tree in $src" >&2; exit 1; }
 
 # Copy only when the content differs, so that ninja does not rebuild for nothing.
-cmp -s "$here/medianav.c" "$src/hw/mips/medianav.c" || cp "$here/medianav.c" "$src/hw/mips/medianav.c"
+for file in medianav.c mali_pp.c mali_pp.h; do
+    cmp -s "$here/$file" "$src/hw/mips/$file" || cp "$here/$file" "$src/hw/mips/$file"
+done
 
 # QEMU fixes the machine depends on, each applied once (a patch that reverses cleanly is already in).
 for patch_file in "$here"/qemu-*.patch; do
     patch -d "$src" -p1 -R -s -f --dry-run < "$patch_file" >/dev/null 2>&1 || patch -d "$src" -p1 -N -s < "$patch_file"
 done
 
-grep -q 'CONFIG_MEDIANAV' "$src/hw/mips/meson.build" ||
-    printf "mips_ss.add(when: 'CONFIG_MEDIANAV', if_true: files('medianav.c'))\n" >> "$src/hw/mips/meson.build"
+# The machine's line in meson.build, replaced when an older one lists other sources.
+sources="mips_ss.add(when: 'CONFIG_MEDIANAV', if_true: files('medianav.c', 'mali_pp.c'))"
+if ! grep -qxF "$sources" "$src/hw/mips/meson.build"; then
+    sed -i '/CONFIG_MEDIANAV/d' "$src/hw/mips/meson.build"
+    printf '%s\n' "$sources" >> "$src/hw/mips/meson.build"
+fi
 grep -q '^config MEDIANAV' "$src/hw/mips/Kconfig" ||
     printf '\nconfig MEDIANAV\n    bool\n' >> "$src/hw/mips/Kconfig"
 grep -q 'CONFIG_MEDIANAV' "$src/configs/devices/mipsel-softmmu/default.mak" ||

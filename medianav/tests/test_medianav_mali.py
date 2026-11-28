@@ -1,12 +1,15 @@
 """medianav/vm/mali_dump.py: Mali-200 job snapshots, command lists, render states and shaders, on built snapshots."""
 
 import importlib.util
+import shutil
 import struct
+import subprocess
 from pathlib import Path
 
 import pytest
 
 MALI_DUMP = Path(__file__).resolve().parents[1] / "vm" / "mali_dump.py"
+VM = MALI_DUMP.parent
 
 
 def _load():
@@ -415,3 +418,46 @@ def test_unmapped_texture_descriptor_is_a_problem():
     job = md.gp_job(snapshot)
     assert job.textures == {}
     assert job.problems == [f"render state 0x{RSW:08x}: 0x{TEX_DESC:08x} is not mapped"]
+
+
+@pytest.mark.skipif(not shutil.which("clang-20"), reason="clang-20 missing")
+def test_pp_job_writes_the_clear_colour_tile_by_tile(tmp_path):
+    # mali_pp.c built for the host with AddressSanitizer: a write past a target or the list aborts the program.
+    # Tile map: P holds the clear colour, . is untouched, ? is partly written.
+    program = tmp_path / "mali_pp_test"
+    sources = [Path(__file__).parent / "medianav_host" / "mali_pp_test.c", VM / "mali_pp.c"]
+    flags = ["-fsanitize=address", "-g", "-Wall", "-Wextra", "-Werror", f"-I{VM}"]
+    subprocess.run(["clang-20", *flags, *map(str, sources), "-o", str(program)], check=True)
+    result = subprocess.run([str(program)], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines() == [
+        "rgb565 cb26 1993 0000 ffff",
+        "five tiles",
+        "  tiles 5 calls 5 ended 1",
+        "  target PPP/PP. spare intact",
+        "unknown command",
+        "  log render list: unknown command 0x12345678 0x00005678 at 0x40000010",
+        "  tiles 0 calls 1 ended 0",
+        "  target .../... spare intact",
+        "render list not mapped",
+        "  log render list: 0x60000000 not mapped",
+        "  tiles 0 calls 0 ended 0",
+        "  target .../... spare intact",
+        "other units",
+        "  log write-back 1: type 2 format 3 layout 0 not written",
+        "  log write-back 2: type 1 format 0 layout 0 not written",
+        "  tiles 1 calls 1 ended 1",
+        "  target .../..P spare intact",
+        "target not mapped",
+        "  log write-back 0: target 0x40200ba0 not mapped, tile (0, 1) left out",
+        "  tiles 1 calls 2 ended 1",
+        "  target P../?.. spare intact",
+        "target elsewhere",
+        "  log write-back 0: target 0x60000000 not mapped, tile (0, 0) left out",
+        "  tiles 0 calls 1 ended 1",
+        "  target .../... spare intact",
+        "no end",
+        "  log render list: no end within 131072 commands",
+        "  tiles 0 calls 131072 ended 0",
+        "  target .../... spare intact",
+    ]

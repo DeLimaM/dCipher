@@ -272,6 +272,7 @@ class Report:
     folders: list[str] = field(default_factory=list)  # folders created by the program
     deleted: list[str] = field(default_factory=list)  # files deleted by the program
     library_calls: list[tuple[str, list[int]]] = field(default_factory=list)  # export name, argument words
+    escapes: list[tuple[int, bytes]] = field(default_factory=list)  # ExtEscape calls: escape code, input bytes
     exit_code: int | None = None
 
 
@@ -290,6 +291,7 @@ class Conditions:
     no_dib: bool = False  # CreateDIBSection fails
     blit_fails: bool = False  # BitBlt fails
     key_pulled_after: int | None = None  # the program's own file answers that many times, then the key is gone
+    escapes: dict[int, int] = field(default_factory=dict)  # what ExtEscape returns by escape code; 0 for the others
     # Libraries that LoadLibraryW finds, by file name (any case), with their exports: what a call returns, or a
     # function of the emulated system and the call's argument words that returns it.
     libraries: dict[str, dict[str, int | Callable[[FakeCE, list[int]], int]]] = field(default_factory=dict)
@@ -425,7 +427,7 @@ class FakeCE:
             hwnd = self._target(message) if hwnd is None else hwnd
             if hwnd:
                 self.gdb.write(args[0], struct.pack("<IIIIIii", hwnd, message, wparam, lparam, self.tick, 0, 0))
-                return 1
+                return 0 if message == WM_QUIT else 1
         if not self.quit:
             raise RunError("GetMessageW with an empty queue and no quit message: the program would wait")
         return 0
@@ -873,6 +875,11 @@ class FakeCE:
     def GetDeviceCaps(self, args):
         return DEVICE_CAPS.get(args[1], 0)
 
+    def ExtEscape(self, args):
+        code, size, data = args[1], args[2], args[3]
+        self.report.escapes.append((code, self.gdb.read(data, size) if size and data else b""))
+        return self.conditions.escapes.get(code, 0)
+
     def LoadLibraryW(self, args):
         wanted = self.wide(args[0]).lower()
         name = next((n for n in self.conditions.libraries if n.lower() == wanted), None)
@@ -1036,6 +1043,7 @@ ARGUMENTS = {
     "GetVersionExW": 1,
     "GlobalMemoryStatus": 1,
     "GetDeviceCaps": 2,
+    "ExtEscape": 6,
     "VirtualAlloc": 4,
     "ExtTextOutW": 8,
     "CreateDirectoryW": 2,
@@ -1214,7 +1222,8 @@ def run(
     registry: dict[int, Key] | None = None,
     conditions: Conditions | None = None,
 ) -> Report:
-    """Load and run a program; the script lists the messages sent to its window after the first paint.
+    """Load and run a program; the script lists the messages sent to its window after the first paint (GetMessageW
+    returns 0 for a WM_QUIT among them, as on CE).
 
     inputs: files the program may open, by CE path. registry: the emulated registry (default_registry() if None).
     conditions: what the emulated unit does differently (Conditions()).

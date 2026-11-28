@@ -54,6 +54,7 @@ Requirements: `clang-20`, `lld-20` (for `lld-link-20` and `llvm-dlltool-20`), `q
 | `tools/cerun.py` | Runs a MIPS build in QEMU, imports answered in Python |
 | `desktop/*.def` | Exports used from `kernel32`, `user32`, `gdi32`, `advapi32`, `ntdll` for the desktop import libraries |
 | `vm/medianav.c` | QEMU machine `medianav` that boots the unit's kernel (GPL-2.0-or-later, built inside QEMU) |
+| `vm/mali_pp.c`, `vm/mali_pp.h` | Mali-200 PP job run on its registers: render list, clear colour written tile by tile (no QEMU dependency) |
 | `vm/build.sh` | Patches a QEMU 8.2 source tree, adds the machine to it and builds `qemu-system-mipsel` |
 | `vm/qemu-mips-delay-slot-exit.patch` | QEMU fix that `vm/build.sh` applies: an interrupt enabled in a delay slot is taken at once (below) |
 | `vm/make_emmc.py` | Raw eMMC image for the machine: MBR, four FAT32 volumes filled from a folder |
@@ -150,19 +151,25 @@ is given back by destroying the panel, never by naming another window. Its files
 For the virtual unit with `mali=on`, as `System\UpgradeManager.exe` on a small eMMC image. It loads the unit's
 `libEGL.dll` and `libGLESv2.dll` (ROM modules) with `LoadLibraryW` and looks up every entry point with
 `GetProcAddressW`; the unit's GL functions take their `float` arguments in integer registers, as the soft-float
-build passes them. On a full-screen window surface (RGB565, OpenGL ES 2.0 context) it renders three scenes, one
+build passes them. It takes the config with exactly 5, 6 and 5 colour bits and no alpha (`eglChooseConfig` sorts
+the configs with more colour bits first, and an 8-8-8-8 config would give a 24-bit overlay that the PP's 16-bit
+frames do not fill), then enables LCD overlay plane 2, which EGL renders into, through the display driver's
+`LCD_OVERLAY_ENABLE` escape (`ExtEscape` code `0x229C44`, input the plane number), as nothing else does when the
+program runs alone. On a full-screen window surface (OpenGL ES 2.0 context) it renders three scenes, one
 `eglSwapBuffers` each:
 
 | Scene | Clear colour (r, g, b) | Drawn |
 |---|---|---|
 | 1 | 0.8, 0.4, 0.2 | nothing |
 | 2 | 0.1, 0.2, 0.6 | triangle `(-0.5, -0.5)`, `(0.5, -0.5)`, `(0, 0.5)` in clip space, colour `(0.2, 0.9, 0.4)` from a uniform |
-| 3 | 0, 0, 0 | full-screen quad (triangle strip), texture coordinates 0 to 1, 2 x 2 RGBA texture (red, green; blue, white), nearest |
+| 3 | 0.4, 0.6, 0.8 | full-screen quad (triangle strip), texture coordinates 0 to 1, 2 x 2 RGBA texture (red, green; blue, white), nearest |
 
 Positions are in clip space with no matrix, and the clear colours differ, so a GPU job snapshot tells its scene by
 its PP clear colour. The program does no float arithmetic (no runtime library for it). With a file
 `gltest.readback` next to it, each frame is read back with `glReadPixels` before its swap and written as
-`scene-N.rgba` (RGBA, bottom line first), with the centre pixel in the log. The log gives each step, the EGL and GL
+`scene-N.rgba` (RGBA, bottom line first), with the centre pixel in the log. With a file `gltest.hold` next to it,
+the program logs `scene N held` after each swap and waits for a tap (`WM_LBUTTONDOWN`) before the next scene, so
+that each frame can be looked at on the screen. The log gives each step, the EGL and GL
 strings, the shader and program logs and every error; the main thread has a 1 MB stack, for the unit's online
 shader compiler, which runs on the caller's thread.
 
@@ -312,12 +319,16 @@ GPU: with `-M medianav,mali=on`, the machine adds the registers of the Mali-200 
 (`0x0a07` and `0xc807`, revision r0p4), stop their bus and reset at once, keep their registers (the driver checks a
 reset by writing and reading back GP `+0x34` and PP `+0x1044`), and raise their interrupt line while
 `RAWSTAT & MASK` is non-zero. The MMU keeps its page directory address and the paging, stall and page fault state
-bits. A job start is logged under `-d unimp` (`medianav: mali gp start ...`, `mali pp start ...`); its command lists
-are not executed. The core reads as busy for a fixed guest time (1 ms for the GP, 4 ms for the PP), then goes idle and
+bits. A job start is logged under `-d unimp` (`medianav: mali gp start ...`, `mali pp start ...`). A GP job's
+command lists are not executed. A PP job walks its render list (`vm/mali_pp.c`) and writes every tile it lists in
+the frame's clear colour, cut to 5-6-5, into each colour write-back unit in B5G6R5 linear format, through the Mali
+MMU; the tiles' polygon lists are not run, so nothing drawn appears. An unknown render list command, unmapped
+memory or another kind of write-back unit is logged (`medianav: mali pp render list: ...`, `... write-back N: ...`).
+The core reads as busy for a fixed guest time (1 ms for the GP, 4 ms for the PP), then goes idle and
 raises its end-of-job interrupt: GP `STATUS` without the VS and PLBU active bits, `RAWSTAT` with the end-of-list
 bits of the units the command started; PP `END_OF_FRAME`. `MaliDrv.dll` takes the job as done and the client goes
-on to its next job, but nothing is written to memory: the PLBU's tile lists and the frames stay as they were (the
-PP jobs of `nngnavi.exe` target the EGL draw buffers in the LCD pool, which LCD window 2 reads). Without the option the driver reads 0 as the GP version and stops (`Mali device driver init
+on to its next job; the PLBU's tile lists stay as they were (the PP jobs of `nngnavi.exe` target the EGL draw
+buffers in the LCD pool, which LCD window 2 reads). Without the option the driver reads 0 as the GP version and stops (`Mali device driver init
 failed`), and EGL clients such as `nngnavi.exe` get no display.
 
 With `mali-dump=DIR` as well, each job start writes `DIR/job-NNNN-gp.bin` or `-pp.bin` (64 at most): the core's
@@ -386,11 +397,17 @@ and Lima's disassembler (`MEDIANAV_LIMA_DISASM`, test skipped without it) reads 
 job per scene: PP jobs clear to each scene's colour into three different RGB565 draw buffers of the LCD pool, the GP
 jobs hold the triangle corners, the triangle's colour in the fragment uniforms, the quad's corners and texture
 coordinates and the texture's texels, Lima reads both fragment shaders, and with `gltest.readback` the jobs and their
-targets stay the same and the three frames are written. They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
+targets stay the same and the three frames are written, each uniform in its scene's colour as the unit's
+`glReadPixels` returns it; with `gltest.hold`, the screen shows each scene's colour over the whole panel and the
+draw buffer holds it in 5-6-5, a different buffer per scene. The tests that write to the eMMC check that no DDMA
+interrupt merged into another. They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
 `~/.cache/voiture-ecu/`) exist; the eMMC boot also needs the MIPS build of `hello.exe` (`MEDIANAV_HELLO`) and mtools, the MICOM test that of
 `micomtest.exe` (`MEDIANAV_MICOMTEST`), the disk test that of `disktest.exe` (`MEDIANAV_DISKTEST`), the GL scenes that of `gltest.exe`
 (`MEDIANAV_GLTEST`). `tests/test_medianav_emmc.py` covers the image builder,
 `tests/test_medianav_micom.py` the frames and tables of `vm/micom.py`, `tests/test_medianav_mali.py` the snapshots
 of `vm/mali_dump.py`, `tests/test_medianav_libvirt.py` the domain, `tests/test_medianav_gltest.py` `gltest.exe` under
 `tools/cerun.py` with emulated GL libraries (missing library or export, each EGL step from `eglInitialize` to
-`eglMakeCurrent`, shader compile and program link, GL error after a scene, failed swap).
+`eglMakeCurrent`, no 5-6-5 config, overlay refused, shader compile and program link, GL error after a scene, failed
+swap, hold mode and its message queue ending), and `tests/test_medianav_mali.py` also builds
+`tests/medianav_host/mali_pp_test.c` with AddressSanitizer against `vm/mali_pp.c` (tiles written where the render
+list puts them, unknown command, unmapped list or target, write-back units left out).

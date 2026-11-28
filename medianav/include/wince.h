@@ -319,6 +319,7 @@ LONG WINAPI RegEnumValueW(HKEY, DWORD, LPWSTR, DWORD *, DWORD *, DWORD *, BYTE *
 LONG WINAPI RegCloseKey(HKEY);
 HDC WINAPI GetDC(HWND);
 int WINAPI ReleaseDC(HWND, HDC);
+int WINAPI ExtEscape(HDC, int, int, const char *, int, char *);
 int WINAPI GetDeviceCaps(HDC, int);
 HDC WINAPI CreateCompatibleDC(HDC);
 HBITMAP WINAPI CreateCompatibleBitmap(HDC, int, int);

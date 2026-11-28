@@ -14,3 +14,4 @@ BitBlt
 ExtTextOutW
 GetPixel
 CreateDIBSection
+ExtEscape

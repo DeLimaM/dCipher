@@ -18,7 +18,13 @@ MEDIANAV = Path(__file__).resolve().parents[1]
 MODULE = "\\MD\\gltest.exe"
 LOG = "\\MD\\gltest.log"
 EGL_WIDTH, EGL_HEIGHT = 0x3057, 0x3056
+EGL_ALPHA_SIZE, EGL_BLUE_SIZE, EGL_GREEN_SIZE, EGL_RED_SIZE = 0x3021, 0x3022, 0x3023, 0x3024
 GL_TRIANGLES, GL_TRIANGLE_STRIP = 4, 5
+LCD_OVERLAY_ENABLE, OGL_PLANE = 0x229C44, 2
+WM_LBUTTONDOWN, WM_QUIT = 0x0201, 0x0012
+# Configs that the emulated eglChooseConfig returns, more colour bits first as the unit's libEGL sorts them.
+CONFIGS = {0xC1: {EGL_RED_SIZE: 8, EGL_GREEN_SIZE: 8, EGL_BLUE_SIZE: 8, EGL_ALPHA_SIZE: 8},
+           0xC0: {EGL_RED_SIZE: 5, EGL_GREEN_SIZE: 6, EGL_BLUE_SIZE: 5, EGL_ALPHA_SIZE: 0}}  # fmt: skip
 
 pytestmark = pytest.mark.skipif(
     not (all(shutil.which(t) for t in ("clang-20", "lld-link-20", "llvm-dlltool-20", "make", "qemu-system-mipsel"))),
@@ -95,8 +101,12 @@ def libraries(seen):
         return 1
 
     def choose(ce, args):
-        ce.gdb.write(args[2], struct.pack("<I", 0xC0))
-        ce.gdb.write(args[4], struct.pack("<i", 1))
+        ce.gdb.write(args[2], struct.pack(f"<{len(CONFIGS)}I", *CONFIGS))
+        ce.gdb.write(args[4], struct.pack("<i", len(CONFIGS)))
+        return 1
+
+    def config_attrib(ce, args):
+        ce.gdb.write(args[3], struct.pack("<i", CONFIGS[args[1]][args[2]]))
         return 1
 
     def tex_image(ce, args):
@@ -114,6 +124,7 @@ def libraries(seen):
         "eglQueryString": text("ARM"),
         "eglBindAPI": 1,
         "eglChooseConfig": choose,
+        "eglGetConfigAttrib": config_attrib,
         "eglCreateWindowSurface": 0x5F,
         "eglCreateContext": 0xC7,
         "eglMakeCurrent": 1,
@@ -164,8 +175,11 @@ def libraries(seen):
     return {"libEGL.dll": egl, "libGLESv2.dll": gles}
 
 
-def run(gltest, libs, inputs=None):
-    report = cerun.run(gltest, [], MODULE, inputs, conditions=cerun.Conditions(libraries=libs))
+def run(gltest, libs, inputs=None, script=(), escapes=None):
+    """gltest with the libraries given; the display driver accepts the overlay enable unless escapes says otherwise."""
+    escapes = {LCD_OVERLAY_ENABLE: 1} if escapes is None else escapes
+    conditions = cerun.Conditions(libraries=libs, escapes=escapes)
+    report = cerun.run(gltest, list(script), MODULE, inputs, conditions=conditions)
     steps = [line.split(" ", 1)[1] for line in report.files[LOG].decode().splitlines()]
     return report, steps
 
@@ -178,8 +192,10 @@ def test_scenes_with_libraries_that_succeed(gltest):
     seen = {}
     report, steps = run(gltest, libraries(seen))
     assert report.exit_code == 0
-    assert steps[:4] == ["start", "readback off", "entry points found", "egl 1.4"]
-    assert "surface 800x480" in steps and "gl renderer Mali-200" in steps
+    assert steps[:5] == ["start", "readback off", "hold off", "entry points found", "egl 1.4"]
+    configs = steps.index("configs 2")
+    assert steps[configs + 1 : configs + 3] == ["overlay 2 enable 1", "surface 800x480"]
+    assert "gl renderer Mali-200" in steps
     assert [s for s in steps if s.startswith("scene ")] == [
         f"scene {n} {what}" for n in (1, 2, 3) for what in ("drawn", "swapped")
     ]
@@ -188,7 +204,7 @@ def test_scenes_with_libraries_that_succeed(gltest):
     assert [args[:4] for args in calls(report, "glClearColor")] == [
         floats(0.8, 0.4, 0.2, 1.0),
         floats(0.1, 0.2, 0.6, 1.0),
-        floats(0.0, 0.0, 0.0, 1.0),
+        floats(0.4, 0.6, 0.8, 1.0),
     ]
     assert [args[1:5] for args in calls(report, "glUniform4f")] == [floats(0.2, 0.9, 0.4, 1.0)]
     assert [args[:3] for args in calls(report, "glDrawArrays")] == [[GL_TRIANGLES, 0, 3], [GL_TRIANGLE_STRIP, 0, 4]]
@@ -199,7 +215,12 @@ def test_scenes_with_libraries_that_succeed(gltest):
     ]
     assert calls(report, "glVertexAttribPointer")[2][5] == calls(report, "glVertexAttribPointer")[1][5] + 8
     assert seen["texels"] == bytes([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255])
+    # The exact 5-6-5 config, after the 8-8-8-8 one that comes first.
     assert [args[:2] for args in calls(report, "eglCreateWindowSurface")] == [[1, 0xC0]]
+    assert [args[:2] for args in calls(report, "eglCreateContext")] == [[1, 0xC0]]
+    assert report.escapes == [(LCD_OVERLAY_ENABLE, struct.pack("<I", OGL_PLANE))]
+    assert report.calls.index("eglMakeCurrent") < report.calls.index("ExtEscape") < report.calls.index("eglSwapBuffers")
+    assert report.calls.count("GetDC") == report.calls.count("ReleaseDC")
     assert len(calls(report, "eglSwapBuffers")) == 3
     assert not calls(report, "glReadPixels")
     assert report.calls.count("FreeLibrary") == 2
@@ -225,7 +246,9 @@ def test_readback_writes_each_scene_beside_the_program(gltest):
 
 
 def test_readback_that_cannot_be_written_is_logged_and_the_scenes_go_on(gltest):
-    conditions = cerun.Conditions(libraries=libraries({}), write_limit=("\\MD", 800 * 480 * 4 + 60000))
+    conditions = cerun.Conditions(
+        libraries=libraries({}), write_limit=("\\MD", 800 * 480 * 4 + 60000), escapes={LCD_OVERLAY_ENABLE: 1}
+    )
     report = cerun.run(gltest, [], MODULE, {"\\MD\\gltest.readback": b""}, conditions=conditions)
     steps = [line.split(" ", 1)[1] for line in report.files[LOG].decode().splitlines()]
     assert report.exit_code == 0
@@ -309,3 +332,39 @@ def test_gl_error_and_failed_swap(gltest):
     libs["libEGL.dll"].update(eglSwapBuffers=0, eglGetError=0x300D)
     report, steps = run(gltest, libs)
     assert (report.exit_code, steps[-3]) == (4, "eglSwapBuffers failed, egl error 0x300d")
+
+
+def test_no_5_6_5_config(gltest):
+    libs = libraries({})
+    libs["libEGL.dll"]["eglGetConfigAttrib"] = lambda ce, args: (
+        ce.gdb.write(args[3], struct.pack("<i", CONFIGS[0xC1][args[2]])) or 1
+    )
+    report, steps = run(gltest, libs)
+    assert report.exit_code == 3
+    assert steps[-4:] == ["configs 2", "no 5-6-5 config", "failed", "exit"]
+    assert not calls(report, "eglCreateWindowSurface")
+
+
+def test_overlay_that_the_display_driver_refuses_is_logged_and_the_scenes_go_on(gltest):
+    report, steps = run(gltest, libraries({}), escapes={})
+    assert report.exit_code == 0
+    assert "overlay 2 enable 0" in steps and steps[-2:] == ["scenes done", "exit"]
+
+
+def test_hold_waits_for_a_tap_after_each_swap(gltest):
+    taps = [(WM_LBUTTONDOWN, 1, (240 << 16) | 400)] * 3
+    report, steps = run(gltest, libraries({}), {"\\MD\\gltest.hold": b""}, taps)
+    assert report.exit_code == 0
+    assert steps[2] == "hold on"
+    assert [s for s in steps if s.startswith("scene ") and not s.endswith("drawn")] == [
+        f"scene {n} {what}" for n in (1, 2, 3) for what in ("swapped", "held")
+    ]
+    assert steps[-2:] == ["scenes done", "exit"]
+
+
+def test_hold_ends_when_the_message_queue_does(gltest):
+    script = [(WM_LBUTTONDOWN, 1, 0), (WM_QUIT, 0, 0)]
+    report, steps = run(gltest, libraries({}), {"\\MD\\gltest.hold": b""}, script)
+    assert report.exit_code == 4
+    assert steps[-4:] == ["scene 2 held", "hold: message queue ended", "failed", "exit"]
+    assert "scene 3 drawn" not in steps
