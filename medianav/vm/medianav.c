@@ -10,7 +10,8 @@
  * (interrupts, receive FIFO), system block (clock registers, 32 kHz RTC and TOY counters with their match
  * registers), GPINT interrupt controller, LCD controller shown as a graphic console, SD0 controller with the eMMC
  * card (raw image given with -drive if=none,id=emmc) and the DDMA controller that feeds it, PSC3 as SMBus master
- * with the touch panel controller on it (absolute pointer input: the left button is the pen); with micom=on, a MICOM
+ * with the touch panel controller on it (absolute pointer input: the left button is the pen), PSC0 and PSC2 as I2S
+ * (audio dropped), the USB setup block with EHCI and OHCI controllers (QEMU's) for a USB key; with micom=on, a MICOM
  * on UART1 that answers MicomManager.exe from a table of items (micom-table); with mali=on, the registers of the
  * Mali-200 GPU (PP, GP and MMU; vertex shader run, PP clear written; job snapshots with mali-dump) and its graphics
  * memory. Register layouts: Alchemy Au13xx BSP for Windows CE (au1x00.h, au1x00.s, OAL sources and drivers) and
@@ -31,6 +32,8 @@
 #include "hw/irq.h"
 #include "hw/loader.h"
 #include "hw/mips/mips.h"
+#include "hw/sysbus.h"
+#include "monitor/qdev.h"
 #include "chardev/char-fe.h"
 #include "exec/address-spaces.h"
 #include "exec/cpu-common.h"
@@ -312,13 +315,22 @@
 /* Device IDs of the Au13xx DDMA (DDMA_*_ID in au1x00.h). */
 #define DDMA_ID_SD0_TX 8
 #define DDMA_ID_SD0_RX 9
+#define DDMA_ID_PSC0_TX 14
+#define DDMA_ID_PSC0_RX 15
+#define DDMA_ID_PSC2_TX 18
+#define DDMA_ID_PSC2_RX 19
 #define DDMA_ID_ALWAYS_HIGH 31
 #define CHANNEL_DDMA 75
+/*
+ * Time an I2S descriptor takes per byte: 44.1 kHz, 16-bit stereo, the rate the BSP's I2S driver sets on its codec
+ * (WM8731_SC in I2S.cpp).
+ */
+#define I2S_NS_PER_BYTE (NANOSECONDS_PER_SECOND / (44100 * 4))
 
 /*
  * PSC3 as SMBus master (PSC_SMB in au1x00.h), as the unit's psc_smbus.dll drives it: transmit words queued in
- * TXRX, started by PCR.MS, completion seen in EVNT.MD, received bytes read back from TXRX. PSC0 to PSC2 (I2S, SPI)
- * stay unmodelled.
+ * TXRX, started by PCR.MS, completion seen in EVNT.MD, received bytes read back from TXRX. PSC0 and PSC2 are I2S
+ * (below); PSC1 (SPI) stays unmodelled.
  */
 #define PSC3_BASE 0x10a03000
 #define PSC_SIZE 0x1000
@@ -348,6 +360,46 @@
 #define SMB_TXRX_RSR_BSP (1u << 30)
 #define SMB_TXRX_END (SMB_TXRX_RSR_UNIT | SMB_TXRX_STP | SMB_TXRX_RSR_BSP)
 #define SMB_FIFO 16
+
+/*
+ * PSC0 and PSC2 as I2S (PSC_I2S in au1x00.h), the PSCs of wavedev2_i2s2.dll and wavedev2_i2s.dll. Their init waits
+ * for SR once the PSC is enabled, then for DR once the I2S unit is (CFG.DE); without both, no wave device is
+ * registered, waveOutGetNumDevs() returns 0 and the USB host stack's audio class makes j_stack_init fail. The FIFOs
+ * read empty: audio goes through the DDMA, which drops what it sends and receives silence.
+ */
+#define PSC0_BASE 0x10a00000
+#define PSC2_BASE 0x10a02000
+#define I2S_CFG 0x08
+#define I2S_MSK 0x0c
+#define I2S_PCR 0x10
+#define I2S_STS 0x14
+#define I2S_EVNT 0x18
+#define I2S_TXRX 0x1c
+#define I2S_UDF 0x20
+#define I2S_CFG_DE (1u << 26)
+#define I2S_STS_SR (1u << 0)
+#define I2S_STS_DR (1u << 1)
+#define I2S_STS_TE (1u << 9)
+#define I2S_STS_RE (1u << 12)
+
+/*
+ * USB block (AU13XX_USB in au1x00.h). The setup registers keep what is written; INTR_STATUS shows the interrupt
+ * lines of the controllers (USB_INTR_*), and GPINT 90 (the IRQ of the USB controllers in the registry) is high
+ * while a status bit that INTR_ENABLE lets through is set. USBware.dll, the host stack, starts only when it finds
+ * both its controllers: EHCI at 0x14020000 (QEMU's platform EHCI, its window cut short of the first OHCI
+ * controller at 0x14020400, not modelled) and OHCI at 0x14020800 (QEMU's, with its own bus). The buses are
+ * "ehci.0" and "ohci.0"; a usb-storage device on either is the key.
+ */
+#define USB_EHCI_BASE 0x14020000
+#define USB_EHCI_SIZE 0x400
+#define USB_OHCI1_BASE 0x14020800
+#define USB_CTL_BASE 0x14021000
+#define USB_CTL_SIZE 0x100
+#define USB_INTR_STATUS 0xc4
+#define USB_INTR_ENABLE 0xc8
+#define USB_INTR_OHCI1_BIT 1
+#define USB_INTR_EHCI_BIT 2
+#define CHANNEL_USB 90
 
 /*
  * Touch panel controller on the SMBus, as TouchI2C.dll uses it. A two-byte write sets a register, a one-byte
@@ -665,6 +717,24 @@ typedef struct {
     unsigned rx_count;
 } AuSmb;
 
+typedef struct {
+    MemoryRegion mmio;
+    hwaddr base;
+    uint32_t sel;
+    uint32_t ctl;
+    uint32_t cfg;
+    uint32_t msk;
+    uint32_t udf;
+} AuI2s;
+
+typedef struct {
+    MemoryRegion mmio;
+    MemoryRegion ehci_window;
+    AuGpint *gpint;
+    uint32_t regs[USB_CTL_SIZE / 4];
+    uint32_t lines; /* interrupt lines of the controllers, as INTR_STATUS bits */
+} AuUsb;
+
 /* One Mali core's interrupt registers; the line is RAWSTAT & MASK, level high. */
 typedef struct {
     uint32_t rawstat;
@@ -705,6 +775,8 @@ typedef struct {
     AuSd sd0;
     AuDdma ddma;
     AuSmb smb;
+    AuI2s i2s[2];
+    AuUsb usb;
     Touch touch;
     Micom micom;
     Mali mali;
@@ -2154,9 +2226,20 @@ static void sd_reset(AuSd *s)
  * count from source to destination, then the channel clears the valid bit, raises its interrupt if the descriptor
  * asks for it and moves des_ptr to the next descriptor. Memory sides (device ID "always high") increment; the SD0
  * FIFOs feed or drain at the pace of the SD data phase, so a descriptor can stay half done until the card has more.
- * The status register reads halted while the channel is disabled. Other device IDs are not modelled: their
- * channels stay put and are reported once with -d unimp.
+ * The I2S transmit FIFOs of PSC0 and PSC2 drop their data and their receive FIFOs give zeros, at the pace of the
+ * audio stream. The status register reads halted while the channel is disabled. Other device IDs are not
+ * modelled: their channels stay put and are reported once with -d unimp.
  */
+
+static bool ddma_is_i2s_tx(unsigned id)
+{
+    return id == DDMA_ID_PSC0_TX || id == DDMA_ID_PSC2_TX;
+}
+
+static bool ddma_is_i2s_rx(unsigned id)
+{
+    return id == DDMA_ID_PSC0_RX || id == DDMA_ID_PSC2_RX;
+}
 
 static void ddma_update_irq(AuDdma *d)
 {
@@ -2198,8 +2281,8 @@ static void ddma_run(AuDdma *d, int index)
             break;
         }
         unsigned sid = DDMA_DESC_SID(cmd0), did = DDMA_DESC_DID(cmd0);
-        bool sid_ok = sid == DDMA_ID_ALWAYS_HIGH || sid == DDMA_ID_SD0_RX;
-        bool did_ok = did == DDMA_ID_ALWAYS_HIGH || did == DDMA_ID_SD0_TX;
+        bool sid_ok = sid == DDMA_ID_ALWAYS_HIGH || sid == DDMA_ID_SD0_RX || ddma_is_i2s_rx(sid);
+        bool did_ok = did == DDMA_ID_ALWAYS_HIGH || did == DDMA_ID_SD0_TX || ddma_is_i2s_tx(did);
         if (!sid_ok || !did_ok) {
             if (!(d->unsupported_logged & (1u << index))) {
                 d->unsupported_logged |= 1u << index;
@@ -2211,7 +2294,8 @@ static void ddma_run(AuDdma *d, int index)
         uint32_t count = DDMA_DESC_BC(desc[1]);
         int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
         if (!ch->due) {
-            ch->due = now + (int64_t)count * DDMA_NS_PER_BYTE;
+            bool audio = ddma_is_i2s_rx(sid) || ddma_is_i2s_tx(did);
+            ch->due = now + (int64_t)count * (audio ? I2S_NS_PER_BYTE : DDMA_NS_PER_BYTE);
         }
         if (ch->due > now) {
             ddma_arm(d, now);
@@ -2228,11 +2312,15 @@ static void ddma_run(AuDdma *d, int index)
             uint32_t n = MIN(left, sizeof(chunk));
             if (sid == DDMA_ID_SD0_RX) {
                 sd_rx_pop(d->sd, chunk, n);
+            } else if (ddma_is_i2s_rx(sid)) {
+                memset(chunk, 0, n);
             } else {
                 cpu_physical_memory_read(desc[2] + ch->done, chunk, n);
             }
             if (did == DDMA_ID_SD0_TX) {
                 sd_tx_push(d->sd, chunk, n);
+            } else if (ddma_is_i2s_tx(did)) {
+                /* dropped: no audio output */
             } else {
                 cpu_physical_memory_write(desc[4] + ch->done, chunk, n);
             }
@@ -2638,6 +2726,140 @@ static void smb_reset(AuSmb *s)
 {
     s->sel = s->ctl = s->cfg = s->msk = s->evnt = s->tmr = 0;
     s->tx_count = s->rx_head = s->rx_count = 0;
+}
+
+/* PSC in I2S mode: SR while the PSC is enabled, DR while the I2S unit is too; FIFOs empty, no events. */
+
+static uint64_t i2s_read(void *opaque, hwaddr addr, unsigned size)
+{
+    AuI2s *s = opaque;
+    switch (addr) {
+    case PSC_SEL:
+        return s->sel;
+    case PSC_CTL:
+        return s->ctl;
+    case I2S_CFG:
+        return s->cfg;
+    case I2S_MSK:
+        return s->msk;
+    case I2S_PCR:
+    case I2S_EVNT:
+    case I2S_TXRX:
+        return 0;
+    case I2S_UDF:
+        return s->udf;
+    case I2S_STS: {
+        uint32_t sts = I2S_STS_TE | I2S_STS_RE;
+        if ((s->ctl & PSC_CTL_ENABLE) == PSC_CTL_ENABLE) {
+            sts |= I2S_STS_SR;
+            if (s->cfg & I2S_CFG_DE) {
+                sts |= I2S_STS_DR;
+            }
+        }
+        return sts;
+    }
+    }
+    unimp_log("read ", s->base + addr, size, 0);
+    return 0;
+}
+
+static void i2s_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    AuI2s *s = opaque;
+    switch (addr) {
+    case PSC_SEL:
+        s->sel = value;
+        return;
+    case PSC_CTL:
+        s->ctl = value;
+        return;
+    case I2S_CFG:
+        s->cfg = value;
+        return;
+    case I2S_MSK:
+        s->msk = value;
+        return;
+    case I2S_UDF:
+        s->udf = value;
+        return;
+    case I2S_PCR:  /* start and stop: the DDMA alone moves the data */
+    case I2S_EVNT: /* write one to clear: no event is ever raised */
+    case I2S_TXRX: /* dropped, as the DDMA drops the stream */
+        return;
+    }
+    unimp_log("write", s->base + addr, size, value);
+}
+
+static const MemoryRegionOps i2s_ops = {
+    .read = i2s_read,
+    .write = i2s_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {.min_access_size = 4, .max_access_size = 4},
+};
+
+static void i2s_reset(AuI2s *s)
+{
+    s->sel = s->ctl = s->cfg = s->msk = s->udf = 0;
+}
+
+/* USB setup registers and the interrupt line of the USB controllers. */
+
+static void usb_update_irq(AuUsb *u)
+{
+    gpint_set_input(u->gpint, CHANNEL_USB, (u->lines & u->regs[USB_INTR_ENABLE / 4]) != 0);
+}
+
+/* Interrupt line of a controller; n is its bit in INTR_STATUS. */
+static void usb_line(void *opaque, int n, int level)
+{
+    AuUsb *u = opaque;
+    if (level) {
+        u->lines |= 1u << n;
+    } else {
+        u->lines &= ~(1u << n);
+    }
+    usb_update_irq(u);
+}
+
+static SysBusDevice *usb_controller(const char *type, const char *id)
+{
+    DeviceState *dev = qdev_new(type);
+    qdev_set_id(dev, g_strdup(id), &error_fatal);
+    return SYS_BUS_DEVICE(dev);
+}
+
+static uint64_t usb_read(void *opaque, hwaddr addr, unsigned size)
+{
+    AuUsb *u = opaque;
+    if (addr == USB_INTR_STATUS) {
+        return u->lines;
+    }
+    return u->regs[addr / 4];
+}
+
+static void usb_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    AuUsb *u = opaque;
+    if (addr == USB_INTR_STATUS) {
+        return; /* the status follows the controllers' lines */
+    }
+    u->regs[addr / 4] = value;
+    if (addr == USB_INTR_ENABLE) {
+        usb_update_irq(u);
+    }
+}
+
+static const MemoryRegionOps usb_ops = {
+    .read = usb_read,
+    .write = usb_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = {.min_access_size = 4, .max_access_size = 4},
+};
+
+static void usb_reset(AuUsb *u)
+{
+    memset(u->regs, 0, sizeof(u->regs));
+    usb_update_irq(u);
 }
 
 /*
@@ -3133,6 +3355,10 @@ static void medianav_reset(void *opaque)
     memset(g->input, 0, sizeof(g->input));
     g->dma_sel = 0;
     smb_reset(&s->smb);
+    for (size_t i = 0; i < ARRAY_SIZE(s->i2s); i++) {
+        i2s_reset(&s->i2s[i]);
+    }
+    usb_reset(&s->usb);
     touch_reset(&s->touch);
     mali_reset(&s->mali);
 }
@@ -3256,6 +3482,27 @@ static void medianav_init(MachineState *machine)
     s->smb.touch = &s->touch;
     memory_region_init_io(&s->smb.mmio, NULL, &smb_ops, &s->smb, "au1300.psc3-smbus", PSC_SIZE);
     memory_region_add_subregion(sysmem, PSC3_BASE, &s->smb.mmio);
+
+    const hwaddr i2s_base[ARRAY_SIZE(s->i2s)] = {PSC0_BASE, PSC2_BASE};
+    for (size_t i = 0; i < ARRAY_SIZE(s->i2s); i++) {
+        s->i2s[i].base = i2s_base[i];
+        memory_region_init_io(&s->i2s[i].mmio, NULL, &i2s_ops, &s->i2s[i], "au1300.psc-i2s", PSC_SIZE);
+        memory_region_add_subregion(sysmem, i2s_base[i], &s->i2s[i].mmio);
+    }
+
+    s->usb.gpint = &s->gpint;
+    memory_region_init_io(&s->usb.mmio, NULL, &usb_ops, &s->usb, "au1300.usb", USB_CTL_SIZE);
+    memory_region_add_subregion(sysmem, USB_CTL_BASE, &s->usb.mmio);
+    SysBusDevice *ehci = usb_controller("platform-ehci-usb", "ehci");
+    sysbus_realize_and_unref(ehci, &error_fatal);
+    memory_region_init_alias(&s->usb.ehci_window, NULL, "au1300.ehci", sysbus_mmio_get_region(ehci, 0), 0,
+                             USB_EHCI_SIZE);
+    memory_region_add_subregion(sysmem, USB_EHCI_BASE, &s->usb.ehci_window);
+    sysbus_connect_irq(ehci, 0, qemu_allocate_irq(usb_line, &s->usb, USB_INTR_EHCI_BIT));
+    SysBusDevice *ohci = usb_controller("sysbus-ohci", "ohci");
+    sysbus_realize_and_unref(ohci, &error_fatal);
+    sysbus_mmio_map(ohci, 0, USB_OHCI1_BASE);
+    sysbus_connect_irq(ohci, 0, qemu_allocate_irq(usb_line, &s->usb, USB_INTR_OHCI1_BIT));
 
     if (s->mali.dump_dir && *s->mali.dump_dir && !s->mali.enabled) {
         error_report("mali-dump needs mali=on");
