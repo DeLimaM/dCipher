@@ -2,7 +2,7 @@
  * Virtual unit only: OpenGL ES 2.0 test scenes through the unit's own libEGL.dll and libGLESv2.dll.
  *
  * The libraries are ROM modules, loaded at run time (the linker only imports from COREDLL.dll). On a full-screen
- * window surface it renders six scenes, one eglSwapBuffers each, so that every scene maps to its own GPU jobs:
+ * window surface it renders seven scenes, one eglSwapBuffers each, so that every scene maps to its own GPU jobs:
  *   1. clear only, to an unsaturated colour whose channels all differ (shows channel order and 5-6-5 rounding);
  *   2. clear, then a triangle of one colour (uniform) with corners given in clip space;
  *   3. clear, then a full-screen quad textured with a 2 x 2 texture of four different texels, nearest filtering;
@@ -13,7 +13,12 @@
  *   5. colour and depth cleared, then scene 3's quad with linear filtering (scene 4 wrote the depth buffer);
  *   6. clear, then one triangle strip of 200 slices 4 pixels wide over the lower three quarters of the screen, in one
  *      colour: some 34 triangles reach each block of tiles, more than a block's polygon list holds, so that the
- *      GPU continues the lists in its heap.
+ *      GPU continues the lists in its heap;
+ *   7. face culling, with a 2 x 2 texture in 5-6-5 and a fragment shader that keeps the texture's colour and sets
+ *      alpha to 1: in the top half, culling the back faces, a quad of counter-clockwise triangles on the left and
+ *      one of clockwise triangles on the right; in the bottom half, culling the front faces, the same two quads;
+ *      then, culling both, two full-screen quads, one of each kind. With the default front face (counter-clockwise)
+ *      the top left and bottom right quadrants show the texture, the two others and the full-screen quads nothing.
  * Clear colours differ per scene and none is black, so the PP job's clear colour tells which scene a job belongs to
  * and a cleared frame is told from an empty buffer. Positions are in clip space with no matrix, so the vertex shader
  * outputs can be computed by hand.
@@ -81,12 +86,18 @@ typedef unsigned char GLboolean;
 #define GL_NO_ERROR 0
 #define GL_TRIANGLES 0x0004
 #define GL_TRIANGLE_STRIP 0x0005
+#define GL_FRONT 0x0404
+#define GL_BACK 0x0405
+#define GL_FRONT_AND_BACK 0x0408
+#define GL_CULL_FACE 0x0B44
 #define GL_UNPACK_ALIGNMENT 0x0CF5
 #define GL_PACK_ALIGNMENT 0x0D05
 #define GL_TEXTURE_2D 0x0DE1
 #define GL_UNSIGNED_BYTE 0x1401
 #define GL_FLOAT 0x1406
+#define GL_RGB 0x1907
 #define GL_RGBA 0x1908
+#define GL_UNSIGNED_SHORT_5_6_5 0x8363
 #define GL_VENDOR 0x1F00
 #define GL_RENDERER 0x1F01
 #define GL_VERSION 0x1F02
@@ -134,6 +145,7 @@ typedef unsigned char GLboolean;
     X(1, void, glDisable, (GLenum))                                                                                \
     X(1, void, glDepthFunc, (GLenum))                                                                              \
     X(1, void, glDepthMask, (GLboolean))                                                                           \
+    X(1, void, glCullFace, (GLenum))                                                                               \
     X(1, GLuint, glCreateShader, (GLenum))                                                                         \
     X(1, void, glShaderSource, (GLuint, GLsizei, const GLchar *const *, const GLint *))                            \
     X(1, void, glCompileShader, (GLuint))                                                                          \
@@ -215,6 +227,21 @@ static const GLfloat strip[] = {
 };
 /* 2 x 2 RGBA texture, bottom line first: red, green, then blue, white. */
 static const BYTE texels[] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+/* Scene 7's quads as two triangles each, x, y, u, v per vertex, the texture over the whole quad. Counter-clockwise:
+ * (x0, y0) (x1, y0) (x0, y1), then (x0, y1) (x1, y0) (x1, y1); clockwise: the last two corners of each swapped. */
+#define CORNER(x, y, u, v) x, y, u, v
+#define QUAD_CCW(x0, y0, x1, y1)                                                                                   \
+    CORNER(x0, y0, 0.0f, 0.0f), CORNER(x1, y0, 1.0f, 0.0f), CORNER(x0, y1, 0.0f, 1.0f), CORNER(x0, y1, 0.0f, 1.0f), \
+        CORNER(x1, y0, 1.0f, 0.0f), CORNER(x1, y1, 1.0f, 1.0f)
+#define QUAD_CW(x0, y0, x1, y1)                                                                                    \
+    CORNER(x0, y0, 0.0f, 0.0f), CORNER(x0, y1, 0.0f, 1.0f), CORNER(x1, y0, 1.0f, 0.0f), CORNER(x0, y1, 0.0f, 1.0f), \
+        CORNER(x1, y1, 1.0f, 1.0f), CORNER(x1, y0, 1.0f, 0.0f)
+#define CULL_QUAD_VERTICES 6
+static const GLfloat cull_top[] = {QUAD_CCW(-1.0f, 0.0f, 0.0f, 1.0f), QUAD_CW(0.0f, 0.0f, 1.0f, 1.0f)};
+static const GLfloat cull_bottom[] = {QUAD_CCW(-1.0f, -1.0f, 0.0f, 0.0f), QUAD_CW(0.0f, -1.0f, 1.0f, 0.0f)};
+static const GLfloat cull_full[] = {QUAD_CCW(-1.0f, -1.0f, 1.0f, 1.0f), QUAD_CW(-1.0f, -1.0f, 1.0f, 1.0f)};
+/* Scene 7's 2 x 2 texture in 5-6-5, bottom line first: red, green, then blue, magenta. */
+static const WORD texels565[] = {0xF800, 0x07E0, 0x001F, 0xF81F};
 
 static const char vertex_flat[] = "attribute vec4 position;\n"
                                   "void main() { gl_Position = position; }\n";
@@ -229,6 +256,10 @@ static const char fragment_textured[] = "precision mediump float;\n"
                                         "uniform sampler2D picture;\n"
                                         "varying vec2 v_uv;\n"
                                         "void main() { gl_FragColor = texture2D(picture, v_uv); }\n";
+static const char fragment_opaque[] = "precision mediump float;\n"
+                                      "uniform sampler2D picture;\n"
+                                      "varying vec2 v_uv;\n"
+                                      "void main() { gl_FragColor = vec4(texture2D(picture, v_uv).rgb, 1.0); }\n";
 
 /* Copies an ASCII string into a UTF-16 buffer of `size` characters, cut if needed. */
 static void widen(const char *text, WCHAR *out, unsigned size)
@@ -506,7 +537,7 @@ static BOOL scene_clear(void)
 }
 
 /* Programs built once, by the first scene that uses them. */
-static GLuint flat_program, textured_program;
+static GLuint flat_program, textured_program, opaque_program;
 
 static GLuint flat(void)
 {
@@ -520,6 +551,13 @@ static GLuint textured(void)
     if (!textured_program)
         textured_program = build_program(vertex_textured, fragment_textured, L"textured program");
     return textured_program;
+}
+
+static GLuint opaque(void)
+{
+    if (!opaque_program)
+        opaque_program = build_program(vertex_textured, fragment_opaque, L"opaque program");
+    return opaque_program;
 }
 
 static BOOL scene_triangle(void)
@@ -628,9 +666,52 @@ static BOOL scene_strip(void)
     return finish_scene(6);
 }
 
+/* One draw of scene 7: the vertices of two quads, triangles culled on the side given. */
+static void cull_draw(GLenum side, const GLfloat *vertices)
+{
+    glCullFace(side);
+    glVertexAttribPointer(0, 2, GL_FLOAT, 0, 16, vertices);
+    glVertexAttribPointer(1, 2, GL_FLOAT, 0, 16, vertices + 2);
+    glDrawArrays(GL_TRIANGLES, 0, 2 * CULL_QUAD_VERTICES);
+}
+
+static BOOL scene_cull(void)
+{
+    GLuint program = opaque();
+    if (!program)
+        return FALSE;
+    GLuint texture = 0;
+    glGenTextures(1, &texture);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 2, 2, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, texels565);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (!gl_ok(L"texture"))
+        return FALSE;
+    glUseProgram(program);
+    glUniform1i(glGetUniformLocation(program, "picture"), 0);
+    glClearColor(0.4f, 0.2f, 0.6f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glEnable(GL_CULL_FACE);
+    glEnableVertexAttribArray(0);
+    glEnableVertexAttribArray(1);
+    cull_draw(GL_BACK, cull_top);
+    cull_draw(GL_FRONT, cull_bottom);
+    cull_draw(GL_FRONT_AND_BACK, cull_full);
+    glDisableVertexAttribArray(0);
+    glDisableVertexAttribArray(1);
+    glCullFace(GL_BACK);
+    glDisable(GL_CULL_FACE);
+    return finish_scene(7);
+}
+
 /* The scenes in order; each one stops the program when it fails. */
 static BOOL (*const scenes[])(void) = {
-    scene_clear, scene_triangle, scene_nearest, scene_depth, scene_linear, scene_strip,
+    scene_clear, scene_triangle, scene_nearest, scene_depth, scene_linear, scene_strip, scene_cull,
 };
 
 /* Hands pending messages to the window procedure. */

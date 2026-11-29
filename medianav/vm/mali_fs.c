@@ -2,10 +2,11 @@
  * Mali-200 PP fragment shader: see mali_fs.h.
  *
  * Inside an instruction the units run in their pipeline order (varying, sampler, uniform, vec4 multiply, vec4
- * accumulator): the sampler takes the coordinates that the varying unit has just loaded, the arithmetic units read
- * the texture and uniform pipeline registers of the same instruction, and read registers as they were before it;
- * register writes land at the end of the instruction, in unit order. Arithmetic is done in single precision, where
- * the hardware works in half precision: a choice, the model does not round to 16 bits.
+ * accumulator, float accumulator): the sampler takes the coordinates that the varying unit has just loaded, the
+ * arithmetic units read the texture, uniform and constant pipeline registers of the same instruction, and read
+ * registers as they were before it; register writes land at the end of the instruction, in unit order. The float
+ * accumulator's move takes its first source, as Lima's codegen.c writes it and its disasm.c prints it. Arithmetic is
+ * done in single precision, where the hardware works in half precision: a choice, the model does not round to 16 bits.
  */
 #include "mali_fs.h"
 
@@ -42,11 +43,13 @@ static const char *const field_names[FIELD_COUNT] = {
 #define CTRL_STOP 0x20u
 #define CTRL_FIELDS(c) (((c) >> 7) & 0xfff)
 
+#define REG_CONST0 12
 #define REG_TEXTURE 14
 #define REG_UNIFORM 15
 #define VARYING_NO_REG 15
 #define VEC4_MUL_OP_MUL 0
 #define VEC4_ACC_OP_MOV 0x1f
+#define FLOAT_ACC_OP_MOV 0x1f
 #define SAMPLER_TYPE_GENERIC 0
 
 #define TEX_DESC_WORDS 8
@@ -93,6 +96,13 @@ typedef struct {
     size_t len;
 } Context;
 
+/* A register or a pipeline register that the instruction loads. */
+static bool readable(const MaliFsInstr *in, unsigned reg)
+{
+    return reg < MALI_FS_REGS || (reg == REG_CONST0 && in->constant) || (reg == REG_TEXTURE && in->sampler) ||
+           (reg == REG_UNIFORM && in->uniform);
+}
+
 static bool decode_source(const Context *c, const MaliFsInstr *in, const char *unit, unsigned arg, const uint32_t *w,
                           unsigned offset, MaliFsSource *s)
 {
@@ -100,7 +110,7 @@ static bool decode_source(const Context *c, const MaliFsInstr *in, const char *u
     s->swizzle = (uint8_t)bits(w, offset + 4, 8);
     s->absolute = bits(w, offset + 12, 1);
     s->negate = bits(w, offset + 13, 1);
-    if (s->reg < MALI_FS_REGS || (s->reg == REG_TEXTURE && in->sampler) || (s->reg == REG_UNIFORM && in->uniform)) {
+    if (readable(in, s->reg)) {
         return true;
     }
     return fail(c->why, c->len, "instruction %u: %s source %u reads register %u, not modelled here", c->at, unit,
@@ -135,6 +145,43 @@ static bool decode_vec_op(const Context *c, const MaliFsInstr *in, bool acc, con
         }
     }
     return true;
+}
+
+/* Float accumulator, Lima's ppir_codegen_field_float_acc: two 8-bit sources (6-bit register and component, absolute,
+ * negate), 6-bit dest, output enable, modifier, op, input from the scalar multiplier. */
+static bool decode_float_acc(const Context *c, MaliFsInstr *in, const uint32_t *w, unsigned offset)
+{
+    MaliFsScalarOp *op = &in->scalar;
+    unsigned output = bits(w, offset + 22, 1), modifier = bits(w, offset + 23, 2);
+    unsigned code = bits(w, offset + 25, 5), mul_in = bits(w, offset + 30, 1);
+    if (code != FLOAT_ACC_OP_MOV) {
+        return fail(c->why, c->len, "instruction %u: float acc op 0x%02x not modelled", c->at, code);
+    }
+    if (modifier || mul_in || !output) {
+        return fail(c->why, c->len,
+                    "instruction %u: float acc modifier %u, multiplier input %u, output %u not modelled", c->at,
+                    modifier, mul_in, output);
+    }
+    op->source = bits(w, offset, 6);
+    op->absolute = bits(w, offset + 6, 1);
+    op->negate = bits(w, offset + 7, 1);
+    op->dest = bits(w, offset + 16, 6);
+    if (op->dest >> 2 >= MALI_FS_REGS) {
+        return fail(c->why, c->len, "instruction %u: float acc writes register %u", c->at, op->dest >> 2);
+    }
+    if (!readable(in, op->source >> 2)) {
+        return fail(c->why, c->len, "instruction %u: float acc source reads register %u, not modelled here", c->at,
+                    op->source >> 2);
+    }
+    op->present = true;
+    return true;
+}
+
+static void decode_constant(MaliFsInstr *in, const uint32_t *w, unsigned offset)
+{
+    for (unsigned i = 0; i < 4; i++) {
+        in->constant0[i] = mali_half_to_float((uint16_t)bits(w, offset + 16 * i, 16));
+    }
 }
 
 static bool decode_varying(const Context *c, MaliFsInstr *in, const uint32_t *w, unsigned offset)
@@ -209,6 +256,8 @@ static bool decode(const Context *c, const uint32_t *w, unsigned words, MaliFsIn
 {
     memset(in, 0, sizeof(*in));
     unsigned fields = CTRL_FIELDS(w[0]), offset = 32;
+    /* Sources are checked as they are decoded, before the constants that come last. */
+    in->constant = fields >> FIELD_CONST0 & 1;
     for (unsigned field = 0; field < FIELD_COUNT; field++) {
         if (!(fields >> field & 1)) {
             continue;
@@ -232,6 +281,13 @@ static bool decode(const Context *c, const uint32_t *w, unsigned words, MaliFsIn
             break;
         case FIELD_VEC4_ACC:
             ok = decode_vec_op(c, in, true, w, offset, &in->acc);
+            break;
+        case FIELD_FLOAT_ACC:
+            ok = decode_float_acc(c, in, w, offset);
+            break;
+        case FIELD_CONST0:
+            decode_constant(in, w, offset);
+            ok = true;
             break;
         default:
             return fail(c->why, c->len, "instruction %u: %s field not modelled", c->at, field_names[field]);
@@ -454,10 +510,29 @@ bool mali_texture_fetch(const MaliTexture *texture, float u, float v, const Mali
     return true;
 }
 
-static void read_source(const MaliFsSource *s, const float (*regs)[4], const float *texture, const float *uniform,
-                        float out[4])
+/* The pipeline registers of an instruction, beside the registers. */
+typedef struct {
+    const float (*regs)[4];
+    const float *texture, *uniform, *constant;
+} Sources;
+
+static const float *source_vector(const Sources *in, unsigned reg)
 {
-    const float *v = s->reg == REG_TEXTURE ? texture : s->reg == REG_UNIFORM ? uniform : regs[s->reg];
+    switch (reg) {
+    case REG_CONST0:
+        return in->constant;
+    case REG_TEXTURE:
+        return in->texture;
+    case REG_UNIFORM:
+        return in->uniform;
+    default:
+        return in->regs[reg];
+    }
+}
+
+static void read_source(const MaliFsSource *s, const Sources *in, float out[4])
+{
+    const float *v = source_vector(in, s->reg);
     for (unsigned i = 0; i < 4; i++) {
         float x = v[(s->swizzle >> (2 * i)) & 3];
         x = s->absolute ? fabsf(x) : x;
@@ -480,7 +555,8 @@ bool mali_fs_run(const MaliFsDraw *draw, const float (*varyings)[4], unsigned co
     float regs[MALI_FS_REGS][4] = {{0}};
     for (unsigned n = 0; n < draw->count; n++) {
         const MaliFsInstr *in = &draw->code[n];
-        float varying[4] = {0}, texture[4] = {0}, uniform[4] = {0}, mul[4], acc[4];
+        float varying[4] = {0}, texture[4] = {0}, uniform[4] = {0}, mul[4], acc[4], scalar = 0;
+        const Sources sources = {(const float (*)[4])regs, texture, uniform, in->constant0};
         if (in->varying) {
             memcpy(varying, varyings[in->varying_index], in->varying_components * sizeof(float));
         }
@@ -495,14 +571,19 @@ bool mali_fs_run(const MaliFsDraw *draw, const float (*varyings)[4], unsigned co
         }
         if (in->mul.present) {
             float a[4], b[4];
-            read_source(&in->mul.arg[0], (const float (*)[4])regs, texture, uniform, a);
-            read_source(&in->mul.arg[1], (const float (*)[4])regs, texture, uniform, b);
+            read_source(&in->mul.arg[0], &sources, a);
+            read_source(&in->mul.arg[1], &sources, b);
             for (unsigned i = 0; i < 4; i++) {
                 mul[i] = a[i] * b[i];
             }
         }
         if (in->acc.present) {
-            read_source(&in->acc.arg[0], (const float (*)[4])regs, texture, uniform, acc);
+            read_source(&in->acc.arg[0], &sources, acc);
+        }
+        if (in->scalar.present) {
+            scalar = source_vector(&sources, in->scalar.source >> 2)[in->scalar.source & 3];
+            scalar = in->scalar.absolute ? fabsf(scalar) : scalar;
+            scalar = in->scalar.negate ? -scalar : scalar;
         }
         if (in->varying && in->varying_dest != VARYING_NO_REG) {
             write_masked(regs[in->varying_dest], varying, in->varying_mask);
@@ -513,6 +594,9 @@ bool mali_fs_run(const MaliFsDraw *draw, const float (*varyings)[4], unsigned co
         }
         if (in->acc.present && in->acc.mask) {
             write_masked(regs[in->acc.dest], acc, in->acc.mask);
+        }
+        if (in->scalar.present) {
+            regs[in->scalar.dest >> 2][in->scalar.dest & 3] = scalar;
         }
     }
     memcpy(out, regs[colour_reg], 4 * sizeof(float));

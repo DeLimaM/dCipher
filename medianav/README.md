@@ -158,7 +158,7 @@ build passes them. It takes the first config with exactly 5, 6 and 5 colour bits
 the configs with more colour bits first, and an 8-8-8-8 config would give a 24-bit overlay that the PP's 16-bit
 frames do not fill), then enables LCD overlay plane 2, which EGL renders into, through the display driver's
 `LCD_OVERLAY_ENABLE` escape (`ExtEscape` code `0x229C44`, input the plane number), as nothing else does when the
-program runs alone. On a full-screen window surface (OpenGL ES 2.0 context) it renders six scenes, one
+program runs alone. On a full-screen window surface (OpenGL ES 2.0 context) it renders seven scenes, one
 `eglSwapBuffers` each:
 
 | Scene | Clear colour (r, g, b) | Drawn |
@@ -169,6 +169,7 @@ program runs alone. On a full-screen window surface (OpenGL ES 2.0 context) it r
 | 4 | 0.6, 0.2, 0.4 | depth cleared too, test `LEQUAL`: left half at z -0.5 `(1, 0.25, 0)` and full screen at 0.5 `(0, 0.75, 0)`, both writing their depth; then, without depth writes, full screen at 0 `(1, 1, 1)` and at 0.2 `(0.125, 0.5, 1)`, both passing on the right only |
 | 5 | 0.2, 0.8, 0.6 | depth cleared too (scene 4 wrote it), then scene 3's quad with linear filtering |
 | 6 | 0.8, 0.6, 0.4 | one triangle strip of 200 slices 4 pixels wide, from y -1 to 0.5, colour `(0.375, 0.625, 0.875)`: some 34 triangles per block of tiles, so that the polygon lists continue in the heap |
+| 7 | 0.4, 0.2, 0.6 | face culling, 2 x 2 RGB 565 texture (red, green; blue, magenta), nearest, through a fragment shader that keeps its colour and sets alpha to 1 (`vec4(texture.rgb, 1.0)`, the shape of `nngnavi.exe`'s map background): culling back faces, a quad of counter-clockwise triangles in the top left quadrant and one of clockwise triangles in the top right; culling front faces, the same in the bottom half; culling both, two full-screen quads, one of each. The texture shows in the top left and bottom right quadrants only |
 
 Positions are in clip space with no matrix, and the clear colours differ, so a GPU job snapshot tells its scene by
 its PP clear colour. Scene 4 leaves the near quad's colour on the left and the last quad's on the right, which passes
@@ -340,8 +341,10 @@ instruction is logged (`medianav: mali gp vs list: ...`, `... vertex shader: ...
 (`vm/mali_plbu.c`): the frame's tiles (16 x 16 pixels) are grouped in blocks as its block step says, the block table
 command (`0x20000000`, the unit's own) gives the address of each block's polygon list, and every block starts empty.
 Each triangle of a draw (triangles or a triangle strip, from `draw_arrays` at vertex 0 or `draw_elements` with
-16-bit indices, no culling) is added to the list of every block that its bounding box touches, clipped to the
-viewport. What the hardware writes in these lists is not documented, so the lists are in the model's own format
+16-bit indices) is added to the list of every block that its bounding box touches, clipped to the
+viewport, unless face culling leaves it out: `primitive_setup` bit 17 (`glCullFace(GL_BACK)` with the unit's libMali)
+drops the triangles of positive signed area in window coordinates (y down, so clockwise in OpenGL ES), bit 18
+(`GL_FRONT`) those of negative area, and either bit those of zero area. What the hardware writes in these lists is not documented, so the lists are in the model's own format
 (`vm/mali_plbu.h`: draw state, triangle, link, end, 8 bytes each), held in each block's 128 bytes; a full block
 continues in a chunk of 128 bytes taken in order from the heap that the commands `0x10000103` and `0x10000104` bound
 (`PLBU_ALLOC_START` and `_END`), through a link in its last slot. Once the heap has no room left, a triangle that does
@@ -358,7 +361,8 @@ written after blending when the word asks for it. For each pixel left in, the si
 fragment shader runs (`vm/mali_fs.c`): varying loads, 2D texture
 loads (BGR 565 or RGBA 8888 in 16 x 16 blocks, texel order as Mesa's `pan_tiling.c`, nearest or linear without
 mipmaps, clamp to edge), vec4 uniform loads (16-bit floats), vec4
-multiply and accumulator move with swizzles, absolute value and negation. Its colour register is blended into the
+multiply and accumulator move with swizzles, absolute value and negation, the scalar accumulator's move of one
+component into one register component, and the first vec4 of constants (`const0`, 16-bit floats) as a source. Its colour register is blended into the
 tile with ADD and the factors ZERO, ONE, SRC_ALPHA or ONE_MINUS_SRC_ALPHA. The tile is then written, each channel
 rounded to 8 bits and cut to 5-6-5 without dithering, into each colour write-back unit in B5G6R5 linear format,
 through the Mali MMU. Anything else in a render state (other depth functions, clipping or offset, stencil test, alpha test, other blend equations or
@@ -448,14 +452,17 @@ buffers of the LCD pool in turn, the GP
 jobs hold the triangle corners, the triangle's colour in the fragment uniforms, the quad's corners and texture
 coordinates and the texture's texels, scene 4's render states the depth words `0x37` (`LEQUAL`, depth written)
 and `0x36` (not written), scene 5's texture descriptor linear filtering and no draw before its quad, scene 6's
-402 vertices as the compiler laid them out, in one draw, the vertex
+402 vertices as the compiler laid them out, in one draw, scene 7's three draws the `primitive_setup` words `0x22000`,
+`0x42000` and `0x62000`, a BGR 565 texture in blocks and one fragment shader, with negative areas for its
+counter-clockwise triangles in the vertex shader's output, the vertex
 shaders write the window positions of the corners (with scene 4's z as a window depth from 0 to 1) and the quad's
 texture coordinates, the tiles reach no triangle in scene 1, the triangle under them in scene 2 and the two
-triangles of the strip in scene 3, and in scene 6 more triangles per tile than a block holds, Lima reads both
-fragment shaders, and with `gltest.readback` the jobs and their targets stay the same and the six frames are written as the unit's `glReadPixels` returns them, bottom line
+triangles of the strip in scene 3, and in scene 6 more triangles per tile than a block holds, and in scene 7 only the
+four triangles that culling keeps, Lima reads the three fragment shaders (scene 7's alpha from `^const0.y` through
+the scalar accumulator), and with `gltest.readback` the jobs and their targets stay the same and the seven frames are written as the unit's `glReadPixels` returns them, bottom line
 first, each equal to the scene computed from its own constants (clear colour, then the triangle over the pixel
 centres inside it, the texture's four quarters, scene 4's halves through the depth test, the texture filtered
-linearly, or scene 6's strip below its clear colour); with `gltest.hold`, the screen shows each scene over the whole
+linearly, scene 6's strip below its clear colour, or scene 7's texture in two quadrants); with `gltest.hold`, the screen shows each scene over the whole
 panel and the draw buffer holds it in 5-6-5. The tests that write to the eMMC check that no DDMA
 interrupt merged into another. They are skipped unless `MEDIANAV_QEMU` and `MEDIANAV_KERNEL` (or their default locations under
 `~/.cache/voiture-ecu/`) exist; the eMMC boot also needs the MIPS build of `hello.exe` (`MEDIANAV_HELLO`) and mtools, the MICOM test that of

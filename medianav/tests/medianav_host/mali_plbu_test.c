@@ -228,8 +228,8 @@ static void run_mem(const MaliMemory *mem, uint32_t end)
     regs[MALI_PLBU_CL_START / 4] = LIST_VA;
     regs[MALI_PLBU_CL_END / 4] = end;
     MaliPlbuStats s = mali_plbu_run(regs, mem);
-    printf("  commands %u draws %u triangles %u outside %u refs %u chunks %u lost %u skipped %u ended %d\n",
-           s.commands, s.draws, s.triangles, s.outside, s.refs, s.chunks, s.lost, s.skipped, s.ended);
+    printf("  commands %u draws %u triangles %u outside %u culled %u refs %u chunks %u lost %u skipped %u ended %d\n",
+           s.commands, s.draws, s.triangles, s.outside, s.culled, s.refs, s.chunks, s.lost, s.skipped, s.ended);
     print_blocks();
 }
 
@@ -510,6 +510,40 @@ int main(void)
     tail();
     run();
 
+    /* One triangle of positive area (window coordinates, y down) in block 0, one of negative area in block 1, one of
+     * zero area in block 2, drawn culling the positive side (glCullFace(GL_BACK) on the unit), the negative side
+     * (GL_FRONT), then both. */
+    begin("face culling");
+    head(0, 128, 0, 64);
+    position(POSITIONS_VA, 0, 1, 1);
+    position(POSITIONS_VA, 1, 20, 1);
+    position(POSITIONS_VA, 2, 1, 20);
+    position(POSITIONS_VA, 3, 40, 1);
+    position(POSITIONS_VA, 4, 40, 20);
+    position(POSITIONS_VA, 5, 60, 1);
+    position(POSITIONS_VA, 6, 70, 1);
+    position(POSITIONS_VA, 7, 80, 1);
+    position(POSITIONS_VA, 8, 90, 1);
+    for (unsigned side = 1; side <= 3; side++) {
+        cmd(0x2000 | side << 17, 0x1000010b);
+        draw_state(POSITIONS_VA);
+        draw_arrays(MALI_PLBU_MODE_TRIANGLES, 0, 9);
+    }
+    tail();
+    run();
+
+    begin("face culling of a strip");
+    head(0, 128, 0, 64);
+    quad_positions(POSITIONS_VA);
+    cmd(0x22000, 0x1000010b);
+    draw_state(POSITIONS_VA);
+    draw_arrays(MALI_PLBU_MODE_TRIANGLE_STRIP, 0, 4);
+    cmd(0x42000, 0x1000010b);
+    draw_state(POSITIONS_VA);
+    draw_arrays(MALI_PLBU_MODE_TRIANGLE_STRIP, 0, 4);
+    tail();
+    run();
+
     begin("draw before its render state");
     head(0, 128, 0, 64);
     draw_arrays(MALI_PLBU_MODE_TRIANGLES, 0, 3);
@@ -524,7 +558,6 @@ int main(void)
         unsigned mode, start;
     } refused[] = {
         {"lines", 0x2000, POSITIONS_VA, false, 0, 0, 1, 0},
-        {"culling", 0x22000, POSITIONS_VA, false, 0, 0, MALI_PLBU_MODE_TRIANGLES, 0},
         {"8-bit indices", 0x2200, POSITIONS_VA, true, DEST_VA, INDICES_VA, MALI_PLBU_MODE_TRIANGLES, 0},
         {"indexed draw before its indices", 0x2400, POSITIONS_VA, true, DEST_VA, 0, MALI_PLBU_MODE_TRIANGLES, 0},
         {"indexed draw before its destination", 0x2400, POSITIONS_VA, true, 0, INDICES_VA,

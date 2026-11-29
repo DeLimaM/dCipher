@@ -20,6 +20,8 @@ LOG = "\\MD\\gltest.log"
 EGL_WIDTH, EGL_HEIGHT = 0x3057, 0x3056
 EGL_ALPHA_SIZE, EGL_BLUE_SIZE, EGL_GREEN_SIZE, EGL_RED_SIZE, EGL_DEPTH_SIZE = 0x3021, 0x3022, 0x3023, 0x3024, 0x3025
 GL_TRIANGLES, GL_TRIANGLE_STRIP = 4, 5
+GL_FRONT, GL_BACK, GL_FRONT_AND_BACK, GL_CULL_FACE = 0x0404, 0x0405, 0x0408, 0x0B44
+GL_TEXTURE_2D, GL_RGB, GL_RGBA, GL_UNSIGNED_BYTE, GL_UNSIGNED_SHORT_5_6_5 = 0x0DE1, 0x1907, 0x1908, 0x1401, 0x8363
 GL_LEQUAL, GL_DEPTH_TEST, GL_NEAREST, GL_LINEAR = 0x0203, 0x0B71, 0x2600, 0x2601
 GL_TEXTURE_MAG_FILTER, GL_TEXTURE_MIN_FILTER = 0x2800, 0x2801
 GL_DEPTH_BUFFER_BIT, GL_COLOR_BUFFER_BIT = 0x0100, 0x4000
@@ -32,7 +34,7 @@ CONFIGS = {
     0xC2: {EGL_RED_SIZE: 5, EGL_GREEN_SIZE: 6, EGL_BLUE_SIZE: 5, EGL_ALPHA_SIZE: 0, EGL_DEPTH_SIZE: 0},
     0xC0: {EGL_RED_SIZE: 5, EGL_GREEN_SIZE: 6, EGL_BLUE_SIZE: 5, EGL_ALPHA_SIZE: 0, EGL_DEPTH_SIZE: 16},
 }
-SCENES = (1, 2, 3, 4, 5, 6)
+SCENES = (1, 2, 3, 4, 5, 6, 7)
 
 pytestmark = pytest.mark.skipif(
     not (all(shutil.which(t) for t in ("clang-20", "lld-link-20", "llvm-dlltool-20", "make", "qemu-system-mipsel"))),
@@ -101,7 +103,7 @@ def surface_size(ce, args):
 
 
 def libraries(seen):
-    """libEGL.dll and libGLESv2.dll answering as on success; `seen` collects the texture bytes."""
+    """libEGL.dll and libGLESv2.dll answering as on success; `seen` collects the bytes of each texture."""
 
     def initialize(ce, args):
         ce.gdb.write(args[1], struct.pack("<ii", 1, 4))
@@ -118,7 +120,9 @@ def libraries(seen):
         return 1
 
     def tex_image(ce, args):
-        seen["texels"] = ce.gdb.read(args[8], 16)
+        # 2 x 2 texels of the type given.
+        size = 4 * (2 if args[7] == GL_UNSIGNED_SHORT_5_6_5 else 4)
+        seen.setdefault("texels", []).append(ce.gdb.read(args[8], size))
         return 0
 
     def gen_textures(ce, args):
@@ -151,6 +155,7 @@ def libraries(seen):
             "glDisable",
             "glDepthFunc",
             "glDepthMask",
+            "glCullFace",
             "glShaderSource",
             "glCompileShader",
             "glAttachShader",
@@ -214,7 +219,11 @@ def test_scenes_with_libraries_that_succeed(gltest):
     ]
     assert steps[-2:] == ["scenes done", "exit"]
     # Each program is built once.
-    assert [s.split(":")[0] for s in steps if "linked" in s] == ["flat program linked 1", "textured program linked 1"]
+    assert [s.split(":")[0] for s in steps if "linked" in s] == [
+        "flat program linked 1",
+        "textured program linked 1",
+        "opaque program linked 1",
+    ]
     # Soft-float arguments in integer registers, then on the stack (glUniform4f's fifth word).
     assert [args[:4] for args in calls(report, "glClearColor")] == [
         floats(0.8, 0.4, 0.2, 1.0),
@@ -223,10 +232,11 @@ def test_scenes_with_libraries_that_succeed(gltest):
         floats(0.6, 0.2, 0.4, 1.0),
         floats(0.2, 0.8, 0.6, 1.0),
         floats(0.8, 0.6, 0.4, 1.0),
+        floats(0.4, 0.2, 0.6, 1.0),
     ]
     assert [args[0] for args in calls(report, "glClear")] == [GL_COLOR_BUFFER_BIT] * 3 + [
         GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT
-    ] * 2 + [GL_COLOR_BUFFER_BIT]
+    ] * 2 + [GL_COLOR_BUFFER_BIT] * 2
     assert [args[1:5] for args in calls(report, "glUniform4f")] == [
         floats(0.2, 0.9, 0.4, 1.0),
         floats(1.0, 0.25, 0.0, 1.0),
@@ -235,10 +245,10 @@ def test_scenes_with_libraries_that_succeed(gltest):
         floats(0.125, 0.5, 1.0, 1.0),
         floats(0.375, 0.625, 0.875, 1.0),
     ]
-    # Scene 6: one strip of 200 slices, 402 vertices.
+    # Scene 6: one strip of 200 slices, 402 vertices. Scene 7: three draws of two quads, two triangles each.
     assert [args[:3] for args in calls(report, "glDrawArrays")] == [[GL_TRIANGLES, 0, 3]] + [
         [GL_TRIANGLE_STRIP, 0, 4]
-    ] * 6 + [[GL_TRIANGLE_STRIP, 0, 402]]
+    ] * 6 + [[GL_TRIANGLE_STRIP, 0, 402]] + [[GL_TRIANGLES, 0, 12]] * 3
     pointers = calls(report, "glVertexAttribPointer")
     assert [args[:5] for args in pointers] == [
         [0, 2, 0x1406, 0, 8],
@@ -248,11 +258,16 @@ def test_scenes_with_libraries_that_succeed(gltest):
         [0, 2, 0x1406, 0, 16],
         [1, 2, 0x1406, 0, 16],
         [0, 2, 0x1406, 0, 8],
+        *[[0, 2, 0x1406, 0, 16], [1, 2, 0x1406, 0, 16]] * 3,
     ]
-    assert pointers[2][5] == pointers[1][5] + 8 and pointers[8][5] == pointers[7][5] + 8
-    # Scene 4: depth test LEQUAL, the two far quads writing their depth, the last two not.
-    assert [args[0] for args in calls(report, "glEnable")] == [GL_DEPTH_TEST]
-    assert [args[0] for args in calls(report, "glDisable")] == [GL_DEPTH_TEST]
+    assert all(pointers[i + 1][5] == pointers[i][5] + 8 for i in (1, 7, 10, 12, 14))
+    # Scene 7's three draws: 12 vertices of 16 bytes each, one after the other in the program's data.
+    assert [pointers[i][5] - pointers[10][5] for i in (10, 12, 14)] == [0, 192, 384]
+    # Scene 4: depth test LEQUAL, the two far quads writing their depth, the last two not. Scene 7: face culling, back
+    # faces, front faces, then both; the default side set back before the end.
+    assert [args[0] for args in calls(report, "glEnable")] == [GL_DEPTH_TEST, GL_CULL_FACE]
+    assert [args[0] for args in calls(report, "glDisable")] == [GL_DEPTH_TEST, GL_CULL_FACE]
+    assert [args[0] for args in calls(report, "glCullFace")] == [GL_BACK, GL_FRONT, GL_FRONT_AND_BACK, GL_BACK]
     assert [args[0] for args in calls(report, "glDepthFunc")] == [GL_LEQUAL]
     assert [args[0] for args in calls(report, "glDepthMask")] == [1, 0, 1]
     assert [args[1:3] for args in calls(report, "glTexParameteri") if args[1] in (0x2800, 0x2801)] == [
@@ -260,8 +275,14 @@ def test_scenes_with_libraries_that_succeed(gltest):
         [GL_TEXTURE_MAG_FILTER, GL_NEAREST],
         [GL_TEXTURE_MIN_FILTER, GL_LINEAR],
         [GL_TEXTURE_MAG_FILTER, GL_LINEAR],
+        [GL_TEXTURE_MIN_FILTER, GL_NEAREST],
+        [GL_TEXTURE_MAG_FILTER, GL_NEAREST],
     ]
-    assert seen["texels"] == bytes([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255])
+    rgba = bytes([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255])
+    assert seen["texels"] == [rgba, rgba, struct.pack("<4H", 0xF800, 0x07E0, 0x001F, 0xF81F)]
+    assert [args[:8] for args in calls(report, "glTexImage2D")] == [
+        [GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE]
+    ] * 2 + [[GL_TEXTURE_2D, 0, GL_RGB, 2, 2, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5]]
     # The exact 5-6-5 config with a depth buffer, after the 8-8-8-8 one and the 5-6-5 one without depth.
     assert [args[:2] for args in calls(report, "eglCreateWindowSurface")] == [[1, 0xC0]]
     assert [args[:2] for args in calls(report, "eglCreateContext")] == [[1, 0xC0]]
