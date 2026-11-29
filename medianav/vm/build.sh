@@ -28,8 +28,11 @@ if ! grep -qxF "$sources" "$src/hw/mips/meson.build"; then
     sed -i '/CONFIG_MEDIANAV/d' "$src/hw/mips/meson.build"
     printf '%s\n' "$sources" >> "$src/hw/mips/meson.build"
 fi
-grep -q '^config MEDIANAV' "$src/hw/mips/Kconfig" ||
-    printf '\nconfig MEDIANAV\n    bool\n' >> "$src/hw/mips/Kconfig"
+# The machine's Kconfig entry (last in the file), replaced when an older one lacks the USB controllers.
+if ! grep -A3 '^config MEDIANAV$' "$src/hw/mips/Kconfig" | grep -q 'select USB_OHCI$'; then
+    sed -i '/^config MEDIANAV$/,$d' "$src/hw/mips/Kconfig"
+    printf '\nconfig MEDIANAV\n    bool\n    select USB_EHCI_SYSBUS\n    select USB_OHCI\n' >> "$src/hw/mips/Kconfig"
+fi
 grep -q 'CONFIG_MEDIANAV' "$src/configs/devices/mipsel-softmmu/default.mak" ||
     printf 'CONFIG_MEDIANAV=y\n' >> "$src/configs/devices/mipsel-softmmu/default.mak"
 

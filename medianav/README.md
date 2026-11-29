@@ -256,7 +256,8 @@ the tools are installed).
 touches: CPU (24Kf with the Au1300 PRId and 32 TLB entries), 256 MiB of RAM and the 128 MiB of memory pools above it
 (`0x30000000`), UARTs (16550 interrupts, receive FIFO fed by the `-serial` backend), system block (clock registers, 32 kHz RTC and TOY counters, match registers),
 GPINT interrupt controller, the LCD controller as a graphic console, the SD0 controller with an eMMC card, the
-DDMA channels that move the card's data, and PSC3 as SMBus master with the touch panel controller on it. Every other SoC access reads as zero and is logged with the guest PC under
+DDMA channels that move the card's data, PSC3 as SMBus master with the touch panel controller on it, PSC0 and PSC2 as
+I2S ports, and the USB host controllers. Every other SoC access reads as zero and is logged with the guest PC under
 `-d unimp`, so the kernel shows what to model next.
 
 While the screen is on, the LCD controller latches its start-of-sync status bit (SS) at the start of each 60 Hz
@@ -286,6 +287,22 @@ as `\Storage Card` to `\Storage Card4`. When `\Storage Card` arrives, the launch
 `\Storage Card\System\UpgradeManager.exe`; on the unit's own volumes, that program then starts `MicomManager.exe`,
 which sends its commands to the MICOM on `COM2:` (UART1, second `-serial`). `vm/make_emmc.py` builds the image from a folder holding
 `Storage Card`, `Storage Card2`... (a copy of the unit's files, or one program of ours as `System\UpgradeManager.exe`).
+
+Audio: PSC0 and PSC2 answer as I2S ports (ready once enabled, DMA ready once DMA is on), so the audio driver
+initialises its registers and `waveOutGetNumDevs` returns its devices. DDMA descriptors to the I2S transmit FIFOs
+complete at the 44.1 kHz stereo 16-bit rate and their data is dropped; receive descriptors bring zeros.
+
+USB key: the host stack (`USBware.dll`, Jungo) starts only when the audio driver reports a device and when it finds
+both its controllers, EHCI at `0x14020000` and OHCI at `0x14020800`; both are QEMU's (`platform-ehci-usb` and
+`sysbus-ohci`), their interrupts merged into the USB block's status register (`0x140210c4`) and GPINT 90. Their
+buses are `ehci.0` and `ohci.0`. A FAT key image with `ULC2_recovery.exe` at its root:
+
+    -drive if=none,id=key,format=raw,file=key.img -device usb-storage,bus=ehci.0,drive=key
+
+or, plugged in while the unit runs, `drive_add 0 if=none,id=key,format=raw,file=key.img` then
+`device_add usb-storage,bus=ehci.0,drive=key` on the monitor. The launcher starts the program as it does on the unit.
+The device stack (`USBware2.dll`, Synopsys OTG controller at `0x14022000`) is not modelled and fails at start; the
+host stack does not depend on it.
 
 Touch panel: the left button of an absolute pointer (VNC client, QMP `input-send-event` with `abs` axes) is the
 pen. The controller answers at SMBus address `0x48` as `TouchI2C.dll` reads it (12-bit samples) and

@@ -663,6 +663,96 @@ def test_our_program_window_reaches_the_lcd(emmc_boot):
     assert len(set(pixels)) > 1  # not the black screen of the boot
 
 
+def test_audio_driver_finds_its_i2s_ports(boot):
+    """PSC2 and PSC0 come up as I2S: without them the audio driver reports no device, and the USB host stack, which
+    asks for one, does not start."""
+    lines, unimp, _, stderr = boot
+    assert any("Initializing PSC2 for I2S operation" in line for line in lines), f"qemu: {stderr}; {lines[-5:]}"
+    assert any("Initializing PSC0 for I2S2 operation" in line for line in lines)
+    assert not any("I2S: Failed to initialize registers" in line for line in lines)
+    assert not re.search(r"medianav: (read |write) 0x10a0[02]", unimp)
+
+
+def test_usb_controller_registers_at_power_on(tmp_path):
+    """EHCI capability word (version 1.0, operational registers at 0x20), the first OHCI controller (not modelled),
+    OHCI revision 1.0 and the USB block's interrupt status, from the monitor before the guest runs."""
+    addresses = ["0x14020000", "0x14020400", "0x14020800", "0x140210c4"]
+    qemu = subprocess.Popen(
+        qemu_command(tmp_path, "-S"), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    script = "".join(f"xp /1wx {address}\n" for address in addresses) + "quit\n"
+    stdout, stderr = qemu.communicate(script.encode(), timeout=30)
+    text = stdout.decode(errors="replace")
+    values = [re.search(rf"0*{address[2:]}: 0x([0-9a-f]{{8}})", text) for address in addresses]
+    values = [found[1] if found else None for found in values]
+    assert values == ["01000020", "00000000", "00000010", "00000000"], f"{text[-400:]}; {stderr.decode()}"
+
+
+def test_usb_host_stack_starts_on_both_controllers(boot):
+    """USBware.dll (UWD) finds the EHCI and OHCI controllers and their root hubs, and its stack starts. The device
+    stack (UDD, Synopsys OTG controller, not modelled) still fails before it."""
+    lines, _, _, stderr = boot
+    uwd = next((i for i, line in enumerate(lines) if "USBware::UWD_Init" in line), None)
+    assert uwd is not None, f"qemu: {stderr}; serial tail: {lines[-5:]}"
+    host = lines[uwd:]
+    assert "ehci_local0: EHCI version 1.0, with 6 ports" in host
+    assert "ohci_local0: OHCI version 1.0" in host
+    assert any(line.startswith("uhub0: 6 ports") for line in host)
+    assert any(line.startswith("uhub1: 3 ports") for line in host)
+    assert not any("j_stack_init" in line for line in host), [line for line in host if "j_stack_init" in line]
+
+
+def key_log(image, start):
+    """Log that our program, started from the USB key as ULC2_recovery.exe, writes next to itself."""
+    env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
+    result = subprocess.run(
+        ["mtype", "-i", f"{image}@@{start * 512}", "::/ULC2_recovery.log"], capture_output=True, check=False, env=env
+    )
+    return result.stdout.decode(errors="replace")
+
+
+@pytest.fixture(
+    scope="module", params=[("ehci.0", False), ("ohci.0", False), ("ehci.0", True)], ids=["ehci", "ohci", "hotplug"]
+)
+def usb_key_boot(request, tmp_path_factory):
+    """Boots with a USB key whose ULC2_recovery.exe is hello.exe, the program the launcher starts when the key
+    arrives: on the EHCI or the OHCI bus from power on, or plugged in from the monitor once the launcher runs; waits
+    for hello's window. Returns serial lines, hello's log and QEMU's error output."""
+    if not (HELLO.is_file() and EMMC_TOOLS):
+        pytest.skip("hello.exe MIPS build or FAT image tools missing")
+    bus, hotplug = request.param
+    work = tmp_path_factory.mktemp("medianav-usb-key")
+    root = work / "key" / "Storage Card"
+    root.mkdir(parents=True)
+    shutil.copyfile(HELLO, root / "ULC2_recovery.exe")
+    image = work / "key.img"
+    start = load_make_emmc().build(work / "key", image, [33])[0][0]
+    drive, device = f"if=none,id=key,format=raw,file={image}", f"usb-storage,bus={bus},drive=key"
+    command = qemu_command(work) if hotplug else qemu_command(work, "-drive", drive, "-device", device)
+    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        if hotplug:
+            wait_for(qemu, lambda: MILESTONES[-1] in serial_text(work), BOOT_TIMEOUT)
+            monitor(qemu, f"drive_add 0 {drive}")
+            monitor(qemu, f"device_add {device}")
+        wait_for(qemu, lambda: "Start Recovery application" in serial_text(work), BOOT_TIMEOUT)
+        wait_for(qemu, lambda: "paint" in key_log(image, start), PROGRAM_TIMEOUT)
+    finally:
+        stderr = stop(qemu)
+    return serial_text(work).replace("\r", "").splitlines(), key_log(image, start), stderr
+
+
+def test_launcher_starts_our_program_from_the_usb_key(usb_key_boot):
+    """The host stack enumerates the key, the mass storage driver takes it, and the launcher starts
+    ULC2_recovery.exe from it, which writes its log on the key."""
+    lines, log, stderr = usb_key_boot
+    assert any("QEMU QEMU USB HARDDRIVE" in line for line in lines), f"qemu: {stderr}; serial tail: {lines[-5:]}"
+    assert "os_register_usbmass_attach" in lines
+    assert "Start Recovery application" in lines
+    assert "window created" in log, f"hello's log: {log!r}; serial tail: {lines[-5:]}"
+    assert "800x480, paint 1" in log
+
+
 @pytest.fixture(scope="module")
 def micom_exchange(tmp_path_factory):
     """Boots with micom=on and a table, and micomtest.exe as \\Storage Card\\System\\UpgradeManager.exe; returns its
