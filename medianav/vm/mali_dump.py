@@ -77,7 +77,7 @@ RSW_UNIFORMS = 11
 RSW_TEXTURES = 12
 RSW_AUX0 = 13
 TEX_DESC_WORDS = 8  # up to the first texel address
-TEXEL_FORMATS = {0x16: "RGBA8888"}
+TEXEL_FORMATS = {0x0E: "BGR565", 0x16: "RGBA8888"}
 TEX_LAYOUTS = {0: "linear", 3: "16x16 blocks"}
 GP_INSTR_SIZE = 16
 # Entry of the attributes_address table that describes varying 0 (output of the vertex shader); the inputs come first.

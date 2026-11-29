@@ -11,8 +11,11 @@
  *     straight to the sampler as its coordinates;
  *   - 2D texture load from those coordinates, without offset or LOD bias;
  *   - vec4 uniform load, without offset;
- *   - vec4 multiply (op 0) and vec4 accumulator move (op 0x1f), on registers and the texture and uniform pipeline
- *     registers, with swizzles, absolute values and negation, without output modifier.
+ *   - vec4 multiply (op 0) and vec4 accumulator move (op 0x1f), on registers and the texture, uniform and constant
+ *     pipeline registers, with swizzles, absolute values and negation, without output modifier;
+ *   - scalar accumulator move (float acc, op 0x1f) of one component of the same sources into one register
+ *     component, with absolute value and negation, without output modifier or input from the scalar multiplier;
+ *   - the first vec4 of constants (const0, four 16-bit floats), read as a pipeline register.
  * Everything else is refused at load time with the reason, so that a draw is left out rather than drawn wrong.
  *
  * Render state words (Lima's lima_render_state): 9 the shader address with the first instruction's size in its low
@@ -52,7 +55,7 @@
 #define MALI_TEX_LAYOUT_BLOCKS 3
 
 typedef struct MaliFsSource {
-    unsigned reg; /* 0-11 a register, 14 the texture pipeline register, 15 the uniform pipeline register */
+    unsigned reg; /* 0-11 a register; pipeline registers: 12 const0, 14 texture, 15 uniform */
     uint8_t swizzle;
     bool absolute, negate;
 } MaliFsSource;
@@ -63,6 +66,13 @@ typedef struct MaliFsVecOp {
     unsigned dest, mask;
 } MaliFsVecOp;
 
+/* A scalar operation: register and component are reg >> 2 and reg & 3, for the source and the dest. */
+typedef struct MaliFsScalarOp {
+    bool present;
+    unsigned source, dest;
+    bool absolute, negate;
+} MaliFsScalarOp;
+
 typedef struct MaliFsInstr {
     bool varying;
     unsigned varying_index, varying_components, varying_dest, varying_mask;
@@ -70,7 +80,10 @@ typedef struct MaliFsInstr {
     unsigned sampler_index;
     bool uniform;
     unsigned uniform_index;
-    MaliFsVecOp mul, acc; /* vec4 multiply (mul), vec4 accumulator move (acc) */
+    MaliFsVecOp mul, acc;  /* vec4 multiply (mul), vec4 accumulator move (acc) */
+    MaliFsScalarOp scalar; /* float accumulator move */
+    bool constant;
+    float constant0[4];
 } MaliFsInstr;
 
 typedef struct MaliTexture {

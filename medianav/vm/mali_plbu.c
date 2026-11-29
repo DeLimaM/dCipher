@@ -1,8 +1,8 @@
 /*
  * Mali-200 GP polygon list builder: see mali_plbu.h.
  *
- * The model runs only what the lists of nngnavi.exe and gltest.exe use: triangles and triangle strips, from
- * draw_arrays starting at vertex 0 or draw_elements with 16-bit indices, without culling. Any other draw is refused
+ * The model runs only what the lists of nngnavi.exe and gltest.exe use: triangles and triangle strips, from draw_arrays
+ * starting at vertex 0 or draw_elements with 16-bit indices, with or without face culling. Any other draw is refused
  * with one logged line and left out; an unknown command stops the list. A triangle goes to every block that its
  * bounding box touches, clipped to the viewport and the frame: the PP will rasterise it within each tile, so the
  * binning only has to be conservative. A box edge that falls on a tile edge counts the tile beyond it. A block whose
@@ -11,6 +11,12 @@
  * Vertices: draw_arrays reads them from the positions of rsw_vertex_array, vertex n at n * 16; draw_elements from
  * indexed_dest, index i at (i - start) * 16, start being the draw's own field (the lowest index, as Lima sets it).
  * Strip triangle k takes vertices k, k + 1, k + 2, the first two swapped for odd k, as OpenGL ES orders them.
+ *
+ * Face culling: primitive_setup bit 17 leaves out the triangles whose signed area in the positions (window coordinates,
+ * y down) is positive, bit 18 those whose area is negative, and a triangle of zero area (or of no area, a position not
+ * being finite) goes whenever either bit is set. The unit's libMali sets bit 17 for glCullFace(GL_BACK) and bit 18 for
+ * GL_FRONT, with the default front face, and its vertex shader flips y: a triangle counter-clockwise in OpenGL ES has a
+ * negative area there. Lima's lima_draw.c packs the two bits the same way.
  */
 #include "mali_plbu.h"
 
@@ -39,7 +45,8 @@ enum {
 };
 
 /* primitive_setup fields (lima_gpu.h, lima_draw.c). */
-#define SETUP_CULL 0x00060000u
+#define SETUP_CULL_POSITIVE 0x00020000u
+#define SETUP_CULL_NEGATIVE 0x00040000u
 #define SETUP_INDEX_SIZE(v) (((v) >> 9) & 3)
 
 /* Shifts larger than this would make blocks wider than the 256 tiles that tiled_dimensions can give. */
@@ -278,6 +285,22 @@ static bool vertex_number(Plbu *p, bool indexed, unsigned start, unsigned n, uns
     return true;
 }
 
+/* True when primitive_setup leaves the triangle out: see the file comment. */
+static bool culled(uint32_t setup, const float pos[3][4])
+{
+    if (!(setup & (SETUP_CULL_POSITIVE | SETUP_CULL_NEGATIVE))) {
+        return false;
+    }
+    float area = (pos[1][0] - pos[0][0]) * (pos[2][1] - pos[0][1]) - (pos[2][0] - pos[0][0]) * (pos[1][1] - pos[0][1]);
+    if (area > 0) {
+        return setup & SETUP_CULL_POSITIVE;
+    }
+    if (area < 0) {
+        return setup & SETUP_CULL_NEGATIVE;
+    }
+    return true;
+}
+
 /* A draw command: its triangles binned. False when the draw is left out or stops (logged). */
 static bool draw(Plbu *p, uint32_t first, uint32_t second, bool indexed)
 {
@@ -290,10 +313,6 @@ static bool draw(Plbu *p, uint32_t first, uint32_t second, bool indexed)
     }
     if (mode != MALI_PLBU_MODE_TRIANGLES && mode != MALI_PLBU_MODE_TRIANGLE_STRIP) {
         say(p->mem, "plbu list: draw of mode %u not run", mode);
-        return false;
-    }
-    if (p->setup & SETUP_CULL) {
-        say(p->mem, "plbu list: culling (primitive setup 0x%08x) not run", p->setup);
         return false;
     }
     uint32_t positions = p->positions;
@@ -334,6 +353,10 @@ static bool draw(Plbu *p, uint32_t first, uint32_t second, bool indexed)
             for (unsigned c = 0; ok && c < 4; c++) {
                 pos[k][c] = as_float(le32(bytes + 4 * c));
             }
+        }
+        if (ok && culled(p->setup, pos)) {
+            p->stats->culled++;
+            continue;
         }
         ok = ok && bin(p, pos, vertex, positions, &lost);
     }

@@ -64,6 +64,7 @@ typedef struct MaliPlbuStats {
     unsigned draws;     /* draws whose triangles were binned */
     unsigned triangles; /* triangles binned, over all draws (those outside the viewport included) */
     unsigned outside;   /* triangles that touch no block: outside the viewport, or a position not finite */
+    unsigned culled;    /* triangles left out by face culling, not counted in triangles */
     unsigned refs;      /* triangle commands written, over all blocks */
     unsigned chunks;    /* heap chunks taken by full blocks */
     unsigned lost;      /* triangle references left out of full blocks, the heap having no room left */

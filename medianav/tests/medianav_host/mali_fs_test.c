@@ -19,9 +19,11 @@
 #define REGION_SIZE 0x10000u
 #define UNMAPPED_VA 0x60000000u
 
-enum { VARYING, SAMPLER, UNIFORM, VEC4_MUL, FLOAT_MUL, VEC4_ACC, FLOAT_ACC, COMBINE, TEMP_WRITE, BRANCH };
+enum { VARYING, SAMPLER, UNIFORM, VEC4_MUL, FLOAT_MUL, VEC4_ACC, FLOAT_ACC, COMBINE, TEMP_WRITE, BRANCH, CONST0 };
 static const unsigned field_bits[] = {34, 62, 41, 43, 30, 44, 31, 30, 41, 73, 64, 64};
-enum { R_TEXTURE = 14, R_UNIFORM = 15 };
+enum { R_CONST0 = 12, R_TEXTURE = 14, R_UNIFORM = 15 };
+/* Scalar register of component c (0 x to 3 w) of vec4 register r. */
+#define SCALAR(r, c) ((r) << 2 | (c))
 #define XYZW 0xe4
 #define WZYX 0x1b
 
@@ -159,6 +161,36 @@ static void mul(Ins *in, Src a, Src b, unsigned dest, unsigned mask)
 static void mov(Ins *in, Src a, unsigned dest, unsigned mask)
 {
     vec_op(in, VEC4_ACC, 0x1f, a, (Src){0, XYZW, 0, 0}, dest, mask, 0, 0);
+}
+
+typedef struct {
+    unsigned op, modifier, mul_in, output;
+} ScalarFlags;
+static const ScalarFlags SCALAR_MOV = {0x1f, 0, 0, 1};
+
+/* Float accumulator: arg0 = source (6-bit scalar register), arg1 left at 0. */
+static void scalar_op(Ins *in, unsigned source, unsigned absolute, unsigned negate, unsigned dest, ScalarFlags f)
+{
+    unsigned at = field(in, FLOAT_ACC);
+    set_bits(in->w, at, 6, source);
+    set_bits(in->w, at + 6, 1, absolute);
+    set_bits(in->w, at + 7, 1, negate);
+    set_bits(in->w, at + 16, 6, dest);
+    set_bits(in->w, at + 22, 1, f.output);
+    set_bits(in->w, at + 23, 2, f.modifier);
+    set_bits(in->w, at + 25, 5, f.op);
+    set_bits(in->w, at + 30, 1, f.mul_in);
+}
+
+static uint16_t half(float f);
+
+static void constant0(Ins *in, float x, float y, float z, float w)
+{
+    unsigned at = field(in, CONST0);
+    const float v[4] = {x, y, z, w};
+    for (unsigned i = 0; i < 4; i++) {
+        set_bits(in->w, at + 16 * i, 16, half(v[i]));
+    }
 }
 
 static unsigned words(const Ins *in)
@@ -385,6 +417,59 @@ static void textured_tint(void)
     run(v, 0);
 }
 
+/* nngnavi's map background (and gltest's scene 7): $0.xyz = texture, $0.w = const0.y. */
+static void opaque_texture(void)
+{
+    clear();
+    numbered_texels();
+    texture(0, rgba32);
+    Ins code[1];
+    Ins *in = begin(&code[0]);
+    varying(in, 0, 0, 1, 15, 0, 15, 3);
+    sampler(in, 0, 0, 0);
+    mov(in, (Src){R_TEXTURE, 0xa4, 0, 0}, 0, 0x7); /* .xyzz */
+    scalar_op(in, SCALAR(R_CONST0, 1), 0, 0, SCALAR(0, 3), SCALAR_MOV);
+    constant0(in, 0, 0.75f, 0, 0);
+    uint32_t rsw[16] = {0};
+    rsw[9] = program(code, 1);
+    rsw[12] = TTABLE_VA;
+    rsw[13] = 1u << 14 | 0x20;
+    load("opaque texture", rsw, 1);
+    /* Texel (3, 1) is number 6: bytes (6, 0, 0x40, 0xff); alpha from the constant. */
+    const float v[1][4] = {{3.5f / 32, 1.5f / 32, 0, 1}};
+    run(v, 0);
+}
+
+/* Scalar moves: sources from const0 and registers, abs and negate, reads before writes, the scalar write after the
+ * vec4 one in the same register, const0 as a vec4 source. */
+static void scalar_moves(void)
+{
+    clear();
+    Ins code[2];
+    Ins *in = begin(&code[0]);
+    uniform(in, 0, 2, 0, 0);                                       /* ^uniform = (0.5, -0.25, 1, 0.125) */
+    mov(in, (Src){R_UNIFORM, XYZW, 0, 0}, 1, 0xf);                 /* $1 = ^uniform */
+    scalar_op(in, SCALAR(R_CONST0, 1), 1, 0, SCALAR(1, 1), SCALAR_MOV); /* then $1.y = abs(-3) */
+    constant0(in, 2, -3, 4, 0.5f);
+    in = begin(&code[1]);
+    mov(in, (Src){R_CONST0, WZYX, 0, 0}, 1, 0xf);                   /* $1 = (11, 10, 9, 8) */
+    scalar_op(in, SCALAR(1, 1), 0, 1, SCALAR(2, 2), SCALAR_MOV);    /* $2.z = -$1.y as it was (3) */
+    constant0(in, 8, 9, 10, 11);
+    uint32_t rsw[16] = {0};
+    rsw[9] = program(code, 2);
+    rsw[11] = uniforms(1, 0);
+    load("scalar moves", rsw, 0);
+    printf("  colour $1\n");
+    run(NULL, 1);
+    printf("  colour $2\n");
+    run(NULL, 2);
+    /* The first instruction alone: $1 = (0.5, 3, 1, 0.125). */
+    code[0].w[0] |= 0x20;
+    put32(SHADER_VA, code[0].w[0]);
+    load("scalar move after the vec4 one", rsw, 0);
+    run(NULL, 1);
+}
+
 /* gltest's shape: $0 = uniform 0 through the accumulator. */
 static void flat_colour(void)
 {
@@ -569,6 +654,34 @@ static void b_const(Ins *in)
 {
     mul(in, (Src){0, XYZW, 0, 0}, (Src){12, XYZW, 0, 0}, 0, 0xf);
 }
+static void b_scalar_add(Ins *in)
+{
+    scalar_op(in, 0, 0, 0, 0, (ScalarFlags){0, 0, 0, 1});
+}
+static void b_scalar_modifier(Ins *in)
+{
+    scalar_op(in, 0, 0, 0, 0, (ScalarFlags){0x1f, 1, 0, 1});
+}
+static void b_scalar_mul_in(Ins *in)
+{
+    scalar_op(in, 0, 0, 0, 0, (ScalarFlags){0x1f, 0, 1, 1});
+}
+static void b_scalar_no_output(Ins *in)
+{
+    scalar_op(in, 0, 0, 0, 0, (ScalarFlags){0x1f, 0, 0, 0});
+}
+static void b_scalar_dest(Ins *in)
+{
+    scalar_op(in, 0, 0, 0, SCALAR(12, 3), SCALAR_MOV);
+}
+static void b_scalar_texture(Ins *in)
+{
+    scalar_op(in, SCALAR(R_TEXTURE, 0), 0, 0, 0, SCALAR_MOV);
+}
+static void b_scalar_const(Ins *in)
+{
+    scalar_op(in, SCALAR(R_CONST0, 0), 0, 0, 0, SCALAR_MOV);
+}
 static void b_texture_without_sampler(Ins *in)
 {
     mov(in, (Src){R_TEXTURE, XYZW, 0, 0}, 0, 0xf);
@@ -646,6 +759,13 @@ static void program_refusals(void)
     refuse("acc from mul", b_mul_in);
     refuse("dest register", b_dest);
     refuse("const source", b_const);
+    refuse("scalar add", b_scalar_add);
+    refuse("scalar modifier", b_scalar_modifier);
+    refuse("scalar from mul", b_scalar_mul_in);
+    refuse("scalar without output", b_scalar_no_output);
+    refuse("scalar dest register", b_scalar_dest);
+    refuse("scalar texture without sampler", b_scalar_texture);
+    refuse("scalar const without constants", b_scalar_const);
     refuse("texture without sampler", b_texture_without_sampler);
     refuse("uniform without load", b_uniform_without_load);
 }
@@ -723,6 +843,8 @@ int main(void)
     fetches();
     linear_fetches();
     textured_tint();
+    opaque_texture();
+    scalar_moves();
     flat_colour();
     registers();
     unmapped_texels();
