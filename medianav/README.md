@@ -69,6 +69,7 @@ Requirements: `clang-20`, `lld-20` (for `lld-link-20` and `llvm-dlltool-20`), `q
 | `vm/mali_dump.py` | Mali-200 job snapshots: command lists, render states, shaders as MBS1 files for Lima's disassembler |
 | `vm/build_lima_disasm.sh` | Builds `lima_disasm` from a Mesa source tree, without the NIR compiler |
 | `vm/libvirt_domain.py` | Libvirt session domain `medianav`, to start the machine and watch its LCD in virt-manager |
+| `waveshare/` | Firmware of the Waveshare board as the unit's USB key: a FAT32 disk built sector by sector with dash.exe and a changing values record; the same core served over NBD to the virtual unit ([waveshare/README.md](waveshare/README.md)) |
 
 ## Probe (`probe.exe`)
 
