@@ -842,61 +842,86 @@ def test_dashboard_on_the_key_follows_the_values_file(dash_key):
 WAVESHARE = VM.parent / "waveshare"
 
 
-@pytest.fixture(scope="module", params=[False, True], ids=["writable", "read-only"])
+@pytest.fixture(scope="module", params=["writable", "read-only", "full"])
 def keydisk_dash(request, tmp_path_factory):
     """Boots with the key disk of the Waveshare board (waveshare/core) served over NBD by keydisk_host, dash.exe
-    as its program and the board's demo record changing ten times a second; the dashboard's log is copied out of
-    the overlay after each write. Writable: runs until the log has three `seq` lines (a
-    line every 50 records). Read only: the export is
-    write protected, runs 30 s. Returns the log lines, the server's output and QEMU's error output."""
+    as its program and the board's demo record changing ten times a second. Writable: the dashboard's log is copied
+    out of the overlay after each write, runs until the log has three `seq` lines (a line every 50 records). Read
+    only: the export is write protected, runs 30 s. Full: an overlay of one sector, so CE's writes fail from the
+    second one; runs 40 s, then takes two screen dumps 10 s apart. Returns the mode, the log lines, the server's
+    output, the serial output, the screen dumps and QEMU's error output."""
     if not (DASH.is_file() and shutil.which("clang-20")):
         pytest.skip("dash.exe MIPS build or clang-20 missing")
-    read_only = request.param
+    mode = request.param
     work = tmp_path_factory.mktemp("medianav-keydisk")
     host = work / "keydisk_host"
     sources = [WAVESHARE / "core" / "keydisk.c", WAVESHARE / "core" / "record.c", WAVESHARE / "host" / "keydisk_host.c"]
     subprocess.run(["clang-20", "-O1", f"-I{WAVESHARE / 'core'}", *map(str, sources), "-o", str(host)], check=True)
     sock = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / f"medianav-keydisk-{os.getpid()}.sock"
-    log = work / "dash.log"
-    options = ["--read-only"] if read_only else ["--file", f"ULC2_recovery.log={log}"]
+    log, screen = work / "dash.log", work / "screen.ppm"
+    options = {
+        "writable": ["--file", f"ULC2_recovery.log={log}"],
+        "read-only": ["--read-only"],
+        "full": ["--slots", "1", "--file", f"ULC2_recovery.log={log}"],
+    }[mode]
     with open(work / "serve.out", "w") as out:
         server = subprocess.Popen([str(host), "serve", str(DASH), str(sock), *options], stdout=out, stderr=out)
     deadline = time.monotonic() + 10
     while not sock.exists() and server.poll() is None and time.monotonic() < deadline:
         time.sleep(0.1)
-    drive = f"if=none,id=key,format=raw,file=nbd+unix:///?socket={sock}" + (",readonly=on" if read_only else "")
+    drive = f"if=none,id=key,format=raw,file=nbd+unix:///?socket={sock}" + (
+        ",readonly=on" if mode == "read-only" else ""
+    )
     command = qemu_command(work, "-drive", drive, "-device", "usb-storage,bus=ehci.0,drive=key")
     qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     text = lambda: log.read_text(errors="replace") if log.exists() else ""  # noqa: E731
+
+    def frame():
+        monitor(qemu, f"screendump {screen}")
+        time.sleep(1)
+        return read_ppm(screen)
+
+    frames = []
     try:
         wait_for(qemu, lambda: "Start Recovery application" in serial_text(work), BOOT_TIMEOUT)
-        if read_only:
+        if mode == "read-only":
             wait_for(qemu, lambda: False, 30)
+        elif mode == "full":
+            wait_for(qemu, lambda: False, 40)
+            frames.append(frame())
+            wait_for(qemu, lambda: False, 10)
+            frames.append(frame())
         else:
             wait_for(qemu, lambda: len(re.findall(r" seq \d+", text())) >= 3, BOOT_TIMEOUT + PROGRAM_TIMEOUT)
     finally:
         stderr = stop(qemu)
         server.wait(timeout=20)
         sock.unlink(missing_ok=True)
-    lines = [line.split(" ", 1)[1] for line in text().replace("\r", "").splitlines()]
-    return read_only, lines, (work / "serve.out").read_text().splitlines(), serial_text(work), stderr
+    lines = [line.split(" ", 1)[1] for line in text().replace("\r", "").splitlines() if " " in line]
+    return mode, lines, (work / "serve.out").read_text().splitlines(), serial_text(work), frames, stderr
 
 
 def test_dashboard_reads_the_board_record_from_the_built_key_disk(keydisk_dash):
     """The launcher starts dash.exe from the disk built sector by sector; each tick reads a whole record (frozen by
     its first sector), so no read fails. CE writes only its log: the first FAT sector of each copy, the root
     folder and the log's data, all kept in the overlay. Write protected, it still starts and reads, and writes
-    nothing."""
-    read_only, log, served, serial, stderr = keydisk_dash
+    nothing. With the overlay full, the first failed write of the log stops dash.exe before it reads the record or
+    draws: the reason the board shows the key write protected when it has no overlay."""
+    mode, log, served, serial, frames, stderr = keydisk_dash
     assert "Start Recovery application" in serial, f"qemu: {stderr}; server: {served[-3:]}"
     words = served[-1].split()
     counters = dict(zip(words[::2], words[1::2], strict=True))
-    assert int(counters["record_reads"]) > 100, served[-1]
-    assert counters["dropped_writes"] == "0" and counters["failed_writes"] == "0"
-    written = {int(line.split()[1]) for line in served if line.startswith("write ")}
-    if read_only:
-        assert counters["writes"] == "0" and not written and log == []
+    assert counters["dropped_writes"] == "0"
+    if mode == "full":
+        assert int(counters["failed_writes"]) > 0 and int(counters["record_reads"]) == 0, served[-1]
+        assert all(f and f[:2] == (800, 480) and not any(f[2]) for f in frames)  # black: nothing drawn
         return
+    assert int(counters["record_reads"]) > 100, served[-1]
+    written = {int(line.split()[1]) for line in served if line.startswith("write ")}
+    if mode == "read-only":
+        assert counters["writes"] == "0" and counters["failed_writes"] == "0" and not written and log == []
+        return
+    assert counters["failed_writes"] == "0"
     assert {2080, 2600, 3120} <= written and len(written) <= 6, written
     assert "window created, off-screen drawing" in log and "state no file -> live" in log, log
     seen = [int(line.split()[1]) for line in log if line.startswith("seq ")]

@@ -28,7 +28,8 @@ so a read cut in pieces never mixes two records.
 Writes go to an overlay given by the caller and are read back from it, so the unit's driver sees a consistent file
 system for as long as the board stays powered: the dashboard's log, a file it creates. Writes to the record's
 sectors are dropped. Once the overlay is full, a write to a sector it does not hold fails (`KEYDISK_FULL`); on the
-board the unit then gets a write fault. `keydisk_file` reads a file of the root folder as the unit left it, by its
+board the unit then gets a write fault. A failed write stops dash.exe before it draws or reads anything more (the
+`full` case of the VM test), so the board shows the key write protected rather than run with a small overlay. `keydisk_file` reads a file of the root folder as the unit left it, by its
 long or short name: what the unit writes back to the board.
 
 `core/record.c` encodes a record (header, one line per value, `END` with the sum, padding) and holds the demo
@@ -38,7 +39,7 @@ drive, the same as `values_file.demo`.
 
 | File | Role |
 |---|---|
-| `main/main.c` | TinyUSB mass storage callbacks on the key disk; overlay in PSRAM (4096 sectors, 2 MiB), or 64 sectors of internal RAM without PSRAM; demo record from the board's clock |
+| `main/main.c` | TinyUSB mass storage callbacks on the key disk; overlay in PSRAM (4096 sectors, 2 MiB), key shown write protected without it; demo record from the board's clock |
 | `main/usb_descriptors.c` | Device, configuration (one bulk-only mass storage interface, full speed) and string descriptors |
 | `main/tusb_config.h` | TinyUSB configuration: device mode, mass storage only, 4096-byte transfer buffer |
 
@@ -74,6 +75,10 @@ qemu-system-mipsel -M medianav ... \
 from it, so the virtual unit gets the board's sectors. It prints each sector written, copies the named root files
 out of the overlay after each write, and its counters when the client leaves. `--read-only` flags the export read
 only (QEMU then needs `readonly=on` on the drive). A Unix socket path holds 107 bytes at most.
+
+The board itself goes to the virtual unit with QEMU built with libusb (`../vm/build.sh` does it when
+`libusb-1.0-0-dev` is installed) and read-write access to its USB device node (a udev rule for `303a:4002`); it is
+full speed, so on the OHCI bus: `-device usb-host,vendorid=0x303a,productid=0x4002,bus=ohci.0`.
 
 Tests: `../tests/test_medianav_keydisk.py` (image against `fsck.fat` and mtools, records against
 `values_file.py`, overlay, root files, NBD against `qemu-img` and a minimal client; built with AddressSanitizer)

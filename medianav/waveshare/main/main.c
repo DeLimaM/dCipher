@@ -4,8 +4,9 @@
  * at build time; the record is the demo drive (../core/record.c), ten steps a second from power on. The CAN
  * transceiver is not used.
  *
- * Writes from the unit go to an overlay in PSRAM (4096 sectors), or in internal RAM (64 sectors) when the module has
- * no PSRAM; KEY_READ_ONLY=1 at build time shows the key write protected instead.
+ * Writes from the unit go to an overlay in PSRAM (4096 sectors). The key is shown write protected when there is no
+ * overlay (no PSRAM, or KEY_READ_ONLY=1 at build time): a failed write stops dash.exe for good, so the unit must
+ * never get one while the overlay has room to spare.
  */
 #include <string.h>
 
@@ -25,7 +26,6 @@
 
 #define RATE 10
 #define PSRAM_SLOTS 4096
-#define INTERNAL_SLOTS 64
 
 static const char *TAG = "medianav-key";
 
@@ -33,6 +33,7 @@ extern const uint8_t dash_start[] asm("_binary_dash_exe_start");
 extern const uint8_t dash_end[] asm("_binary_dash_exe_end");
 
 static keydisk disk;
+static bool writable;
 
 static void demo_record(void *context, uint8_t *out)
 {
@@ -43,22 +44,49 @@ static void demo_record(void *context, uint8_t *out)
     record_encode(step + 1, values, RECORD_DEMO_VALUES, out);
 }
 
+/* The overlay in PSRAM, or none (0 slots). */
 static uint32_t allocate_overlay(uint8_t **data, uint32_t **lba)
 {
-    uint32_t slots = PSRAM_SLOTS;
-    *data = heap_caps_malloc(slots * KEYDISK_SECTOR, MALLOC_CAP_SPIRAM);
-    *lba = heap_caps_malloc(slots * sizeof **lba, MALLOC_CAP_SPIRAM);
+    if (KEY_READ_ONLY)
+        return 0;
+    *data = heap_caps_malloc(PSRAM_SLOTS * KEYDISK_SECTOR, MALLOC_CAP_SPIRAM);
+    *lba = heap_caps_malloc(PSRAM_SLOTS * sizeof **lba, MALLOC_CAP_SPIRAM);
     if (*data && *lba)
-        return slots;
+        return PSRAM_SLOTS;
     heap_caps_free(*data);
     heap_caps_free(*lba);
-    slots = INTERNAL_SLOTS;
-    *data = heap_caps_malloc(slots * KEYDISK_SECTOR, MALLOC_CAP_INTERNAL);
-    *lba = heap_caps_malloc(slots * sizeof **lba, MALLOC_CAP_INTERNAL);
-    return *data && *lba ? slots : 0;
+    *data = NULL;
+    *lba = NULL;
+    return 0;
 }
 
 /* Mass storage callbacks, called from the TinyUSB task. */
+
+/* Sense data of the last failed read or write. TinyUSB answers a failed READ(10)/WRITE(10) with "medium not
+ * present" whatever the callback set; the host asks for the sense right after the failure, and
+ * tud_msc_request_sense_cb puts this one back. */
+static uint8_t failure[3];
+
+static int32_t fail(uint8_t key, uint8_t code, uint8_t qualifier)
+{
+    failure[0] = key;
+    failure[1] = code;
+    failure[2] = qualifier;
+    return -1;
+}
+
+int32_t tud_msc_request_sense_cb(uint8_t lun, void *buffer, uint16_t bufsize)
+{
+    (void)lun, (void)bufsize;
+    if (failure[0]) {
+        scsi_sense_fixed_resp_t *sense = buffer;
+        sense->sense_key = failure[0] & 0x0F;
+        sense->add_sense_code = failure[1];
+        sense->add_sense_qualifier = failure[2];
+        failure[0] = 0;
+    }
+    return sizeof(scsi_sense_fixed_resp_t);
+}
 
 void tud_msc_inquiry_cb(uint8_t lun, uint8_t vendor_id[8], uint8_t product_id[16], uint8_t product_rev[4])
 {
@@ -90,38 +118,35 @@ bool tud_msc_start_stop_cb(uint8_t lun, uint8_t power_condition, bool start, boo
 bool tud_msc_is_writable_cb(uint8_t lun)
 {
     (void)lun;
-    return !KEY_READ_ONLY;
+    return writable;
 }
 
 int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void *buffer, uint32_t bufsize)
 {
     (void)lun;
+    failure[0] = 0;
     if (offset || bufsize % KEYDISK_SECTOR)
-        return -1;
+        return fail(SCSI_SENSE_ILLEGAL_REQUEST, 0x24, 0x00); /* invalid field in CDB */
     for (uint32_t done = 0; done < bufsize; done += KEYDISK_SECTOR)
-        if (keydisk_read(&disk, lba + done / KEYDISK_SECTOR, (uint8_t *)buffer + done) != KEYDISK_OK) {
-            tud_msc_set_sense(lun, SCSI_SENSE_ILLEGAL_REQUEST, 0x21, 0x00); /* LBA out of range */
-            return -1;
-        }
+        if (keydisk_read(&disk, lba + done / KEYDISK_SECTOR, (uint8_t *)buffer + done) != KEYDISK_OK)
+            return fail(SCSI_SENSE_ILLEGAL_REQUEST, 0x21, 0x00); /* LBA out of range */
     return (int32_t)bufsize;
 }
 
 int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *buffer, uint32_t bufsize)
 {
-    if (KEY_READ_ONLY || offset || bufsize % KEYDISK_SECTOR) {
-        tud_msc_set_sense(lun, SCSI_SENSE_DATA_PROTECT, 0x27, 0x00); /* write protected */
-        return -1;
-    }
+    (void)lun;
+    failure[0] = 0;
+    if (!writable)
+        return fail(SCSI_SENSE_DATA_PROTECT, 0x27, 0x00); /* write protected */
+    if (offset || bufsize % KEYDISK_SECTOR)
+        return fail(SCSI_SENSE_ILLEGAL_REQUEST, 0x24, 0x00);
     for (uint32_t done = 0; done < bufsize; done += KEYDISK_SECTOR) {
         int outcome = keydisk_write(&disk, lba + done / KEYDISK_SECTOR, buffer + done);
-        if (outcome == KEYDISK_FULL) {
-            tud_msc_set_sense(lun, SCSI_SENSE_MEDIUM_ERROR, 0x03, 0x00); /* write fault */
-            return -1;
-        }
-        if (outcome != KEYDISK_OK) {
-            tud_msc_set_sense(lun, SCSI_SENSE_ILLEGAL_REQUEST, 0x21, 0x00);
-            return -1;
-        }
+        if (outcome == KEYDISK_FULL)
+            return fail(SCSI_SENSE_MEDIUM_ERROR, 0x03, 0x00); /* write fault */
+        if (outcome != KEYDISK_OK)
+            return fail(SCSI_SENSE_ILLEGAL_REQUEST, 0x21, 0x00);
     }
     return (int32_t)bufsize;
 }
@@ -159,8 +184,9 @@ void app_main(void)
         ESP_LOGE(TAG, "key disk: %d", outcome);
         return;
     }
+    writable = slots > 0;
     ESP_LOGI(TAG, "dash.exe %u bytes, record at LBA %u, overlay %u sectors%s", (unsigned)disk.exe_size,
-             (unsigned)keydisk_record_lba(&disk), (unsigned)slots, KEY_READ_ONLY ? ", read only" : "");
+             (unsigned)keydisk_record_lba(&disk), (unsigned)slots, writable ? "" : ", write protected");
     usb_phy_handle_t phy = NULL;
     usb_phy_config_t phy_config = {
         .controller = USB_PHY_CTRL_OTG,

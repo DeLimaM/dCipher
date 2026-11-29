@@ -9,8 +9,7 @@ CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 
-# PSRAM (octal on an ESP32-S3R8) for the overlay; when none is found the board starts with a small overlay in internal
-# RAM.
+# PSRAM (octal on an ESP32-S3R8) for the overlay; when none is found the board starts with the key write protected.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_IGNORE_NOTFOUND=y
