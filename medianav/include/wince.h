@@ -212,9 +212,14 @@ typedef struct {
 #define WM_TIMER 0x0113
 #define WM_LBUTTONDOWN 0x0201
 #define TRANSPARENT 1
+#define DT_LEFT 0x00
+#define DT_TOP 0x00
 #define DT_CENTER 0x01
+#define DT_RIGHT 0x02
 #define DT_VCENTER 0x04
+#define DT_BOTTOM 0x08
 #define DT_SINGLELINE 0x20
+#define FW_NORMAL 400
 #define FW_BOLD 700
 
 #define GENERIC_READ 0x80000000u

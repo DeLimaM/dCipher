@@ -31,6 +31,7 @@ HELLO = Path(os.environ.get("MEDIANAV_HELLO", CACHE / "medianav-build" / "mips" 
 MICOMTEST = Path(os.environ.get("MEDIANAV_MICOMTEST", CACHE / "medianav-build" / "mips" / "micomtest.exe"))
 DISKTEST = Path(os.environ.get("MEDIANAV_DISKTEST", CACHE / "medianav-build" / "mips" / "disktest.exe"))
 GLTEST = Path(os.environ.get("MEDIANAV_GLTEST", CACHE / "medianav-build" / "mips" / "gltest.exe"))
+DASH = Path(os.environ.get("MEDIANAV_DASH", CACHE / "medianav-build" / "mips" / "dash.exe"))
 UNIT_EMMC = Path(os.environ.get("MEDIANAV_UNIT_EMMC", CACHE / "medianav-vm" / "emmc-528.img"))
 LIMA_DISASM = Path(os.environ.get("MEDIANAV_LIMA_DISASM", CACHE / "lima-disasm" / "lima_disasm"))
 VM = Path(__file__).resolve().parents[1] / "vm"
@@ -153,6 +154,13 @@ def boot(tmp_path_factory):
 
 def load_tool(name):
     spec = importlib.util.spec_from_file_location(name, VM / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_tool_from(folder, name):
+    spec = importlib.util.spec_from_file_location(name, folder / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -751,6 +759,84 @@ def test_launcher_starts_our_program_from_the_usb_key(usb_key_boot):
     assert "Start Recovery application" in lines
     assert "window created" in log, f"hello's log: {log!r}; serial tail: {lines[-5:]}"
     assert "800x480, paint 1" in log
+
+
+@pytest.fixture(scope="module")
+def dash_key(tmp_path_factory):
+    """Boots with a USB key holding dash.exe as ULC2_recovery.exe and a values file, rewrites the record in the key
+    image from the host about ten times a second while the dashboard runs, taps the Link tab, then stops writing and
+    taps Exit. Returns the dashboard's log, the LCD frames (first record, after the new records, Link page) and the
+    last sequence written."""
+    if not (DASH.is_file() and EMMC_TOOLS):
+        pytest.skip("dash.exe MIPS build or FAT image tools missing")
+    values_file = load_tool_from(VM.parent / "tools", "values_file")
+    work = tmp_path_factory.mktemp("medianav-dash")
+    root = work / "key" / "Storage Card"
+    root.mkdir(parents=True)
+    shutil.copyfile(DASH, root / "ULC2_recovery.exe")
+    (root / "values.txt").write_bytes(values_file.encode(1, values_file.demo(0, 10)))
+    image, screen = work / "key.img", work / "screen.ppm"
+    start = load_make_emmc().build(work / "key", image, [33])[0][0]
+    offset = values_file.find(image)
+    port = free_port()
+    command = qemu_command(
+        work,
+        "-drive",
+        f"if=none,id=key,format=raw,file={image}",
+        "-device",
+        "usb-storage,bus=ehci.0,drive=key",
+        "-qmp",
+        f"tcp:127.0.0.1:{port},server=on,wait=off",
+    )
+
+    def frame():
+        monitor(qemu, f"screendump {screen}")
+        time.sleep(1)
+        return read_ppm(screen)
+
+    frames, seq = [], 1
+    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    qmp = None
+    try:
+        qmp = Qmp(port)
+        wait_for(qemu, lambda: "seq 1" in key_log(image, start), BOOT_TIMEOUT + PROGRAM_TIMEOUT)
+        frames.append(frame())
+        begin = time.monotonic()
+        while time.monotonic() - begin < 15 and qemu.poll() is None:
+            seq += 1
+            values_file.write_in_place(image, values_file.encode(seq, values_file.demo(seq * 20, 10)), offset)
+            time.sleep(0.1)
+        frames.append(frame())
+        qmp.tap(593, 440)  # Link
+        wait_for(qemu, lambda: "Link" in key_log(image, start), PROGRAM_TIMEOUT)
+        frames.append(frame())
+        qmp.tap(740, 440)  # Exit
+        wait_for(qemu, lambda: "exit" in key_log(image, start).split(), PROGRAM_TIMEOUT)
+    finally:
+        if qmp:
+            qmp.close()
+        stderr = stop(qemu)
+    log = [line.split(" ", 1)[1] for line in key_log(image, start).replace("\r", "").splitlines()]
+    return log, frames, seq, stderr
+
+
+def test_dashboard_on_the_key_follows_the_values_file(dash_key):
+    """CE reads the record again from the key at each tick (unbuffered): records rewritten in the key image by the
+    host reach the screen; the tabs answer the touch panel; Exit ends the program."""
+    log, frames, seq, stderr = dash_key
+    assert "window created, off-screen drawing" in log, f"dash log: {log}; qemu: {stderr}"
+    seen = [int(line.split()[1]) for line in log if line.startswith("seq ")]
+    assert seen[0] == 1 and len(seen) >= 3 and seen[-1] > 50, seen  # a line every 50 records
+    assert seen[-1] <= seq
+    assert "state no file -> live" in log
+    failed = [line for line in log if line.startswith("read:")]
+    assert all(line.endswith(", torn") for line in failed), failed  # a record caught while rewritten is dropped
+    assert log[-2:] == ["Exit", "exit"] and "Link" in log
+    first, fed, link = frames
+    assert all(f and f[:2] == (800, 480) for f in frames)
+    tiles = slice(3 * 800 * 60, 3 * 800 * 270)  # rows of the Drive page's big tiles
+    assert first[2][tiles] != fed[2][tiles]  # new values drawn
+    assert fed[2] != link[2]  # another page
 
 
 @pytest.fixture(scope="module")

@@ -16,6 +16,7 @@ make                 # both builds into ~/.cache/voiture-ecu/medianav-build (BUI
 make run-hello       # MIPS build run in QEMU with emulated imports (run-selftest, run-probe, run-winprobe...)
 make key             # MIPS programs and probe.dat in BUILD/key, to copy to the root of the USB key
 make key HOOK=winprobe   # same, with winprobe.exe as ULC2_recovery.exe instead of dump.exe
+make key HOOK=dash       # the dashboard as ULC2_recovery.exe (every key also gets a demo values.txt)
 wine ~/.cache/voiture-ecu/medianav-build/desktop/hello.exe
 ```
 
@@ -48,10 +49,13 @@ Requirements: `clang-20`, `lld-20` (for `lld-link-20` and `llvm-dlltool-20`), `q
 | `src/probe.c`, `src/probe_registry.c` | Probe: system, folders, live registry, read and drawing timings (below) |
 | `src/dump.c` | Dump: inventory and copy of the unit's files to the USB key, live registry (below) |
 | `src/winprobe.c` | Window probe: the other programs' windows, the foreground, screen captures, a banner kept on top (below) |
+| `src/dash.c` | Dashboard: dCipher's values on five pages with a tab bar, from the values file next to it (below) |
+| `src/values.h`, `src/values.c` | Values file: format, the one list of keys (`VALUE_LIST`), the record reader |
 | `src/selftest.c`, `src/selftest_data.c` | No window: computes values that depend on every relocation kind and logs them, the expected lines being fixed by the source |
 | `tools/pelink.py` | COFF MIPS objects to PE executable |
 | `tools/coredll-528.txt` | Names exported by the unit's `COREDLL.dll` (5.2.8 ROM) |
 | `tools/cerun.py` | Runs a MIPS build in QEMU, imports answered in Python |
+| `tools/values_file.py` | Values file records: writes one, or rewrites a demo record in place at a given rate, in a file or a key image |
 | `desktop/*.def` | Exports used from `kernel32`, `user32`, `gdi32`, `advapi32`, `ntdll` for the desktop import libraries |
 | `vm/medianav.c` | QEMU machine `medianav` that boots the unit's kernel (GPL-2.0-or-later, built inside QEMU) |
 | `vm/mali_gp.c`, `vm/mali_gp.h` | Mali-200 GP vertex shader: VS command list, shader interpreter, varyings written (no QEMU dependency) |
@@ -149,6 +153,45 @@ It only observes the other programs: it imports no function that sends a message
 `ShowWindow`, `SetWindowPos`, `SetForegroundWindow` and `DestroyWindow` on its own windows only. The foreground
 is given back by destroying the panel, never by naming another window. Its files stay in its folder.
 
+## Dashboard (`dash.exe`)
+
+Five full-screen pages, Drive, Engine, Trip, Dynamics and Link, chosen by a tab bar at the bottom (six tabs of
+133 x 80 px, the last one, Exit, ends the program). Each page is a grid of tiles: label, value, unit, and the
+signal's status in `definitions.yaml` when it is not plain (`[unverified]`, `[unseen]`). The Link page shows what
+the dashboard measures (records per second, time since the last record, bad reads) and what the producer reports
+(`link_*` values). The header holds the page name, `DPF CLOGGED` in a red box when `dpf_warning` is 1, and the
+freshness of the values: `LIVE n/s`, `STALE ns` after 2 s without a new record (values greyed), `NO DATA ns` after
+5 s, `NO FILE` or `BAD FILE` before any readable record. Every state has its word; colour only repeats it.
+
+Every 100 ms it reads `values.txt`, next to the executable, with `FILE_FLAG_NO_BUFFERING`, so that CE goes back to
+the key; a record is shown when its sequence changes, and a record that does not parse is counted and skipped, the
+previous one staying on screen. It draws into an off-screen bitmap, then copies it to the window. It ends on Exit,
+or when its own file no longer answers (the key pulled out). Its log (`NAME.log`) has the start, the state changes,
+the tabs, the first read failures and one `seq` line every 50 records.
+
+Values file (`src/values.h`): one record of 1024 bytes, rewritten in place so that its sectors never move:
+
+```
+DCV1 <seq>
+<key> <value>          one line per value; keys from VALUE_LIST, unknown keys skipped
+END <seq> <sum>        sum of the bytes before "END", modulo 65536, 4 lowercase hex digits
+                       then newlines up to 1024 bytes
+```
+
+A record is taken only whole: same sequence in both lines, right sum, every line `key value` with a value of 1 to
+11 printable characters. Values are text, formatted by the producer; the dashboard does no arithmetic on them.
+
+```sh
+python3 -I tools/values_file.py write BUILD/key/values.txt                  # the demo's first record
+python3 -I tools/values_file.py feed run/values.txt --rate 10 --seconds 60  # next to desktop/dash.exe under Wine
+python3 -I tools/values_file.py feed key.img --offset $(python3 -I tools/values_file.py find key.img)
+```
+
+The last line rewrites the record inside a key image while the virtual unit has it plugged in.
+`tests/test_medianav_dash.py` checks the key list against `definitions.yaml`, the C reader (built for the host
+with AddressSanitizer) against the Python writer, and the program in `cerun.py` with the file changing between
+messages; `tests/test_medianav_vm.py` runs it from a key in the virtual unit while the host rewrites the record.
+
 ## GL test scenes (`gltest.exe`)
 
 For the virtual unit with `mali=on`, as `System\UpgradeManager.exe` on a small eMMC image. It loads the unit's
@@ -236,7 +279,9 @@ The program's windows come first in the Z order, topmost ones ahead. A visible w
 the scene's colour and `BitBlt` into a DIB section fills it with that colour. The run stops when the program
 shows, moves, destroys, gives the foreground to or sets a timer on a window that is not its own. Further
 conditions: `SetForegroundWindow` refused, no pixel read, `CreateDIBSection` or `BitBlt` failing, the program's
-own file gone after a number of `GetFileAttributesW` calls (the key pulled out).
+own file gone after a number of `GetFileAttributesW` calls (the key pulled out). `InvalidateRect` queues one `WM_PAINT`
+ahead of the script. `Conditions.changes` replaces or removes input files before a given message of the script,
+and `Conditions.tick_step` sets how far `GetTickCount` moves per call (16 ms by default).
 
 ```sh
 python3 -I tools/cerun.py BUILD/mips/hello.exe [--tap X,Y | --timer] [--module-path '\MD\hello.exe'] \

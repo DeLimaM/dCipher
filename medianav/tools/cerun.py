@@ -291,6 +291,9 @@ class Conditions:
     no_dib: bool = False  # CreateDIBSection fails
     blit_fails: bool = False  # BitBlt fails
     key_pulled_after: int | None = None  # the program's own file answers that many times, then the key is gone
+    # Input files replaced before the script message of that index (from 0) is delivered; None removes the file.
+    changes: dict[int, dict[str, bytes | None]] = field(default_factory=dict)
+    tick_step: int = 16  # milliseconds GetTickCount advances per call
     escapes: dict[int, int] = field(default_factory=dict)  # what ExtEscape returns by escape code; 0 for the others
     # Libraries that LoadLibraryW finds, by file name (any case), with their exports: what a call returns, or a
     # function of the emulated system and the call's argument words that returns it.
@@ -331,6 +334,7 @@ class FakeCE:
         self.windows: dict[int, Window] = {}
         self.queue: list[tuple[int | None, int, int, int]] = []
         self.scripted = False
+        self.delivered = 0  # script messages delivered so far
         self.timer_window = 0
         self.front = 0  # window of the program that has the foreground, 0 when another program has it
         self.enumerations = 0
@@ -424,7 +428,14 @@ class FakeCE:
     def GetMessageW(self, args):
         while not self.quit and self.queue:
             hwnd, message, wparam, lparam = self.queue.pop(0)
-            hwnd = self._target(message) if hwnd is None else hwnd
+            if hwnd is None:
+                for path, data in self.conditions.changes.get(self.delivered, {}).items():
+                    if data is None:
+                        self.inputs.pop(path, None)
+                    else:
+                        self.inputs[path] = data
+                self.delivered += 1
+                hwnd = self._target(message)
             if hwnd:
                 self.gdb.write(args[0], struct.pack("<IIIIIii", hwnd, message, wparam, lparam, self.tick, 0, 0))
                 return 0 if message == WM_QUIT else 1
@@ -597,6 +608,13 @@ class FakeCE:
         self.report.files.pop(path, None)
         self.inputs.pop(path, None)
         self.report.deleted.append(path)
+        return 1
+
+    def InvalidateRect(self, args):
+        """Queues one WM_PAINT for the window, ahead of the script, unless one is already waiting."""
+        window = self.own(args[0], "InvalidateRect")
+        if (window.handle, WM_PAINT, 0, 0) not in self.queue:
+            self.queue.insert(0, (window.handle, WM_PAINT, 0, 0))
         return 1
 
     def DispatchMessageW(self, args):
@@ -930,7 +948,7 @@ class FakeCE:
         return len(text)
 
     def GetTickCount(self, _args):
-        self.tick += 16
+        self.tick += self.conditions.tick_step
         return self.tick
 
     def wsprintfW(self, args):
@@ -991,7 +1009,6 @@ NEUTRAL = {
     "UpdateWindow": (1, 1),
     "TranslateMessage": (1, 0),
     "DefWindowProcW": (4, 0),
-    "InvalidateRect": (3, 1),
     "KillTimer": (2, 1),
     "EndPaint": (2, 1),
     "FillRect": (3, 1),
@@ -1014,6 +1031,7 @@ ARGUMENTS = {
     "RegisterClassW": 1,
     "CreateWindowExW": 12,
     "DestroyWindow": 1,
+    "InvalidateRect": 3,
     "GetMessageW": 4,
     "DispatchMessageW": 1,
     "PostQuitMessage": 1,

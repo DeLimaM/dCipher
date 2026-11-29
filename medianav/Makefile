@@ -4,7 +4,7 @@
 #   make key             programs and probe.dat gathered in BUILD/key, ready to copy to the root of the USB key;
 #                        the program named by HOOK (default dump) is also copied as ULC2_recovery.exe, the name
 #                        the unit's launcher starts: make key HOOK=winprobe; the programs of VM_PROGRAMS never go
-#                        on the key
+#                        on the key; values.txt holds one demo record for dash.exe
 # Output goes outside the synced tree: BUILD (default ~/.cache/voiture-ecu/medianav-build).
 # DEFINES adds compiler options, for a build with other constants (tests): make DEFINES=-DRUN_TICKS=30
 
@@ -14,7 +14,7 @@ LLD_LINK ?= lld-link-20
 DLLTOOL ?= llvm-dlltool-20
 PYTHON ?= python3
 
-UNIT_PROGRAMS := hello selftest probe dump winprobe
+UNIT_PROGRAMS := hello selftest probe dump winprobe dash
 # For the virtual unit only: micomtest writes MICOM items, which on the unit would reach the real microcontroller;
 # disktest checks the eMMC model with a large file; gltest renders through the unit's GPU libraries, not yet
 # tried next to the unit's own GPU clients.
@@ -26,6 +26,7 @@ COMMON := log
 EXTRA_selftest := selftest_data
 EXTRA_probe := probe_registry out
 EXTRA_dump := probe_registry out
+EXTRA_dash := values
 # Stack reserve of a program's main thread, instead of 64 KB. gltest's scenes run with 64 KB; 1 MB leaves room for
 # larger shaders, which the unit's GL library compiles at run time (nngnavi.exe, on the same library, reserves 2 MB).
 STACK_gltest := 0x100000
@@ -42,7 +43,7 @@ all: mips desktop
 mips: $(PROGRAMS:%=$(BUILD)/mips/%.exe)
 desktop: $(PROGRAMS:%=$(BUILD)/desktop/%.exe)
 
-HEADERS := include/wince.h src/app.h src/log.h src/out.h src/probe_registry.h
+HEADERS := include/wince.h src/app.h src/log.h src/out.h src/probe_registry.h src/values.h
 objects = $(addprefix $(BUILD)/$(1)/,$(addsuffix .obj,$(2) $(EXTRA_$(2)) $(COMMON)))
 
 .SECONDEXPANSION:
@@ -81,6 +82,7 @@ key: mips $(BUILD)/probe.dat
 	mkdir -p $(BUILD)/key
 	cp $(UNIT_PROGRAMS:%=$(BUILD)/mips/%.exe) $(BUILD)/probe.dat $(BUILD)/key/
 	cp $(BUILD)/mips/$(HOOK).exe $(BUILD)/key/ULC2_recovery.exe
+	$(PYTHON) -I tools/values_file.py write $(BUILD)/key/values.txt
 
 clean:
 	rm -rf $(BUILD)
