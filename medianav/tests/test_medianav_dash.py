@@ -6,6 +6,7 @@ between messages. The run in the virtual unit, from a USB key, is in test_median
 """
 
 import importlib.util
+import re
 import shutil
 import subprocess
 import sys
@@ -51,7 +52,7 @@ def test_keys_units_and_statuses_follow_the_signal_definitions():
 def test_header_constants_and_key_list():
     assert values_file.constants() == {"VALUES_SIZE": values_file.SIZE, "VALUE_CHARS": values_file.VALUE_CHARS}
     keys = values_file.KEYS
-    assert len(keys) == len(set(keys)) == 26
+    assert len(keys) == len(set(keys)) == 23
     assert all(len(key) <= 20 for key in keys)
 
 
@@ -99,6 +100,23 @@ def test_write_in_place_keeps_the_file_size_and_find_locates_the_record(tmp_path
     empty.write_bytes(bytes(1024))
     with pytest.raises(ValueError, match="no record"):
         values_file.find(empty)
+
+
+def test_write_without_values_gives_the_demo_record_and_find_prints_its_offset(tmp_path, capsys):
+    image = tmp_path / "key.img"
+    image.write_bytes(bytes(4096))
+    assert values_file.main(["write", str(image), "--offset", "2048"]) == 0
+    assert values_file.decode(image.read_bytes()[2048:]) == (1, values_file.demo(0, 10))
+    assert values_file.main(["find", str(image)]) == 0
+    assert capsys.readouterr().out.split() == ["2048"]
+
+
+def test_every_key_is_on_a_page():
+    source = (MEDIANAV / "src" / "dash.c").read_text(encoding="utf-8")
+    pages = source[source.index("static const Page pages[]") : source.index("_Static_assert")]
+    ids = re.findall(r'X\((\w+), "', (MEDIANAV / "src" / "values.h").read_text(encoding="utf-8"))
+    assert len(ids) == len(values_file.KEYS)
+    assert [name for name in ids if f"V_{name}" not in pages] == []
 
 
 def test_feed_rewrites_the_record_with_a_new_sequence(tmp_path, capsys):
@@ -240,6 +258,7 @@ def test_dash_pages_show_their_values_labels_and_units(dash):
     for value in ("9.5", "0.00", "40", "12.4", "57", "8350", "0.11", "1480", "Records", "Bad reads"):
         assert value in texts, value
     assert texts.count("[unverified]") == 3  # soot and regenerations on Engine, fuel in tank on Trip
+    assert texts.count("[unseen]") == 1  # DPF warning on Engine
     assert "°C" in texts and "L/100km" in texts
     assert any(text.startswith("LIVE ") for text in texts)
     assert "DPF CLOGGED" not in texts

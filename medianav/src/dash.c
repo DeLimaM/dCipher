@@ -45,13 +45,13 @@ enum { F_TITLE, F_TAB, F_TAB_SELECTED, F_LABEL, F_SMALL, F_HUGE, F_BIG, F_MEDIUM
 static const struct {
     short height;
     short weight;
-} font_specs[FONT_COUNT] = {{-30, FW_BOLD}, {-28, FW_NORMAL}, {-28, FW_BOLD}, {-22, FW_NORMAL},
+} font_specs[FONT_COUNT] = {{-30, FW_BOLD}, {-24, FW_NORMAL}, {-24, FW_BOLD}, {-22, FW_NORMAL},
                             {-18, FW_NORMAL}, {-96, FW_BOLD}, {-64, FW_BOLD}, {-44, FW_BOLD}};
 
 static const Page pages[] = {
     {L"Drive",
      {{220, F_HUGE, {V_FUEL_L100, V_BOOST_REL_BAR, V_COOLANT}}, {124, F_MEDIUM, {V_TRIP_KM, V_TRIP_L100, V_SPEED}}}},
-    {L"Engine", {{172, F_BIG, {V_COOLANT, V_INTAKE_TEMP, V_BATTERY}}, {172, F_BIG, {V_RPM, V_SOOT, V_REGEN_OK}}}},
+    {L"Engine", {{172, F_BIG, {V_COOLANT, V_INTAKE_TEMP, V_BATTERY}}, {172, F_BIG, {V_SOOT, V_REGEN_OK, V_DPF_WARNING}}}},
     {L"Trip",
      {{172, F_BIG, {V_TRIP_KM, V_TRIP_FUEL, V_TRIP_L100}},
       {172, F_BIG, {V_TRIP_AVG_SPEED, V_FUEL_LEVEL, V_OIL_DRAIN}}}},

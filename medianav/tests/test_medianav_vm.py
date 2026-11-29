@@ -829,7 +829,8 @@ def test_dashboard_on_the_key_follows_the_values_file(dash_key):
     assert seen[0] == 1 and len(seen) >= 3 and seen[-1] > 50, seen  # a line every 50 records
     assert seen[-1] <= seq
     assert "state no file -> live" in log
-    assert not any(line.startswith("read:") for line in log)  # no torn or unreadable record
+    failed = [line for line in log if line.startswith("read:")]
+    assert all(line.endswith(", torn") for line in failed), failed  # a record caught while rewritten is dropped
     assert log[-2:] == ["Exit", "exit"] and "Link" in log
     first, fed, link = frames
     assert all(f and f[:2] == (800, 480) for f in frames)

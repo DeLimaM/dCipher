@@ -13,7 +13,8 @@
  * printable ASCII characters without spaces, already formatted by the producer ("6.4", "-0.12", "1"); a value the
  * producer does not have is left out.
  *
- * VALUE_LIST is the one list of keys: tools/values_file.py reads it from this file to write records.
+ * VALUE_LIST is the one list of keys, each shown on a page of dash.c: tools/values_file.py reads it from this file
+ * to write records.
  */
 #ifndef VALUES_H
 #define VALUES_H
@@ -35,10 +36,7 @@
     X(BOOST_REL_BAR, "boost_rel_bar", L"Boost", L"bar", STATUS_OK)                                                 \
     X(COOLANT, "coolant_can", L"Coolant", L"°C", STATUS_OK)                                                   \
     X(SPEED, "speed_can", L"Speed", L"km/h", STATUS_OK)                                                            \
-    X(RPM, "rpm_can", L"Engine speed", L"rpm", STATUS_OK)                                                          \
     X(INTAKE_TEMP, "intake_temp", L"Intake air", L"°C", STATUS_OK)                                            \
-    X(ENGINE_AIR_TEMP, "engine_air_temp", L"Engine air", L"°C", STATUS_OK)                                    \
-    X(AMBIENT, "ambient_can", L"Outside", L"°C", STATUS_OK)                                                   \
     X(BATTERY, "battery", L"Battery", L"V", STATUS_OK)                                                             \
     X(SOOT, "soot_g", L"DPF soot", L"g", STATUS_UNVERIFIED)                                                        \
     X(REGEN_OK, "regen_ok", L"DPF regenerations", L"", STATUS_UNVERIFIED)                                          \

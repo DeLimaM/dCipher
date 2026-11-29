@@ -3,9 +3,11 @@
     python3 -I tools/values_file.py write FILE [--seq N] [key=value ...]
     python3 -I tools/values_file.py feed FILE [--rate 10] [--seconds 60] [--offset BYTES]
 
+    python3 -I tools/values_file.py find KEY_IMAGE
+
 `write` writes one record. `feed` rewrites a demo record at the given rate, in place (same bytes, same sectors),
 into a plain file or, with --offset, into a disk image at that byte offset: the file's data in the USB key image of
-the VM. --find KEY_IMAGE prints the offset of the record already written in an image.
+the VM. `find` prints the offset of the record already written in an image.
 """
 
 from __future__ import annotations
@@ -75,7 +77,6 @@ def demo(step: int, rate: int) -> dict[str, str]:
     t = step * 1000 // rate  # ms
     phase = t % 60000
     speed = phase * 90 // 20000 if phase < 20000 else 90 if phase < 40000 else (60000 - phase) * 90 // 20000
-    rpm = 800 + speed * 25
     boost = speed * 10 // 9 if phase < 20000 else 15  # hundredths of a bar
     fuel = 0 if phase >= 40000 else 95 - speed // 2 if phase < 20000 else 48  # tenths of L/100km
     trip_m = t * 25 // 1000  # about 90 km/h on average
@@ -84,10 +85,7 @@ def demo(step: int, rate: int) -> dict[str, str]:
         "boost_rel_bar": f"{boost // 100}.{boost % 100:02d}",
         "coolant_can": str(min(40 + t // 2000, 88)),
         "speed_can": str(speed),
-        "rpm_can": str(rpm),
         "intake_temp": "24",
-        "engine_air_temp": "31",
-        "ambient_can": "9",
         "battery": f"14.{1 + step % 2}",
         "soot_g": "12.4",
         "regen_ok": "57",
