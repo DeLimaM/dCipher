@@ -407,12 +407,13 @@ def test_key_leaves_out_the_virtual_unit_programs(tmp_path):
     copies = [line for line in output.splitlines() if line.startswith("cp ")]
     assert copies and all("micomtest" not in line for line in copies)
     assert any("winprobe.exe" in line for line in copies)
+    assert any("values_file.py write" in line and "values.txt" in line for line in output.splitlines())
     refused = subprocess.run([*dry, "HOOK=micomtest"], check=False, capture_output=True, text=True)
     assert refused.returncode != 0
     assert "HOOK=micomtest is not one of UNIT_PROGRAMS" in refused.stderr
 
 
-@pytest.mark.parametrize("program", ["hello", "selftest", "probe", "dump", "winprobe", "gltest"])
+@pytest.mark.parametrize("program", ["hello", "selftest", "probe", "dump", "winprobe", "dash", "gltest"])
 def test_real_program_links_against_the_unit_coredll(built, program):
     image = (built / "mips" / f"{program}.exe").read_bytes()
     loaded = cerun.load_pe(image)
