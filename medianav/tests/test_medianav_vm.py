@@ -839,6 +839,71 @@ def test_dashboard_on_the_key_follows_the_values_file(dash_key):
     assert fed[2] != link[2]  # another page
 
 
+WAVESHARE = VM.parent / "waveshare"
+
+
+@pytest.fixture(scope="module", params=[False, True], ids=["writable", "read-only"])
+def keydisk_dash(request, tmp_path_factory):
+    """Boots with the key disk of the Waveshare board (waveshare/core) served over NBD by keydisk_host, dash.exe
+    as its program and the board's demo record changing ten times a second; the dashboard's log is copied out of
+    the overlay after each write. Writable: runs until the log has three `seq` lines (a
+    line every 50 records). Read only: the export is
+    write protected, runs 30 s. Returns the log lines, the server's output and QEMU's error output."""
+    if not (DASH.is_file() and shutil.which("clang-20")):
+        pytest.skip("dash.exe MIPS build or clang-20 missing")
+    read_only = request.param
+    work = tmp_path_factory.mktemp("medianav-keydisk")
+    host = work / "keydisk_host"
+    sources = [WAVESHARE / "core" / "keydisk.c", WAVESHARE / "core" / "record.c", WAVESHARE / "host" / "keydisk_host.c"]
+    subprocess.run(["clang-20", "-O1", f"-I{WAVESHARE / 'core'}", *map(str, sources), "-o", str(host)], check=True)
+    sock = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / f"medianav-keydisk-{os.getpid()}.sock"
+    log = work / "dash.log"
+    options = ["--read-only"] if read_only else ["--file", f"ULC2_recovery.log={log}"]
+    with open(work / "serve.out", "w") as out:
+        server = subprocess.Popen([str(host), "serve", str(DASH), str(sock), *options], stdout=out, stderr=out)
+    deadline = time.monotonic() + 10
+    while not sock.exists() and server.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.1)
+    drive = f"if=none,id=key,format=raw,file=nbd+unix:///?socket={sock}" + (",readonly=on" if read_only else "")
+    command = qemu_command(work, "-drive", drive, "-device", "usb-storage,bus=ehci.0,drive=key")
+    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    text = lambda: log.read_text(errors="replace") if log.exists() else ""  # noqa: E731
+    try:
+        wait_for(qemu, lambda: "Start Recovery application" in serial_text(work), BOOT_TIMEOUT)
+        if read_only:
+            wait_for(qemu, lambda: False, 30)
+        else:
+            wait_for(qemu, lambda: len(re.findall(r" seq \d+", text())) >= 3, BOOT_TIMEOUT + PROGRAM_TIMEOUT)
+    finally:
+        stderr = stop(qemu)
+        server.wait(timeout=20)
+        sock.unlink(missing_ok=True)
+    lines = [line.split(" ", 1)[1] for line in text().replace("\r", "").splitlines()]
+    return read_only, lines, (work / "serve.out").read_text().splitlines(), serial_text(work), stderr
+
+
+def test_dashboard_reads_the_board_record_from_the_built_key_disk(keydisk_dash):
+    """The launcher starts dash.exe from the disk built sector by sector; each tick reads a whole record (frozen by
+    its first sector), so no read fails. CE writes only its log: the first FAT sector of each copy, the root
+    folder and the log's data, all kept in the overlay. Write protected, it still starts and reads, and writes
+    nothing."""
+    read_only, log, served, serial, stderr = keydisk_dash
+    assert "Start Recovery application" in serial, f"qemu: {stderr}; server: {served[-3:]}"
+    words = served[-1].split()
+    counters = dict(zip(words[::2], words[1::2], strict=True))
+    assert int(counters["record_reads"]) > 100, served[-1]
+    assert counters["dropped_writes"] == "0" and counters["failed_writes"] == "0"
+    written = {int(line.split()[1]) for line in served if line.startswith("write ")}
+    if read_only:
+        assert counters["writes"] == "0" and not written and log == []
+        return
+    assert {2080, 2600, 3120} <= written and len(written) <= 6, written
+    assert "window created, off-screen drawing" in log and "state no file -> live" in log, log
+    seen = [int(line.split()[1]) for line in log if line.startswith("seq ")]
+    assert len(seen) >= 3 and seen == sorted(seen) and seen[-1] - seen[0] >= 100, seen
+    assert not [line for line in log if line.startswith("read:")], log
+
+
 @pytest.fixture(scope="module")
 def micom_exchange(tmp_path_factory):
     """Boots with micom=on and a table, and micomtest.exe as \\Storage Card\\System\\UpgradeManager.exe; returns its
