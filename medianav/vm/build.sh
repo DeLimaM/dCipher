@@ -2,8 +2,9 @@
 # Adds the MediaNav machine to a QEMU source tree and builds qemu-system-mipsel.
 #   vm/build.sh [QEMU_SRC [QEMU_BUILD]]
 # Defaults: ~/.cache/voiture-ecu/qemu-src (QEMU 8.2.2 release) and ~/.cache/voiture-ecu/qemu-build.
-# The build directory is configured on first use, and again when it lacks the display options: mipsel-softmmu
-# only, no optional features but pixman, PNG and VNC (screen dumps and a live view of the LCD).
+# The build directory is configured on first use, and again when it lacks an option asked for: mipsel-softmmu
+# only, no optional features but pixman, PNG and VNC (screen dumps and a live view of the LCD), and libusb when
+# its development package is installed (usb-host: a real USB device handed to the virtual unit).
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -36,9 +37,14 @@ fi
 grep -q 'CONFIG_MEDIANAV' "$src/configs/devices/mipsel-softmmu/default.mak" ||
     printf 'CONFIG_MEDIANAV=y\n' >> "$src/configs/devices/mipsel-softmmu/default.mak"
 
-if [ ! -f "$build/build.ninja" ] || ! grep -q '^#define CONFIG_VNC$' "$build/config-host.h"; then
+libusb=
+pkg-config --exists libusb-1.0 2>/dev/null && libusb=--enable-libusb
+if [ ! -f "$build/build.ninja" ] || ! grep -q '^#define CONFIG_VNC$' "$build/config-host.h" ||
+    { [ -n "$libusb" ] && ! grep -q '^#define CONFIG_USB_LIBUSB$' "$build/config-host.h"; }; then
     mkdir -p "$build"
+    # shellcheck disable=SC2086
     (cd "$build" && "$src/configure" --target-list=mipsel-softmmu --without-default-features --enable-tcg \
-        --enable-fdt=internal --enable-pixman --enable-png --enable-vnc --disable-docs --disable-tools --disable-werror)
+        --enable-fdt=internal --enable-pixman --enable-png --enable-vnc $libusb --disable-docs --disable-tools \
+        --disable-werror)
 fi
 ninja -C "$build" qemu-system-mipsel
