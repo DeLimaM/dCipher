@@ -9,9 +9,9 @@ endif()
 set(embedded "${CMAKE_CURRENT_BINARY_DIR}/dash.exe")
 configure_file("${DASH_EXE}" "${embedded}" COPYONLY)
 
-idf_component_register(SRCS "main.c" "usb_descriptors.c" "../core/keydisk.c" "../core/record.c"
+idf_component_register(SRCS "main.c" "usb_descriptors.c" "../core/keydisk.c" "../core/probe.c" "../core/record.c"
                        INCLUDE_DIRS "." "../core"
-                       PRIV_REQUIRES tinyusb esp_timer esp_hw_support heap freertos log
+                       PRIV_REQUIRES tinyusb esp_timer esp_hw_support heap freertos log nvs_flash
                        EMBED_FILES "${embedded}"
                        # The descriptor callbacks are only referenced from TinyUSB, linked after main.
                        WHOLE_ARCHIVE)

@@ -855,12 +855,14 @@ def keydisk_dash(request, tmp_path_factory):
     mode = request.param
     work = tmp_path_factory.mktemp("medianav-keydisk")
     host = work / "keydisk_host"
-    sources = [WAVESHARE / "core" / "keydisk.c", WAVESHARE / "core" / "record.c", WAVESHARE / "host" / "keydisk_host.c"]
+    sources = [WAVESHARE / "core" / name for name in ("keydisk.c", "probe.c", "record.c")] + [
+        WAVESHARE / "host" / "keydisk_host.c"
+    ]
     subprocess.run(["clang-20", "-O1", f"-I{WAVESHARE / 'core'}", *map(str, sources), "-o", str(host)], check=True)
     sock = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / f"medianav-keydisk-{os.getpid()}.sock"
-    log, screen = work / "dash.log", work / "screen.ppm"
+    log, screen, report = work / "dash.log", work / "screen.ppm", work / "report.txt"
     options = {
-        "writable": ["--file", f"ULC2_recovery.log={log}"],
+        "writable": ["--file", f"ULC2_recovery.log={log}", "--file", f"report.txt={report}"],
         "read-only": ["--read-only"],
         "full": ["--slots", "1", "--file", f"ULC2_recovery.log={log}"],
     }[mode]
@@ -898,7 +900,8 @@ def keydisk_dash(request, tmp_path_factory):
         server.wait(timeout=20)
         sock.unlink(missing_ok=True)
     lines = [line.split(" ", 1)[1] for line in text().replace("\r", "").splitlines() if " " in line]
-    return mode, lines, (work / "serve.out").read_text().splitlines(), serial_text(work), frames, stderr
+    served = (work / "serve.out").read_text().splitlines()
+    return mode, lines, served, serial_text(work), frames, stderr, report.read_text() if report.exists() else ""
 
 
 def test_dashboard_reads_the_board_record_from_the_built_key_disk(keydisk_dash):
@@ -907,7 +910,7 @@ def test_dashboard_reads_the_board_record_from_the_built_key_disk(keydisk_dash):
     folder and the log's data, all kept in the overlay. Write protected, it still starts and reads, and writes
     nothing. With the overlay full, the first failed write of the log stops dash.exe before it reads the record or
     draws: the reason the board shows the key write protected when it has no overlay."""
-    mode, log, served, serial, frames, stderr = keydisk_dash
+    mode, log, served, serial, frames, stderr, _ = keydisk_dash
     assert "Start Recovery application" in serial, f"qemu: {stderr}; server: {served[-3:]}"
     words = served[-1].split()
     counters = dict(zip(words[::2], words[1::2], strict=True))
@@ -927,6 +930,20 @@ def test_dashboard_reads_the_board_record_from_the_built_key_disk(keydisk_dash):
     seen = [int(line.split()[1]) for line in log if line.startswith("seq ")]
     assert len(seen) >= 3 and seen == sorted(seen) and seen[-1] - seen[0] >= 100, seen
     assert not [line for line in log if line.startswith("read:")], log
+
+
+def test_board_probe_follows_the_dashboard_reads_and_log(keydisk_dash):
+    """The probe's report as the board would show it after a run: the record reads it counted, and the dashboard's
+    log read back from the overlay, its last seq line the one copied out."""
+    mode, log, _, _, _, _, report = keydisk_dash
+    if mode != "writable":
+        pytest.skip("the report is taken in the writable run")
+    assert "-- session 1 (this power on) --" in report, report
+    reads = int(re.search(r"record: (\d+) reads", report).group(1))
+    seq_lines = [line for line in log if line.startswith("seq ")]
+    assert reads > 100 and "dashboard read failures 0" in report and "over 500 ms" in report, report
+    found = re.search(r"seq lines (\d+) \(last seq (\d+)\)", report)
+    assert int(found.group(1)) == len(seq_lines) and found.group(2) == seq_lines[-1].split()[1], report
 
 
 @pytest.fixture(scope="module")
