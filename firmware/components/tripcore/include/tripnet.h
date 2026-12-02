@@ -57,6 +57,10 @@ uint32_t tn_scan_interval(const tn_inputs_t *in);
  * are set aside, nor while the MediaNav key is present. */
 bool tn_known_recheck_due(uint64_t last_scan_ms, uint64_t now_ms, bool known_set_aside, bool key_present);
 void tn_scan_done(tn_t *n, uint64_t now_ms);
+/* Sleep held back while a session with the NAS lasts (ts_hold, tripsleep.h): archive sectors left to send, over any
+ * link, the phone hotspot included; a firmware image waiting to be installed, over a known Wi-Fi only (the hotspot is
+ * metered and the image is not downloaded there). */
+bool tn_hold_sleep(bool via_hotspot, bool image_waiting, uint32_t unsent);
 /* A capture just closed: scan right away, the ignition can be turned off any moment. */
 void tn_scan_request(tn_t *n);
 

@@ -167,6 +167,17 @@ static void test_parse_time(void)
     CHECK(!tn_parse_now_ms("{\"now_ms\": 99999999999999999999999}", &v)); /* exceeds 64 bits */
 }
 
+static void test_sleep_hold(void)
+{
+    CHECK(!tn_hold_sleep(false, false, 0)); /* nothing left: sleep as usual */
+    CHECK(!tn_hold_sleep(true, false, 0));
+    CHECK(tn_hold_sleep(false, false, 1)); /* sectors left: held, known Wi-Fi or hotspot */
+    CHECK(tn_hold_sleep(true, false, 4293));
+    CHECK(tn_hold_sleep(false, true, 0)); /* image waiting: known Wi-Fi only */
+    CHECK(!tn_hold_sleep(true, true, 0));
+    CHECK(tn_hold_sleep(true, true, 1));
+}
+
 static void test_hotspot_decisions(void)
 {
     tn_t n;
@@ -774,6 +785,7 @@ int main(void)
     test_net_decisions();
     test_parse_time();
     test_hotspot_decisions();
+    test_sleep_hold();
     test_reset_reason();
     test_archive_ack();
     test_led_rgb();
