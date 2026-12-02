@@ -12,8 +12,8 @@ typedef void (*sleep_prepare_t)(void);
 void sleep_mode_start(sleep_prepare_t prepare);
 /* XS: sleep requested right away, computer plugged in or not (tests). No effect with the engine running. */
 void sleep_mode_force(void);
-/* A firmware image waits to be installed, over a link that holds: sleep delayed while true, within the limit of
- * ts_hold (tripsleep.h). Set by the network task. */
+/* Session with the NAS still busy (archive sectors to send, image to install: tn_hold_sleep), over a link that holds:
+ * sleep delayed while true, within the limit of ts_hold (tripsleep.h). Set by the network task. */
 void sleep_mode_hold(bool hold);
 /* XV: "XV <mV> <state>" then the report of the previous sleep, kept in RTC memory across the restart. */
 size_t sleep_mode_report(char *out, size_t size);

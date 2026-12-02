@@ -438,7 +438,7 @@ static void post_status(const char *progress)
 
 /* While the link holds: the archive, from the oldest sector to the newest, then following the current capture.
  * True if the link did not fail. */
-static bool drain(bool via_hotspot, bool tunnel)
+static bool drain(bool via_hotspot, bool tunnel, bool image_waiting)
 {
     uint32_t fails = 0, done = 0, total = 0;
     uint64_t status_at = 0, known_checked_at = am_now_ms();
@@ -455,6 +455,7 @@ static bool drain(bool via_hotspot, bool tunnel)
         }
         uint32_t waiting = archive_waiting(t), sent = 0;
         bool ok = true;
+        sleep_mode_hold(tn_hold_sleep(via_hotspot, image_waiting, waiting));
         if (waiting > 0) {
             total = done + waiting > total ? done + waiting : total;
             /* Nothing behind during a capture: live, not catching up. */
@@ -526,10 +527,11 @@ static bool link_session(const auto_network_t *net, bool via_hotspot)
     if (ok) {
         fetch_plan();
         fetch_config();
-        /* An image to install holds sleep back while this link lasts: over a known Wi-Fi only, like the installation. */
-        sleep_mode_hold(!via_hotspot && ota_peek(client_for));
+        /* An image to install, over a known Wi-Fi only like the installation, holds sleep back while this link lasts;
+         * so do the sectors left to send, over any link (tn_hold_sleep). */
+        bool image_waiting = !via_hotspot && ota_peek(client_for);
         if (!settings_restart_due(via_hotspot)) {
-            ok = drain(via_hotspot, tunnel);
+            ok = drain(via_hotspot, tunnel, image_waiting);
         }
         sleep_mode_hold(false);
     }
