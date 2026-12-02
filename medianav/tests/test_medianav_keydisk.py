@@ -153,7 +153,7 @@ def test_image_holds_the_program_and_a_record(host, image):
         check=True,
     ).stdout
     assert "ULC2_recovery.exe" in listing and "values   txt" in listing and "DCIPHER" in listing
-    assert re.search(r"report\s+txt\s+8192", listing), listing
+    assert re.search(r"report\s+txt\s+12288", listing), listing
     copy = work / "copy.exe"
     subprocess.run(
         ["mcopy", "-n", "-i", f"{image}@@{PART_START * SECTOR}", "::/ULC2_recovery.exe", str(copy)],
@@ -175,7 +175,7 @@ def test_image_holds_the_program_and_a_record(host, image):
         env=MTOOLS_ENV,
         check=True,
     ).stdout
-    assert len(report) == 8192 and report.startswith(b"dCipher MediaNav key") and report.endswith(b" \n")
+    assert len(report) == 12288 and report.startswith(b"dCipher MediaNav key") and report.endswith(b" \n")
     assert b"record: never read" in report and b"dashboard log: none" in report
 
 
@@ -320,7 +320,7 @@ def test_orphan_long_name_parts_and_a_full_root_cluster(script):
     assert script.file("missing.txt") == -4
 
 
-REPORT_SECTORS = 16
+REPORT_SECTORS = 24
 
 
 def report_text(script, lba):
@@ -404,6 +404,47 @@ def test_probe_reads_the_dashboard_log_from_the_overlay(host, image, tmp_path):
     s.close()
 
 
+LINK_FIELDS = "6 1 7200 3 860000 2 120 4 1 0 0 0 180 600123 1 40"
+
+
+def test_probe_reports_the_link_with_the_wican(host, script):
+    lba = record_lba(host[1].stat().st_size) + 2
+    text = section(report_text(script, lba), 1)
+    assert "link: key 00:00:00:00:00:00, channel 0 searching, searches 0, sweeps 0" in text
+    assert "link: nothing received (bad 0)" in text
+    assert script.ask("pk 1 2 3") == "bad command"
+    assert script.ask(f"pk {LINK_FIELDS}") == "ok"
+    text = section(report_text(script, lba), 1)
+    assert "link: key 02:00:00:00:00:01, channel 6 locked, searches 1, sweeps 40" in text
+    assert (
+        "link: 7200 packets (3 probes), 860000 frames, last at 600.1 s, longest gap 180 ms; lost 2 packets, "
+        "120 frames (plus 4 during a save); WiCAN restarts 1, stale 0, bad 0, queue full 0"
+    ) in text
+    assert script.ask("pn") == "ok"  # kept with the session
+    assert "link: 7200 packets" in section(report_text(script, lba), 1)
+
+
+def test_report_holds_eight_full_sessions(host, image, tmp_path):
+    """Every session with its reads, USB events, link and a full log tail: none is cut, the oldest included."""
+    s = Script(host, slots=64)
+    lba = record_lba(host[1].stat().st_size) + 2
+    lines = [b"%d seq %d" % (100000 + i, 1000000 + i) for i in range(40)]
+    write_log(host, image, tmp_path, s, b"\r\n".join(lines) + b"\r\n")
+    for _ in range(8):
+        for ms in range(0, 2000, 100):
+            s.ask(f"pr {ms} {ms // 100 + 1}")
+        for event, ms in [(0, 1), (1, 2), (2, 3), (3, 4)]:
+            s.ask(f"pu {event} {ms}")
+        s.ask("ps 5 6")
+        assert s.ask("pl") == "ok" and s.ask(f"pk {LINK_FIELDS}") == "ok"
+        s.ask("pn")
+    report = report_text(s, lba)
+    assert report.count("-- session") == 9
+    oldest = section(report, 1)
+    assert oldest.count("link: ") == 2 and oldest.rstrip().endswith(lines[-1].decode())
+    s.close()
+
+
 def test_report_keeps_sessions_and_its_first_sector_freezes_it(host, script):
     lba = record_lba(host[1].stat().st_size) + 2
     script.ask("pr 100 2")
@@ -437,7 +478,7 @@ def test_report_is_cut_to_its_size(host, script):
         script.ask("ps 5 6")
         script.ask("pn")
     data = b"".join(script.read(lba + i) for i in range(REPORT_SECTORS))
-    assert len(data) == 8192 and data.endswith(b"\n") and b"\x00" not in data
+    assert len(data) == 12288 and data.endswith(b"\n") and b"\x00" not in data
 
 
 class Nbd:

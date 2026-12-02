@@ -78,6 +78,10 @@ state of the cable (3 s absent, then 1 s present): no restart loop.
   3 minutes of the capture (a hotspot is only visible briefly), then every 15 s. Connected to the hotspot, the board
   looks for a known network every 30 s and joins it as soon as it appears, capture in progress or not (arriving
   home), unless known networks are set aside.
+- **No scan at all while the MediaNav key acknowledges the raw bus** (`medianav_link.h`, NAS setting `medianav`): a
+  scan leaves the radio's channel for seconds. A link already open stays open; once the key is off (ignition off),
+  the scans above resume and the archive goes to the NAS. A trip without any connection is dated by the NAS from the
+  board's uptime (same boot) or the vehicle clock.
 - On every connection: time (`GET /api/health`), polling list, settings (`GET /api/config`, next section), then the archive **from the oldest sector to the
   newest** (`PUT /api/archive`, chunks of 16 sectors through the tunnel, 64 directly, SHA-256 hash; marked as sent only when the
   NAS returns the same one; body in one write, TCP send buffer of 16 KiB in `sdkconfig.defaults`). Once caught up during a capture, sectors go out as they come, once per second: that is

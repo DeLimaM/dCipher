@@ -37,6 +37,7 @@ typedef struct {
     bool hotspot_ready;          /* phone hotspot and Tailscale configured */
     bool known_set_aside;        /* a session over a known network failed less than TN_KNOWN_RETRY_MS ago */
     uint32_t capture_elapsed_ms; /* since the start of the open capture */
+    bool key_present;            /* the MediaNav key acknowledges the raw bus (buslink.h): the radio is its own */
 } tn_inputs_t;
 
 typedef struct {
@@ -47,12 +48,14 @@ typedef struct {
 void tn_init(tn_t *n);
 /* Is there a reason to connect: capture in progress, sectors to send, status to report, time to get? */
 bool tn_wants_connection(const tn_inputs_t *in);
+/* Never while the MediaNav key is present: a scan leaves the channel for seconds and the dashboard goes stale. Once
+ * the key is off (ignition off), the usual delays apply. */
 bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms);
 /* Delay between two scans: short at the start of a capture if the phone hotspot is configured. */
 uint32_t tn_scan_interval(const tn_inputs_t *in);
 /* Connected to the phone hotspot: is it time to look for a known network to replace it? Never while known networks
- * are set aside. */
-bool tn_known_recheck_due(uint64_t last_scan_ms, uint64_t now_ms, bool known_set_aside);
+ * are set aside, nor while the MediaNav key is present. */
+bool tn_known_recheck_due(uint64_t last_scan_ms, uint64_t now_ms, bool known_set_aside, bool key_present);
 void tn_scan_done(tn_t *n, uint64_t now_ms);
 /* A capture just closed: scan right away, the ignition can be turned off any moment. */
 void tn_scan_request(tn_t *n);

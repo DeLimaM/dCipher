@@ -38,7 +38,7 @@ bool tn_wants_connection(const tn_inputs_t *in)
 
 bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms)
 {
-    if (!tn_wants_connection(in)) {
+    if (!tn_wants_connection(in) || in->key_present) {
         return false;
     }
     return !n->scanned || now_ms - n->last_scan_ms >= tn_scan_interval(in);
@@ -52,9 +52,9 @@ uint32_t tn_scan_interval(const tn_inputs_t *in)
     return TN_SCAN_INTERVAL_MS;
 }
 
-bool tn_known_recheck_due(uint64_t last_scan_ms, uint64_t now_ms, bool known_set_aside)
+bool tn_known_recheck_due(uint64_t last_scan_ms, uint64_t now_ms, bool known_set_aside, bool key_present)
 {
-    return !known_set_aside && now_ms - last_scan_ms >= TN_SCAN_INTERVAL_MS;
+    return !known_set_aside && !key_present && now_ms - last_scan_ms >= TN_SCAN_INTERVAL_MS;
 }
 
 void tn_scan_done(tn_t *n, uint64_t now_ms)

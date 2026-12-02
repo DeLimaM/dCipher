@@ -1,8 +1,9 @@
 /*
  * Board settings served by the NAS (GET /api/config?format=text), in plain C (also built on the host).
  *
- * The NAS supplies what may change without flashing: extra known Wi-Fi networks, the phone hotspot, Tailscale and
- * whether polling is wanted. The bootstrap written by tools/provision.py (first network, NAS address, token) stays in
+ * The NAS supplies what may change without flashing: extra known Wi-Fi networks, the phone hotspot, Tailscale,
+ * whether polling is wanted, and the MediaNav key (its station MAC; the secret holds ESP-NOW's primary master key, then
+ * the key's local master key). The bootstrap written by tools/provision.py (first network, NAS address, token) stays in
  * NVS and is never replaced: a mistake on the NAS cannot cut the board off from it. Text format, one directive per
  * line, strings in hexadecimal (an SSID or a password may hold spaces or any byte):
  *   dcipher-config 1
@@ -11,6 +12,7 @@
  *   hotspot <ssid hex> <password hex>   (with tailnet, or neither)
  *   tailnet <NAS url on the tailnet hex> <auth key hex>
  *   poll <0 or 1>
+ *   medianav <MAC hex, 6 bytes> <secret hex, 32 bytes>   the MediaNav key the raw bus goes to over ESP-NOW
  *   end <number of wifi lines>
  * Unknown directives are ignored (added by a newer NAS). The settings are kept in NVS and take effect at the next boot:
  * received over a known Wi-Fi, the board restarts right away to apply them (tcfg_restart_check).
@@ -28,6 +30,8 @@
 #define TCFG_PASS_SIZE 65u
 #define TCFG_URL_SIZE 96u
 #define TCFG_KEY_SIZE 128u
+#define TCFG_MAC_SIZE 6u
+#define TCFG_SECRET_SIZE 32u
 
 typedef struct {
     char ssid[TN_SSID_SIZE];
@@ -45,6 +49,9 @@ typedef struct {
     char ts_url[TCFG_URL_SIZE];
     char ts_key[TCFG_KEY_SIZE];
     tcfg_poll_t poll;
+    bool has_medianav;
+    uint8_t medianav_mac[TCFG_MAC_SIZE];
+    uint8_t medianav_secret[TCFG_SECRET_SIZE];
 } tcfg_t;
 
 /* False if a line is missing, malformed or out of bounds; *out is only filled if everything passes. */

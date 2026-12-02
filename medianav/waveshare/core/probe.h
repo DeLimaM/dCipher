@@ -6,6 +6,8 @@
  * - USB events: mount, unmount, suspend, resume.
  * - The dashboard's log (ULC2_recovery.log), as the unit left it in the overlay: its "seq" and "read:" lines.
  * - The board's own saves to flash, which stall the key: an interval that spans one is counted apart.
+ * - The raw bus received from the WiCAN over ESP-NOW (firmware/components/buslink): a snapshot of the receiver's
+ *   counters, given by the board.
  *
  * The P3 criterion of the drive: PROBE_RUN_MS of reads with no interval over PROBE_LIMIT_MS, and no "read:" line
  * in the dashboard's log.
@@ -18,12 +20,24 @@
 
 #include <stdint.h>
 
-#define PROBE_VERSION 1
+#define PROBE_VERSION 2
 #define PROBE_LIMIT_MS 500u
 #define PROBE_RUN_MS 600000u
 #define PROBE_TAIL 160
 /* Intervals between reads: up to 150, 250, 500, 1000 ms, and longer. */
 #define PROBE_BUCKETS 5
+
+/* The link with the WiCAN, as the board's receiver counts it (buslink.h: bl_rx_t, bl_scan_t). */
+typedef struct {
+    uint8_t mac[6]; /* the key's station MAC: the WiCAN sends to it */
+    uint8_t channel;
+    uint8_t locked;
+    uint32_t packets, probes, frames;
+    uint32_t lost_packets, lost_frames, lost_frames_saving;
+    uint32_t restarts, stale, bad, queue_full;
+    uint32_t gap_max_ms, last_packet_ms;
+    uint32_t searches, sweeps;
+} probe_link;
 
 typedef struct {
     uint32_t version;
@@ -50,6 +64,7 @@ typedef struct {
     uint32_t log_bytes, log_lines, log_seq_lines, log_read_failures, log_states, log_starts, log_last_seq;
     uint32_t log_tail_len;
     char log_tail[PROBE_TAIL];
+    probe_link link;
 } probe_stats;
 
 enum { PROBE_MOUNT, PROBE_UNMOUNT, PROBE_SUSPEND, PROBE_RESUME };
@@ -66,6 +81,9 @@ void probe_saved(probe_stats *p, uint32_t start_ms, uint32_t end_ms);
 
 /* The whole log file as it stands (`size` bytes); counts start again from it. */
 void probe_log(probe_stats *p, const uint8_t *log, uint32_t size);
+
+/* The link's counters as they stand. */
+void probe_set_link(probe_stats *p, const probe_link *link);
 
 /* 1 when the session meets the P3 criterion. */
 int probe_met(const probe_stats *p);

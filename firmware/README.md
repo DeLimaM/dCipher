@@ -16,10 +16,12 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 | `components/slcan/` | slcan protocol + read-only guard, plain C without ESP-IDF |
 | `components/tripcore/` | Captures and polling list (`tripcore`), network and LED decisions (`tripnet`), sleep (`tripsleep`), ring archive (`tcarchive`), settings from the NAS (`tripconf`), plain C |
 | `components/livecore/` | Live decoding for the MediaNav dashboard: table drawn from `definitions.yaml` and the catalogue (`core/livetable.py`, served by `GET /api/decode`, fallback `live_table.h`), frames decoded with the NAS decoder's meaning, shown values as the catalogue gives them and the packet that carries them (sized for ESP-NOW v2); plain C, tested against the NAS decoder by `tests/core/test_livetable.py`; not in the image yet |
+| `components/buslink/` | The raw bus over ESP-NOW to the MediaNav key: packet format, the board's sender (present key, probes), the key's receiver and channel search; plain C, also built into the key's image (`../medianav/waveshare/`) |
 | `main/main.c` | Boot choice (bridge or recorder), USB, the two bridge tasks |
 | `main/can_node.{h,c}` | TWAI controller: open and close, transmission pool, interrupts, error state |
 | `main/board.{h,c}` | Pins, transceiver standby, LED, OBD chip, battery voltage, USB switch |
 | `main/auto_mode.c`, `auto_net.c`, `auto_config.c` | Standalone recorder (recording task), its network task, its settings (NVS and NAS); shared state in `auto_mode_internal.h`: `standalone.md` |
+| `main/medianav_link.{h,c}` | Every frame received, to the MediaNav key over ESP-NOW (NAS setting `medianav`): fed by the recording task, sent by a task of its own, no Wi-Fi scan while the key acknowledges ([`../docs/protocols.md`](../docs/protocols.md#13-http-reception)) |
 | `main/status_led.c`, `tn_led_rgb` in `tripnet.c` | Status LED, colours and patterns: `led.md` |
 | `main/sleep_mode.c`, `components/tripcore/tripsleep.c` | Sleep, based on wican-fw (GPL-3.0): `sleep.md` |
 | `main/archive.c`, `components/tripcore/tcarchive.c` | Whole-bus archive: microSD, otherwise internal memory (`microsd.md`) |

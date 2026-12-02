@@ -2,7 +2,8 @@
  * The Waveshare ESP32-S3-RS485-CAN board as the MediaNav's USB key: a mass storage device on the native USB
  * (GPIO19/20) whose sectors come from the key disk (../core/keydisk.c). The program on the key is dash.exe, embedded
  * at build time; the record is the demo drive (../core/record.c), ten steps a second from power on. The CAN
- * transceiver is not used.
+ * transceiver is not used: the bus comes from the WiCAN over ESP-NOW (link.h), counted in report.txt, not decoded
+ * yet.
  *
  * Writes from the unit go to an overlay in PSRAM (4096 sectors). The key is shown write protected when there is no
  * overlay (no PSRAM, or KEY_READ_ONLY=1 at build time): a failed write stops dash.exe for good, so the unit must
@@ -21,6 +22,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "keydisk.h"
+#include "link.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "probe.h"
@@ -73,6 +75,9 @@ static void report(void *context, uint8_t *out)
 {
     (void)context;
     current.uptime_ms = now_ms();
+    probe_link link;
+    link_snapshot(&link);
+    probe_set_link(&current, &link);
     probe_report(&current, stored, stored_count, out, KEYDISK_REPORT);
 }
 
@@ -122,6 +127,9 @@ static void save(void)
     }
     uint32_t start = now_ms();
     current.uptime_ms = start;
+    probe_link link;
+    link_snapshot(&link);
+    probe_set_link(&current, &link);
     if (has_store) {
         char key[4];
         slot_key(current.session, key);
@@ -129,6 +137,7 @@ static void save(void)
             ESP_LOGE(TAG, "session not saved");
     }
     probe_saved(&current, start, now_ms());
+    link_saved();
 }
 
 static bool save_wanted;
@@ -329,4 +338,5 @@ void app_main(void)
         return;
     }
     xTaskCreatePinnedToCore(usb_task, "usb", 8192, NULL, 5, NULL, 0);
+    link_start(); /* after the USB: the unit sees the key as early as before */
 }

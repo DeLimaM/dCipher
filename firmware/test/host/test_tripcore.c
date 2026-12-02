@@ -148,6 +148,13 @@ static void test_net_decisions(void)
     CHECK(!tn_scan_due(&n, &unsent, 30999) && tn_scan_due(&n, &unsent, 31000));
     tn_scan_request(&n);
     CHECK(tn_scan_due(&n, &unsent, 1001));
+
+    /* The MediaNav key acknowledges the raw bus: no scan at all, even one requested at the end of a capture. */
+    tn_inputs_t key = trip;
+    key.key_present = true;
+    CHECK(tn_wants_connection(&key) && !tn_scan_due(&n, &key, 1001) && !tn_scan_due(&n, &key, 1000000));
+    key.key_present = false; /* the key went off with the ignition: back to the usual scans */
+    CHECK(tn_scan_due(&n, &key, 1001));
 }
 static void test_parse_time(void)
 {
@@ -177,10 +184,12 @@ static void test_hotspot_decisions(void)
     CHECK(!tn_scan_due(&n, &trip, 5999) && tn_scan_due(&n, &trip, 6000));
 
     /* On the hotspot: a known network would replace it, it is looked for at regular intervals. */
-    CHECK(!tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS - 1, false));
-    CHECK(tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS, false));
+    CHECK(!tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS - 1, false, false));
+    CHECK(tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS, false, false));
+    /* The MediaNav key is present: the radio stays on its channel. */
+    CHECK(!tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS, false, true));
     /* Known networks set aside after a failed session: the hotspot is kept. */
-    CHECK(!tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS, true));
+    CHECK(!tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS, true, false));
 
     tn_ap_t aps[] = {{"voisin", -30}, {"iPhone", -50}};
     CHECK(tn_ap_visible("iPhone", aps, 2) && !tn_ap_visible("autre", aps, 2));
