@@ -9,11 +9,15 @@
  *       --slots N         overlay sectors (default 4096)
  *       --read-only       export flagged read only: the key is write protected
  *       --file NAME=PATH  after each write, the root file NAME as the host left it, copied to PATH
+ *                         (report.txt: the probe's report, the dashboard's log read again before)
  *
  * Script commands, one per line: `r LBA` (sector in hex), `w LBA BYTE` (sector filled with BYTE, then the outcome),
  * `W LBA HEX` (sector of 512 bytes given in hex, then the outcome), `f NAME` (size, then the contents in hex),
  * `s STEP` (demo step of the next records, then ok), `e SEQ COUNT LENGTH` (outcome of record_encode for COUNT
- * values of LENGTH characters), `c` (counters).
+ * values of LENGTH characters), `c` (counters). The probe (../core/probe.c), whose report is report.txt:
+ * `pr MS SEQ` (a read of the record), `pu EVENT MS` (a USB event), `ps START END` (a save), `pl` (the dashboard's
+ * log taken from the overlay), `pn` (the session stored, a new one started, as at power on), `pv N` (the session's
+ * format version set to N, as from another firmware), `pm` (1 when P3 is met); each answers ok but pm.
  *
  * The server speaks the fixed newstyle handshake with NBD_OPT_GO or NBD_OPT_EXPORT_NAME and simple replies only;
  * it serves one connection, then prints its counters and leaves.
@@ -29,13 +33,39 @@
 #include <unistd.h>
 
 #include "keydisk.h"
+#include "probe.h"
 #include "record.h"
+
+#define STORED 8
+
+/* The probe's sessions, as the board keeps them: the current one and the stored ones, most recent first. */
+typedef struct {
+    probe_stats current;
+    probe_stats stored[STORED];
+    unsigned count;
+} sessions;
+
+static void report(void *context, uint8_t *out)
+{
+    sessions *s = context;
+    probe_report(&s->current, s->stored, s->count, out, KEYDISK_REPORT);
+}
+
+static void new_session(sessions *s)
+{
+    memmove(s->stored + 1, s->stored, (STORED - 1) * sizeof *s->stored);
+    s->stored[0] = s->current;
+    if (s->count < STORED)
+        s->count++;
+    probe_start(&s->current, s->current.session + 1);
+}
 
 typedef struct {
     uint32_t step;
     uint32_t rate;
     int clock; /* steps follow the clock from `start` */
     struct timespec start;
+    probe_stats *probe; /* given each read, with the clock */
 } producer;
 
 static void demo_record(void *context, uint8_t *out)
@@ -46,6 +76,8 @@ static void demo_record(void *context, uint8_t *out)
         clock_gettime(CLOCK_MONOTONIC, &now);
         double seconds = (double)(now.tv_sec - p->start.tv_sec) + (double)(now.tv_nsec - p->start.tv_nsec) / 1e9;
         p->step = (uint32_t)(seconds * p->rate);
+        if (p->probe)
+            probe_read(p->probe, (uint32_t)(seconds * 1000), p->step + 1);
     }
     record_value values[RECORD_DEMO_VALUES];
     record_demo(p->step, p->rate, values);
@@ -113,10 +145,13 @@ static int image(int argc, char **argv)
 {
     if (argc < 4)
         return 2;
-    producer p = {argc > 4 ? (uint32_t)strtoul(argv[4], NULL, 0) : 0, 10, 0, {0, 0}};
+    producer p = {argc > 4 ? (uint32_t)strtoul(argv[4], NULL, 0) : 0, 10, 0, {0, 0}, NULL};
     keydisk disk;
     if (open_disk(&disk, argv[2], 0, &p))
         return 1;
+    static sessions probe;
+    probe_start(&probe.current, 1);
+    keydisk_set_report(&disk, report, &probe);
     FILE *out = fopen(argv[3], "wb");
     if (!out) {
         close_disk(&disk);
@@ -151,10 +186,13 @@ static int script(int argc, char **argv)
 {
     if (argc < 4)
         return 2;
-    producer p = {0, 10, 0, {0, 0}};
+    producer p = {0, 10, 0, {0, 0}, NULL};
     keydisk disk;
     if (open_disk(&disk, argv[2], (uint32_t)strtoul(argv[3], NULL, 0), &p))
         return 1;
+    static sessions probe;
+    probe_start(&probe.current, 1);
+    keydisk_set_report(&disk, report, &probe);
     static uint8_t file[KEYDISK_EXE_MAX];
     char line[2 * KEYDISK_SECTOR + 64], name[200], hex[2 * KEYDISK_SECTOR + 1];
     uint8_t s[KEYDISK_SECTOR];
@@ -197,6 +235,29 @@ static int script(int argc, char **argv)
             }
             uint8_t record[RECORD_SIZE];
             printf("%d\n", record_encode((uint32_t)lba, values, (unsigned)value, record));
+        } else if (sscanf(line, "pr %lu %lu", &lba, &value) == 2) {
+            probe_read(&probe.current, (uint32_t)lba, (uint32_t)value);
+            printf("ok\n");
+        } else if (sscanf(line, "pu %lu %lu", &value, &lba) == 2) {
+            probe_usb(&probe.current, (int)value, (uint32_t)lba);
+            printf("ok\n");
+        } else if (sscanf(line, "ps %lu %lu", &lba, &value) == 2) {
+            probe_saved(&probe.current, (uint32_t)lba, (uint32_t)value);
+            printf("ok\n");
+        } else if (strncmp(line, "pl", 2) == 0) {
+            uint32_t size = 0;
+            if (keydisk_file(&disk, "ULC2_recovery.log", file, sizeof file, &size) != KEYDISK_OK)
+                size = 0;
+            probe_log(&probe.current, file, size < sizeof file ? size : sizeof file);
+            printf("ok\n");
+        } else if (strncmp(line, "pn", 2) == 0) {
+            new_session(&probe);
+            printf("ok\n");
+        } else if (sscanf(line, "pv %lu", &value) == 1) {
+            probe.current.version = (uint32_t)value;
+            printf("ok\n");
+        } else if (strncmp(line, "pm", 2) == 0) {
+            printf("%d\n", probe_met(&probe.current));
         } else if (line[0] == 'c') {
             counters(&disk, stdout);
         } else {
@@ -371,7 +432,15 @@ static void copy_files(keydisk *disk, const file_copy *copies, int count)
     }
 }
 
-static int transmission(int fd, keydisk *disk, int read_only, const file_copy *copies, int count)
+static void read_log(keydisk *disk, probe_stats *probe)
+{
+    static uint8_t data[KEYDISK_EXE_MAX];
+    uint32_t size = 0;
+    if (keydisk_file(disk, "ULC2_recovery.log", data, sizeof data, &size) == KEYDISK_OK)
+        probe_log(probe, data, size < sizeof data ? size : sizeof data);
+}
+
+static int transmission(int fd, keydisk *disk, int read_only, const file_copy *copies, int count, probe_stats *probe)
 {
     static uint8_t buffer[32 * 1024 * 1024];
     for (;;) {
@@ -402,8 +471,10 @@ static int transmission(int fd, keydisk *disk, int read_only, const file_copy *c
                     printf("write %u\n", lba);
             }
             fflush(stdout);
-            if (!error)
+            if (!error) {
+                read_log(disk, probe);
                 copy_files(disk, copies, count);
+            }
         } else if (type == NBD_CMD_READ) {
             if (!aligned)
                 error = NBD_EINVAL;
@@ -425,7 +496,9 @@ static int serve(int argc, char **argv)
 {
     if (argc < 4)
         return 2;
-    producer p = {0, 10, 1, {0, 0}};
+    static sessions probe;
+    probe_start(&probe.current, 1);
+    producer p = {0, 10, 1, {0, 0}, &probe.current};
     uint32_t slots = 4096;
     int read_only = 0, count = 0;
     file_copy copies[8];
@@ -455,6 +528,7 @@ static int serve(int argc, char **argv)
     keydisk disk;
     if (open_disk(&disk, argv[2], slots, &p))
         return 1;
+    keydisk_set_report(&disk, report, &probe);
     int outcome = -1, fd = -1;
     int listener = socket(AF_UNIX, SOCK_STREAM, 0);
     unlink(argv[3]);
@@ -471,7 +545,7 @@ static int serve(int argc, char **argv)
         goto done;
     clock_gettime(CLOCK_MONOTONIC, &p.start);
     uint16_t flags = NBD_FLAG_HAS_FLAGS | NBD_FLAG_SEND_FLUSH | (read_only ? NBD_FLAG_READ_ONLY : 0);
-    outcome = handshake(fd, flags) == 0 ? transmission(fd, &disk, read_only, copies, count) : -1;
+    outcome = handshake(fd, flags) == 0 ? transmission(fd, &disk, read_only, copies, count, &probe.current) : -1;
     close(fd);
     unlink(argv[3]);
 done:

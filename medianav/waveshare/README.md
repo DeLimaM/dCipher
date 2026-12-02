@@ -6,7 +6,8 @@ finds `ULC2_recovery.exe` (the dashboard, `../src/dash.c`) at its root and start
 `values.txt`, a record of the values file (`../src/values.h`) that the board writes from the values of the moment.
 The CAN side of the board is not used.
 
-The board serves the demo drive of `../tools/values_file.py`, ten records a second.
+The board serves the demo drive of `../tools/values_file.py`, ten records a second. It also measures what the unit
+does with it and shows the result in `report.txt` on the key (see Probe below).
 
 ## Key disk (`core/`)
 
@@ -17,17 +18,19 @@ The board serves the demo drive of `../tools/values_file.py`, ten records a seco
 | 0 | MBR: one FAT32 (LBA) partition, 67584 sectors from sector 2048, the layout of `make key` |
 | 2048, 2054 | boot sector and its backup: 512-byte sectors, one sector per cluster, 32 reserved sectors, two FATs |
 | 2049, 2055 | FSInfo: free clusters counted |
-| 2080, 2600 | the two FATs (520 sectors each): root folder, program and record chains |
-| 3120 | root folder (cluster 2): label `DCIPHER`, `ULC2_recovery.exe` (long name), `values.txt` |
-| 3121 ... | the program, then the two sectors of the record |
+| 2080, 2600 | the two FATs (520 sectors each): root folder, program, record and report chains |
+| 3120 | root folder (cluster 2): label `DCIPHER`, `ULC2_recovery.exe` (long name), `values.txt`, `report.txt` |
+| 3121 ... | the program, then the two sectors of the record, then the 16 sectors of the report |
 
-The FAT and the folder never change, so the unit's FAT driver may keep them cached: only the record's two sectors
-change. The record is taken from the producer when its first sector is read and frozen until the next such read,
-so a read cut in pieces never mixes two records.
+The FAT and the folder never change, so the unit's FAT driver may keep them cached: only the record's and the
+report's sectors change. The report is placed after the record, so the program and the record keep the sectors
+they have on a key from `make key`. The record is taken from the producer when its first sector is read and frozen until the next such read,
+so a read cut in pieces never mixes two records. The report (8 KiB of text from a second producer set by
+`keydisk_set_report`, spaces without one) is frozen the same way by its first sector.
 
 Writes go to an overlay given by the caller and are read back from it, so the unit's driver sees a consistent file
-system for as long as the board stays powered: the dashboard's log, a file it creates. Writes to the record's
-sectors are dropped. Once the overlay is full, a write to a sector it does not hold fails (`KEYDISK_FULL`); on the
+system for as long as the board stays powered: the dashboard's log, a file it creates. Writes to the record's and
+the report's sectors are dropped. Once the overlay is full, a write to a sector it does not hold fails (`KEYDISK_FULL`); on the
 board the unit then gets a write fault. A failed write stops dash.exe before it draws or reads anything more (the
 `full` case of the VM test), so the board shows the key write protected rather than run with a small overlay. `keydisk_file` reads a file of the root folder as the unit left it, by its
 long or short name: what the unit writes back to the board.
@@ -35,11 +38,31 @@ long or short name: what the unit writes back to the board.
 `core/record.c` encodes a record (header, one line per value, `END` with the sum, padding) and holds the demo
 drive, the same as `values_file.demo`.
 
+## Probe (`core/probe.c`)
+
+What the board sees of the unit, per power-on session, so that a drive is judged from the key afterwards:
+
+- each read of the record: intervals between reads (up to 150, 250, 500, 1000 ms, longer), the longest and when,
+  those over 500 ms, records skipped or read twice, and the longest run of reads with no interval over 500 ms;
+- USB mount, unmount, suspend and resume, with their times;
+- the dashboard's log (`ULC2_recovery.log`) read back from the overlay: lines, `start`, `seq` (and the last seq
+  shown), `state` changes, `read:` failures, and its last 160 characters;
+- the board's own saves to flash: their count and longest length. A save stalls the key, so an interval over
+  500 ms that spans one is counted apart and does not end the run.
+
+The report states the P3 criterion for each session: 600 s of reads with no interval over 500 ms and no `read:`
+line in the dashboard's log. Times are counted from the board's power on.
+
+On the board, each power on takes the next session number in NVS (namespace `probe`); the session is saved in a
+ring of 8 slots once a minute when something changed, every ten minutes otherwise, and at once on a USB suspend or
+unmount. `report.txt` shows the current session, then the stored ones, most recent first. To read it, plug the
+board into the laptop and open `report.txt` on the key: that is a new session, the drive is the one after it.
+
 ## Firmware (`main/`)
 
 | File | Role |
 |---|---|
-| `main/main.c` | TinyUSB mass storage callbacks on the key disk; overlay in PSRAM (4096 sectors, 2 MiB), key shown write protected without it; demo record from the board's clock |
+| `main/main.c` | TinyUSB mass storage callbacks on the key disk; overlay in PSRAM (4096 sectors, 2 MiB), key shown write protected without it; demo record from the board's clock; probe sessions in NVS, USB event callbacks; the disk, the probe and the saves all in the TinyUSB task |
 | `main/usb_descriptors.c` | Device, configuration (one bulk-only mass storage interface, full speed) and string descriptors |
 | `main/tusb_config.h` | TinyUSB configuration: device mode, mass storage only, 4096-byte transfer buffer |
 
@@ -63,7 +86,7 @@ rest. The console is on UART0, not wired to the USB-C connector.
 The same core, for the tests and the virtual unit:
 
 ```sh
-cc -Icore core/keydisk.c core/record.c host/keydisk_host.c -o keydisk_host
+cc -Icore core/keydisk.c core/probe.c core/record.c host/keydisk_host.c -o keydisk_host
 ./keydisk_host image dash.exe key.img        # the whole disk in a file (fsck.fat, mtools)
 ./keydisk_host serve dash.exe $XDG_RUNTIME_DIR/key.sock --file ULC2_recovery.log=dash.log
 qemu-system-mipsel -M medianav ... \
@@ -73,7 +96,8 @@ qemu-system-mipsel -M medianav ... \
 
 `serve` is an NBD server (fixed newstyle, simple replies) on a Unix socket: QEMU's `usb-storage` reads the disk
 from it, so the virtual unit gets the board's sectors. It prints each sector written, copies the named root files
-out of the overlay after each write, and its counters when the client leaves. `--read-only` flags the export read
+out of the overlay after each write (`report.txt`: the probe's report, record reads timed by the server's clock),
+and its counters when the client leaves. `--read-only` flags the export read
 only (QEMU then needs `readonly=on` on the drive). A Unix socket path holds 107 bytes at most.
 
 The board itself goes to the virtual unit with QEMU built with libusb (`../vm/build.sh` does it when

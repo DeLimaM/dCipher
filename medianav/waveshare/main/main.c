@@ -7,6 +7,10 @@
  * Writes from the unit go to an overlay in PSRAM (4096 sectors). The key is shown write protected when there is no
  * overlay (no PSRAM, or KEY_READ_ONLY=1 at build time): a failed write stops dash.exe for good, so the unit must
  * never get one while the overlay has room to spare.
+ *
+ * The probe (../core/probe.c) follows the unit's reads and the dashboard's log; each power on is a session, saved in
+ * NVS (SESSIONS kept, the oldest dropped) and shown with the stored ones in report.txt on the key. Everything that
+ * touches the disk or the probe runs in the TinyUSB task: the callbacks, the log read and the saves.
  */
 #include <string.h>
 
@@ -17,6 +21,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "keydisk.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "probe.h"
 #include "record.h"
 #include "tusb.h"
 
@@ -26,6 +33,11 @@
 
 #define RATE 10
 #define PSRAM_SLOTS 4096
+#define SESSIONS 8
+/* A save stalls the key for its length: once a minute when something changed, every ten minutes otherwise. */
+#define SAVE_CHANGED_MS 60000u
+#define SAVE_IDLE_MS 600000u
+#define LOG_MAX (512u * 1024)
 
 static const char *TAG = "medianav-key";
 
@@ -35,13 +47,114 @@ extern const uint8_t dash_end[] asm("_binary_dash_exe_end");
 static keydisk disk;
 static bool writable;
 
+static probe_stats current;
+static probe_stats stored[SESSIONS - 1]; /* most recent first */
+static unsigned stored_count;
+static nvs_handle_t store;
+static bool has_store;
+static uint8_t *log_buffer;
+
+static uint32_t now_ms(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
 static void demo_record(void *context, uint8_t *out)
 {
     (void)context;
     uint32_t step = (uint32_t)(esp_timer_get_time() / (1000000 / RATE));
+    probe_read(&current, now_ms(), step + 1);
     record_value values[RECORD_DEMO_VALUES];
     record_demo(step, RATE, values);
     record_encode(step + 1, values, RECORD_DEMO_VALUES, out);
+}
+
+static void report(void *context, uint8_t *out)
+{
+    (void)context;
+    current.uptime_ms = now_ms();
+    probe_report(&current, stored, stored_count, out, KEYDISK_REPORT);
+}
+
+static void slot_key(uint32_t session, char key[4])
+{
+    key[0] = 's';
+    key[1] = (char)('0' + session % SESSIONS);
+    key[2] = 0;
+}
+
+/* Opens the store, takes this power on's session number and loads the stored sessions. Without NVS the probe still
+ * runs; report.txt then shows this session alone. */
+static void open_store(void)
+{
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        nvs_flash_erase();
+        err = nvs_flash_init();
+    }
+    uint32_t session = 1;
+    if (err == ESP_OK && nvs_open("probe", NVS_READWRITE, &store) == ESP_OK) {
+        has_store = true;
+        nvs_get_u32(store, "next", &session);
+        nvs_set_u32(store, "next", session + 1);
+        nvs_commit(store);
+    } else {
+        ESP_LOGE(TAG, "NVS: %s, sessions not kept", esp_err_to_name(err));
+    }
+    probe_start(&current, session);
+    for (uint32_t back = 1; has_store && back < SESSIONS && back < session; back++) {
+        char key[4];
+        slot_key(session - back, key);
+        size_t size = sizeof stored[stored_count];
+        if (nvs_get_blob(store, key, &stored[stored_count], &size) == ESP_OK && size == sizeof *stored &&
+            stored[stored_count].session == session - back)
+            stored_count++;
+    }
+    ESP_LOGI(TAG, "session %u, %u stored", (unsigned)session, stored_count);
+}
+
+static void save(void)
+{
+    if (log_buffer) {
+        uint32_t size = 0;
+        if (keydisk_file(&disk, "ULC2_recovery.log", log_buffer, LOG_MAX, &size) == KEYDISK_OK)
+            probe_log(&current, log_buffer, size < LOG_MAX ? size : LOG_MAX);
+    }
+    uint32_t start = now_ms();
+    current.uptime_ms = start;
+    if (has_store) {
+        char key[4];
+        slot_key(current.session, key);
+        if (nvs_set_blob(store, key, &current, sizeof current) != ESP_OK || nvs_commit(store) != ESP_OK)
+            ESP_LOGE(TAG, "session not saved");
+    }
+    probe_saved(&current, start, now_ms());
+}
+
+static bool save_wanted;
+
+/* USB events, from the TinyUSB task. A suspend may be the unit going off: saved at once. */
+void tud_mount_cb(void)
+{
+    probe_usb(&current, PROBE_MOUNT, now_ms());
+}
+
+void tud_umount_cb(void)
+{
+    probe_usb(&current, PROBE_UNMOUNT, now_ms());
+    save_wanted = true;
+}
+
+void tud_suspend_cb(bool remote_wakeup_en)
+{
+    (void)remote_wakeup_en;
+    probe_usb(&current, PROBE_SUSPEND, now_ms());
+    save_wanted = true;
+}
+
+void tud_resume_cb(void)
+{
+    probe_usb(&current, PROBE_RESUME, now_ms());
 }
 
 /* The overlay in PSRAM, or none (0 slots). */
@@ -169,12 +282,26 @@ static void usb_task(void *argument)
         ESP_LOGE(TAG, "TinyUSB init failed");
         vTaskDelete(NULL);
     }
-    for (;;)
-        tud_task();
+    uint32_t last_save = now_ms(), saved_reads = 0, saved_events = 0, saved_writes = 0;
+    for (;;) {
+        tud_task_ext(1000, false);
+        uint32_t now = now_ms();
+        uint32_t events = current.mounts + current.unmounts + current.suspends + current.resumes;
+        bool changed = current.reads != saved_reads || events != saved_events || disk.writes != saved_writes;
+        if (save_wanted || now - last_save >= (changed ? SAVE_CHANGED_MS : SAVE_IDLE_MS)) {
+            save();
+            save_wanted = false;
+            last_save = now_ms();
+            saved_reads = current.reads;
+            saved_events = events;
+            saved_writes = disk.writes;
+        }
+    }
 }
 
 void app_main(void)
 {
+    open_store();
     uint8_t *overlay = NULL;
     uint32_t *overlay_lba = NULL;
     uint32_t slots = allocate_overlay(&overlay, &overlay_lba);
@@ -185,6 +312,9 @@ void app_main(void)
         return;
     }
     writable = slots > 0;
+    keydisk_set_report(&disk, report, NULL);
+    if (writable)
+        log_buffer = heap_caps_malloc(LOG_MAX, MALLOC_CAP_SPIRAM);
     ESP_LOGI(TAG, "dash.exe %u bytes, record at LBA %u, overlay %u sectors%s", (unsigned)disk.exe_size,
              (unsigned)keydisk_record_lba(&disk), (unsigned)slots, writable ? "" : ", write protected");
     usb_phy_handle_t phy = NULL;
@@ -198,5 +328,5 @@ void app_main(void)
         ESP_LOGE(TAG, "USB PHY failed");
         return;
     }
-    xTaskCreatePinnedToCore(usb_task, "usb", 4096, NULL, 5, NULL, 0);
+    xTaskCreatePinnedToCore(usb_task, "usb", 8192, NULL, 5, NULL, 0);
 }

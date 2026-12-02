@@ -1,9 +1,11 @@
 """medianav/waveshare/core: the key disk built sector by sector, through the host tool (built with AddressSanitizer):
 the whole image against fsck.fat and mtools, the board's demo records against tools/values_file.py, the overlay and
-the root file reader, and the NBD server against QEMU's own client and a minimal one."""
+the root file reader, the probe and its report file, and the NBD server against QEMU's own client and a minimal
+one."""
 
 import importlib.util
 import os
+import re
 import shutil
 import socket
 import struct
@@ -40,7 +42,9 @@ values_file = load_values_file()
 def host(tmp_path_factory):
     work = tmp_path_factory.mktemp("keydisk")
     program = work / "keydisk_host"
-    sources = [WAVESHARE / "core" / "keydisk.c", WAVESHARE / "core" / "record.c", WAVESHARE / "host" / "keydisk_host.c"]
+    sources = [WAVESHARE / "core" / name for name in ("keydisk.c", "probe.c", "record.c")] + [
+        WAVESHARE / "host" / "keydisk_host.c"
+    ]
     flags = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-g", "-Wall", "-Wextra", "-Werror"]
     subprocess.run(
         ["clang-20", *flags, "-Wconversion", f"-I{WAVESHARE / 'core'}", *map(str, sources), "-o", str(program)],
@@ -149,6 +153,7 @@ def test_image_holds_the_program_and_a_record(host, image):
         check=True,
     ).stdout
     assert "ULC2_recovery.exe" in listing and "values   txt" in listing and "DCIPHER" in listing
+    assert re.search(r"report\s+txt\s+8192", listing), listing
     copy = work / "copy.exe"
     subprocess.run(
         ["mcopy", "-n", "-i", f"{image}@@{PART_START * SECTOR}", "::/ULC2_recovery.exe", str(copy)],
@@ -164,6 +169,14 @@ def test_image_holds_the_program_and_a_record(host, image):
     ).stdout
     assert record == values_file.encode(38, values_file.demo(37, 10))
     assert values_file.find(image) == record_lba(exe.stat().st_size) * SECTOR
+    report = subprocess.run(
+        ["mtype", "-i", f"{image}@@{PART_START * SECTOR}", "::/report.txt"],
+        capture_output=True,
+        env=MTOOLS_ENV,
+        check=True,
+    ).stdout
+    assert len(report) == 8192 and report.startswith(b"dCipher MediaNav key") and report.endswith(b" \n")
+    assert b"record: never read" in report and b"dashboard log: none" in report
 
 
 def test_board_records_are_those_of_values_file(host):
@@ -307,6 +320,126 @@ def test_orphan_long_name_parts_and_a_full_root_cluster(script):
     assert script.file("missing.txt") == -4
 
 
+REPORT_SECTORS = 16
+
+
+def report_text(script, lba):
+    """report.txt as the unit reads it (first sector, then the rest), without its padding."""
+    return b"".join(script.read(lba + i) for i in range(REPORT_SECTORS)).decode().rstrip(" \n") + "\n"
+
+
+def section(report, session):
+    """The lines of one session in the report."""
+    start = report.index(f"-- session {session}")
+    end = report.find("\n-- ", start + 1)
+    return report[start : end if end >= 0 else len(report)]
+
+
+def test_probe_counts_intervals_skips_and_late_reads(host, script):
+    lba = record_lba(host[1].stat().st_size) + 2
+    reads = [(1000, 11), (1100, 12), (1300, 14), (1300, 14), (1700, 18), (2700, 28), (3500, 36), (5000, 51)]
+    for ms, seq in reads:
+        assert script.ask(f"pr {ms} {seq}") == "ok"
+    for event, ms in [(0, 500), (0, 900), (1, 950), (2, 3600), (3, 3700)]:
+        assert script.ask(f"pu {event} {ms}") == "ok"
+    assert script.ask("pu 9 3800") == "ok"  # unknown event: only the clock moves
+    text = section(report_text(script, lba), 1)
+    assert "-- session 1 (this power on) --" in text
+    assert "record: 8 reads from 1.0 s to 5.0 s, seq 11 to 51, skipped 34, read twice 1" in text
+    assert "intervals: <=150 ms 2, <=250 1, <=500 1, <=1000 2, longer 1" in text
+    assert "longest interval 1500 ms at 5.0 s; over 500 ms: 3 (plus 0 during a save)" in text
+    assert "current run 0.0 s" in text and "P3 not met: longest run 0.7 s (needs 600 s)" in text
+    assert "usb: mounts 2 (first at 0.5 s), unmounts 1, suspends 1 (last at 3.6 s), resumes 1 (last at 3.7 s)" in text
+    assert "dashboard log: none" in text and script.ask("pm") == "0"
+
+
+def test_probe_meets_p3_after_ten_minutes_and_spares_a_save(host, script):
+    lba = record_lba(host[1].stat().st_size) + 2
+    commands = [f"pr {ms} {ms // 100 + 1}" for ms in range(0, 300_001, 400)]
+    commands += ["ps 300100 300900", "pr 301000 3011"]  # 600 ms, over the limit, but the board was saving
+    commands += [f"pr {ms} {ms // 100 + 1}" for ms in range(301_400, 601_401, 400)]
+    for command in commands:
+        assert script.ask(command) == "ok"
+    assert script.ask("pm") == "1"
+    text = section(report_text(script, lba), 1)
+    assert "P3 MET: longest run 601.4 s" in text
+    assert "over 500 ms: 0 (plus 1 during a save)" in text and "saves 1, longest 800 ms" in text
+
+
+def write_log(host, image, tmp_path, script, log):
+    """The dashboard's log, written into the overlay as the unit's FAT driver would (mtools on a copy)."""
+    before = image.read_bytes()
+    after = tmp_path / "with-log.img"
+    after.write_bytes(before)
+    (tmp_path / "ULC2_recovery.log").write_bytes(log)
+    subprocess.run(
+        ["mcopy", "-o", "-i", f"{after}@@{PART_START * SECTOR}", str(tmp_path / "ULC2_recovery.log"), "::/"],
+        check=True,
+        env=MTOOLS_ENV,
+    )
+    for sector, data in changed_sectors(before, after.read_bytes()).items():
+        assert script.write(sector, data) == 0
+
+
+def test_probe_reads_the_dashboard_log_from_the_overlay(host, image, tmp_path):
+    s = Script(host, slots=64)
+    lba = record_lba(host[1].stat().st_size) + 2
+    assert s.ask("pl") == "ok"  # no log yet
+    assert "dashboard log: none" in report_text(s, lba)
+    lines = [b"10 start", b"20 window created", b"30 state no file -> live", b"40 seq 7"]
+    lines += [b"%d seq %d" % (100 + i, 57 + 50 * i) for i in range(30)]
+    lines += [b"900 read: 1000 bytes, bad sum", b"910 state live -> stale", b"", b"920 \x01\xff odd", b"tickless"]
+    write_log(host, image, tmp_path, s, b"\r\n".join(lines) + b"\r\n")
+    assert s.ask("pl") == "ok"
+    for ms in range(0, 700_000, 500):
+        s.ask(f"pr {ms} {ms // 100 + 1}")
+    text = section(report_text(s, lba), 1)
+    size = len(b"\r\n".join(lines)) + 2
+    assert f"dashboard log: {size} bytes, 38 lines, starts 1, seq lines 31 (last seq 1507)" in text
+    assert "state changes 2, read failures 1" in text
+    assert "P3 not met" in text and "dashboard read failures 1" in text and s.ask("pm") == "0"
+    tail = text.split("log tail:\n", 1)[1]
+    assert tail.endswith("910 state live -> stale\n\n920 ?? odd\ntickless\n") and "\r" not in tail
+    assert len(tail) <= 160
+    s.close()
+
+
+def test_report_keeps_sessions_and_its_first_sector_freezes_it(host, script):
+    lba = record_lba(host[1].stat().st_size) + 2
+    script.ask("pr 100 2")
+    script.ask("pv 7")  # a session saved by another firmware
+    for _ in range(9):
+        assert script.ask("pn") == "ok"
+        script.ask("pr 100 2")
+    report = report_text(script, lba)
+    assert "-- session 10 (this power on) --" in report
+    assert [n for n in range(1, 11) if f"-- session {n} " in report] == list(range(2, 11))  # 8 stored at most
+    assert report.count("-- session") == 9 and "another format" not in report
+    script.ask("pv 7")
+    script.ask("pn")
+    assert "stored session of another format (version 7)" in report_text(script, lba)
+    frozen = b"".join(script.read(lba + i) for i in range(REPORT_SECTORS))
+    script.ask("pr 5000 50")
+    assert script.read(lba + 1) == frozen[SECTOR : 2 * SECTOR]  # still the report of the last first-sector read
+    assert script.read(lba) != frozen[:SECTOR]  # a new read of the first sector takes the probe's state again
+    assert script.ask(f"w {lba + 3} 65") == "0"  # dropped: the report stays the probe's
+    assert script.read(lba + 3) != b"A" * SECTOR
+    assert "dropped_writes 1" in script.ask("c")
+
+
+def test_report_is_cut_to_its_size(host, script):
+    lba = record_lba(host[1].stat().st_size) + 2
+    for _ in range(9):
+        for ms in range(0, 2000, 100):
+            script.ask(f"pr {ms} {ms // 100 + 1}")
+        for event, ms in [(0, 1), (1, 2), (2, 3), (3, 4)]:
+            script.ask(f"pu {event} {ms}")
+        script.ask("ps 5 6")
+        script.ask("pn")
+    data = b"".join(script.read(lba + i) for i in range(REPORT_SECTORS))
+    assert len(data) == 8192 and data.endswith(b"\n") and b"\x00" not in data
+
+
 class Nbd:
     """Minimal NBD client: fixed newstyle handshake, simple replies."""
 
@@ -394,7 +527,10 @@ def test_qemu_reads_the_whole_disk_over_nbd(host, image, socket_path, tmp_path):
     assert code == 0 and lines[0] == f"listening {socket_path}"
     data, base = copy.read_bytes(), image.read_bytes()
     lba = values_file.find(image) // SECTOR
-    assert data[: lba * SECTOR] == base[: lba * SECTOR] and data[(lba + 2) * SECTOR :] == base[(lba + 2) * SECTOR :]
+    report = lba + 2  # the report: the probe's state when read, not the image's
+    assert data[: lba * SECTOR] == base[: lba * SECTOR]
+    assert data[(report + 16) * SECTOR :] == base[(report + 16) * SECTOR :]
+    assert "record: 1 reads" in data[report * SECTOR : (report + 16) * SECTOR].decode()
     seq, values = values_file.decode(data[lba * SECTOR : (lba + 2) * SECTOR])
     assert values == values_file.demo(seq - 1, 10)
 
@@ -407,13 +543,27 @@ def test_nbd_writes_reach_the_overlay_and_the_file_copy(host, image, socket_path
     target = f"{after}@@{PART_START * SECTOR}"
     subprocess.run(["mcopy", "-i", target, str(tmp_path / "ULC2_recovery.log"), "::/"], check=True, env=MTOOLS_ENV)
     changes = changed_sectors(before, after.read_bytes())
-    copied = tmp_path / "copied.log"
-    server = Server(host, socket_path, "--file", f"ULC2_recovery.log={copied}", "--file", f"none.txt={tmp_path}/n")
+    copied, report = tmp_path / "copied.log", tmp_path / "report.txt"
+    server = Server(
+        host,
+        socket_path,
+        "--file",
+        f"ULC2_recovery.log={copied}",
+        "--file",
+        f"none.txt={tmp_path}/n",
+        "--file",
+        f"report.txt={report}",
+    )
     client = Nbd(socket_path, options=[8, 3])  # structured replies and list: not offered
     assert client.size == DISK_SECTORS * SECTOR and client.flags == 1 | 4
+    record = values_file.find(image)
+    for _ in range(2):
+        assert client.request(0, record, 2 * SECTOR)[0] == 0
     for lba, data in sorted(changes.items()):
         assert client.request(1, lba * SECTOR, SECTOR, data)[0] == 0
     assert copied.read_bytes() == b"0001 start\r\n" and not (tmp_path / "n").exists()
+    text = report.read_text()
+    assert "record: 2 reads" in text and "dashboard log: 12 bytes, 1 lines, starts 1" in text, text
     for lba, data in changes.items():
         assert client.request(0, lba * SECTOR, SECTOR) == (0, data)
     assert client.request(3, 0, 0)[0] == 0  # flush

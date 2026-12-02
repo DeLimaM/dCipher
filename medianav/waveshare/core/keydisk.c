@@ -17,6 +17,7 @@
 static const char exe_long[] = "ULC2_recovery.exe";
 static const char exe_short[11] = {'U', 'L', 'C', '2', '_', 'R', '~', '1', 'E', 'X', 'E'};
 static const char values_short[11] = {'V', 'A', 'L', 'U', 'E', 'S', ' ', ' ', 'T', 'X', 'T'};
+static const char report_short[11] = {'R', 'E', 'P', 'O', 'R', 'T', ' ', ' ', 'T', 'X', 'T'};
 static const char label[11] = {'D', 'C', 'I', 'P', 'H', 'E', 'R', ' ', ' ', ' ', ' '};
 
 static void put16(uint8_t *p, uint32_t v)
@@ -71,14 +72,28 @@ int keydisk_init(keydisk *disk, const uint8_t *exe, uint32_t exe_size, keydisk_r
     disk->exe_cluster = ROOT_CLUSTER + 1;
     disk->exe_clusters = (exe_size + KEYDISK_SECTOR - 1) / KEYDISK_SECTOR;
     disk->values_cluster = disk->exe_cluster + disk->exe_clusters;
-    if (exe_size == 0 || exe_size > KEYDISK_EXE_MAX || disk->values_cluster + 2 > data_clusters(fat) + ROOT_CLUSTER)
+    disk->report_cluster = disk->values_cluster + 2;
+    if (exe_size == 0 || exe_size > KEYDISK_EXE_MAX ||
+        disk->report_cluster + KEYDISK_REPORT_SECTORS > data_clusters(fat) + ROOT_CLUSTER)
         return KEYDISK_TOO_BIG;
     return KEYDISK_OK;
+}
+
+void keydisk_set_report(keydisk *disk, keydisk_report_fn report, void *context)
+{
+    disk->report = report;
+    disk->report_context = context;
+    disk->has_report = 0;
 }
 
 uint32_t keydisk_record_lba(const keydisk *disk)
 {
     return cluster_lba(disk, disk->values_cluster);
+}
+
+uint32_t keydisk_report_lba(const keydisk *disk)
+{
+    return cluster_lba(disk, disk->report_cluster);
 }
 
 static void mbr(uint8_t *s)
@@ -121,11 +136,11 @@ static void boot_sector(const keydisk *disk, uint8_t *s)
 
 static void fsinfo(const keydisk *disk, uint8_t *s)
 {
-    uint32_t used = 1 + disk->exe_clusters + 2;
+    uint32_t used = 1 + disk->exe_clusters + 2 + KEYDISK_REPORT_SECTORS;
     put32(s, 0x41615252);
     put32(s + 484, 0x61417272);
     put32(s + 488, data_clusters(disk->fat_sectors) - used);
-    put32(s + 492, disk->values_cluster + 2);
+    put32(s + 492, disk->report_cluster + KEYDISK_REPORT_SECTORS);
     put32(s + 508, 0xAA550000);
 }
 
@@ -142,6 +157,9 @@ static uint32_t fat_entry(const keydisk *disk, uint32_t cluster)
         return cluster + 1;
     if (cluster == disk->values_cluster + 1)
         return EOC;
+    uint32_t report_end = disk->report_cluster + KEYDISK_REPORT_SECTORS;
+    if (cluster >= disk->report_cluster && cluster < report_end)
+        return cluster + 1 == report_end ? EOC : cluster + 1;
     return 0;
 }
 
@@ -201,6 +219,7 @@ static void root_folder(const keydisk *disk, uint8_t *s)
     short_entry(s + 96, exe_short, 0x20, 0, disk->exe_cluster, disk->exe_size);
     /* 0x18: base name and extension shown in lower case (values.txt) without a long name entry. */
     short_entry(s + 128, values_short, 0x20, 0x18, disk->values_cluster, KEYDISK_RECORD);
+    short_entry(s + 160, report_short, 0x20, 0x18, disk->report_cluster, KEYDISK_REPORT);
 }
 
 static void base_sector(keydisk *disk, uint32_t lba, uint8_t *s)
@@ -242,13 +261,24 @@ static void base_sector(keydisk *disk, uint32_t lba, uint8_t *s)
             disk->record_reads++;
         }
         memcpy(s, disk->frozen + (second ? KEYDISK_SECTOR : 0), KEYDISK_SECTOR);
+    } else if (cluster >= disk->report_cluster && cluster < disk->report_cluster + KEYDISK_REPORT_SECTORS) {
+        uint32_t index = cluster - disk->report_cluster;
+        if (index == 0 || !disk->has_report) {
+            if (disk->report)
+                disk->report(disk->report_context, disk->report_frozen);
+            else
+                memset(disk->report_frozen, ' ', KEYDISK_REPORT);
+            disk->has_report = 1;
+        }
+        memcpy(s, disk->report_frozen + index * KEYDISK_SECTOR, KEYDISK_SECTOR);
     }
 }
 
+/* Sectors made by the producers: the record and the report. */
 static int is_record(const keydisk *disk, uint32_t lba)
 {
-    uint32_t first = keydisk_record_lba(disk);
-    return lba == first || lba == first + 1;
+    uint32_t first = keydisk_record_lba(disk), report = keydisk_report_lba(disk);
+    return lba == first || lba == first + 1 || (lba >= report && lba < report + KEYDISK_REPORT_SECTORS);
 }
 
 static int find_slot(const keydisk *disk, uint32_t lba)
