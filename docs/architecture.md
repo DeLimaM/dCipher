@@ -192,8 +192,8 @@ flowchart TB
     LOGGER["<b>logger</b>: the only one to reach the bus<br/>commands, poller, recorder,<br/>transport, dids, sim"]
     SERVER["<b>server</b>: NAS<br/>commands, ingest"]
     SYNC["<b>sync</b>: laptop<br/>commands, sync, nas, board"]
-    VIEWER["<b>viewer</b>: laptop and NAS<br/>webserver, sessions, analysis, distributions,<br/>timeseries, measures, boardstatus, web/"]
-    CORE["<b>core</b>: bus-free base<br/>whitelist, definitions, formula, decoder, identification,<br/>isotp_passive, frames, storage, tripfile, tripstore, cli_support,<br/>pollplan, boardconfig, web, archive, tripcut, captures, tripbuild"]
+    VIEWER["<b>viewer</b>: laptop and NAS<br/>webserver, sessions, analysis, distributions,<br/>timeseries, measures, livekeys, boardstatus, web/"]
+    CORE["<b>core</b>: bus-free base<br/>whitelist, definitions, formula, decoder, identification,<br/>isotp_passive, frames, storage, tripfile, tripstore, cli_support,<br/>pollplan, livetable, boardconfig, web, archive, tripcut, captures, tripbuild"]
     DEFS[("definitions.yaml")]
     FW["firmware/<br/>generated tables"]
 

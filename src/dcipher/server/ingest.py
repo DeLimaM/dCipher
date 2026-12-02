@@ -3,9 +3,11 @@
 The board sends its archive in chunks of raw sectors (`PUT /api/archive`, `core/archive.py`), stored and
 acknowledged in the request, then cut into trips on a thread of their own, in arrival order (`Cutting`,
 `core/tripstore.py`). It fetches its list of read requests (`/api/poll`, `core/pollplan.py`) and its settings
-(`/api/config`, `core/boardconfig.py`: secrets included, never written to the logs). The laptop pushes and pulls
-session files (`sync/sync.py`). Each client has its own token and scope: `board` or `laptop`. Exact formats:
-`docs/protocols.md`. Only this service writes to the trips folder. No path to the bus.
+(`/api/config`, `core/boardconfig.py`: secrets included, never written to the logs). The table that decodes the
+MediaNav dashboard's values (`/api/decode`, `core/livetable.py`, keys in `viewer/livekeys.py`) is served for the C
+core `livecore`. The laptop pushes and pulls session files (`sync/sync.py`). Each client has its own token and scope:
+`board` or `laptop`. Exact formats: `docs/protocols.md`. Only this service writes to the trips folder. No path to the
+bus.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from .. import build_id
 from ..core.archive import CARD_ID, SECTOR_SIZE, ArchiveFormatError, Written
 from ..core.boardconfig import BoardConfigFile
 from ..core.firmware import IMAGE_NAME, FirmwareFile, FirmwareImage
+from ..core.livetable import LiveTableError, live_table, live_table_text
 from ..core.pollplan import PollPlanError, poll_plan, poll_plan_text
 from ..core.tripstore import BAD_HASH, CONFLICT, CUT, READ_CHUNK, SESSION_FILE, SHA256_HEX, TripStore
 from ..core.web import (
@@ -40,6 +43,7 @@ from ..core.web import (
     json_response,
     make_handler,
 )
+from ..viewer.livekeys import dashboard_outputs
 from ..viewer.sessions import SessionStore
 
 BOARD, LAPTOP = "board", "laptop"
@@ -152,12 +156,19 @@ class Ingest:
         except PollPlanError as exc:
             self.plan, self.plan_error = None, str(exc)
             _log(f"ingest: polling list refused, the board keeps its own: {exc}")
+        try:
+            self.live: dict[str, Any] | None = live_table(store.defs, dashboard_outputs())
+            self.live_error = ""
+        except LiveTableError as exc:
+            self.live, self.live_error = None, str(exc)
+            _log(f"ingest: decoding table refused, the board keeps its own: {exc}")
 
     def routes(self) -> list[Route]:
         """Every route with the token scope it requires."""
         return [
             Route("GET", "/api/health", self.health),
             Route("GET", "/api/poll", self.poll, BOARD),
+            Route("GET", "/api/decode", self.decode, BOARD),
             Route("GET", "/api/config", self.board_config, BOARD),
             Route("PUT", "/api/archive", self.archive, BOARD),
             Route("POST", "/api/device", self.device, BOARD),
@@ -187,6 +198,18 @@ class Ingest:
         if fmt == "text":
             return _text(poll_plan_text(self.plan), self.plan["etag"])
         return json_response(self.plan, etag=self.plan["etag"])
+
+    def decode(self, request: Request) -> Response:
+        """GET /api/decode: the table that decodes the MediaNav dashboard's values on the board."""
+        # `format=text`: the form read by the board (livecore.h), same content and same ETag as the JSON.
+        fmt = request.arg("format", "json")
+        if fmt not in ("json", "text"):
+            raise HttpError(HTTPStatus.BAD_REQUEST, "format: json or text")
+        if self.live is None:
+            raise HttpError(HTTPStatus.SERVICE_UNAVAILABLE, self.live_error)
+        if fmt == "text":
+            return _text(live_table_text(self.live), self.live["etag"])
+        return json_response(self.live, etag=self.live["etag"])
 
     def board_config(self, request: Request) -> Response:
         """GET /api/config: the board's settings."""

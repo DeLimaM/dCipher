@@ -15,6 +15,7 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 |---|---|
 | `components/slcan/` | slcan protocol + read-only guard, plain C without ESP-IDF |
 | `components/tripcore/` | Captures and polling list (`tripcore`), network and LED decisions (`tripnet`), sleep (`tripsleep`), ring archive (`tcarchive`), settings from the NAS (`tripconf`), plain C |
+| `components/livecore/` | Live decoding for the MediaNav dashboard: table drawn from `definitions.yaml` and the catalogue (`core/livetable.py`, served by `GET /api/decode`, fallback `live_table.h`), frames decoded with the NAS decoder's meaning, shown values as the catalogue gives them and the packet that carries them (sized for ESP-NOW v2); plain C, tested against the NAS decoder by `tests/core/test_livetable.py`; not in the image yet |
 | `main/main.c` | Boot choice (bridge or recorder), USB, the two bridge tasks |
 | `main/can_node.{h,c}` | TWAI controller: open and close, transmission pool, interrupts, error state |
 | `main/board.{h,c}` | Pins, transceiver standby, LED, OBD chip, battery voltage, USB switch |

@@ -189,6 +189,7 @@ def serveur(tmp_path):
 
 BOARD_ROUTES = [
     ("GET", "/api/poll?format=text"),
+    ("GET", "/api/decode?format=text"),
     ("GET", "/api/config?format=text"),
     ("PUT", "/api/archive?card=0a0b0c0d&first=1&count=1&sha256=" + "0" * 64),
     ("POST", "/api/device"),
@@ -372,6 +373,30 @@ def test_liste_d_interrogation_invalide_non_servie(tmp_path, capsys):
         code, _, corps = lire(server, "/api/poll")
     assert code == 503 and "min_interval" in json.loads(corps)["error"]
     assert "the board keeps its own" in capsys.readouterr().out
+
+
+def test_decoding_table_served_to_the_board(serveur):
+    code, etag, corps = lire(serveur, "/api/decode")
+    table = json.loads(corps)
+    assert code == 200 and etag == f'"{table["etag"]}"'
+    assert [o["key"] for o in table["outputs"]][:3] == ["fuel_l100", "boost_rel_bar", "coolant_can"]
+    assert table["outputs"][2]["sources"][0]["skip"] == [215]
+    code, etag_text, texte = lire(serveur, "/api/decode?format=text")
+    assert code == 200 and etag_text == etag  # same content, same hash
+    assert texte.startswith(f"dcipher-decode 1\netag {table['etag']}\n") and texte.endswith("end 20\n")
+    assert lire(serveur, "/api/decode?format=text", etag) == (304, etag, "")
+    code, _, corps = lire(serveur, "/api/decode?format=xml")
+    assert code == 400 and "format" in json.loads(corps)["error"]
+
+
+def test_decoding_table_refused_is_not_served(tmp_path, capsys):
+    store = bus_store(tmp_path)
+    store.defs = dataclasses.replace(store.defs, derived=())  # fuel_l100, a source of the dashboard, is derived
+    with ingest_server(store) as server:
+        code, _, corps = lire(server, "/api/decode?format=text")
+        assert lire(server, "/api/poll")[0] == 200
+    assert code == 503 and "unknown signal" in json.loads(corps)["error"]
+    assert "decoding table refused, the board keeps its own" in capsys.readouterr().out
 
 
 def test_reglages_de_la_carte(tmp_path, capsys):
