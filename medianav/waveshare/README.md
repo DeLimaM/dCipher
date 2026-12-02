@@ -4,7 +4,7 @@ Firmware that turns the Waveshare ESP32-S3-RS485-CAN board into the MediaNav's U
 ESP32-S3 (USB-C, GPIO19/20) it is a mass storage device whose sectors are built on each read: the unit's launcher
 finds `ULC2_recovery.exe` (the dashboard, `../src/dash.c`) at its root and starts it, and the dashboard reads
 `values.txt`, a record of the values file (`../src/values.h`) that the board writes from the values of the moment.
-The CAN side of the board is not used.
+The CAN side of the board is not used: the bus comes from the WiCAN over ESP-NOW (Firmware below), not decoded yet.
 
 The board serves the demo drive of `../tools/values_file.py`, ten records a second. It also measures what the unit
 does with it and shows the result in `report.txt` on the key (see Probe below).
@@ -20,12 +20,12 @@ does with it and shows the result in `report.txt` on the key (see Probe below).
 | 2049, 2055 | FSInfo: free clusters counted |
 | 2080, 2600 | the two FATs (520 sectors each): root folder, program, record and report chains |
 | 3120 | root folder (cluster 2): label `DCIPHER`, `ULC2_recovery.exe` (long name), `values.txt`, `report.txt` |
-| 3121 ... | the program, then the two sectors of the record, then the 16 sectors of the report |
+| 3121 ... | the program, then the two sectors of the record, then the 24 sectors of the report |
 
 The FAT and the folder never change, so the unit's FAT driver may keep them cached: only the record's and the
 report's sectors change. The report is placed after the record, so the program and the record keep the sectors
 they have on a key from `make key`. The record is taken from the producer when its first sector is read and frozen until the next such read,
-so a read cut in pieces never mixes two records. The report (8 KiB of text from a second producer set by
+so a read cut in pieces never mixes two records. The report (12 KiB of text from a second producer set by
 `keydisk_set_report`, spaces without one) is frozen the same way by its first sector.
 
 Writes go to an overlay given by the caller and are read back from it, so the unit's driver sees a consistent file
@@ -48,7 +48,10 @@ What the board sees of the unit, per power-on session, so that a drive is judged
 - the dashboard's log (`ULC2_recovery.log`) read back from the overlay: lines, `start`, `seq` (and the last seq
   shown), `state` changes, `read:` failures, and its last 160 characters;
 - the board's own saves to flash: their count and longest length. A save stalls the key, so an interval over
-  500 ms that spans one is counted apart and does not end the run.
+  500 ms that spans one is counted apart and does not end the run;
+- the link with the WiCAN: the key's MAC, its channel and whether it is locked, packets, probes and frames received,
+  packets and frames lost (those across a save to flash apart), restarts of the WiCAN, the longest gap between two
+  packets, packets refused (malformed, out of date, queue full).
 
 The report states the P3 criterion for each session: 600 s of reads with no interval over 500 ms and no `read:`
 line in the dashboard's log. Times are counted from the board's power on.
@@ -63,6 +66,7 @@ board into the laptop and open `report.txt` on the key: that is a new session, t
 | File | Role |
 |---|---|
 | `main/main.c` | TinyUSB mass storage callbacks on the key disk; overlay in PSRAM (4096 sectors, 2 MiB), key shown write protected without it; demo record from the board's clock; probe sessions in NVS, USB event callbacks; the disk, the probe and the saves all in the TinyUSB task |
+| `main/link.{h,c}` | The raw bus from the WiCAN over ESP-NOW: Wi-Fi in station mode without a network, always listening, the WiCAN as the only encrypted peer; the receive callback queues each packet (PSRAM), a task on core 1 counts it (`buslink.h`: `bl_rx_t`) and searches the channel (`bl_scan_t`); the TinyUSB task takes a copy of the counters for the probe |
 | `main/usb_descriptors.c` | Device, configuration (one bulk-only mass storage interface, full speed) and string descriptors |
 | `main/tusb_config.h` | TinyUSB configuration: device mode, mass storage only, 4096-byte transfer buffer |
 
@@ -70,6 +74,12 @@ TinyUSB comes from `~/.cache/voiture-ecu/components/tinyusb` (version 0.21.0~2 o
 component manager is off). esp_tinyusb is not used: with its mass storage module enabled it defines the same
 callbacks. The program on the key is embedded at build time: `DASH_EXE`, by default the MIPS build of
 `../` (`make` there first).
+
+The Wi-Fi task runs on core 1, TinyUSB on core 0. `key.sh` reads the WiCAN's MAC and the shared secret from
+`~/.config/voiture-ecu/medianav-link.env` (`WICAN_MAC=aa:bb:cc:dd:ee:ff`, `MEDIANAV_SECRET=<64 hex digits>`, mode
+600, outside the repository) and writes them as a header into the build folder; the NAS gives the WiCAN the same
+secret with the key's MAC (`MEDIANAV_MAC`, `MEDIANAV_SECRET` in its board settings). The key's MAC shows in
+`report.txt`.
 
 ```sh
 ./key.sh build                     # into ~/.cache/voiture-ecu/medianav-key-build

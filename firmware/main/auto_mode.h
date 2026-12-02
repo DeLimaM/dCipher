@@ -28,6 +28,9 @@ typedef struct {
     bool poll;      /* false (default): listen-only, nothing is transmitted on the bus */
     bool bench;     /* simulated trip, CAN never opened: to exercise flash, Wi-Fi and upload on the bench */
     char config_etag[TCFG_ETAG_SIZE]; /* NAS settings applied at this boot, empty if none */
+    bool has_medianav;                /* the MediaNav key the raw bus goes to (medianav_link.h), NAS settings only */
+    uint8_t medianav_mac[TCFG_MAC_SIZE];
+    uint8_t medianav_secret[TCFG_SECRET_SIZE]; /* ESP-NOW primary master key, then the key's local master key */
 } auto_config_t;
 
 void auto_config_load(auto_config_t *cfg);

@@ -19,6 +19,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
+#include "medianav_link.h"
 #include "nas_config.h"
 #include "ota.h"
 #include "poll_plan.h"
@@ -392,7 +393,7 @@ static bool settings_restart_due(bool via_hotspot)
 /* `progress`: JSON fields of the upload in progress (see boardstatus.py), empty otherwise. Network task only. */
 static void post_status(const char *progress)
 {
-    static char body[2304], archive[640], reset[256], ota[160];
+    static char body[2432], archive[640], reset[256], ota[160], medianav[128];
     archive_status_json(archive, sizeof(archive));
     if (reset_info_json(reset, sizeof(reset)) == 0) {
         reset[0] = '\0';
@@ -400,6 +401,7 @@ static void post_status(const char *progress)
     if (ota_status_json(ota, sizeof(ota)) == 0) {
         ota[0] = '\0';
     }
+    medianav_link_status_json(medianav, sizeof(medianav));
     int rssi = 0;
     esp_wifi_sta_get_rssi(&rssi);
     int n = snprintf(body, sizeof(body),
@@ -410,14 +412,14 @@ static void post_status(const char *progress)
                      ",\"answers\":%" PRIu32 ",\"timeouts\":%" PRIu32 ",\"refused\":%" PRIu32
                      "},\"archive_lost\":%" PRIu32 ",\"archive_uploads_ok\":%" PRIu32
                      ",\"archive_uploads_failed\":%" PRIu32
-                     "%s%s%s,\"heap\":{\"internal_free\":%u,\"internal_min\":%u}"
+                     "%s%s%s%s,\"heap\":{\"internal_free\":%u,\"internal_min\":%u}"
                      ",\"rssi\":%d,\"time_known\":%s,\"last_error\":\"%s\"%s}",
                      FW_VERSION, s_plan_version, s_plan_etag, s_plan_from_nas ? "nas" : "firmware", am_cfg.config_etag,
                      s_config_stored, am_boot_id,
                      am_now_ms(), am_cfg.bench ? "bench" : am_cfg.poll ? "poll" : "listen", am_stats.frames,
                      am_stats.captures, am_stats.rx_dropped, am_stats.bus_off, am_poll.requests, am_poll.answers,
                      am_poll.timeouts, am_poll.refused, am_stats.archive_lost, am_stats.archive_ok, am_stats.archive_fail,
-                     archive, reset, ota, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                     archive, reset, ota, medianav, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                      (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), rssi,
                      atomic_load(&am_time_known) ? "true" : "false", am_stats.last_error, progress);
     esp_http_client_handle_t c = client_for("/api/device", HTTP_METHOD_POST);
@@ -442,7 +444,7 @@ static bool drain(bool via_hotspot, bool tunnel)
     uint64_t status_at = 0, known_checked_at = am_now_ms();
     while (!(xEventGroupGetBits(s_wifi_events) & WIFI_FAILED) && fails < LINK_MAX_FAILS && !atomic_load(&am_park)) {
         uint64_t t = am_now_ms();
-        if (via_hotspot && tn_known_recheck_due(known_checked_at, t, t < s_known_retry_at)) {
+        if (via_hotspot && tn_known_recheck_due(known_checked_at, t, t < s_known_retry_at, medianav_link_present())) {
             bool hotspot;
             int best = scan_best(s_known, &hotspot);
             known_checked_at = am_now_ms();
@@ -543,6 +545,7 @@ static void net_task(void *arg)
 {
     (void)arg;
     wifi_init();
+    medianav_link_start();
     for (size_t i = 0; i < am_cfg.net_count; i++) {
         s_known[i] = am_cfg.net[i].ssid;
     }
@@ -581,6 +584,7 @@ static void net_task(void *arg)
             .hotspot_ready = s_hotspot_ready && t >= s_hotspot_retry_at,
             .known_set_aside = t < s_known_retry_at,
             .capture_elapsed_ms = (uint32_t)t - atomic_load(&am_capture_started_ms),
+            .key_present = medianav_link_present(),
         };
         status_led_net(configured && in.unsent > 0 ? TN_LED_WAITING : TN_LED_SYNCED);
         bool hotspot = false;

@@ -6,7 +6,10 @@ new ones as soon as it gets them over a known Wi-Fi:
 - `WIFI_SSID` / `WIFI_PASS`, `WIFI_SSID_1` to `_3` / `WIFI_PASS_n`: known networks, after the provisioned ones (a
   provisioned name is never replaced, four networks in all);
 - `HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL`: phone hotspot and Tailscale, all four or none;
-- `POLL`: 0 turns polling off; 1 only keeps it on if the provisioning allowed it (the NAS never turns transmission on).
+- `POLL`: 0 turns polling off; 1 only keeps it on if the provisioning allowed it (the NAS never turns transmission on);
+- `MEDIANAV_MAC`, `MEDIANAV_SECRET`: the MediaNav key the board sends the raw bus to over ESP-NOW, both or none: the
+  key's station MAC (`aa:bb:cc:dd:ee:ff`) and 32 bytes in hexadecimal, ESP-NOW's primary master key then the key's
+  local master key (the same secret is built into the key, `medianav/waveshare/key.sh`).
 `INGEST_URL`, `INGEST_TOKEN` and `BENCH` (provisioning only), `SYNC_URL` and `SYNC_TOKEN` (laptop only) are ignored, so
 `board.env` can be copied as is. Any other key is refused: a typo does not go unnoticed. The limits match the
 firmware's (`tripconf.h`): a text the board would refuse is never served.
@@ -20,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,8 +37,13 @@ URL_MAX = 95
 KEY_MAX = 127
 NETWORK_KEYS = [("WIFI_SSID", "WIFI_PASS")] + [(f"WIFI_SSID_{n}", f"WIFI_PASS_{n}") for n in range(1, MAX_NETWORKS)]
 HOTSPOT_KEYS = ("HOTSPOT_SSID", "HOTSPOT_PASS", "TS_AUTHKEY", "TS_URL")
+MEDIANAV_KEYS = ("MEDIANAV_MAC", "MEDIANAV_SECRET")
+MAC_FORMAT = re.compile(r"[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}")
+SECRET_FORMAT = re.compile(r"[0-9a-fA-F]{64}")
 IGNORED_KEYS = ("INGEST_URL", "INGEST_TOKEN", "BENCH", "SYNC_URL", "SYNC_TOKEN")
-KNOWN_KEYS = {k for pair in NETWORK_KEYS for k in pair} | set(HOTSPOT_KEYS) | set(IGNORED_KEYS) | {"POLL"}
+KNOWN_KEYS = (
+    {k for pair in NETWORK_KEYS for k in pair} | set(HOTSPOT_KEYS) | set(MEDIANAV_KEYS) | set(IGNORED_KEYS) | {"POLL"}
+)
 
 
 class BoardConfigError(ValueError):
@@ -102,6 +111,20 @@ def _hotspot(values: dict[str, str]) -> tuple[bytes, bytes, bytes, bytes] | None
     )
 
 
+def _medianav(values: dict[str, str]) -> str | None:
+    """The `medianav` line, or None without a key."""
+    given = [k for k in MEDIANAV_KEYS if values.get(k)]
+    if not given:
+        return None
+    if len(given) != len(MEDIANAV_KEYS):
+        raise BoardConfigError(", ".join(MEDIANAV_KEYS) + " go together")
+    if not MAC_FORMAT.fullmatch(values["MEDIANAV_MAC"]):
+        raise BoardConfigError("MEDIANAV_MAC: aa:bb:cc:dd:ee:ff")
+    if not SECRET_FORMAT.fullmatch(values["MEDIANAV_SECRET"]):
+        raise BoardConfigError("MEDIANAV_SECRET: 64 hexadecimal digits")
+    return f"medianav {values['MEDIANAV_MAC'].replace(':', '').lower()} {values['MEDIANAV_SECRET'].lower()}"
+
+
 def board_config(values: dict[str, str], secret: bytes) -> BoardConfig:
     """Text read by the board (`tcfg_parse`). `etag`: keyed hash of the rest, so it is only sent again when it
     changes."""
@@ -116,6 +139,8 @@ def board_config(values: dict[str, str], secret: bytes) -> BoardConfig:
         raise BoardConfigError("POLL: 0 or 1")
     if poll:
         lines.append(f"poll {poll}")
+    if (medianav := _medianav(values)) is not None:
+        lines.append(medianav)
     lines.append(f"end {len(networks)}")
     etag = hmac.new(secret, "\n".join(lines).encode(), hashlib.sha256).hexdigest()[:16]
     text = "\n".join([TEXT_FORMAT, f"etag {etag}", *lines]) + "\n"

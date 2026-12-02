@@ -2,8 +2,9 @@
  * Standalone recorder: the board, alone on the OBD port, is only a buffer towards the NAS. The whole bus, unfiltered,
  * goes into the archive (archive.h: the microSD, or the internal flash as a fallback), then to the NAS, from the oldest
  * sector to the newest, as soon as a link exists: a known network preferably, the phone hotspot otherwise. Power can
- * be cut at any time. Trips, signals and live view belong to the NAS, never to the board: changing that logic does not
- * require flashing.
+ * be cut at any time. The same frames, as received, go to the MediaNav key over ESP-NOW (medianav_link.h). Trips and
+ * signals belong to the NAS, the live view to the key, never to the board: changing that logic does not require
+ * flashing it.
  *
  * Safety, on top of the bridge guard (slcan_tx_allowed, applied to each frame by can_transmit):
  * - listen-only by default: the TWAI is opened without a TX pin; polling requires poll=1 in NVS;
@@ -32,6 +33,7 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "medianav_link.h"
 #include "poll_plan.h"
 #include "psa/crypto.h"
 #include "reset_info.h"
@@ -245,6 +247,7 @@ static void take_new_plan(logger_t *l, uint64_t t)
 static void handle_frame(logger_t *l, const tc_frame_t *f, uint64_t t)
 {
     am_stats.frames++;
+    medianav_link_frame(f, t); /* the whole bus, as received: before anything else touches the frame's timing */
     if (tc_capture_frame(&l->capture, f, t) == TC_CAPTURE_STARTED) {
         capture_begin(l, t);
     }
@@ -381,6 +384,7 @@ static void logger_task(void *arg)
             }
         }
         t = am_now_ms();
+        medianav_link_tick(t);
         poll_step(&l, t);
         housekeeping(&l, t);
         if (tn_host_switch_due(&host, usb_serial_jtag_is_connected(), t)) {

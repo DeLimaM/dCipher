@@ -14,3 +14,6 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_IGNORE_NOTFOUND=y
 CONFIG_SPIRAM_USE_CAPS_ALLOC=y
+
+# ESP-NOW from the WiCAN: the Wi-Fi task on core 1, away from TinyUSB's task on core 0 (reads of the key).
+CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_1=y

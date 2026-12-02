@@ -155,6 +155,11 @@ void probe_log(probe_stats *p, const uint8_t *log, uint32_t size)
     p->log_tail_len = n;
 }
 
+void probe_set_link(probe_stats *p, const probe_link *link)
+{
+    p->link = *link;
+}
+
 int probe_met(const probe_stats *p)
 {
     return p->run_max_ms >= PROBE_RUN_MS && p->log_read_failures == 0;
@@ -180,6 +185,23 @@ static void put(writer *w, const char *format, ...)
 
 /* Milliseconds as seconds with one decimal. */
 #define SEC(ms) (unsigned)((ms) / 1000), (unsigned)((ms) % 1000 / 100)
+
+static void link_lines(writer *w, const probe_link *l)
+{
+    put(w, "link: key %02x:%02x:%02x:%02x:%02x:%02x, channel %u%s, searches %u, sweeps %u\n", l->mac[0], l->mac[1],
+        l->mac[2], l->mac[3], l->mac[4], l->mac[5], (unsigned)l->channel, l->locked ? " locked" : " searching",
+        (unsigned)l->searches, (unsigned)l->sweeps);
+    if (l->packets == 0) {
+        put(w, "link: nothing received (bad %u)\n", (unsigned)l->bad);
+        return;
+    }
+    put(w, "link: %u packets (%u probes), %u frames, last at %u.%u s, longest gap %u ms; lost %u packets, %u frames "
+           "(plus %u during a save); WiCAN restarts %u, stale %u, bad %u, queue full %u\n",
+        (unsigned)l->packets, (unsigned)l->probes, (unsigned)l->frames, SEC(l->last_packet_ms),
+        (unsigned)l->gap_max_ms, (unsigned)l->lost_packets, (unsigned)l->lost_frames,
+        (unsigned)l->lost_frames_saving, (unsigned)l->restarts, (unsigned)l->stale, (unsigned)l->bad,
+        (unsigned)l->queue_full);
+}
 
 static void session(writer *w, const probe_stats *p, int current)
 {
@@ -210,6 +232,7 @@ static void session(writer *w, const probe_stats *p, int current)
             (unsigned)p->late_saving);
         put(w, "current run %u.%u s\n", SEC(p->run_ms));
     }
+    link_lines(w, &p->link);
     if (p->log_bytes == 0) {
         put(w, "dashboard log: none\n");
         return;

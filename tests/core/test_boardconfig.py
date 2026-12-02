@@ -13,6 +13,7 @@ from dcipher.core.boardconfig import (
 )
 
 SECRET = b"t" * 40
+LINK = "00112233445566778899AABBCCDDEEFF000102030405060708090a0b0c0d0e0f"
 
 COMPLET = """
 # copied from the laptop's board.env
@@ -88,6 +89,15 @@ def test_meme_texte_que_le_test_de_la_carte():
     ]
 
 
+def test_cle_medianav():
+    config = board_config(parse_env(f"MEDIANAV_MAC=A4:cb:8f:00:CF:4c\nMEDIANAV_SECRET={LINK}\nPOLL=0"), SECRET)
+    assert lignes(config.text)[2:] == ["poll 0", f"medianav a4cb8f00cf4c {LINK.lower()}", "end 0"]
+    # Same line as the board's test (firmware/test/host/test_tripconf.c, MEDIANAV).
+    assert f"medianav a4cb8f00cf4c {LINK.lower()}" == (
+        "medianav a4cb8f00cf4c 00112233445566778899aabbccddeeff000102030405060708090a0b0c0d0e0f"
+    )
+
+
 def test_ssid_utf8():
     config = board_config(parse_env("WIFI_SSID=Café\nWIFI_PASS=password1"), SECRET)
     assert f"wifi {'Café'.encode().hex()} " in config.text
@@ -112,6 +122,12 @@ def test_ssid_utf8():
         ),
         ("HOTSPOT_SSID=i\nHOTSPOT_PASS=password1\nTS_AUTHKEY=" + "k" * 128 + "\nTS_URL=http://x:1", "TS_AUTHKEY"),
         ("POLL=yes", "POLL: 0 or 1"),
+        ("MEDIANAV_MAC=a4:cb:8f:00:cf:4c", "go together"),
+        (f"MEDIANAV_SECRET={LINK}", "go together"),
+        (f"MEDIANAV_MAC=a4cb8f00cf4c\nMEDIANAV_SECRET={LINK}", "MEDIANAV_MAC: aa:bb"),
+        (f"MEDIANAV_MAC=a4:cb:8f:00:cf:4g\nMEDIANAV_SECRET={LINK}", "MEDIANAV_MAC: aa:bb"),
+        ("MEDIANAV_MAC=a4:cb:8f:00:cf:4c\nMEDIANAV_SECRET=" + LINK[:-1], "MEDIANAV_SECRET: 64"),
+        ("MEDIANAV_MAC=a4:cb:8f:00:cf:4c\nMEDIANAV_SECRET=" + LINK[:-1] + "x", "MEDIANAV_SECRET: 64"),
     ],
 )
 def test_reglages_refuses(texte, message):
@@ -137,6 +153,7 @@ def test_le_plus_long_tient_dans_la_carte():
     valeurs |= {f"WIFI_PASS{s}": "p" * 64 for s in ("", "_1", "_2", "_3")}
     valeurs |= {"HOTSPOT_SSID": "h" * 32, "HOTSPOT_PASS": "q" * 64, "TS_AUTHKEY": "k" * 127}
     valeurs |= {"TS_URL": "http://" + "u" * 88, "POLL": "1"}
+    valeurs |= {"MEDIANAV_MAC": "a4:cb:8f:00:cf:4c", "MEDIANAV_SECRET": LINK}
     assert len(board_config(valeurs, SECRET).text.encode()) <= MAX_TEXT
 
 

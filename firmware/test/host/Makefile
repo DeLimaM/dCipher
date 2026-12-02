@@ -1,4 +1,4 @@
-# Host tests of the slcan, tripcore and livecore cores (gcc + gcov), without ESP-IDF.
+# Host tests of the slcan, tripcore, livecore and buslink cores (gcc + gcov), without ESP-IDF.
 # Objects go outside Nextcloud.
 BUILD ?= $(HOME)/.cache/voiture-ecu/firmware-host-tests
 SRC := ../../components/slcan/slcan.c
@@ -10,10 +10,11 @@ ARCHIVE := ../../components/tripcore/tcarchive.c
 CONF := ../../components/tripcore/tripconf.c
 OTA := ../../components/tripcore/tripota.c
 LIVE := ../../components/livecore/livecore.c
+LINK := ../../components/buslink/buslink.c
 CFLAGS := -std=c11 -Wall -Wextra -Werror -Wconversion -Wno-sign-conversion -O0 -g --coverage -ffp-contract=off \
           -fsanitize=address,undefined -fno-sanitize-recover=all -I$(abspath ../../components/slcan/include) \
           -I$(abspath ../../components/tripcore/include) \
-          -I$(abspath ../../components/livecore/include) -I$(abspath .)
+          -I$(abspath ../../components/livecore/include) -I$(abspath ../../components/buslink/include) -I$(abspath .)
 
 # gcov report of one source; the target fails if a line of it was never executed.
 define cover
@@ -23,7 +24,7 @@ endef
 
 .PHONY: test clean
 test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive $(BUILD)/test_tripconf $(BUILD)/test_tripota \
-      $(BUILD)/test_livecore
+      $(BUILD)/test_livecore $(BUILD)/test_buslink
 	cd $(BUILD) && ./test_slcan
 	$(call cover,test_slcan-slcan.gcda,slcan.c)
 	cd $(BUILD) && ./test_tripcore
@@ -38,6 +39,13 @@ test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive $(BUILD
 	$(call cover,test_tripota-tripota.gcda,tripota.c)
 	cd $(BUILD) && ./test_livecore
 	$(call cover,test_livecore-livecore.gcda,livecore.c)
+	cd $(BUILD) && ./test_buslink
+	$(call cover,test_buslink-buslink.gcda,buslink.c)
+
+$(BUILD)/test_buslink: test_buslink.c $(LINK) ../../components/buslink/include/buslink.h
+	mkdir -p $(BUILD)
+	rm -f $(BUILD)/test_buslink-*.gcda
+	cd $(BUILD) && $(CC) $(CFLAGS) $(abspath $(LINK)) $(abspath test_buslink.c) -o test_buslink
 
 $(BUILD)/test_tripota: test_tripota.c $(OTA) ../../components/tripcore/include/tripota.h
 	mkdir -p $(BUILD)

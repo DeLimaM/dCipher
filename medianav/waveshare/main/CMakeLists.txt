@@ -9,9 +9,19 @@ endif()
 set(embedded "${CMAKE_CURRENT_BINARY_DIR}/dash.exe")
 configure_file("${DASH_EXE}" "${embedded}" COPYONLY)
 
-idf_component_register(SRCS "main.c" "usb_descriptors.c" "../core/keydisk.c" "../core/probe.c" "../core/record.c"
-                       INCLUDE_DIRS "." "../core"
-                       PRIV_REQUIRES tinyusb esp_timer esp_hw_support heap freertos log nvs_flash
+# The raw bus from the WiCAN: the same packet format as the WiCAN's firmware (firmware/components/buslink).
+set(buslink "${CMAKE_CURRENT_SOURCE_DIR}/../../../firmware/components/buslink")
+# Its MAC and the shared secret: written by key.sh, outside the repository.
+set(link_config "${CMAKE_BINARY_DIR}/generated/link_config.h")
+if(NOT EXISTS "${link_config}")
+    message(FATAL_ERROR "${link_config} missing: build with key.sh")
+endif()
+
+idf_component_register(SRCS "main.c" "link.c" "usb_descriptors.c" "../core/keydisk.c" "../core/probe.c"
+                            "../core/record.c" "${buslink}/buslink.c"
+                       INCLUDE_DIRS "." "../core" "${buslink}/include" "${CMAKE_BINARY_DIR}/generated"
+                       PRIV_REQUIRES tinyusb esp_timer esp_hw_support heap freertos log nvs_flash esp_wifi esp_event
+                                     esp_netif
                        EMBED_FILES "${embedded}"
                        # The descriptor callbacks are only referenced from TinyUSB, linked after main.
                        WHOLE_ARCHIVE)

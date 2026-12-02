@@ -426,7 +426,7 @@ source address (`--allow-from`, 403), method (405 with `Allow`), route (404), to
 |---|---|---|---|
 | `GET /api/health` | no | | `ok`, `build`, `now_ms`, `clock_offset_s` |
 | `PUT /api/archive` | board | whole-bus archive: `card`, `first`, `count`, `sha256`, `boot` and `uptime_ms` (optional, for dating), `count` raw 4 KiB sectors, 1 MiB at most | `sha256`, `next` (next expected sector), `stored`, `duplicate`, `gaps`; 422: sector refused |
-| `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash; `config`: etags of the settings `applied` and `stored`; `heap`: internal RAM free and lowest since boot); new `boot`: line appended to `status/boots.jsonl` | `ok` |
+| `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash; `config`: etags of the settings `applied` and `stored`; `heap`: internal RAM free and lowest since boot; `medianav`: the raw bus link, see below); new `boot`: line appended to `status/boots.jsonl` | `ok` |
 | `GET /api/sessions` | laptop | | `files`: name, size, date |
 | `GET /api/poll` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the list held | polling list, `ETag` header; 304: unchanged; 400: unknown format; 503: list refused by the NAS |
 | `GET /api/decode` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the table held | decoding table of the MediaNav dashboard, `ETag` header; 304: unchanged; 400: unknown format; 503: table refused by the NAS |
@@ -514,8 +514,7 @@ Here the coolant temperature drops the raw 215 (the frame's 0xFF), and the boost
 `boost_rel_bar`, then from `boost_kpa` × 0.01 while the first has no value.
 
 `out <key> <digits> <cap or -> <sources>`, then per source `<signal index> <factor> <offset> <count> <valid>...
-<count> <skip>...`. The core formats the values into the packet meant for the MediaNav key over ESP-NOW (format in
-`livecore.h`).
+<count> <skip>...`. The core also formats the values into a text packet (format in `livecore.h`).
 
 **Firmware update over the air** (`GET /api/firmware`, `core/firmware.py`; board: `firmware/main/ota.c`). Source:
 `<root>/firmware/dcipher.bin`, put there by `firmware/publish.sh`, read again when its date or size changes. Manifest
@@ -554,17 +553,20 @@ boot. `etag`: hash of the content keyed with the ingest token (it shows on the d
 | `WIFI_SSID` / `WIFI_PASS`, `WIFI_SSID_1` to `_3` / `WIFI_PASS_n` | known networks added after the provisioned ones, four in all; a provisioned name is never replaced |
 | `HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL` (all four or none) | replace the provisioned hotspot and Tailscale settings |
 | `POLL` | `0` turns polling off; `1` keeps it only if the provisioning allowed it: the NAS never turns transmission on |
+| `MEDIANAV_MAC`, `MEDIANAV_SECRET` (both or none) | the MediaNav key the raw bus goes to over ESP-NOW: its station MAC (`aa:bb:cc:dd:ee:ff`) and 32 bytes in hexadecimal, ESP-NOW's primary master key then the key's local master key, the same secret as the key's image (`medianav/waveshare/key.sh`) |
 | `INGEST_URL`, `INGEST_TOKEN`, `BENCH`; `SYNC_URL`, `SYNC_TOKEN` | ignored: provisioning only, so a mistake on the NAS cannot cut the board off from it; laptop only |
 
 Unknown keys, a key given twice, a lone SSID or password, an SSID over 32 bytes, a password outside 8 to 64 bytes, a
-`TS_URL` other than `http://` or a text form beyond 2,048 bytes: refused (503, error naming the key, never its value).
+`TS_URL` other than `http://`, a malformed MAC or secret, or a text form beyond 2,048 bytes: refused (503, error naming the key, never its value).
 The whitelist, the bit rate and the polling bounds stay compiled into the firmware: no setting reaches them. The
-response holds the Wi-Fi passwords and the Tailscale key: served only behind the token, no JSON form, never logged.
+response holds the Wi-Fi passwords, the Tailscale key and the MediaNav secret: served only behind the token, no JSON
+form, never logged.
 It travels inside the WireGuard tunnel, over a known Wi-Fi as over the hotspot; in plain HTTP only on a board without
 Tailscale settings, which reaches the NAS directly at its provisioned address.
 
 Text form, read by `tcfg_parse` (`firmware/components/tripcore/include/tripconf.h`); strings in hexadecimal (an SSID
-or a password may hold spaces or any byte), `end` gives the number of `wifi` lines:
+or a password may hold spaces or any byte), the MediaNav key as `medianav <MAC> <secret>` in hexadecimal, `end` gives
+the number of `wifi` lines:
 
 ```
 dcipher-config 1
@@ -624,6 +626,23 @@ sequenceDiagram
 
 The board only marks as sent if the response contains its hash and a `next` at least equal to the last sector sent. A
 lost acknowledgement causes at worst a resend, which the NAS recognises (`duplicate`).
+
+**Raw bus to the MediaNav key** (ESP-NOW; WiCAN `firmware/main/medianav_link.c`, key
+`medianav/waveshare/main/link.c`, format and state machines in `firmware/components/buslink/include/buslink.h`). With
+the `medianav` setting, the board sends every frame it receives, unfiltered, to the key alone, unicast and encrypted.
+A packet (`DCB1`, at most 1,470 bytes, about 120 frames of 8 bytes) carries the board's boot id, its number among the
+packets sent, the number of its first frame among the frames received since boot, a time base and the frames with
+their offset in milliseconds; it leaves when full or 100 ms after its first frame, one at a time, each awaited through
+ESP-NOW's send callback. The radio acknowledges each packet at the MAC level: that proves the key is listening on the
+channel, not that it decrypted the packet. While the key acknowledged a packet within the last 5 s it is present: the
+board streams and never scans for a Wi-Fi network (`tn_scan_due`, `tn_known_recheck_due`), so the radio stays on its
+channel. Otherwise it sends a probe (a packet without frames) every 250 ms and keeps its usual scans and uploads. The
+key listens on each channel from 1 to 13 for 400 ms until a packet arrives, locks on the channel the packet came in
+on, and searches again after 1 s of silence. It counts packets, probes, frames, lost packets (gaps in the packet
+numbers) and lost frames (gaps in the frame numbers, counted apart across its own saves to flash), restarts of the
+board, the longest gap and its channel in `report.txt`. Status field: `medianav` with `present`, `sent`
+(acknowledged), `failed` (not acknowledged) and `dropped` (frames lost while the key was present because the radio
+had not taken the packet before).
 
 ## 14. Dating a trip
 

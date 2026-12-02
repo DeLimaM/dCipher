@@ -25,7 +25,7 @@
 #define KEYDISK_PART_SECTORS 67584u
 #define KEYDISK_SECTORS (KEYDISK_PART_START + KEYDISK_PART_SECTORS)
 #define KEYDISK_RESERVED 32u
-#define KEYDISK_REPORT_SECTORS 16u
+#define KEYDISK_REPORT_SECTORS 24u
 #define KEYDISK_REPORT (KEYDISK_REPORT_SECTORS * KEYDISK_SECTOR)
 /* Largest program the volume takes: the clusters left once the folder and the record have theirs. */
 #define KEYDISK_EXE_MAX (16u * 1024 * 1024)
