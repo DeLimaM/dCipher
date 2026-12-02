@@ -429,6 +429,7 @@ source address (`--allow-from`, 403), method (405 with `Allow`), route (404), to
 | `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash; `config`: etags of the settings `applied` and `stored`; `heap`: internal RAM free and lowest since boot); new `boot`: line appended to `status/boots.jsonl` | `ok` |
 | `GET /api/sessions` | laptop | | `files`: name, size, date |
 | `GET /api/poll` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the list held | polling list, `ETag` header; 304: unchanged; 400: unknown format; 503: list refused by the NAS |
+| `GET /api/decode` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the table held | decoding table of the MediaNav dashboard, `ETag` header; 304: unchanged; 400: unknown format; 503: table refused by the NAS |
 | `GET /api/config` | board | `format=text` (required); `If-None-Match` (optional): `etag` of the settings held | board settings, `ETag` header; 304: unchanged; 400: other format; 404: no settings file; 503: settings refused by the NAS |
 | `GET /api/firmware` | board | `format=text` (required) | manifest of the published firmware image; 400: other format; 404: nothing published; 503: file that is not an ESP32 application image |
 | `GET /api/firmware/image` | board | | the image itself (`application/octet-stream`); 404, 503: as above |
@@ -477,6 +478,44 @@ req 01 0C 500
 req 22 2401 1000
 end 2
 ```
+
+**Decoding table** (`GET /api/decode`, `core/livetable.py`): what the board needs to decode the values of the MediaNav
+dashboard with the NAS decoder's meaning, so that a formula or a source can change without flashing. The values are the
+keys of `medianav/src/values.h`; each one is a measure of the catalogue (`viewer/measures.py`) chosen in
+`viewer/livekeys.py`, or a raw signal. The table holds the signals they need (polled, broadcast, derived, with their
+formulas in postfix form) and, per value, its decimals, its cap and its sources in order, each with factor, offset,
+`valid` and `skip` raw values. A source keeps its last raw value that passes its filter; the first source that has one
+gives the value. `firmware/tools/gen_tables.py` generates the same table as a fallback header (`live_table.h`); the
+C core (`firmware/components/livecore/`) reads it, but no firmware image includes the core yet. The NAS
+refuses to serve (503) a table the board could not hold (limits in `firmware/components/livecore/include/livecore.h`:
+160 signals, 2,048 formula tokens, 384 constants, 32 values, 4 sources, 8 filtered values per list) or a source missing
+from `definitions.yaml`. `etag` only depends on the content served.
+
+Text form (`?format=text`), read by `live_table_parse` (`livecore.h`), which gives the exact grammar; numbers as
+Python writes them, so that the board reads back the same doubles:
+
+```
+dcipher-decode 1
+etag 4aad2c9d8bf17b12
+version 2026-11-22.3
+signals 6
+sig map_kpa 01 0B 1 A 10 *
+sig baro_kpa 01 33 1 A
+sig boost_mbar 22 2401 2 A 256 * B +
+bc coolant_can 5DA 1 0.0 A 40 -
+der boost_kpa 2 0 1 #0 #1 -
+der boost_rel_bar 2 1 2 #2 1000 / #1 100 / -
+out coolant_can 0 - 1 3 1.0 0.0 0 1 215
+out boost_rel_bar 2 - 2 5 1.0 0.0 0 0 4 0.01 0.0 0 0
+end 2
+```
+
+Here the coolant temperature drops the raw 215 (the frame's 0xFF), and the boost comes from the derived
+`boost_rel_bar`, then from `boost_kpa` × 0.01 while the first has no value.
+
+`out <key> <digits> <cap or -> <sources>`, then per source `<signal index> <factor> <offset> <count> <valid>...
+<count> <skip>...`. The core formats the values into the packet meant for the MediaNav key over ESP-NOW (format in
+`livecore.h`).
 
 **Firmware update over the air** (`GET /api/firmware`, `core/firmware.py`; board: `firmware/main/ota.c`). Source:
 `<root>/firmware/dcipher.bin`, put there by `firmware/publish.sh`, read again when its date or size changes. Manifest

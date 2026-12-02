@@ -29,7 +29,9 @@
 #define STATUS_UNVERIFIED 1
 #define STATUS_UNSEEN 2
 
-/* X(id, key, label, unit, status): keys are the names of definitions.yaml, units its units; the link_* values
+/* X(id, key, label, unit, status): keys are names of definitions.yaml; the value shown under a key is the catalogue
+ * measure the NAS associates with it (src/dcipher/viewer/livekeys.py), whose first source may be another signal of
+ * the same quantity (battery: battery_bcm first); units are the measure's; the link_* values
  * come from the producer, not from the car. */
 #define VALUE_LIST(X)                                                                                              \
     X(FUEL_L100, "fuel_l100", L"Consumption", L"L/100km", STATUS_OK)                                               \

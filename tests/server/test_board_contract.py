@@ -71,6 +71,7 @@ def call(srv, method, path, body=None, token="", headers=None):
     ("method", "path"),
     [
         ("GET", "/api/poll?format=text"),
+        ("GET", "/api/decode?format=text"),
         ("GET", "/api/config?format=text"),
         ("PUT", "/api/archive"),
         ("POST", "/api/device"),

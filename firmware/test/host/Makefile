@@ -1,4 +1,4 @@
-# Host tests of the slcan core (gcc + gcov), without ESP-IDF.
+# Host tests of the slcan, tripcore and livecore cores (gcc + gcov), without ESP-IDF.
 # Objects go outside Nextcloud.
 BUILD ?= $(HOME)/.cache/voiture-ecu/firmware-host-tests
 SRC := ../../components/slcan/slcan.c
@@ -9,9 +9,11 @@ SLEEP := ../../components/tripcore/tripsleep.c
 ARCHIVE := ../../components/tripcore/tcarchive.c
 CONF := ../../components/tripcore/tripconf.c
 OTA := ../../components/tripcore/tripota.c
-CFLAGS := -std=c11 -Wall -Wextra -Werror -Wconversion -Wno-sign-conversion -O0 -g --coverage \
-          -fsanitize=address,undefined -I$(abspath ../../components/slcan/include) \
-          -I$(abspath ../../components/tripcore/include) -I$(abspath .)
+LIVE := ../../components/livecore/livecore.c
+CFLAGS := -std=c11 -Wall -Wextra -Werror -Wconversion -Wno-sign-conversion -O0 -g --coverage -ffp-contract=off \
+          -fsanitize=address,undefined -fno-sanitize-recover=all -I$(abspath ../../components/slcan/include) \
+          -I$(abspath ../../components/tripcore/include) \
+          -I$(abspath ../../components/livecore/include) -I$(abspath .)
 
 # gcov report of one source; the target fails if a line of it was never executed.
 define cover
@@ -20,7 +22,8 @@ define cover
 endef
 
 .PHONY: test clean
-test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive $(BUILD)/test_tripconf $(BUILD)/test_tripota
+test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive $(BUILD)/test_tripconf $(BUILD)/test_tripota \
+      $(BUILD)/test_livecore
 	cd $(BUILD) && ./test_slcan
 	$(call cover,test_slcan-slcan.gcda,slcan.c)
 	cd $(BUILD) && ./test_tripcore
@@ -33,11 +36,19 @@ test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive $(BUILD
 	$(call cover,test_tripconf-tripconf.gcda,tripconf.c)
 	cd $(BUILD) && ./test_tripota
 	$(call cover,test_tripota-tripota.gcda,tripota.c)
+	cd $(BUILD) && ./test_livecore
+	$(call cover,test_livecore-livecore.gcda,livecore.c)
 
 $(BUILD)/test_tripota: test_tripota.c $(OTA) ../../components/tripcore/include/tripota.h
 	mkdir -p $(BUILD)
 	rm -f $(BUILD)/test_tripota-*.gcda
 	cd $(BUILD) && $(CC) $(CFLAGS) $(abspath $(OTA)) $(abspath test_tripota.c) -o test_tripota
+
+$(BUILD)/test_livecore: test_livecore.c $(LIVE) ../../components/livecore/include/livecore.h \
+                         ../../components/livecore/include/live_table.h
+	mkdir -p $(BUILD)
+	rm -f $(BUILD)/test_livecore-*.gcda
+	cd $(BUILD) && $(CC) $(CFLAGS) $(abspath $(LIVE)) $(abspath test_livecore.c) -o test_livecore -lm
 
 $(BUILD)/test_tripconf: test_tripconf.c $(CONF) ../../components/tripcore/include/tripconf.h \
                         ../../components/tripcore/include/tripnet.h
