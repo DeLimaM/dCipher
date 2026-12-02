@@ -20,7 +20,8 @@
  * format version set to N, as from another firmware), `pm` (1 when P3 is met), `pk CHANNEL LOCKED PACKETS PROBES
  * FRAMES LOST_PACKETS LOST_FRAMES LOST_SAVING RESTARTS STALE BAD QUEUE_FULL GAP_MAX LAST SEARCHES SWEEPS
  * CHANNEL_ERRORS` (the
- * link's counters, key MAC 02:00:00:00:00:01); each answers ok but pm.
+ * link's counters, key MAC 02:00:00:00:00:01), `pd SOURCE FRAMES RECORDS RESETS FORMULA_ERRORS TEST_FRAMES TEST_US
+ * FORMATS FORMATS_BAD NUMBERS NUMBERS_BAD STACK_FREE` (the values' counters); each answers ok but pm.
  *
  * The server speaks the fixed newstyle handshake with NBD_OPT_GO or NBD_OPT_EXPORT_NAME and simple replies only;
  * it serves one connection, then prints its counters and leaves.
@@ -277,6 +278,23 @@ static int script(int argc, char **argv)
             for (unsigned i = 0; i < 15; i++)
                 *fields[i] = (uint32_t)v[i + 2];
             probe_set_link(&probe.current, &l);
+            printf("ok\n");
+        } else if (strncmp(line, "pd", 2) == 0) {
+            probe_values pv;
+            uint32_t *fields[] = {&pv.source,      &pv.frames,  &pv.records,     &pv.resets,
+                                  &pv.formula_errors, &pv.test_frames, &pv.test_us, &pv.formats,
+                                  &pv.formats_bad, &pv.numbers, &pv.numbers_bad, &pv.stack_free};
+            unsigned long v[12];
+            int got = sscanf(line + 2, "%lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu", &v[0], &v[1], &v[2], &v[3],
+                             &v[4], &v[5], &v[6], &v[7], &v[8], &v[9], &v[10], &v[11]);
+            if (got != 12) {
+                printf("bad command\n");
+                fflush(stdout);
+                continue;
+            }
+            for (unsigned i = 0; i < 12; i++)
+                *fields[i] = (uint32_t)v[i];
+            probe_set_values(&probe.current, &pv);
             printf("ok\n");
         } else if (strncmp(line, "pm", 2) == 0) {
             printf("%d\n", probe_met(&probe.current));

@@ -1,9 +1,9 @@
 /*
  * The Waveshare ESP32-S3-RS485-CAN board as the MediaNav's USB key: a mass storage device on the native USB
  * (GPIO19/20) whose sectors come from the key disk (../core/keydisk.c). The program on the key is dash.exe, embedded
- * at build time; the record is the demo drive (../core/record.c), ten steps a second from power on. The CAN
- * transceiver is not used: the bus comes from the WiCAN over ESP-NOW (link.h), counted in report.txt, not decoded
- * yet.
+ * at build time; the record holds the values decoded from the bus the WiCAN sends over ESP-NOW (link.h), or the demo
+ * drive (../core/record.c, ten steps a second from power on) when built with KEY_DEMO=1. The board's own CAN
+ * transceiver is not used.
  *
  * Writes from the unit go to an overlay in PSRAM (4096 sectors). The key is shown write protected when there is no
  * overlay (no PSRAM, or KEY_READ_ONLY=1 at build time): a failed write stops dash.exe for good, so the unit must
@@ -31,6 +31,9 @@
 
 #ifndef KEY_READ_ONLY
 #define KEY_READ_ONLY 0
+#endif
+#ifndef KEY_DEMO
+#define KEY_DEMO 0
 #endif
 
 #define RATE 10
@@ -71,13 +74,36 @@ static void demo_record(void *context, uint8_t *out)
     record_encode(step + 1, values, RECORD_DEMO_VALUES, out);
 }
 
+/* The last record decoded from the bus; without decoding, a record with no value (dash.exe shows the link lost). */
+static void bus_record(void *context, uint8_t *out)
+{
+    (void)context;
+    uint32_t seq = link_record(out);
+    if (seq == 0) {
+        seq = 1;
+        record_encode(seq, NULL, 0, out);
+    }
+    probe_read(&current, now_ms(), seq);
+}
+
+/* The link's and the values' counters into the probe. */
+static void take_counters(void)
+{
+    probe_link link;
+    link_snapshot(&link);
+    probe_set_link(&current, &link);
+    probe_values values;
+    link_values(&values);
+    if (KEY_DEMO)
+        values.source = PROBE_VALUES_DEMO;
+    probe_set_values(&current, &values);
+}
+
 static void report(void *context, uint8_t *out)
 {
     (void)context;
     current.uptime_ms = now_ms();
-    probe_link link;
-    link_snapshot(&link);
-    probe_set_link(&current, &link);
+    take_counters();
     probe_report(&current, stored, stored_count, out, KEYDISK_REPORT);
 }
 
@@ -127,9 +153,7 @@ static void save(void)
     }
     uint32_t start = now_ms();
     current.uptime_ms = start;
-    probe_link link;
-    link_snapshot(&link);
-    probe_set_link(&current, &link);
+    take_counters();
     if (has_store) {
         char key[4];
         slot_key(current.session, key);
@@ -314,8 +338,8 @@ void app_main(void)
     uint8_t *overlay = NULL;
     uint32_t *overlay_lba = NULL;
     uint32_t slots = allocate_overlay(&overlay, &overlay_lba);
-    int outcome = keydisk_init(&disk, dash_start, (uint32_t)(dash_end - dash_start), demo_record, NULL, overlay,
-                               overlay_lba, slots);
+    int outcome = keydisk_init(&disk, dash_start, (uint32_t)(dash_end - dash_start),
+                               KEY_DEMO ? demo_record : bus_record, NULL, overlay, overlay_lba, slots);
     if (outcome != KEYDISK_OK) {
         ESP_LOGE(TAG, "key disk: %d", outcome);
         return;
@@ -337,6 +361,7 @@ void app_main(void)
         ESP_LOGE(TAG, "USB PHY failed");
         return;
     }
+    link_values_start();
     xTaskCreatePinnedToCore(usb_task, "usb", 8192, NULL, 5, NULL, 0);
     link_start(); /* after the USB: the unit sees the key as early as before */
 }

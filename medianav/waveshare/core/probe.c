@@ -160,6 +160,11 @@ void probe_set_link(probe_stats *p, const probe_link *link)
     p->link = *link;
 }
 
+void probe_set_values(probe_stats *p, const probe_values *values)
+{
+    p->values = *values;
+}
+
 int probe_met(const probe_stats *p)
 {
     return p->run_max_ms >= PROBE_RUN_MS && p->log_read_failures == 0;
@@ -203,6 +208,26 @@ static void link_lines(writer *w, const probe_link *l)
         (unsigned)l->queue_full);
 }
 
+static void values_lines(writer *w, const probe_values *v)
+{
+    if (v->source == PROBE_VALUES_DEMO)
+        put(w, "values: the demo drive (built with KEY_DEMO=1)\n");
+    else if (v->source == PROBE_VALUES_BUS)
+        put(w, "values: decoded from the bus, %u frames, %u records written, WiCAN restarts %u, formula errors %u\n",
+            (unsigned)v->frames, (unsigned)v->records, (unsigned)v->resets, (unsigned)v->formula_errors);
+    else
+        put(w, "values: none (no decoding table, or no memory for it)\n");
+    if (v->test_frames == 0 && v->formats == 0) {
+        put(w, "self-test: not run\n");
+        return;
+    }
+    put(w, "self-test: %u frames decoded in %u ms (%u us a frame); number formatting %u cases, %u wrong; number "
+           "reading %u cases, %u wrong; link task stack never used %u bytes\n",
+        (unsigned)v->test_frames, (unsigned)(v->test_us / 1000),
+        (unsigned)(v->test_frames ? v->test_us / v->test_frames : 0), (unsigned)v->formats, (unsigned)v->formats_bad,
+        (unsigned)v->numbers, (unsigned)v->numbers_bad, (unsigned)v->stack_free);
+}
+
 static void session(writer *w, const probe_stats *p, int current)
 {
     if (p->version != PROBE_VERSION) {
@@ -233,6 +258,7 @@ static void session(writer *w, const probe_stats *p, int current)
         put(w, "current run %u.%u s\n", SEC(p->run_ms));
     }
     link_lines(w, &p->link);
+    values_lines(w, &p->values);
     if (p->log_bytes == 0) {
         put(w, "dashboard log: none\n");
         return;

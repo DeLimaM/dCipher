@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # idf.py wrapper for the MediaNav key: build/ and sdkconfig outside Nextcloud.
-# Usage: ./key.sh build | ./key.sh -p /dev/ttyACM0 flash | KEY_READ_ONLY=1 ./key.sh build
-# KEY_READ_ONLY is passed on every call: CMake keeps a -D value in its cache, so a plain build would stay read only.
+# Usage: ./key.sh build | ./key.sh -p /dev/ttyACM0 flash | KEY_READ_ONLY=1 ./key.sh build | KEY_DEMO=1 ./key.sh build
+# KEY_READ_ONLY and KEY_DEMO are passed on every call: CMake keeps a -D value in its cache, so a plain build would
+# keep the last one.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 build="${XDG_CACHE_HOME:-$HOME/.cache}/voiture-ecu/medianav-key-build"
@@ -45,4 +46,4 @@ if [[ "$(cat "$build/sdkconfig.stamp" 2>/dev/null)" != "$stamp" ]]; then
     echo "$stamp" > "$build/sdkconfig.stamp"
 fi
 exec idf.py -C "$here" -B "$build" -D SDKCONFIG="$build/sdkconfig" -D SDKCONFIG_DEFAULTS="$here/sdkconfig.defaults" \
-    -D KEY_READ_ONLY="${KEY_READ_ONLY:-0}" "$@"
+    -D KEY_READ_ONLY="${KEY_READ_ONLY:-0}" -D KEY_DEMO="${KEY_DEMO:-0}" "$@"
