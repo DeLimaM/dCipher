@@ -45,6 +45,7 @@ static void test_round_trip(void)
     bl_header_t h;
     CHECK(bl_parse(p.buf, p.len, &h));
     CHECK(h.boot == 0xA1B2C3D4u && h.seq == 7 && h.first == 1000 && h.base_ms == 60 && h.count == 3);
+    CHECK(h.channel == 0); /* set when sent */
     bl_iter_t it;
     bl_iter_init(&it, &h);
     bl_frame_t f;
@@ -117,29 +118,33 @@ static void test_sender(void)
     /* Key absent: a probe every BL_PROBE_MS, frames are not streamed. */
     bl_frame_t f = frame(0x186, 8, 0);
     bl_tx_frame(&tx, &f, 0);
-    size_t n = bl_tx_take(&tx, 0, out);
+    size_t n = bl_tx_take(&tx, 0, 6, out);
     CHECK(n == BL_HEADER_SIZE && bl_parse(out, n, &h) && h.count == 0 && h.first == 0 && h.boot == 0xB007);
-    CHECK(h.seq == 0);
+    CHECK(h.seq == 0 && h.channel == 6);
     bl_tx_result(&tx, false, 1);
     CHECK(tx.failed == 1 && !bl_tx_present(&tx, 1));
-    CHECK(bl_tx_take(&tx, BL_PROBE_MS - 1, out) == 0);
+    CHECK(bl_tx_take(&tx, BL_PROBE_MS - 1, 6, out) == 0);
     bl_tx_tick(&tx, BL_FLUSH_MS); /* the frame's packet is handed over... */
     CHECK(tx.has_ready);
-    n = bl_tx_take(&tx, BL_PROBE_MS, out); /* ...and discarded: nobody listens */
+    n = bl_tx_take(&tx, BL_PROBE_MS, 6, out); /* ...and discarded: nobody listens */
     CHECK(n == BL_HEADER_SIZE && !tx.has_ready && tx.dropped == 0);
     bl_tx_result(&tx, true, BL_PROBE_MS); /* the key heard the probe */
     CHECK(tx.sent == 1 && bl_tx_present(&tx, BL_PROBE_MS));
 
-    /* Key present: every packet, numbered, frames counted from boot. */
+    /* Key present: every packet, numbered, frames counted from boot. A silent bus still gets a probe every
+     * BL_PROBE_MS, so that the key keeps its channel and stays present. */
+    CHECK(bl_tx_take(&tx, BL_PROBE_MS + 1, 6, out) == 0); /* nothing waiting, a packet just left */
+    n = bl_tx_take(&tx, 2 * BL_PROBE_MS, 11, out);
+    CHECK(n == BL_HEADER_SIZE && bl_parse(out, n, &h) && h.count == 0 && h.channel == 11 && h.seq == 2);
+    bl_tx_result(&tx, true, 2 * BL_PROBE_MS);
     uint32_t t = 1000;
-    CHECK(bl_tx_take(&tx, t, out) == 0); /* nothing waiting */
     bl_tx_frame(&tx, &f, t);
     bl_tx_tick(&tx, t + BL_FLUSH_MS - 1);
     CHECK(!tx.has_ready);
     bl_tx_tick(&tx, t + BL_FLUSH_MS);
-    n = bl_tx_take(&tx, t + BL_FLUSH_MS, out);
+    n = bl_tx_take(&tx, t + BL_FLUSH_MS, 6, out);
     CHECK(n > BL_HEADER_SIZE && bl_parse(out, n, &h) && h.count == 1 && h.first == 1 && h.base_ms == t);
-    CHECK(h.seq == 2); /* after the two probes: numbered in the order sent */
+    CHECK(h.seq == 3); /* after the three probes: numbered in the order sent */
     uint32_t seq = h.seq;
     bl_tx_result(&tx, true, t + BL_FLUSH_MS);
 
@@ -154,7 +159,7 @@ static void test_sender(void)
         bl_tx_frame(&tx, &f, t);
     }
     CHECK(tx.dropped == per_packet);
-    n = bl_tx_take(&tx, t, out);
+    n = bl_tx_take(&tx, t, 6, out);
     CHECK(bl_parse(out, n, &h) && h.seq == seq + 1 && h.first == 2 + per_packet && h.count == per_packet);
     bl_tx_result(&tx, true, t);
 
@@ -174,7 +179,7 @@ static void test_sender(void)
         bl_tx_frame(&tx, &f, t + BL_PRESENT_MS); /* replaces a waiting packet: not a loss, nobody listens */
     }
     CHECK(tx.dropped == per_packet);
-    n = bl_tx_take(&tx, t + BL_PRESENT_MS, out);
+    n = bl_tx_take(&tx, t + BL_PRESENT_MS, 6, out);
     CHECK(n == BL_HEADER_SIZE);
 }
 
@@ -271,14 +276,14 @@ static void test_end_to_end(void)
     bl_frame_t f = frame(0x186, 8, 0);
     uint32_t received = 0, offered = 0;
     for (uint32_t t = 0; t < 10000; t++) {
-        if (t % 3 != 2) {
+        if (t % 3 != 2 && (t < 4000 || t >= 7000)) { /* 3 s of silent bus */
             f.dlc = (uint8_t)(t % 9);
             bl_tx_frame(&tx, &f, t);
             offered++;
         }
         bl_tx_tick(&tx, t);
         if (t % 5 == 0) {
-            size_t n = bl_tx_take(&tx, t, out);
+            size_t n = bl_tx_take(&tx, t, 6, out);
             if (n > 0) {
                 bool listening = t >= 600; /* the key finds the channel after a while */
                 if (listening) {
@@ -291,7 +296,8 @@ static void test_end_to_end(void)
     }
     CHECK(rx.stale == 0 && rx.lost_packets == 0 && rx.lost_frames == 0 && tx.dropped == 0 && rx.bad == 0);
     CHECK(received > 0 && rx.next_frame == tx.frames - tx.fill.count - (tx.has_ready ? tx.ready.count : 0u));
-    CHECK(offered == tx.frames && rx.gap_max_ms <= BL_FLUSH_MS + 5u);
+    CHECK(offered == tx.frames && rx.gap_max_ms <= BL_PROBE_MS + 5u && rx.gap_max_ms < BL_SILENCE_MS);
+    CHECK(bl_tx_present(&tx, 9999) && rx.probes > 10);
 }
 
 int main(void)

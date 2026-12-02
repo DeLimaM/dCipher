@@ -631,14 +631,15 @@ lost acknowledgement causes at worst a resend, which the NAS recognises (`duplic
 `medianav/waveshare/main/link.c`, format and state machines in `firmware/components/buslink/include/buslink.h`). With
 the `medianav` setting, the board sends every frame it receives, unfiltered, to the key alone, unicast and encrypted.
 A packet (`DCB1`, at most 1,470 bytes, about 120 frames of 8 bytes) carries the board's boot id, its number among the
-packets sent, the number of its first frame among the frames received since boot, a time base and the frames with
-their offset in milliseconds; it leaves when full or 100 ms after its first frame, one at a time, each awaited through
+packets sent, the number of its first frame among the frames received since boot, a time base, the board's channel
+and the frames with their offset in milliseconds; it leaves when full or 100 ms after its first frame, one at a time, each awaited through
 ESP-NOW's send callback. The radio acknowledges each packet at the MAC level: that proves the key is listening on the
 channel, not that it decrypted the packet. While the key acknowledged a packet within the last 5 s it is present: the
-board streams and never scans for a Wi-Fi network (`tn_scan_due`, `tn_known_recheck_due`), so the radio stays on its
-channel. Otherwise it sends a probe (a packet without frames) every 250 ms and keeps its usual scans and uploads. The
-key listens on each channel from 1 to 13 for 400 ms until a packet arrives, locks on the channel the packet came in
-on, and searches again after 1 s of silence. It counts packets, probes, frames, lost packets (gaps in the packet
+board streams, with a probe (a packet without frames) when nothing else left for 250 ms, and never scans for a Wi-Fi
+network (`tn_scan_due`, `tn_known_recheck_due`), so the radio stays on its channel. Otherwise it sends a probe every
+250 ms and keeps its usual scans and uploads. The key (country set to France: channels 1 to 13) listens on each
+channel for 400 ms until a packet arrives, locks on the channel the packet carries (a packet may be heard on a
+neighbouring channel), and searches again after 1 s of silence. It counts packets, probes, frames, lost packets (gaps in the packet
 numbers) and lost frames (gaps in the frame numbers, counted apart across its own saves to flash), restarts of the
 board, the longest gap and its channel in `report.txt`. Status field: `medianav` with `present`, `sent`
 (acknowledged), `failed` (not acknowledged) and `dropped` (frames lost while the key was present because the radio

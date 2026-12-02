@@ -188,9 +188,9 @@ static void put(writer *w, const char *format, ...)
 
 static void link_lines(writer *w, const probe_link *l)
 {
-    put(w, "link: key %02x:%02x:%02x:%02x:%02x:%02x, channel %u%s, searches %u, sweeps %u\n", l->mac[0], l->mac[1],
-        l->mac[2], l->mac[3], l->mac[4], l->mac[5], (unsigned)l->channel, l->locked ? " locked" : " searching",
-        (unsigned)l->searches, (unsigned)l->sweeps);
+    put(w, "link: key %02x:%02x:%02x:%02x:%02x:%02x, channel %u%s, searches %u, sweeps %u, channel errors %u\n",
+        l->mac[0], l->mac[1], l->mac[2], l->mac[3], l->mac[4], l->mac[5], (unsigned)l->channel,
+        l->locked ? " locked" : " searching", (unsigned)l->searches, (unsigned)l->sweeps, (unsigned)l->channel_errors);
     if (l->packets == 0) {
         put(w, "link: nothing received (bad %u)\n", (unsigned)l->bad);
         return;

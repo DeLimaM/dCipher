@@ -40,21 +40,21 @@ static void on_sent(const esp_now_send_info_t *info, esp_now_send_status_t statu
     xSemaphoreGive(s_done);
 }
 
+static uint8_t *s_out; /* sender task only */
+
 static void sender_task(void *arg)
 {
     (void)arg;
-    uint8_t *out = heap_caps_malloc(BL_PACKET_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (out == NULL) {
-        am_note_error("no memory for the MediaNav link");
-        atomic_store(&s_running, false);
-        vTaskDelete(NULL);
-    }
+    uint8_t *out = s_out;
     for (;;) {
         if (atomic_load(&am_park)) {
             vTaskSuspend(NULL); /* sleep: Wi-Fi stops next */
         }
+        uint8_t channel = 0;
+        wifi_second_chan_t second;
+        esp_wifi_get_channel(&channel, &second);
         xSemaphoreTake(s_lock, portMAX_DELAY);
-        size_t n = bl_tx_take(s_tx, now32(), out);
+        size_t n = bl_tx_take(s_tx, now32(), channel, out);
         xSemaphoreGive(s_lock);
         if (n == 0) {
             vTaskDelay(pdMS_TO_TICKS(SENDER_IDLE_MS));
@@ -76,9 +76,10 @@ void medianav_link_start(void)
         return;
     }
     s_tx = heap_caps_calloc(1, sizeof(*s_tx), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_out = heap_caps_malloc(BL_PACKET_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     s_lock = xSemaphoreCreateMutex();
     s_done = xSemaphoreCreateBinary();
-    if (s_tx == NULL || s_lock == NULL || s_done == NULL) {
+    if (s_tx == NULL || s_out == NULL || s_lock == NULL || s_done == NULL) {
         am_note_error("no memory for the MediaNav link");
         return;
     }

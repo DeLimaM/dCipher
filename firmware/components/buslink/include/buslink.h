@@ -5,8 +5,8 @@
  * The WiCAN sends every frame it receives, unfiltered and undecoded, to the key alone (unicast, encrypted with the
  * peer's local master key). The radio acknowledges each packet at the MAC level: an acknowledgement proves the key is
  * listening on this channel, not that it decrypted the packet. While the key acknowledges (bl_tx_present), the WiCAN
- * streams every packet and does not look for a Wi-Fi network; otherwise it only sends a short probe every
- * BL_PROBE_MS, which leaves the radio to the upload to the NAS.
+ * streams every packet, with a probe when nothing else left for BL_PROBE_MS (a silent bus), and does not look for a
+ * Wi-Fi network; otherwise it only sends a probe every BL_PROBE_MS, which leaves the radio to the upload to the NAS.
  *
  * Packet, little endian, at most BL_PACKET_MAX bytes:
  *   "DCB1"                 magic
@@ -17,6 +17,7 @@
  *                          number of the next frame the key will get
  *   base_ms   u32          the WiCAN's uptime at the first frame (at the packet's start when it has none)
  *   count     u8           frames that follow; 0: a probe
+ *   channel   u8           the WiCAN's channel when sending: a packet may also be heard on a neighbouring channel
  *   then per frame:
  *   offset_ms u16          since base_ms
  *   id_dlc    u16          standard identifier (11 bits) << 4 | data length (0 to 8)
@@ -33,7 +34,7 @@
 #include <stdint.h>
 
 #define BL_PACKET_MAX 1470u /* ESP_NOW_MAX_DATA_LEN_V2 */
-#define BL_HEADER_SIZE 21u
+#define BL_HEADER_SIZE 22u
 #define BL_FRAME_MAX 12u
 #define BL_MAX_FRAMES 255u
 #define BL_FLUSH_MS 100u
@@ -71,6 +72,7 @@ bool bl_packet_due(const bl_packet_t *p, uint32_t now_ms);
 typedef struct {
     uint32_t boot, seq, first, base_ms;
     uint8_t count;
+    uint8_t channel;
     const uint8_t *frames; /* count frames, already checked */
 } bl_header_t;
 
@@ -98,8 +100,8 @@ typedef struct {
     bool has_ready;
     bool heard;    /* the key acknowledged at least once */
     uint32_t heard_ms;
-    bool probed;
-    uint32_t probe_ms;
+    bool took; /* bl_tx_take gave a packet at least once */
+    uint32_t took_ms;
     /* Counters sent with the board status. */
     uint32_t sent;    /* packets acknowledged by the key, probes included */
     uint32_t failed;  /* packets the key did not acknowledge */
@@ -111,10 +113,11 @@ void bl_tx_init(bl_tx_t *tx, uint32_t boot, uint32_t now_ms);
 void bl_tx_frame(bl_tx_t *tx, const bl_frame_t *f, uint32_t now_ms);
 /* Regularly, between frames: hands over a packet that waited BL_FLUSH_MS. */
 void bl_tx_tick(bl_tx_t *tx, uint32_t now_ms);
-/* What to send now, copied into `out`: the waiting packet while the key is present, otherwise a probe every
- * BL_PROBE_MS (the waiting packet is then discarded: nobody listens). 0: nothing to send. One packet in flight at a
- * time: call bl_tx_result before the next bl_tx_take. */
-size_t bl_tx_take(bl_tx_t *tx, uint32_t now_ms, uint8_t out[BL_PACKET_MAX]);
+/* What to send now, copied into `out` and stamped with the sender's `channel`: while the key is present, the waiting
+ * packet, or a probe when nothing left for BL_PROBE_MS; otherwise a probe every BL_PROBE_MS (the waiting packet is then
+ * discarded: nobody listens). 0: nothing to send. One packet in flight at a time: call bl_tx_result before the next
+ * bl_tx_take. */
+size_t bl_tx_take(bl_tx_t *tx, uint32_t now_ms, uint8_t channel, uint8_t out[BL_PACKET_MAX]);
 /* Outcome of the packet bl_tx_take gave: acknowledged by the key or not. */
 void bl_tx_result(bl_tx_t *tx, bool acked, uint32_t now_ms);
 /* The key acknowledged a packet less than BL_PRESENT_MS ago: stream, and do not look for a Wi-Fi network. */
@@ -157,5 +160,5 @@ typedef struct {
 void bl_scan_init(bl_scan_t *s, uint32_t now_ms);
 /* The channel to be on now. `lost` is set when a locked channel just went silent (the receiver must resynchronise). */
 uint8_t bl_scan_tick(bl_scan_t *s, uint32_t now_ms, bool *lost);
-/* A valid packet, received on `channel` (the radio's, which the search may have left since). */
+/* A valid packet, sent on `channel` (the WiCAN's, given by the packet: it may be heard on a neighbouring one). */
 void bl_scan_heard(bl_scan_t *s, uint8_t channel, uint32_t now_ms);

@@ -36,6 +36,7 @@ void bl_packet_begin(bl_packet_t *p, uint32_t boot, uint32_t seq, uint32_t first
     put32(p->buf + 12, first);
     put32(p->buf + 16, now_ms);
     p->buf[20] = 0;
+    p->buf[21] = 0; /* channel: set when sent */
     p->len = BL_HEADER_SIZE;
     p->count = 0;
     p->base_ms = now_ms;
@@ -97,6 +98,7 @@ bool bl_parse(const uint8_t *buf, size_t len, bl_header_t *h)
     h->first = get32(buf + 12);
     h->base_ms = get32(buf + 16);
     h->count = buf[20];
+    h->channel = buf[21];
     h->frames = buf + BL_HEADER_SIZE;
     return true;
 }
@@ -168,28 +170,29 @@ void bl_tx_tick(bl_tx_t *tx, uint32_t now_ms)
     }
 }
 
-size_t bl_tx_take(bl_tx_t *tx, uint32_t now_ms, uint8_t out[BL_PACKET_MAX])
+size_t bl_tx_take(bl_tx_t *tx, uint32_t now_ms, uint8_t channel, uint8_t out[BL_PACKET_MAX])
 {
-    if (bl_tx_present(tx, now_ms)) {
-        if (!tx->has_ready) {
-            return 0;
-        }
+    size_t n;
+    if (bl_tx_present(tx, now_ms) && tx->has_ready) {
         tx->has_ready = false;
         memcpy(out, tx->ready.buf, tx->ready.len);
         put32(out + 8, tx->seq++);
-        return tx->ready.len;
+        n = tx->ready.len;
+    } else {
+        tx->has_ready = false; /* present: nothing was waiting; absent: nobody listens */
+        if (tx->took && now_ms - tx->took_ms < BL_PROBE_MS) {
+            return 0;
+        }
+        bl_packet_t probe;
+        /* Its frame number is the packet being filled's: the next frames the key will get. */
+        bl_packet_begin(&probe, tx->boot, tx->seq++, get32(tx->fill.buf + 12), now_ms);
+        memcpy(out, probe.buf, probe.len);
+        n = probe.len;
     }
-    tx->has_ready = false; /* nobody listens */
-    if (tx->probed && now_ms - tx->probe_ms < BL_PROBE_MS) {
-        return 0;
-    }
-    tx->probed = true;
-    tx->probe_ms = now_ms;
-    bl_packet_t probe;
-    /* Its frame number is the packet being filled's: the next frames the key will get. */
-    bl_packet_begin(&probe, tx->boot, tx->seq++, get32(tx->fill.buf + 12), now_ms);
-    memcpy(out, probe.buf, probe.len);
-    return probe.len;
+    out[21] = channel;
+    tx->took = true;
+    tx->took_ms = now_ms;
+    return n;
 }
 
 void bl_tx_result(bl_tx_t *tx, bool acked, uint32_t now_ms)

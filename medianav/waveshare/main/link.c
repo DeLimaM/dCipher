@@ -35,6 +35,7 @@ typedef struct {
 
 static QueueHandle_t queue;
 static atomic_uint saves, queue_full, oversize;
+static uint32_t channel_errors; /* link task only */
 static uint8_t own_mac[ESP_NOW_ETH_ALEN];
 
 /* Link task only. */
@@ -82,6 +83,7 @@ static void publish(void)
         .stale = rx.stale,
         .bad = rx.bad + atomic_load(&oversize),
         .queue_full = atomic_load(&queue_full),
+        .channel_errors = channel_errors,
         .gap_max_ms = rx.gap_max_ms,
         .last_packet_ms = rx.last_ms,
         .searches = scan.searches,
@@ -104,14 +106,21 @@ static void link_task(void *argument)
         uint8_t want = bl_scan_tick(&scan, now_ms(), &lost);
         if (lost)
             bl_rx_unsync(&rx);
-        if (want != channel && esp_wifi_set_channel(want, WIFI_SECOND_CHAN_NONE) == ESP_OK)
-            channel = want;
-        /* A packet locks the channel it came in on; the next turn puts the radio back on it if the search moved. */
+        if (want != channel) {
+            if (esp_wifi_set_channel(want, WIFI_SECOND_CHAN_NONE) == ESP_OK)
+                channel = want;
+            else
+                channel_errors++;
+        }
+        /* A packet locks the WiCAN's channel, which it carries: it may have been heard on a neighbouring one. The next
+         * turn puts the radio on it. */
         if (xQueueReceive(queue, &p, pdMS_TO_TICKS(TICK_MS)) == pdTRUE) {
             unsigned s = atomic_load(&saves);
             bl_header_t h;
-            if (bl_rx_packet(&rx, p.data, p.len, p.at_ms, s != seen_saves, &h))
-                bl_scan_heard(&scan, p.channel, p.at_ms);
+            if (bl_rx_packet(&rx, p.data, p.len, p.at_ms, s != seen_saves, &h)) {
+                bool sent_on = h.channel >= BL_CHANNEL_FIRST && h.channel <= BL_CHANNEL_LAST;
+                bl_scan_heard(&scan, sent_on ? h.channel : p.channel, p.at_ms);
+            }
             seen_saves = s;
         }
         publish();
@@ -130,6 +139,10 @@ static bool wifi_start(void)
         err = esp_wifi_set_storage(WIFI_STORAGE_RAM);
     if (err == ESP_OK)
         err = esp_wifi_set_mode(WIFI_MODE_STA);
+    /* France: channels 1 to 13, whatever the default (world safe, 1 to 11). */
+    wifi_country_t country = {.cc = "FR", .schan = 1, .nchan = 13, .policy = WIFI_COUNTRY_POLICY_MANUAL};
+    if (err == ESP_OK)
+        err = esp_wifi_set_country(&country);
     if (err == ESP_OK)
         err = esp_wifi_start();
     if (err == ESP_OK)
