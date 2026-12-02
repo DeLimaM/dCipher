@@ -11,10 +11,12 @@ CONF := ../../components/tripcore/tripconf.c
 OTA := ../../components/tripcore/tripota.c
 LIVE := ../../components/livecore/livecore.c
 LINK := ../../components/buslink/buslink.c
+KEY := ../../../medianav/waveshare/core
 CFLAGS := -std=c11 -Wall -Wextra -Werror -Wconversion -Wno-sign-conversion -O0 -g --coverage -ffp-contract=off \
           -fsanitize=address,undefined -fno-sanitize-recover=all -I$(abspath ../../components/slcan/include) \
           -I$(abspath ../../components/tripcore/include) \
-          -I$(abspath ../../components/livecore/include) -I$(abspath ../../components/buslink/include) -I$(abspath .)
+          -I$(abspath ../../components/livecore/include) -I$(abspath ../../components/buslink/include) -I$(abspath .) \
+          -I$(abspath $(KEY))
 
 # gcov report of one source; the target fails if a line of it was never executed.
 define cover
@@ -24,7 +26,7 @@ endef
 
 .PHONY: test clean
 test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive $(BUILD)/test_tripconf $(BUILD)/test_tripota \
-      $(BUILD)/test_livecore $(BUILD)/test_buslink
+      $(BUILD)/test_livecore $(BUILD)/test_buslink $(BUILD)/test_keylive
 	cd $(BUILD) && ./test_slcan
 	$(call cover,test_slcan-slcan.gcda,slcan.c)
 	cd $(BUILD) && ./test_tripcore
@@ -41,6 +43,15 @@ test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive $(BUILD
 	$(call cover,test_livecore-livecore.gcda,livecore.c)
 	cd $(BUILD) && ./test_buslink
 	$(call cover,test_buslink-buslink.gcda,buslink.c)
+	cd $(BUILD) && ./test_keylive
+	$(call cover,test_keylive-keylive.gcda,keylive.c)
+
+$(BUILD)/test_keylive: test_keylive.c $(KEY)/keylive.c $(KEY)/keylive.h $(KEY)/format_cases.h $(KEY)/record.c $(LIVE) \
+                       $(LINK) ../../components/livecore/include/live_table.h
+	mkdir -p $(BUILD)
+	rm -f $(BUILD)/test_keylive-*.gcda
+	cd $(BUILD) && $(CC) $(CFLAGS) $(abspath $(KEY)/keylive.c) $(abspath $(KEY)/record.c) $(abspath $(LIVE)) \
+	    $(abspath $(LINK)) $(abspath test_keylive.c) -o test_keylive -lm
 
 $(BUILD)/test_buslink: test_buslink.c $(LINK) ../../components/buslink/include/buslink.h
 	mkdir -p $(BUILD)

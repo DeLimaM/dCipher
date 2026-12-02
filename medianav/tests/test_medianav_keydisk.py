@@ -405,6 +405,8 @@ def test_probe_reads_the_dashboard_log_from_the_overlay(host, image, tmp_path):
 
 
 LINK_FIELDS = "6 1 7200 3 860000 2 120 4 1 0 0 0 180 600123 1 40 2"
+VALUES_FIELDS = "2 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 "
+VALUES_FIELDS += "4294967295 4294967295"  # the longest lines
 
 
 def test_probe_reports_the_link_with_the_wican(host, script):
@@ -424,6 +426,26 @@ def test_probe_reports_the_link_with_the_wican(host, script):
     assert "link: 7200 packets" in section(report_text(script, lba), 1)
 
 
+def test_probe_reports_the_values_and_the_self_test(host, script):
+    lba = record_lba(host[1].stat().st_size) + 2
+    text = section(report_text(script, lba), 1)
+    assert "values: none (no decoding table, or no memory for it)\nself-test: not run\n" in text
+    assert script.ask("pd 1 2 3") == "bad command"
+    assert script.ask("pd 1 0 0 0 0 0 0 0 0 0 0 0") == "ok"
+    assert "values: the demo drive (built with KEY_DEMO=1)\n" in section(report_text(script, lba), 1)
+    assert script.ask("pd 2 860000 6000 1 0 5000 812345 1660 0 230 1 3100") == "ok"
+    text = section(report_text(script, lba), 1)
+    assert "values: decoded from the bus, 860000 frames, 6000 records written, WiCAN restarts 1, formula errors 0" in (
+        text
+    )
+    assert (
+        "self-test: 5000 frames decoded in 812 ms (162 us a frame); number formatting 1660 cases, 0 wrong; number "
+        "reading 230 cases, 1 wrong; link task stack never used 3100 bytes"
+    ) in text
+    assert script.ask("pd 2 0 0 0 0 0 0 1660 0 230 0 3100") == "ok"  # formatting checked, no table to time
+    assert "self-test: 0 frames decoded in 0 ms (0 us a frame)" in section(report_text(script, lba), 1)
+
+
 def test_report_holds_eight_full_sessions(host, image, tmp_path):
     """Every session with its reads, USB events, link and a full log tail: none is cut, the oldest included."""
     s = Script(host, slots=64)
@@ -436,12 +458,12 @@ def test_report_holds_eight_full_sessions(host, image, tmp_path):
         for event, ms in [(0, 1), (1, 2), (2, 3), (3, 4)]:
             s.ask(f"pu {event} {ms}")
         s.ask("ps 5 6")
-        assert s.ask("pl") == "ok" and s.ask(f"pk {LINK_FIELDS}") == "ok"
+        assert s.ask("pl") == "ok" and s.ask(f"pk {LINK_FIELDS}") == "ok" and s.ask(f"pd {VALUES_FIELDS}") == "ok"
         s.ask("pn")
     report = report_text(s, lba)
     assert report.count("-- session") == 9
     oldest = section(report, 1)
-    assert oldest.count("link: ") == 2 and oldest.rstrip().endswith(lines[-1].decode())
+    assert oldest.count("link: ") == 2 and "self-test: " in oldest and oldest.rstrip().endswith(lines[-1].decode())
     s.close()
 
 

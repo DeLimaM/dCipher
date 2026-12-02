@@ -8,6 +8,8 @@
  * - The board's own saves to flash, which stall the key: an interval that spans one is counted apart.
  * - The raw bus received from the WiCAN over ESP-NOW (firmware/components/buslink): a snapshot of the receiver's
  *   counters, given by the board.
+ * - The values served (keylive.h): decoded from that bus or the demo drive, and the self-test of the decoding run at
+ *   power on (its speed, and the C library's number formatting checked against Python's).
  *
  * The P3 criterion of the drive: PROBE_RUN_MS of reads with no interval over PROBE_LIMIT_MS, and no "read:" line
  * in the dashboard's log.
@@ -20,7 +22,7 @@
 
 #include <stdint.h>
 
-#define PROBE_VERSION 2
+#define PROBE_VERSION 3
 #define PROBE_LIMIT_MS 500u
 #define PROBE_RUN_MS 600000u
 #define PROBE_TAIL 160
@@ -39,6 +41,18 @@ typedef struct {
     uint32_t gap_max_ms, last_packet_ms;
     uint32_t searches, sweeps;
 } probe_link;
+
+/* Where values.txt comes from. */
+enum { PROBE_VALUES_NONE, PROBE_VALUES_DEMO, PROBE_VALUES_BUS };
+
+/* The values served, and the self-test of the decoding (keylive.h: keylive_t, keylive_selftest_result). */
+typedef struct {
+    uint32_t source; /* PROBE_VALUES_* */
+    uint32_t frames, records, resets, formula_errors;
+    uint32_t test_frames, test_us;
+    uint32_t formats, formats_bad, numbers, numbers_bad;
+    uint32_t stack_free; /* bytes the link task never used */
+} probe_values;
 
 typedef struct {
     uint32_t version;
@@ -66,6 +80,7 @@ typedef struct {
     uint32_t log_tail_len;
     char log_tail[PROBE_TAIL];
     probe_link link;
+    probe_values values;
 } probe_stats;
 
 enum { PROBE_MOUNT, PROBE_UNMOUNT, PROBE_SUSPEND, PROBE_RESUME };
@@ -85,6 +100,9 @@ void probe_log(probe_stats *p, const uint8_t *log, uint32_t size);
 
 /* The link's counters as they stand. */
 void probe_set_link(probe_stats *p, const probe_link *link);
+
+/* The values' counters as they stand. */
+void probe_set_values(probe_stats *p, const probe_values *values);
 
 /* 1 when the session meets the P3 criterion. */
 int probe_met(const probe_stats *p);
