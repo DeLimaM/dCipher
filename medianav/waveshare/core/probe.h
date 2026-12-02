@@ -35,6 +35,7 @@ typedef struct {
     uint32_t packets, probes, frames;
     uint32_t lost_packets, lost_frames, lost_frames_saving;
     uint32_t restarts, stale, bad, queue_full;
+    uint32_t channel_errors; /* the radio refused a channel */
     uint32_t gap_max_ms, last_packet_ms;
     uint32_t searches, sweeps;
 } probe_link;

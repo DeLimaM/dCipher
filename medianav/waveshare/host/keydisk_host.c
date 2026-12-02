@@ -18,7 +18,8 @@
  * `pr MS SEQ` (a read of the record), `pu EVENT MS` (a USB event), `ps START END` (a save), `pl` (the dashboard's
  * log taken from the overlay), `pn` (the session stored, a new one started, as at power on), `pv N` (the session's
  * format version set to N, as from another firmware), `pm` (1 when P3 is met), `pk CHANNEL LOCKED PACKETS PROBES
- * FRAMES LOST_PACKETS LOST_FRAMES LOST_SAVING RESTARTS STALE BAD QUEUE_FULL GAP_MAX LAST SEARCHES SWEEPS` (the
+ * FRAMES LOST_PACKETS LOST_FRAMES LOST_SAVING RESTARTS STALE BAD QUEUE_FULL GAP_MAX LAST SEARCHES SWEEPS
+ * CHANNEL_ERRORS` (the
  * link's counters, key MAC 02:00:00:00:00:01); each answers ok but pm.
  *
  * The server speaks the fixed newstyle handshake with NBD_OPT_GO or NBD_OPT_EXPORT_NAME and simple replies only;
@@ -259,11 +260,11 @@ static int script(int argc, char **argv)
             probe.current.version = (uint32_t)value;
             printf("ok\n");
         } else if (strncmp(line, "pk", 2) == 0) {
-            unsigned long v[16];
-            int got = sscanf(line + 2, "%lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu", &v[0], &v[1],
-                             &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8], &v[9], &v[10], &v[11], &v[12], &v[13],
-                             &v[14], &v[15]);
-            if (got != 16) {
+            unsigned long v[17];
+            int got = sscanf(line + 2, "%lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu", &v[0],
+                             &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8], &v[9], &v[10], &v[11], &v[12],
+                             &v[13], &v[14], &v[15], &v[16]);
+            if (got != 17) {
                 printf("bad command\n");
                 fflush(stdout);
                 continue;
@@ -272,8 +273,8 @@ static int script(int argc, char **argv)
             uint32_t *fields[] = {&l.packets,    &l.probes,         &l.frames,     &l.lost_packets,
                                   &l.lost_frames, &l.lost_frames_saving, &l.restarts, &l.stale,
                                   &l.bad,        &l.queue_full,     &l.gap_max_ms, &l.last_packet_ms,
-                                  &l.searches,   &l.sweeps};
-            for (unsigned i = 0; i < 14; i++)
+                                  &l.searches,   &l.sweeps,         &l.channel_errors};
+            for (unsigned i = 0; i < 15; i++)
                 *fields[i] = (uint32_t)v[i + 2];
             probe_set_link(&probe.current, &l);
             printf("ok\n");

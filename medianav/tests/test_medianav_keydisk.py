@@ -404,18 +404,18 @@ def test_probe_reads_the_dashboard_log_from_the_overlay(host, image, tmp_path):
     s.close()
 
 
-LINK_FIELDS = "6 1 7200 3 860000 2 120 4 1 0 0 0 180 600123 1 40"
+LINK_FIELDS = "6 1 7200 3 860000 2 120 4 1 0 0 0 180 600123 1 40 2"
 
 
 def test_probe_reports_the_link_with_the_wican(host, script):
     lba = record_lba(host[1].stat().st_size) + 2
     text = section(report_text(script, lba), 1)
-    assert "link: key 00:00:00:00:00:00, channel 0 searching, searches 0, sweeps 0" in text
+    assert "link: key 00:00:00:00:00:00, channel 0 searching, searches 0, sweeps 0, channel errors 0" in text
     assert "link: nothing received (bad 0)" in text
     assert script.ask("pk 1 2 3") == "bad command"
     assert script.ask(f"pk {LINK_FIELDS}") == "ok"
     text = section(report_text(script, lba), 1)
-    assert "link: key 02:00:00:00:00:01, channel 6 locked, searches 1, sweeps 40" in text
+    assert "link: key 02:00:00:00:00:01, channel 6 locked, searches 1, sweeps 40, channel errors 2" in text
     assert (
         "link: 7200 packets (3 probes), 860000 frames, last at 600.1 s, longest gap 180 ms; lost 2 packets, "
         "120 frames (plus 4 during a save); WiCAN restarts 1, stale 0, bad 0, queue full 0"

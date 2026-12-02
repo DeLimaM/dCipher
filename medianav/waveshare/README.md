@@ -49,7 +49,7 @@ What the board sees of the unit, per power-on session, so that a drive is judged
   shown), `state` changes, `read:` failures, and its last 160 characters;
 - the board's own saves to flash: their count and longest length. A save stalls the key, so an interval over
   500 ms that spans one is counted apart and does not end the run;
-- the link with the WiCAN: the key's MAC, its channel and whether it is locked, packets, probes and frames received,
+- the link with the WiCAN: the key's MAC, its channel and whether it is locked, channels the radio refused, packets, probes and frames received,
   packets and frames lost (those across a save to flash apart), restarts of the WiCAN, the longest gap between two
   packets, packets refused (malformed, out of date, queue full).
 
@@ -66,7 +66,7 @@ board into the laptop and open `report.txt` on the key: that is a new session, t
 | File | Role |
 |---|---|
 | `main/main.c` | TinyUSB mass storage callbacks on the key disk; overlay in PSRAM (4096 sectors, 2 MiB), key shown write protected without it; demo record from the board's clock; probe sessions in NVS, USB event callbacks; the disk, the probe and the saves all in the TinyUSB task |
-| `main/link.{h,c}` | The raw bus from the WiCAN over ESP-NOW: Wi-Fi in station mode without a network, always listening, the WiCAN as the only encrypted peer; the receive callback queues each packet (PSRAM), a task on core 1 counts it (`buslink.h`: `bl_rx_t`) and searches the channel (`bl_scan_t`); the TinyUSB task takes a copy of the counters for the probe |
+| `main/link.{h,c}` | The raw bus from the WiCAN over ESP-NOW: Wi-Fi in station mode without a network, always listening, country France (channels 1 to 13), the WiCAN as the only encrypted peer; the receive callback queues each packet (PSRAM), a task on core 1 counts it (`buslink.h`: `bl_rx_t`) and searches the channel (`bl_scan_t`); the TinyUSB task takes a copy of the counters for the probe |
 | `main/usb_descriptors.c` | Device, configuration (one bulk-only mass storage interface, full speed) and string descriptors |
 | `main/tusb_config.h` | TinyUSB configuration: device mode, mass storage only, 4096-byte transfer buffer |
 
