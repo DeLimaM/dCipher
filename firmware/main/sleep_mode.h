@@ -23,3 +23,6 @@ size_t sleep_mode_report(char *out, size_t size);
 /* What ended the sleep this boot comes out of (TN_WAKE_NONE: not a wake-up); same answer before and after
  * sleep_mode_start. */
 tn_wake_t sleep_mode_wake(void);
+/* `,"sleep":{…}`: report of the sleep this boot comes out of, for the status sent to the NAS (ts_report_json); empty
+ * string and 0 if there is none (power cut, first boot). */
+size_t sleep_mode_status_json(char *out, size_t size);

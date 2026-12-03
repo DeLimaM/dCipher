@@ -2,6 +2,8 @@
  * GPL-3.0). */
 #include "tripsleep.h"
 
+#include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
 
 void ts_init(ts_t *s)
@@ -87,9 +89,20 @@ ts_action_t ts_step(ts_t *s, uint32_t battery_mv, bool bus, bool host, uint64_t 
     }
 }
 
-bool ts_bus_wake(const ts_t *s, uint32_t idle_bus_wakes, bool rxd_high)
+bool ts_bus_wake(const ts_t *s, uint32_t idle_bus_wakes)
 {
-    return !s->guard && idle_bus_wakes < TS_IDLE_BUS_WAKES_MAX && rxd_high;
+    return !s->guard && idle_bus_wakes < TS_IDLE_BUS_WAKES_MAX;
+}
+
+size_t ts_report_json(char *out, size_t size, const ts_report_t *r)
+{
+    int n = snprintf(out, size,
+                     ",\"sleep\":{\"reason\":%u,\"bus_armed\":%s,\"rxd_low\":%s,\"guard\":%s,\"forced\":%s,"
+                     "\"naps\":%" PRIu32 ",\"enter_mv\":%" PRIu32 ",\"wake_mv\":%" PRIu32 ",\"idle\":%" PRIu32 "}",
+                     (unsigned)r->reason, r->bus_armed ? "true" : "false", r->rxd_low ? "true" : "false",
+                     r->guard ? "true" : "false", r->forced ? "true" : "false", r->naps, r->enter_mv, r->wake_mv,
+                     r->idle);
+    return n < 0 || (size_t)n >= size ? 0 : (size_t)n;
 }
 
 ts_chip_action_t ts_chip_step(ts_chip_t *c, bool asleep)

@@ -426,7 +426,7 @@ source address (`--allow-from`, 403), method (405 with `Allow`), route (404), to
 |---|---|---|---|
 | `GET /api/health` | no | | `ok`, `build`, `now_ms`, `clock_offset_s` |
 | `PUT /api/archive` | board | whole-bus archive: `card`, `first`, `count`, `sha256`, `boot` and `uptime_ms` (optional, for dating), `count` raw 4 KiB sectors, 1 MiB at most | `sha256`, `next` (next expected sector), `stored`, `duplicate`, `gaps`; 422: sector refused |
-| `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash; `config`: etags of the settings `applied` and `stored`; `heap`: internal RAM free and lowest since boot; `medianav`: the raw bus link, see below); new `boot`: line appended to `status/boots.jsonl` | `ok` |
+| `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash; `sleep`: report of the sleep the board woke from; `config`: etags of the settings `applied` and `stored`; `heap`: internal RAM free and lowest since boot; `medianav`: the raw bus link, see below); new `boot`: line appended to `status/boots.jsonl` | `ok` |
 | `GET /api/sessions` | laptop | | `files`: name, size, date |
 | `GET /api/poll` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the list held | polling list, `ETag` header; 304: unchanged; 400: unknown format; 503: list refused by the NAS |
 | `GET /api/decode` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the table held | decoding table of the MediaNav dashboard, `ETag` header; 304: unchanged; 400: unknown format; 503: table refused by the NAS |

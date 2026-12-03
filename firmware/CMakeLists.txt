@@ -7,5 +7,5 @@ endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # The only version number: in the image's esp_app_desc_t (FW_VERSION, status, trip headers, update manifest).
 # No spaces (XI line of the USB service).
-set(PROJECT_VER "auto-32-wican")
+set(PROJECT_VER "auto-33-wican")
 project(slcan_bridge)

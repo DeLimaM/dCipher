@@ -21,9 +21,9 @@ alternator and can hold the battery at about 12 V for minutes with the engine ru
 - **Wake-up on the bus**: in standby, the TJA1044 watches the bus and drives RXD low on a wake-up pattern (dominant,
   recessive, dominant: any CAN traffic). The TWAI RX pin (GPIO1) is taken back as a GPIO and wakes the light sleep on a
   low level; the board restarts at once (`reset` `sleep_bus`). The bus wakes up with the ignition, before the engine
-  starts, so the capture holds the starter. Not armed if RXD is already low once in standby, nor after two bus
-  wake-ups in a row with no frame received afterwards (`TS_IDLE_BUS_WAKES_MAX`): RXD is then not trusted until a frame
-  arrives again.
+  starts, so the capture holds the starter. RXD already low once in standby (the bus came back while the board was
+  tidying up) ends the first nap at once. Not armed after two bus wake-ups in a row with no frame received afterwards
+  (`TS_IDLE_BUS_WAKES_MAX`): RXD is then not trusted until a frame arrives again.
 - **Wake-up on the voltage, fallback**: above 13.2 V for 1 s (`reset` `sleep`), once the voltage has been seen below
   13.2 V during this sleep (a charger on the battery would otherwise restart the board at every nap).
 - The OBD chip is checked at every nap, as in wican-fw: found awake, it is put back to sleep, six times in a row at
@@ -59,8 +59,11 @@ sleep mode puts the chip back to sleep when it reads 0. dCipher follows the code
 
 | Command | Effect |
 |---|---|
-| `XV` | `XV <mV> <state>` then the report of the previous sleep (RTC, survives restart): input and wake-up voltage, naps, forced or not, reason (1 voltage, 2 bus), `obd` (1 asleep at the last check, 0 awake, 2 gave up → reset), `asleep-ms` (time to first fall asleep, -1: failed), `resleeps` (times put back to sleep), `woke-nap` (first nap where it was awake), `bus` (wake-up on the bus: 1 armed, 0 not, 2 RXD already low), `guard` (battery guard), `idle` (bus wake-ups in a row without a frame) |
-| `XS` | Sleep right away, even with the laptop plugged in (testing). **USB drops; bus activity (ignition), starting the engine or unplugging wakes it.** With the bus already talking, RXD is low in standby: only the voltage wakes it |
+The report of the sleep a boot comes out of also goes to the NAS in each status (`sleep`: `reason`, `bus_armed`,
+`rxd_low`, `guard`, `forced`, `naps`, `enter_mv`, `wake_mv`, `idle`), kept in `status/boots.jsonl` with the boot.
+
+| `XV` | `XV <mV> <state>` then the report of the previous sleep (RTC, survives restart): input and wake-up voltage, naps, forced or not, reason (1 voltage, 2 bus), `obd` (1 asleep at the last check, 0 awake, 2 gave up → reset), `asleep-ms` (time to first fall asleep, -1: failed), `resleeps` (times put back to sleep), `woke-nap` (first nap where it was awake), `bus` (wake-up on the bus armed), `rxd-low` (RXD already low in standby), `guard` (battery guard), `idle` (bus wake-ups in a row without a frame) |
+| `XS` | Sleep right away, even with the laptop plugged in (testing). **USB drops; bus activity (ignition), starting the engine or unplugging wakes it.** With the bus talking, it wakes at once |
 | `XO` | OBD chip probe, ~10 s, nothing on CAN: status pin out of reset, banner, `ATI`, `VTVERS`, `STSLCS`, then the sleep sequence with the board awake (falling asleep, state 5 s later, `ATI`, second fall asleep) and back into reset |
 
 Laptop plugged in during sleep: USB may re-enumerate several times.

@@ -89,7 +89,8 @@ state of the cable (3 s absent, then 1 s present): no restart loop.
 - `POST /api/device`: board status, every 30 s during a lasting connection (`state: uploading`, `upload_done`,
   `upload_total` in sectors during a catch-up; `live` once caught up during a capture): the only status feedback, no
   console. `reset` gives the reason for the current boot (`esp_reset_reason` name, `sleep_bus` for a wake-up from
-  sleep on bus activity, `sleep` on the battery voltage); after a crash, `crash` gives its cause and call stack (`main/reset_info.c`: wrapped panic handler, RTC memory).
+  sleep on bus activity, `sleep` on the battery voltage), and `sleep` the report of that sleep (`firmware/sleep.md`);
+  after a crash, `crash` gives its cause and call stack (`main/reset_info.c`: wrapped panic handler, RTC memory).
   Addresses are translated with the ELF of the same build:
   `xtensa-esp32s3-elf-addr2line -pfiaC -e slcan_bridge.elf <addresses>`.
 - MicroLink: ordinary sockets fail with `EHOSTUNREACH` until the tunnel is up, hence `tailnet_wake`. MicroLink only

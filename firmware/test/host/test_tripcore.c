@@ -412,14 +412,26 @@ static void test_sleep_bus_wake(void)
     ts_init(&s);
     CHECK(ts_step(&s, 12600, false, false, 0) == TS_NONE);
     CHECK(ts_step(&s, 12600, false, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP);
-    CHECK(ts_bus_wake(&s, 0, true));
-    CHECK(ts_bus_wake(&s, TS_IDLE_BUS_WAKES_MAX - 1, true));
-    CHECK(!ts_bus_wake(&s, TS_IDLE_BUS_WAKES_MAX, true)); /* woken for nothing too often: voltage only */
-    CHECK(!ts_bus_wake(&s, 0, false));                     /* RXD already low in standby: not trusted */
+    CHECK(ts_bus_wake(&s, 0));
+    CHECK(ts_bus_wake(&s, TS_IDLE_BUS_WAKES_MAX - 1));
+    CHECK(!ts_bus_wake(&s, TS_IDLE_BUS_WAKES_MAX)); /* woken for nothing too often: voltage only */
     ts_init(&s); /* battery guard: the bus may still be talking, voltage only */
     CHECK(ts_step(&s, 11000, true, false, 0) == TS_NONE);
     CHECK(ts_step(&s, 11000, true, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP);
-    CHECK(!ts_bus_wake(&s, 0, true));
+    CHECK(!ts_bus_wake(&s, 0));
+}
+
+static void test_sleep_report(void)
+{
+    char out[192];
+    ts_report_t r = {.reason = 2, .bus_armed = true, .naps = 1234, .enter_mv = 12600, .wake_mv = 12500, .idle = 1};
+    const char *want = ",\"sleep\":{\"reason\":2,\"bus_armed\":true,\"rxd_low\":false,\"guard\":false,"
+                       "\"forced\":false,\"naps\":1234,\"enter_mv\":12600,\"wake_mv\":12500,\"idle\":1}";
+    CHECK(ts_report_json(out, sizeof(out), &r) == strlen(want) && strcmp(out, want) == 0);
+    ts_report_t all = {.reason = 1, .rxd_low = true, .guard = true, .forced = true, .naps = UINT32_MAX,
+                       .enter_mv = UINT32_MAX, .wake_mv = UINT32_MAX, .idle = UINT32_MAX};
+    CHECK(ts_report_json(out, sizeof(out), &all) > 0 && strstr(out, "\"guard\":true") != NULL); /* fits the buffer */
+    CHECK(ts_report_json(out, 20, &r) == 0);
 }
 
 static void test_sleep_chip(void)
@@ -832,6 +844,7 @@ int main(void)
     test_sleep_voltage();
     test_sleep_states();
     test_sleep_bus_wake();
+    test_sleep_report();
     test_sleep_chip();
     printf("%d checks, %d failure(s)\n", checks, failures);
     return failures ? 1 : 0;

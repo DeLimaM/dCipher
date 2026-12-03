@@ -71,7 +71,7 @@ CLOCK_SEED_OFFSET_S = 1465097376.7
 
 
 # Kept from each board boot in `status/boots.jsonl` (save_status).
-BOOT_FIELDS = ("received", "boot", "uptime_ms", "reset", "crash", "firmware")
+BOOT_FIELDS = ("received", "boot", "uptime_ms", "reset", "crash", "sleep", "firmware")
 
 
 def _atomic_bytes(path: Path, data: bytes) -> None:

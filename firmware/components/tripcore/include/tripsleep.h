@@ -16,6 +16,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define TS_WAKE_MV 13200u         /* fallback wake-up: wican-fw sleep_volt (13.1 V) + 0.1 V */
@@ -67,9 +68,25 @@ void ts_force_sleep(ts_t *s);
  * which cannot extend it). No effect on a forced sleep nor on the battery guard. */
 void ts_hold(ts_t *s, bool hold);
 /* Wake on bus activity during the sleep just entered: not after the battery guard (the bus may still be talking),
- * not after TS_IDLE_BUS_WAKES_MAX bus wake-ups in a row without a frame, and only if RXD is high (no activity
- * flagged) once the transceiver is in standby. */
-bool ts_bus_wake(const ts_t *s, uint32_t idle_bus_wakes, bool rxd_high);
+ * nor after TS_IDLE_BUS_WAKES_MAX bus wake-ups in a row without a frame (RXD stuck low). An RXD already low in standby
+ * is activity: the first nap ends at once. */
+bool ts_bus_wake(const ts_t *s, uint32_t idle_bus_wakes);
+
+/* Report of the previous sleep, sent to the NAS with the status (sleep_mode.c). */
+typedef struct {
+    uint8_t reason;    /* 1: voltage back up, 2: bus activity, 0: none (forced restart, power cut) */
+    bool bus_armed;    /* wake-up on bus activity armed */
+    bool rxd_low;      /* RXD already low once the transceiver was in standby */
+    bool guard;        /* sleep from the battery guard */
+    bool forced;       /* XS */
+    uint32_t naps;     /* 2 s naps before the wake-up */
+    uint32_t enter_mv; /* voltage when falling asleep */
+    uint32_t wake_mv;  /* last voltage read asleep */
+    uint32_t idle;     /* bus wake-ups in a row without a frame, this boot included */
+} ts_report_t;
+
+/* `,"sleep":{…}` with the fields of ts_report_t. 0 if `size` is not enough. */
+size_t ts_report_json(char *out, size_t size, const ts_report_t *r);
 /* Battery voltage from calibrated reads of GPIO4 (620 k / 62 k divider + follower): average × 11, + 0.1 V, rounded
  * to a tenth, like read_ss_adc_voltage. 0 if no reading. */
 uint32_t ts_battery_mv(uint32_t sum_adc_mv, uint32_t samples);

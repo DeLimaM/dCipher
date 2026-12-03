@@ -50,8 +50,8 @@ typedef struct {
     int16_t asleep_ms; /* first sleep: delay after STSLEEP0, ms; -1: not asleep */
     uint32_t resleeps; /* sleep requests repeated during sleep */
     uint32_t woke_nap; /* first nap in which it was found awake (0: never) */
-    uint8_t bus;       /* wake-up on bus activity: 1 armed; 0 not (battery guard, or woken for nothing too often); 2 RXD
-                          already low in standby */
+    uint8_t bus;       /* wake-up on bus activity armed (not after the battery guard, nor after woken for nothing) */
+    uint8_t rxd_low;   /* RXD already low once in standby: the first nap ends at once */
     uint8_t guard;     /* sleep from the battery guard */
     char rsp[20];      /* answer to the first STSLEEP0 */
 } sleep_report_t;
@@ -127,9 +127,9 @@ static void sleep_task(void *arg)
     s_report.asleep_ms = (int16_t)board_obd_chip_sleep();
     board_obd_chip_last(s_report.rsp, sizeof(s_report.rsp));
     s_report.obd = board_obd_chip_asleep();
-    bool allowed = ts_bus_wake(&ts, s_idle.count, true);
-    bool rxd_high = board_can_wake_arm(allowed);
-    s_report.bus = !rxd_high ? 2 : allowed ? 1 : 0;
+    bool armed = ts_bus_wake(&ts, s_idle.count);
+    s_report.rxd_low = !board_can_wake_arm(armed);
+    s_report.bus = armed;
     for (;;) {
         esp_sleep_enable_timer_wakeup((uint64_t)TS_NAP_MS * 1000u);
         esp_light_sleep_start();
@@ -181,6 +181,29 @@ void sleep_mode_start(sleep_prepare_t prepare)
     s_started = xTaskCreate(sleep_task, "sleep", 4096, NULL, 5, NULL) == pdPASS;
 }
 
+size_t sleep_mode_status_json(char *out, size_t size)
+{
+    if (s_previous.magic != REPORT_MAGIC) {
+        out[0] = '\0';
+        return 0;
+    }
+    const sleep_report_t *r = &s_previous;
+    ts_report_t t = {.reason = r->reason,
+                     .bus_armed = r->bus != 0,
+                     .rxd_low = r->rxd_low != 0,
+                     .guard = r->guard != 0,
+                     .forced = r->forced != 0,
+                     .naps = r->naps,
+                     .enter_mv = r->enter_mv,
+                     .wake_mv = r->wake_mv,
+                     .idle = s_idle.count};
+    size_t n = ts_report_json(out, size, &t);
+    if (n == 0 && size > 0) {
+        out[0] = '\0';
+    }
+    return n;
+}
+
 tn_wake_t sleep_mode_wake(void)
 {
     /* Before sleep_mode_start, the report is still in s_report; after, in s_previous (s_report reset). */
@@ -215,9 +238,9 @@ size_t sleep_mode_report(char *out, size_t size)
         const sleep_report_t *r = &s_previous;
         m = snprintf(out + n, size - (size_t)n,
                      " last enter %" PRIu32 " wake %" PRIu32 " naps %" PRIu32 " forced %u reason %u obd %u asleep-ms %d%.20s"
-                     " resleeps %" PRIu32 " woke-nap %" PRIu32 " bus %u guard %u idle %" PRIu32 "\r",
+                     " resleeps %" PRIu32 " woke-nap %" PRIu32 " bus %u rxd-low %u guard %u idle %" PRIu32 "\r",
                      r->enter_mv, r->wake_mv, r->naps, r->forced, r->reason, r->obd, r->asleep_ms, r->rsp, r->resleeps,
-                     r->woke_nap, r->bus, r->guard, s_idle.count);
+                     r->woke_nap, r->bus, r->rxd_low, r->guard, s_idle.count);
     } else {
         m = snprintf(out + n, size - (size_t)n, " last none\r");
     }
