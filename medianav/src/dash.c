@@ -503,7 +503,8 @@ static void cell(HDC dc, RECT box, LPCWSTR label, LPCWSTR line, LPCWSTR value, L
     if (line)
         text(dc, line, F_GG, C_LIGHT, x + 12, y + 34, x + w - 12, y + 54, DT_LEFT | DT_VCENTER);
     int base = y + h - (gauge && gauge->low != gauge->high ? 30 : 22);
-    text(dc, value, F_TILE_VALUE, fresh ? C_WHITE : C_GREYED, x + 10, base - 50, x + w - 60, base + 9,
+    int font = wide_length(value) > 6 ? F_READING : F_TILE_VALUE; /* a word, as CLOGGED, fits in the smaller font */
+    text(dc, value, font, fresh ? C_WHITE : C_GREYED, x + 10, base - 50, x + w - (unit[0] ? 60 : 12), base + 9,
          DT_LEFT | DT_BOTTOM);
     text(dc, unit, F_TILE_UNIT, C_LIGHT, x + 12, base - 24, x + w - 12, base + 4, DT_RIGHT | DT_BOTTOM);
     if (gauge && gauge->low != gauge->high)

@@ -728,3 +728,13 @@ def test_dynamics_page_keeps_the_peaks_with_their_side(dash):
     assert dynamics[at("Peak lateral") + 1 : at("Peak lateral") + 3] == ["0.45", "g R"]
     assert dynamics[at("Peak braking") + 1] == "0.42" and dynamics[at("Peak accel") + 1] == "0.26"
     assert dynamics[at("Yaw rate") + 1 : at("Yaw rate") + 3] == ["--", "°/s"]
+
+
+def test_trip_keeps_counting_while_the_dashboard_is_closed(dash):
+    moving = {**DRIVING, "power_kw": "52"}
+    script, changes = fed([moving] * 6, [tap("Close")])
+    script += [TILE_TAP, tap("Trip")]
+    report, log = run_dash(dash, script, {VALUES: values_file.encode(1, DRIVING)}, changes=changes)
+    assert "closed" in log
+    trip = page_texts(report.texts, "Peak power")
+    assert trip[trip.index("Peak power") + 1] == "52"
