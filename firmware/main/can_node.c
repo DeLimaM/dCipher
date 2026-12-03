@@ -50,6 +50,7 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static volatile twai_error_state_t s_state = TWAI_ERROR_ACTIVE;
 static volatile uint8_t s_latched_flags;
 static volatile uint32_t s_rx_dropped; /* RX queue full: frame lost */
+static volatile uint32_t s_rx_count;   /* frames received, kept or not: bus activity for the sleep */
 
 IRAM_ATTR void can_latch_flag(uint8_t flag)
 {
@@ -69,6 +70,7 @@ static IRAM_ATTR bool on_rx_done(twai_node_handle_t node, const twai_rx_done_eve
     if (twai_node_receive_from_isr(node, &rx) != ESP_OK) {
         return false;
     }
+    s_rx_count++;
     rx_item_t item = {0};
     item.frame.id = rx.header.id;
     item.frame.ext = rx.header.ide;
@@ -361,4 +363,9 @@ bool can_bus_off(void)
 uint32_t can_rx_dropped(void)
 {
     return s_rx_dropped;
+}
+
+uint32_t can_rx_count(void)
+{
+    return s_rx_count;
 }

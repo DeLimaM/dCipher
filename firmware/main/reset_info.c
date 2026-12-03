@@ -99,7 +99,7 @@ void reset_info_start(void)
                      : s_host_left == UPDATE_MAGIC    ? TN_MARK_UPDATE
                                                       : TN_MARK_NONE;
     s_host_left = 0;
-    s_reset = tn_reset_name((int)esp_reset_reason(), sleep_mode_woke(), mark);
+    s_reset = tn_reset_name((int)esp_reset_reason(), sleep_mode_wake(), mark);
     s_has_crash = s_record.magic == CRASH_MAGIC;
     if (s_has_crash) {
         s_crash = s_record.crash;

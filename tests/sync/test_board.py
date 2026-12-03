@@ -163,7 +163,8 @@ def test_archive_en_panne_ou_pas_encore_prete():
 @pytest.mark.parametrize(
     ("champs", "valeur", "panne"),
     [
-        ({"reset": "sleep"}, "woke from sleep", False),
+        ({"reset": "sleep"}, "woke from sleep (battery voltage)", False),
+        ({"reset": "sleep_bus"}, "woke from sleep (CAN bus activity)", False),
         ({"reset": "poweron"}, "power on", False),
         ({"reset": "settings"}, "restart to apply the NAS settings", False),
         ({"reset": "host_left"}, "restart after the computer left the bridge", False),

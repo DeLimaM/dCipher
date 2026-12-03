@@ -1,4 +1,5 @@
-/* WiCAN Pro sleep: see tripsleep.h (after wican-fw v4.52p sleep_mode.c, © 2022 Meatpi Electronics, GPL-3.0). */
+/* WiCAN Pro sleep: see tripsleep.h (hardware side after wican-fw v4.52p sleep_mode.c, © 2022 Meatpi Electronics,
+ * GPL-3.0). */
 #include "tripsleep.h"
 
 #include <string.h>
@@ -19,41 +20,61 @@ void ts_hold(ts_t *s, bool hold)
     s->hold = hold;
 }
 
-ts_action_t ts_step(ts_t *s, uint32_t battery_mv, bool host, uint64_t now_ms)
+static ts_action_t enter_sleep(ts_t *s, uint32_t battery_mv, bool guard)
 {
-    const uint32_t wake_mv = TS_SLEEP_MV + TS_WAKE_DELTA_MV;
+    s->state = TS_SLEEPING;
+    s->guard = guard;
+    s->armed = battery_mv < TS_WAKE_MV;
+    return TS_ENTER_SLEEP;
+}
+
+ts_action_t ts_step(ts_t *s, uint32_t battery_mv, bool bus, bool host, uint64_t now_ms)
+{
     bool forced = s->forced;
     s->forced = false;
     switch (s->state) {
     case TS_NORMAL:
-    case TS_LOW_VOLTAGE:
-        if (forced && battery_mv < wake_mv) {
-            s->state = TS_SLEEPING;
-            return TS_ENTER_SLEEP;
+    case TS_QUIET:
+        if (forced) {
+            return enter_sleep(s, battery_mv, false);
         }
-        if (host || battery_mv >= (s->state == TS_NORMAL ? TS_SLEEP_MV : wake_mv)) {
-            s->state = TS_NORMAL; /* voltage back up, or computer plugged in: the delay will start over */
+        if (host) {
+            s->state = TS_NORMAL; /* computer plugged in: the delays will start over */
+            s->low = false;
+            return TS_NONE;
+        }
+        if (battery_mv >= TS_GUARD_MV) {
+            s->low = false;
+        } else if (!s->low) {
+            s->low = true;
+            s->low_since_ms = now_ms;
+        } else if (now_ms - s->low_since_ms >= TS_SLEEP_DELAY_MS) {
+            return enter_sleep(s, battery_mv, true);
+        }
+        if (bus) {
+            s->state = TS_NORMAL;
             return TS_NONE;
         }
         if (s->state == TS_NORMAL) {
-            s->state = TS_LOW_VOLTAGE;
+            s->state = TS_QUIET;
             s->since_ms = now_ms;
             return TS_NONE;
         }
-        uint64_t low_ms = now_ms - s->since_ms;
-        if (low_ms >= TS_SLEEP_DELAY_MS && !(s->hold && low_ms < (uint64_t)TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS)) {
-            s->state = TS_SLEEPING;
-            return TS_ENTER_SLEEP;
+        uint64_t quiet_ms = now_ms - s->since_ms;
+        if (quiet_ms >= TS_SLEEP_DELAY_MS && !(s->hold && quiet_ms < (uint64_t)TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS)) {
+            return enter_sleep(s, battery_mv, false);
         }
         return TS_NONE;
     case TS_SLEEPING:
-        if (battery_mv >= wake_mv) {
+        if (battery_mv < TS_WAKE_MV) {
+            s->armed = true;
+        } else if (s->armed) {
             s->state = TS_WAKE_PENDING;
             s->since_ms = now_ms;
         }
         return TS_NONE;
     case TS_WAKE_PENDING:
-        if (battery_mv < wake_mv) {
+        if (battery_mv < TS_WAKE_MV) {
             s->state = TS_SLEEPING; /* dropped again: back to sleep */
             return TS_NONE;
         }
@@ -64,6 +85,11 @@ ts_action_t ts_step(ts_t *s, uint32_t battery_mv, bool host, uint64_t now_ms)
     default:
         return TS_NONE;
     }
+}
+
+bool ts_bus_wake(const ts_t *s, uint32_t idle_bus_wakes, bool rxd_high)
+{
+    return !s->guard && idle_bus_wakes < TS_IDLE_BUS_WAKES_MAX && rxd_high;
 }
 
 ts_chip_action_t ts_chip_step(ts_chip_t *c, bool asleep)

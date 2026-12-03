@@ -121,7 +121,7 @@ static bool parse_number(const char *json, const char *key, uint64_t *out)
     return true;
 }
 
-const char *tn_reset_name(int reason, bool woke_from_sleep, tn_mark_t mark)
+const char *tn_reset_name(int reason, tn_wake_t wake, tn_mark_t mark)
 {
     static const char *const NAMES[] = {"unknown",  "poweron",   "ext",      "sw",   "panic", "int_wdt",
                                         "task_wdt", "wdt",       "deepsleep", "brownout", "sdio",  "usb",
@@ -135,8 +135,11 @@ const char *tn_reset_name(int reason, bool woke_from_sleep, tn_mark_t mark)
     if (reason == 3 && mark == TN_MARK_UPDATE) {
         return "update";
     }
-    if (reason == 3 && woke_from_sleep) {
+    if (reason == 3 && wake == TN_WAKE_VOLTAGE) {
         return "sleep";
+    }
+    if (reason == 3 && wake == TN_WAKE_BUS) {
+        return "sleep_bus";
     }
     return reason >= 0 && (size_t)reason < sizeof(NAMES) / sizeof(NAMES[0]) ? NAMES[reason] : "unknown";
 }

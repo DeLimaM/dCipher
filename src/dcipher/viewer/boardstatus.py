@@ -31,11 +31,12 @@ ALERTS = (
     ((None, "rx_dropped"), "frames dropped", "Dropped frames"),
 )
 
-# Reason for the current boot (`reset`: esp_reset_reason name, "sleep" on wake-up, "settings" for the restart that
-# applies the NAS settings, "host_left" for the restart out of the bridge once the computer is gone): label, fault or
-# not.
+# Reason for the current boot (`reset`: esp_reset_reason name, "sleep" on wake-up by the battery voltage, "sleep_bus"
+# on wake-up by CAN bus activity, "settings" for the restart that applies the NAS settings, "host_left" for the restart
+# out of the bridge once the computer is gone): label, fault or not.
 RESETS = {
-    "sleep": ("woke from sleep", False),
+    "sleep": ("woke from sleep (battery voltage)", False),
+    "sleep_bus": ("woke from sleep (CAN bus activity)", False),
     "poweron": ("power on", False),
     "sw": ("software restart", False),
     "settings": ("restart to apply the NAS settings", False),
