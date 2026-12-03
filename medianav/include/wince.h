@@ -28,6 +28,7 @@ typedef void *HDC;
 typedef void *HINSTANCE;
 typedef void *HBRUSH;
 typedef void *HFONT;
+typedef void *HPEN;
 typedef void *HGDIOBJ;
 typedef void *HICON;
 typedef void *HCURSOR;
@@ -107,6 +108,10 @@ typedef struct {
 typedef struct {
     LONG x, y;
 } POINT;
+
+typedef struct {
+    WORD wYear, wMonth, wDayOfWeek, wDay, wHour, wMinute, wSecond, wMilliseconds;
+} SYSTEMTIME;
 
 typedef struct {
     DWORD LowPart;
@@ -222,6 +227,8 @@ typedef struct {
 #define DT_BOTTOM 0x08
 #define DT_SINGLELINE 0x20
 #define FW_NORMAL 400
+#define PS_SOLID 0
+#define NULL_BRUSH 5
 #define FW_BOLD 700
 
 #define GENERIC_READ 0x80000000u
@@ -296,6 +303,13 @@ BOOL WINAPI DeleteObject(HGDIOBJ);
 COLORREF WINAPI SetTextColor(HDC, COLORREF);
 int WINAPI SetBkMode(HDC, int);
 int WINAPI DrawTextW(HDC, LPCWSTR, int, RECT *, UINT);
+HPEN WINAPI CreatePen(int, int, COLORREF);
+HGDIOBJ WINAPI GetStockObject(int);
+BOOL WINAPI Ellipse(HDC, int, int, int, int);
+BOOL WINAPI Polygon(HDC, const POINT *, int);
+BOOL WINAPI MoveToEx(HDC, int, int, POINT *);
+BOOL WINAPI LineTo(HDC, int, int);
+void WINAPI GetLocalTime(SYSTEMTIME *);
 HANDLE WINAPI CreateFileW(LPCWSTR, DWORD, DWORD, void *, DWORD, DWORD, HANDLE);
 BOOL WINAPI WriteFile(HANDLE, const void *, DWORD, DWORD *, void *);
 DWORD WINAPI SetFilePointer(HANDLE, LONG, LONG *, DWORD);

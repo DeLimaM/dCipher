@@ -54,7 +54,7 @@ def test_keys_units_and_statuses_follow_the_signal_definitions():
 def test_header_constants_and_key_list():
     assert values_file.constants() == {"VALUES_SIZE": values_file.SIZE, "VALUE_CHARS": values_file.VALUE_CHARS}
     keys = values_file.KEYS
-    assert len(keys) == len(set(keys)) == 23
+    assert len(keys) == len(set(keys)) == 27
     assert all(len(key) <= 20 for key in keys)
 
 
@@ -114,11 +114,13 @@ def test_write_without_values_gives_the_demo_record_and_find_prints_its_offset(t
 
 
 def test_every_key_is_on_a_page():
+    """Each key is on a page: in the pages' rows, or drawn by the Drive page."""
     source = (MEDIANAV / "src" / "dash.c").read_text(encoding="utf-8")
     pages = source[source.index("static const Page pages[]") : source.index("_Static_assert")]
+    drive = source[source.index("/* ---- Drive page ---- */") : source.index("static void draw(")]
     ids = re.findall(r'X\((\w+), "', (MEDIANAV / "src" / "values.h").read_text(encoding="utf-8"))
     assert len(ids) == len(values_file.KEYS)
-    assert [name for name in ids if f"V_{name}" not in pages] == []
+    assert [name for name in ids if f"V_{name}" not in pages + drive] == []
 
 
 def test_feed_rewrites_the_record_with_a_new_sequence(tmp_path, capsys):
@@ -320,11 +322,20 @@ HOME = cerun.Scene(pixels={(x, y): colour for x, y, colour in home_points()}, co
 RADIO_SCREEN = cerun.Scene(colour=rgb(20, 26, 40))  # any screen other than home
 
 
-def page_texts(texts, page):
-    """Texts of the last paint of a page: its title in the header, followed by the freshness, to the Close tab."""
-    starts = [i for i in range(len(texts) - 1) if texts[i] == page and texts[i + 1].split()[0] in FRESHNESS]
-    assert starts, page
-    return texts[starts[-1] : texts.index("Close", starts[-1]) + 1]
+def page_texts(texts, label):
+    """Texts of the last paint that shows a label: from the freshness in the header (before the DPF alert or the
+    clock) to the Close tab."""
+    starts = [
+        i
+        for i in range(len(texts) - 1)
+        if texts[i].split()
+        and texts[i].split()[0] in FRESHNESS
+        and (texts[i + 1] == "DPF CLOGGED" or re.fullmatch(r"\d\d:\d\d", texts[i + 1]))
+    ]
+    paints = [texts[i : texts.index("Close", i) + 1] for i in starts if "Close" in texts[i:]]
+    shown = [paint for paint in paints if label in paint]
+    assert shown, label
+    return shown[-1]
 
 
 FRESHNESS = {"LIVE", "STALE", "NO", "BAD"}
@@ -362,15 +373,15 @@ def test_dash_pages_show_their_values_labels_and_units(dash):
     texts = report.texts
     for page in ("Drive", "Engine", "Trip", "Dynamics", "Link"):
         assert page in texts
-    for label in ("Consumption", "Boost", "Coolant", "DPF soot", "Fuel in tank", "Lateral", "Brake pressure"):
+    for label in ("Power", "Torque", "Boost", "Coolant", "Fuel", "Battery", "DPF soot", "Fuel in tank", "Lateral"):
         assert label in texts, label
-    for value in ("9.5", "0.00", "40", "12.4", "57", "8350", "0.11", "1480", "Records", "Bad reads"):
+    for value in ("0.8", "0.00", "40", "12.4", "57", "8350", "0.11", "1480", "Records", "Bad reads", "Draw time"):
         assert value in texts, value
-    engine, trip = page_texts(texts, "Engine"), page_texts(texts, "Trip")
+    engine, trip = page_texts(texts, "DPF soot"), page_texts(texts, "Fuel in tank")
     assert engine.count("[unverified]") == 2 and engine.count("[unseen]") == 1  # soot, regenerations; DPF warning
     assert trip.count("[unverified]") == 1 and "[unseen]" not in trip  # fuel in tank
     assert "°C" in texts and "L/100km" in texts
-    assert any(text.startswith("LIVE ") for text in texts)
+    assert "LIVE" in texts and "14:32" in texts
     assert "DPF CLOGGED" not in texts
 
 
@@ -506,7 +517,7 @@ def test_dash_reads_the_values_file_while_hidden(dash):
 
 def test_dash_greys_then_flags_values_that_stop_changing(dash):
     record = values_file.encode(1, {"fuel_l100": "6.4"})
-    report, log = run_dash(dash, [TILE_TAP] + [TIMER] * 8, {VALUES: record}, tick_step=500)
+    report, log = run_dash(dash, [TILE_TAP] + [TIMER] * 24, {VALUES: record}, tick_step=200)
     assert "state live -> stale" in log and "state stale -> no data" in log
     assert any(text.startswith("STALE ") for text in report.texts)
     assert any(text.startswith("NO DATA ") for text in report.texts)
@@ -529,3 +540,119 @@ def test_dash_record_vanishing_keeps_the_last_values(dash):
     assert "read: 0 bytes, short" in log
     engine = report.texts[report.texts.index("Engine", report.texts.index("Close")) :]
     assert "14.1" in engine
+
+
+@pytest.fixture(scope="module")
+def drive_test(tmp_path_factory):
+    if not shutil.which("clang-20"):
+        pytest.skip("clang-20 missing")
+    program = tmp_path_factory.mktemp("drive-test") / "drive_test"
+    sources = [MEDIANAV / "tests" / "medianav_host" / "drive_test.c", MEDIANAV / "src" / "drive.c"]
+    flags = ["-fshort-wchar", "-fsanitize=address,undefined", "-g", "-Wall", "-Wextra", "-Werror"]
+    includes = [f"-I{MEDIANAV / 'include'}", f"-I{MEDIANAV / 'src'}"]
+    subprocess.run(["clang-20", *flags, *includes, *map(str, sources), "-o", str(program)], check=True)
+    return program
+
+
+def test_drive_rules_numbers_and_gg_memory(drive_test):
+    result = subprocess.run([str(drive_test)], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.strip().endswith("0 failures")
+
+
+DRIVING = {
+    "power_kw": "41",
+    "torque_can": "184",
+    "boost_rel_bar": "0.92",
+    "boost_sp_rel_bar": "0.98",
+    "coolant_can": "79",
+    "fuel_l100": "9.4",
+    "fuel_inj_lh": "5.6",
+    "speed_can": "60",
+    "battery": "14.6",
+    "lat_g": "0.32",
+    "long_g": "0.12",
+}
+
+
+def drive_texts(dash, values, **conditions):
+    """Texts of the last paint of the Drive page, opened from the tile on that record."""
+    report, _log = run_dash(dash, [TIMER, TILE_TAP], {VALUES: values_file.encode(3, values)}, **conditions)
+    return page_texts(report.texts, "Power"), report
+
+
+def test_drive_page_shows_its_six_values_the_clock_and_the_gg_readings(dash):
+    texts, report = drive_texts(dash, DRIVING, local_time=(2026, 12, 3, 9, 5, 0))
+    assert texts[:2] == ["LIVE", "09:05"]
+    for label, value, unit in (
+        ("Power", "41", "kW"),
+        ("Torque", "184", "Nm"),
+        ("Boost", "0.92", "bar"),
+        ("Coolant", "79", "°C"),
+        ("Fuel", "9.4", "L/100"),
+        ("Battery", "14.6", "V"),
+    ):
+        assert texts[texts.index(label) : texts.index(label) + 3] == [label, value, unit]
+    assert "0.32 g L" in texts and "+0.12 g" in texts and "ACCEL" in texts and "BRAKE" in texts
+    for word in ("COLD", "WARM", "HOT", "LOW", "HIGH", "IDLE", "FUEL CUT", "ENGINE BRAKE", "STALE"):
+        assert word not in texts, word
+    painted = report.calls[report.calls.index("BeginPaint", report.calls.index("SetForegroundWindow")) :]
+    assert painted.count("Ellipse") == 4  # three rings and the present point; no trail yet from one record
+    assert painted.count("Polygon") == 1  # the furthest point reached in each direction
+
+
+def test_drive_page_words_for_engine_braking_fuel_cut_and_temperatures(dash):
+    texts, _ = drive_texts(dash, {**DRIVING, "power_kw": "-6", "torque_can": "-28", "fuel_l100": "0.0"})
+    assert "ENGINE BRAKE" in texts and "FUEL CUT" in texts and "-28" in texts
+    assert "IDLE" not in texts
+    for coolant, word in (("34", "COLD"), ("98", "WARM"), ("106", "HOT")):
+        texts, _ = drive_texts(dash, {**DRIVING, "coolant_can": coolant})
+        assert word in texts, coolant
+
+
+def test_drive_page_idles_in_litres_an_hour(dash):
+    texts, _ = drive_texts(dash, {**DRIVING, "speed_can": "0", "fuel_inj_lh": "0.8", "fuel_l100": "80.0"})
+    fuel = texts.index("Fuel")
+    assert "IDLE" in texts and texts[fuel + 1 : fuel + 3] == ["0.8", "L/h"]
+
+
+def test_drive_page_without_values_shows_dashes_and_no_point(dash):
+    texts, report = drive_texts(dash, {"fuel_l100": "6.4"})
+    assert texts.count("--") == 5 and "6.4" in texts
+    painted = report.calls[report.calls.index("BeginPaint", report.calls.index("SetForegroundWindow")) :]
+    assert painted.count("Ellipse") == 3 and "Polygon" not in painted  # rings only
+
+
+def battery_drive(dash, volts, speed, timers, step):
+    """The Drive page fed a new record at each timer, `step` ms apart: what the last paint shows."""
+    records = {
+        i: {VALUES: values_file.encode(10 + i, {**DRIVING, "battery": volts, "speed_can": speed, "fuel_inj_lh": "0.0"})}
+        for i in range(timers + 2)
+    }
+    script = [TIMER, TILE_TAP] + [TIMER] * timers
+    report, _log = run_dash(dash, script, {VALUES: records[0][VALUES]}, changes=records, tick_step=step)
+    return page_texts(report.texts, "Power")
+
+
+def test_drive_page_battery_alerts_wait_while_the_voltage_stays_low(dash):
+    assert "LOW" not in battery_drive(dash, "11.8", "60", 4, 2000)  # 1 min not reached
+    assert "LOW" in battery_drive(dash, "11.8", "60", 30, 2000)
+    assert "LOW" in battery_drive(dash, "12.3", "60", 70, 2000)  # under 12.5 V for 3 min, moving
+    assert "LOW" not in battery_drive(dash, "12.3", "0", 70, 2000)  # engine stopped: no fuel flow, no speed
+    assert "HIGH" in battery_drive(dash, "15.5", "60", 1, 100)
+
+
+def test_drive_page_greys_its_values_and_says_stale_in_place_of_the_diagram(dash):
+    record = values_file.encode(1, DRIVING)
+    report, _log = run_dash(dash, [TILE_TAP] + [TIMER] * 24, {VALUES: record}, tick_step=200)
+    stale = page_texts(report.texts, "STALE")
+    assert stale[0].startswith("STALE ") and "41" in stale and "0.32 g L" not in stale
+    assert page_texts(report.texts, "NO DATA")[0].startswith("NO DATA ")
+
+
+def test_link_page_shows_the_draw_time(dash):
+    report, _log = run_dash(dash, [TIMER, TILE_TAP, tap("Link")], {VALUES: values_file.encode(1, DRIVING)})
+    link = page_texts(report.texts, "Draw time")
+    draw = link.index("Draw time")
+    assert link[draw + 1].isdigit() and int(link[draw + 1]) > 0
+    assert "Longest draw" in link and "Average draw" in link

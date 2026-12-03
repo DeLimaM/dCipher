@@ -80,9 +80,14 @@ def demo(step: int, rate: int) -> dict[str, str]:
     boost = speed * 10 // 9 if phase < 20000 else 15  # hundredths of a bar
     fuel = 0 if phase >= 40000 else 95 - speed // 2 if phase < 20000 else 48  # tenths of L/100km
     trip_m = t * 25 // 1000  # about 90 km/h on average
+    flow = fuel * speed // 100  # tenths of L/h
     return {
         "fuel_l100": f"{fuel // 10}.{fuel % 10}",
         "boost_rel_bar": f"{boost // 100}.{boost % 100:02d}",
+        "boost_sp_rel_bar": f"{(boost + 5) // 100}.{(boost + 5) % 100:02d}",
+        "power_kw": str(0 if phase >= 40000 else speed // 2),
+        "torque_can": str(-30 if phase >= 40000 else 60 + speed * 2),
+        "fuel_inj_lh": "0.0" if phase >= 40000 else "0.8" if speed == 0 else f"{flow // 10}.{flow % 10}",
         "coolant_can": str(min(40 + t // 2000, 88)),
         "speed_can": str(speed),
         "intake_temp": "24",

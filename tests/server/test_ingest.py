@@ -379,11 +379,12 @@ def test_decoding_table_served_to_the_board(serveur):
     code, etag, corps = lire(serveur, "/api/decode")
     table = json.loads(corps)
     assert code == 200 and etag == f'"{table["etag"]}"'
-    assert [o["key"] for o in table["outputs"]][:3] == ["fuel_l100", "boost_rel_bar", "coolant_can"]
-    assert table["outputs"][2]["sources"][0]["skip"] == [215]
+    keys = [o["key"] for o in table["outputs"]]
+    assert keys[:3] == ["fuel_l100", "boost_rel_bar", "boost_sp_rel_bar"]
+    assert table["outputs"][keys.index("coolant_can")]["sources"][0]["skip"] == [215]
     code, etag_text, texte = lire(serveur, "/api/decode?format=text")
     assert code == 200 and etag_text == etag  # same content, same hash
-    assert texte.startswith(f"dcipher-decode 1\netag {table['etag']}\n") and texte.endswith("end 20\n")
+    assert texte.startswith(f"dcipher-decode 1\netag {table['etag']}\n") and texte.endswith(f"end {len(keys)}\n")
     assert lire(serveur, "/api/decode?format=text", etag) == (304, etag, "")
     code, _, corps = lire(serveur, "/api/decode?format=xml")
     assert code == 400 and "format" in json.loads(corps)["error"]

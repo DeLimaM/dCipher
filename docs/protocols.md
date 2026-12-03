@@ -489,8 +489,8 @@ gives the value. `firmware/tools/gen_tables.py` generates the same table as a fa
 C core (`firmware/components/livecore/`) reads it in the MediaNav key, which builds that header in
 (`medianav/waveshare/README.md`); the WiCAN does not decode. The NAS
 refuses to serve (503) a table the board could not hold (limits in `firmware/components/livecore/include/livecore.h`:
-160 signals, 2,048 formula tokens, 384 constants, 32 values, 4 sources, 8 filtered values per list) or a source missing
-from `definitions.yaml`. `etag` only depends on the content served.
+160 signals, 2,048 formula tokens, 384 constants, 28 values with keys of 19 characters at most, 4 sources, 8
+filtered values per list) or a source missing from `definitions.yaml`. `etag` only depends on the content served.
 
 Text form (`?format=text`), read by `live_table_parse` (`livecore.h`), which gives the exact grammar; numbers as
 Python writes them, so that the board reads back the same doubles:

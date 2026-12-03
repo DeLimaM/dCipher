@@ -12,10 +12,16 @@ from .measures import MEASURE_BY_ID
 
 # Dashboard key → catalogue measure, in the order of VALUE_LIST; the link_* values come from the sender, not from the
 # table. None: the raw signal of the same name, without decimals, for keys no measure carries as the dashboard labels
-# them (`regen_ok` is diagnostic only; the `brake` measure is the pressure brought to %, the page shows it raw).
+# them (`regen_ok` is diagnostic only; the `brake` measure is the pressure brought to %, the page shows it raw; the
+# `power` measure is in hp, the page shows kW; the `fuel_lh` measure falls back on a counter rate the table does not
+# compute).
 KEYS: dict[str, str | None] = {
     "fuel_l100": "fuel_l100",
     "boost_rel_bar": "boost",
+    "boost_sp_rel_bar": "boost_sp",
+    "power_kw": None,
+    "torque_can": "torque",
+    "fuel_inj_lh": None,
     "coolant_can": "coolant",
     "speed_can": "speed",
     "intake_temp": "intake",
@@ -37,6 +43,10 @@ KEYS: dict[str, str | None] = {
 }
 
 
+# Decimals of a raw signal, when not 0.
+RAW_DIGITS: dict[str, int] = {"fuel_inj_lh": 1}
+
+
 def measure_output(key: str, measure: dict) -> Output:
     """A catalogue measure as a dashboard value under `key`."""
     sources = tuple(
@@ -55,6 +65,8 @@ def measure_output(key: str, measure: dict) -> Output:
 def dashboard_outputs() -> list[Output]:
     """The board's outputs, in the order of the dashboard's keys."""
     return [
-        Output(key, 0, (Source(key),)) if measure is None else measure_output(key, MEASURE_BY_ID[measure])
+        Output(key, RAW_DIGITS.get(key, 0), (Source(key),))
+        if measure is None
+        else measure_output(key, MEASURE_BY_ID[measure])
         for key, measure in KEYS.items()
     ]

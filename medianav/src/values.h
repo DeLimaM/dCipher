@@ -36,6 +36,10 @@
 #define VALUE_LIST(X)                                                                                              \
     X(FUEL_L100, "fuel_l100", L"Consumption", L"L/100km", STATUS_OK)                                               \
     X(BOOST_REL_BAR, "boost_rel_bar", L"Boost", L"bar", STATUS_OK)                                                 \
+    X(BOOST_SP, "boost_sp_rel_bar", L"Boost target", L"bar", STATUS_OK)                                           \
+    X(POWER, "power_kw", L"Power", L"kW", STATUS_OK)                                                               \
+    X(TORQUE, "torque_can", L"Torque", L"Nm", STATUS_OK)                                                           \
+    X(FUEL_LH, "fuel_inj_lh", L"Fuel flow", L"L/h", STATUS_OK)                                                     \
     X(COOLANT, "coolant_can", L"Coolant", L"°C", STATUS_OK)                                                   \
     X(SPEED, "speed_can", L"Speed", L"km/h", STATUS_OK)                                                            \
     X(INTAKE_TEMP, "intake_temp", L"Intake air", L"°C", STATUS_OK)                                            \

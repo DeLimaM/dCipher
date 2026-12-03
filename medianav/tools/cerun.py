@@ -298,6 +298,7 @@ class Conditions:
     # Input files replaced before the script message of that index (from 0) is delivered; None removes the file.
     changes: dict[int, dict[str, bytes | None]] = field(default_factory=dict)
     tick_step: int = 16  # milliseconds GetTickCount advances per call
+    local_time: tuple[int, int, int, int, int, int] = (2026, 12, 3, 14, 32, 0)  # GetLocalTime: date and time
     waits: bool = False  # a program left waiting once the script is delivered ends the run instead of failing it
     # Scene in place from the script message of that index on (from 0), instead of the scenes that EnumWindows walks.
     scene_changes: dict[int, Scene] = field(default_factory=dict)
@@ -974,6 +975,11 @@ class FakeCE:
         self.gdb.write(args[1], text.encode("utf-16-le") + b"\0\0")
         return len(text)
 
+    def GetLocalTime(self, args):
+        year, month, day, hour, minute, second = self.conditions.local_time
+        self.gdb.write(args[0], struct.pack("<8H", year, month, 0, day, hour, minute, second, 0))
+        return 0
+
     def GetTickCount(self, _args):
         self.tick += self.conditions.tick_step
         return self.tick
@@ -1052,6 +1058,12 @@ NEUTRAL = {
     "CreateCompatibleDC": (1, 0xD2),
     "CreateCompatibleBitmap": (3, 0xB1),
     "DeleteDC": (1, 1),
+    "CreatePen": (3, 0xB2),
+    "GetStockObject": (1, 0xB3),
+    "Ellipse": (5, 1),
+    "Polygon": (3, 1),
+    "MoveToEx": (4, 1),
+    "LineTo": (3, 1),
 }
 # Number of argument words read for the emulated calls (wsprintfW: format plus up to 16 values).
 ARGUMENTS = {
@@ -1071,6 +1083,7 @@ ARGUMENTS = {
     "CloseHandle": 1,
     "GetModuleFileNameW": 3,
     "GetTickCount": 0,
+    "GetLocalTime": 1,
     "wsprintfW": 18,
     "memset": 3,
     "memcpy": 3,

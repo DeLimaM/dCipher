@@ -29,3 +29,4 @@ SetCommTimeouts
 LoadLibraryW
 FreeLibrary
 GetProcAddress
+GetLocalTime

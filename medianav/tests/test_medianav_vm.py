@@ -793,7 +793,8 @@ def dash_key(tmp_path_factory):
     file, and goes through the dashboard as a driver would: waits for its tile over the home screen's Radio tile,
     rewrites the record in the key image about ten times a second, taps the tile, the Link tab, then Close, and
     once the tile is back opens the system settings. Returns the dashboard's log, the LCD frames (tile on the home
-    screen, dashboard opened, Link page, home screen again, settings) and the last sequence written."""
+    screen, dashboard opened, Link page, home screen again, settings) and the last sequence written. With
+    MEDIANAV_FRAMES set to a folder, the frames are also kept there as dash-N.ppm, to be looked at."""
     if not (DASH.is_file() and EMMC_TOOLS and UNIT_EMMC.is_file()):
         pytest.skip("dash.exe MIPS build, FAT image tools or eMMC image of the unit's files missing")
     work = tmp_path_factory.mktemp("medianav-dash")
@@ -817,6 +818,8 @@ def dash_key(tmp_path_factory):
     def frame():
         monitor(qemu, f"screendump {screen}")
         time.sleep(1)
+        if os.environ.get("MEDIANAV_FRAMES") and screen.exists():
+            shutil.copyfile(screen, Path(os.environ["MEDIANAV_FRAMES"]) / f"dash-{len(frames)}.ppm")
         return read_ppm(screen)
 
     def logged(line, after=0):
