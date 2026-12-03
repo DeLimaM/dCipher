@@ -49,7 +49,8 @@ Requirements: `clang-20`, `lld-20` (for `lld-link-20` and `llvm-dlltool-20`), `q
 | `src/probe.c`, `src/probe_registry.c` | Probe: system, folders, live registry, read and drawing timings (below) |
 | `src/dump.c` | Dump: inventory and copy of the unit's files to the USB key, live registry (below) |
 | `src/winprobe.c` | Window probe: the other programs' windows, the foreground, screen captures, a banner kept on top (below) |
-| `src/dash.c` | Dashboard: dCipher's values on five pages with a tab bar, from the values file next to it (below) |
+| `src/dash.c` | Dashboard: dCipher's values on five pages with a tab bar, from the values file next to it, opened from a tile over the home screen's Radio tile (below) |
+| `src/home.h`, `src/home.c` | The unit's home screen: the Radio tile's place, and the check that tells the home screen from a few screen pixels |
 | `src/values.h`, `src/values.c` | Values file: format, the one list of keys (`VALUE_LIST`), the record reader |
 | `src/selftest.c`, `src/selftest_data.c` | No window: computes values that depend on every relocation kind and logs them, the expected lines being fixed by the source |
 | `tools/pelink.py` | COFF MIPS objects to PE executable |
@@ -157,7 +158,7 @@ is given back by destroying the panel, never by naming another window. Its files
 ## Dashboard (`dash.exe`)
 
 Five full-screen pages, Drive, Engine, Trip, Dynamics and Link, chosen by a tab bar at the bottom (six tabs of
-133 x 80 px, the last one, Exit, ends the program). Each page is a grid of tiles: label, value, unit, and the
+133 x 80 px, the last one, Close, hides the dashboard). Each page is a grid of tiles: label, value, unit, and the
 signal's status in `definitions.yaml` when it is not plain (`[unverified]`, `[unseen]`). The Link page shows what
 the dashboard measures (records per second, time since the last record, bad reads) and what the producer reports
 (`link_*` values). The header holds the page name, `DPF CLOGGED` in a red box when `dpf_warning` is 1, and the
@@ -166,9 +167,27 @@ freshness of the values: `LIVE n/s`, `STALE ns` after 2 s without a new record (
 
 Every 100 ms it reads `values.txt`, next to the executable, with `FILE_FLAG_NO_BUFFERING`, so that CE goes back to
 the key; a record is shown when its sequence changes, and a record that does not parse is counted and skipped, the
-previous one staying on screen. It draws into an off-screen bitmap, then copies it to the window. It ends on Exit,
-or when its own file no longer answers (the key pulled out). Its log (`NAME.log`) has the start, the state changes,
-the tabs, the first read failures and one `seq` line every 50 records.
+previous one staying on screen; reading goes on while the dashboard is hidden. It draws into an off-screen
+bitmap, then copies it to the window.
+
+The program runs from the key's launch until its own file no longer answers (the key pulled out). The dashboard
+starts hidden: at power on the unit's home screen comes up after the launch and would cover it anyway. A second
+window, topmost and never activated, is a tile drawn in the frame and band colours of the home screen's Radio
+tile, over it (79, 117 to 283, 248), with a gauge icon and the label Dashboard. Every 250 ms nine screen pixels outside that tile (`src/home.c`: the label bands of the five other tiles, and black
+between them, within 12 per channel) tell whether the home screen shows:
+
+| Home screen | Then |
+|---|---|
+| shows | the dashboard is not in front: it is hidden if it was open (a screen of the unit came over it, then went back home); the tile is shown and raised again with `SetWindowPos(HWND_TOPMOST)`, above popups that came since |
+| does not show | the tile is hidden; an open dashboard reads its own pixels, so it stays |
+
+A tap on the tile checks the screen again before it opens the dashboard (shown, then `SetForegroundWindow`): a tap
+that lands on the next screen before the tile hid opens nothing. Nothing is sent to the unit's programs. If the
+tile cannot be created, the dashboard opens at once, as a plain full-screen program.
+
+Its log (`NAME.log`) has the start, the state changes, the tabs, the first read failures, one `seq` line every 50
+records, each change of the home screen check with the nine colours read (`home:` or `not home:`, COLORREF in
+hex), the tile shown and hidden, and the dashboard opened and closed.
 
 Values file (`src/values.h`): one record of 1024 bytes, rewritten in place so that its sectors never move:
 
@@ -190,8 +209,11 @@ python3 -I tools/values_file.py feed key.img --offset $(python3 -I tools/values_
 
 The last line rewrites the record inside a key image while the virtual unit has it plugged in.
 `tests/test_medianav_dash.py` checks the key list against `definitions.yaml`, the C reader (built for the host
-with AddressSanitizer) against the Python writer, and the program in `cerun.py` with the file changing between
-messages; `tests/test_medianav_vm.py` runs it from a key in the virtual unit while the host rewrites the record.
+with AddressSanitizer) against the Python writer, the home screen check (built for the host) against made-up
+screens and, when they are on the laptop, the window probe's captures of the unit (`MEDIANAV_UNIT_SHOTS`), and the
+program in `cerun.py` with the file and the screen changing between messages; `tests/test_medianav_vm.py` runs it
+from a key in the virtual unit with the unit's own screens: tile over the home screen, dashboard opened while the
+host rewrites the record, closed, tile hidden on the settings.
 
 ## GL test scenes (`gltest.exe`)
 
@@ -272,15 +294,21 @@ its access. `Conditions` (Python only) adds what the unit may do: messages waiti
 already taken, files held by another program or of 4 GiB and more, a folder that fills up.
 
 Windows: the script (the messages given to `run`) is queued once, when the first window is created; its timer
-messages go to the window that called `SetTimer`, the others to the program's last created visible window.
-`Conditions.scenes` lists the windows of the other programs (`Foreign`: class, title, rectangle, process, styles,
-children), the foreground window and the screen's colour, one `Scene` after the other as `EnumWindows` is called.
+messages go to the window that called `SetTimer`, the others to the program's last created visible window (none:
+the message is dropped). `Conditions.scenes` lists the windows of the other programs (`Foreign`: class, title,
+rectangle, process, styles, children), the foreground window, the screen's colour and the colour of given points,
+one `Scene` after the other as `EnumWindows` is called; `Conditions.scene_changes` puts a scene in place from a
+given message of the script instead.
 The program's windows come first in the Z order, topmost ones ahead. A visible window created without
 `WS_EX_NOACTIVATE` takes the foreground; hidden or destroyed, it gives it back to the scene. `GetPixel` returns
-the scene's colour and `BitBlt` into a DIB section fills it with that colour. The run stops when the program
+magenta (`OWN_COLOUR`) on the program's visible windows, except those that are not topmost under a scene marked
+`over` (a screen of the unit opened above them), and the scene's colour of the point elsewhere; `BitBlt` into a DIB
+section fills it with the scene's colour. The run stops when the program
 shows, moves, destroys, gives the foreground to or sets a timer on a window that is not its own. Further
 conditions: `SetForegroundWindow` refused, no pixel read, `CreateDIBSection` or `BitBlt` failing, the program's
-own file gone after a number of `GetFileAttributesW` calls (the key pulled out). `InvalidateRect` queues one `WM_PAINT`
+own file gone after a number of `GetFileAttributesW` calls (the key pulled out), `CreateWindowExW` failing past a
+number of windows. With `Conditions.waits`, a program left waiting for a message once the script is delivered ends
+the run (`Report.waiting`) instead of failing it: a program that stays running. `InvalidateRect` queues one `WM_PAINT`
 ahead of the script. `Conditions.changes` replaces or removes input files before a given message of the script,
 and `Conditions.tick_step` sets how far `GetTickCount` moves per call (16 ms by default).
 

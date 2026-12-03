@@ -26,7 +26,7 @@ COMMON := log
 EXTRA_selftest := selftest_data
 EXTRA_probe := probe_registry out
 EXTRA_dump := probe_registry out
-EXTRA_dash := values
+EXTRA_dash := values home
 # Stack reserve of a program's main thread, instead of 64 KB. gltest's scenes run with 64 KB; 1 MB leaves room for
 # larger shaders, which the unit's GL library compiles at run time (nngnavi.exe, on the same library, reserves 2 MB).
 STACK_gltest := 0x100000

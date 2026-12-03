@@ -6,23 +6,33 @@
  * of answering from a cache. A record is shown when its sequence changes; a record that does not parse is skipped
  * and the previous one stays. The header tells how fresh the values are: LIVE with the records per second, STALE
  * after STALE_MS without a new record (values greyed), NO DATA after LOST_MS, NO FILE or BAD FILE when nothing
- * readable came yet. The tab bar at the bottom changes page; its last tab closes the program, as does the loss of
- * the program's own file (the key pulled out). Drawing goes through an off-screen bitmap, then one BitBlt.
+ * readable came yet. The tab bar at the bottom changes page; its last tab, Close, hides the dashboard. Drawing goes
+ * through an off-screen bitmap, then one BitBlt.
+ *
+ * The program stays running from the key's launch until the key is pulled out (its own file gone), the dashboard
+ * hidden at first. A tile of its own, topmost and never activated, covers the Radio tile of the unit's home screen
+ * and opens the dashboard. Every WATCH_MS a few screen pixels tell whether the home screen shows (home.h): if so,
+ * the dashboard is not in front, closed or covered by a screen of the unit, so it is hidden and the tile shown,
+ * raised again above the popups that came since; on any other screen the tile hides. A tap on the tile checks the
+ * screen again first, so that a tap landing on the next screen before the tile hid does not open the dashboard.
+ * Nothing is sent to the unit's programs.
  *
  * No state rests on colour alone: each one has its word, and the selected tab its bar and bold label.
  */
 #include "app.h"
+#include "home.h"
 #include "log.h"
 #include "values.h"
 
 #define TICK_MS 100
+#define WATCH_MS 250
 #define STALE_MS 2000
 #define LOST_MS 5000
 #define TIMER_ID 1
 #define HEADER_H 56
 #define TABS_H 80
 #define GAP 4
-#define TAB_COUNT 6 /* five pages and Exit */
+#define TAB_COUNT 6 /* five pages and Close */
 #define BAD_READS_FOR_STATE 10
 #define LOGGED_FAILURES 20
 #define LOG_EVERY 50 /* records between two "seq" lines of the log */
@@ -59,8 +69,8 @@ static const Page pages[] = {
      {{172, F_BIG, {V_LAT_G, V_LONG_G, V_YAW_RATE}}, {172, F_BIG, {V_BRAKE_PRESSURE, V_STEERING, V_SPEED}}}},
     {L"Link", {{172, F_BIG, {C_RATE, C_LAST, C_BAD}}, {172, F_BIG, {V_LINK_FPS, V_LINK_AGE, V_LINK_DROPS}}}},
 };
-_Static_assert(sizeof pages / sizeof pages[0] == TAB_COUNT - 1, "one tab per page, then Exit");
-static const LPCWSTR tab_names[TAB_COUNT] = {L"Drive", L"Engine", L"Trip", L"Dynamics", L"Link", L"Exit"};
+_Static_assert(sizeof pages / sizeof pages[0] == TAB_COUNT - 1, "one tab per page, then Close");
+static const LPCWSTR tab_names[TAB_COUNT] = {L"Drive", L"Engine", L"Trip", L"Dynamics", L"Link", L"Close"};
 
 /* Colours: background, tiles, texts; amber values, grey once stale; red boxes for alerts, always with words. */
 #define C_BACKGROUND RGB(12, 16, 22)
@@ -71,6 +81,10 @@ static const LPCWSTR tab_names[TAB_COUNT] = {L"Drive", L"Engine", L"Trip", L"Dyn
 #define C_DIM RGB(150, 156, 164)
 #define C_VALUE RGB(255, 176, 0)
 #define C_ALERT RGB(200, 30, 30)
+/* The tile takes the frame and band colours of the Radio tile it covers, so that the home screen keeps its look. */
+#define C_RADIO_FRAME RGB(255, 194, 0)
+#define C_RADIO_BAND RGB(90, 68, 0)
+#define C_BLACK RGB(0, 0, 0)
 
 enum { S_NO_FILE, S_BAD_FILE, S_LIVE, S_STALE, S_LOST };
 static const char *const state_names[] = {"no file", "bad file", "live", "stale", "no data"};
@@ -81,6 +95,10 @@ static HBITMAP memory_bitmap;
 static HGDIOBJ memory_previous;
 static int width, height;
 static unsigned page;
+static HWND panel, tile_window; /* the dashboard, and the tile that opens it */
+static int panel_open, tile_shown;
+static int home_was = -1; /* last result of the home screen check, -1 before the first */
+static DWORD last_watch;
 
 static WCHAR values_path[260], module_path[260];
 static HANDLE values_file = INVALID_HANDLE_VALUE;
@@ -327,6 +345,99 @@ static int key_present(void)
     return GetFileAttributesW(module_path) != INVALID_FILE_ATTRIBUTES;
 }
 
+static COLORREF screen_pixel(void *context, int x, int y)
+{
+    return GetPixel((HDC)context, x, y);
+}
+
+/* Checks the screen; logs the colours read each time the answer changes. */
+static int home_now(void)
+{
+    HDC screen = GetDC(NULL);
+    if (!screen)
+        return 0;
+    COLORREF seen[HOME_POINTS];
+    int home = home_shown(screen_pixel, screen, seen);
+    ReleaseDC(NULL, screen);
+    if (home != home_was) {
+        WCHAR line[16 + HOME_POINTS * 9]; /* "not home:", then up to 9 characters a point */
+        wsprintfW(line, L"%s:", home ? L"home" : L"not home");
+        unsigned n = 0;
+        while (line[n])
+            n++;
+        for (unsigned i = 0; i < HOME_POINTS; i++)
+            n += (unsigned)wsprintfW(line + n, L" %06x", (unsigned)seen[i]);
+        log_wide(line);
+        home_was = home;
+    }
+    return home;
+}
+
+static void show_tile(int show)
+{
+    if (show == tile_shown || !tile_window)
+        return;
+    ShowWindow(tile_window, show ? SW_SHOWNA : SW_HIDE);
+    tile_shown = show;
+    log_line(show ? "tile shown" : "tile hidden");
+}
+
+static void close_panel(const char *why)
+{
+    ShowWindow(panel, SW_HIDE);
+    panel_open = 0;
+    log_line(why);
+}
+
+static void open_panel(void)
+{
+    show_tile(0);
+    ShowWindow(panel, SW_SHOW);
+    SetForegroundWindow(panel);
+    panel_open = 1;
+    dirty = 0;
+    InvalidateRect(panel, NULL, FALSE);
+    log_line("open");
+}
+
+static void watch(void)
+{
+    if (!home_now()) {
+        show_tile(0);
+        return;
+    }
+    if (panel_open)
+        close_panel("covered by the home screen: closed");
+    show_tile(1);
+    if (tile_window)
+        SetWindowPos(tile_window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+static void tile_tapped(void)
+{
+    if (!home_now()) {
+        log_line("tile: tap off the home screen, ignored");
+        show_tile(0);
+        return;
+    }
+    open_panel();
+}
+
+static void paint_tile(HWND window)
+{
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(window, &ps);
+    int w = RADIO_RIGHT - RADIO_LEFT, h = RADIO_BOTTOM - RADIO_TOP, band = RADIO_BAND - RADIO_TOP;
+    fill(dc, 0, 0, w, h, C_RADIO_FRAME);
+    fill(dc, 1, 1, w - 1, band, C_BLACK);
+    fill(dc, 1, band, w - 1, h - 1, C_RADIO_BAND);
+    for (int i = 0; i < 4; i++) /* bars of rising height: a gauge icon */
+        fill(dc, w / 2 - 34 + i * 18, band - 18 - 12 * i, w / 2 - 22 + i * 18, band - 14, C_VALUE);
+    SetBkMode(dc, TRANSPARENT);
+    text(dc, L"Dashboard", F_TAB, C_TEXT, 1, band, w - 1, h - 1, DT_CENTER | DT_VCENTER);
+    EndPaint(window, &ps);
+}
+
 static void tick(HWND window)
 {
     DWORD now = GetTickCount();
@@ -343,7 +454,11 @@ static void tick(HWND window)
         }
     }
     freshness(now);
-    if (changed || dirty) {
+    if (now - last_watch >= WATCH_MS) {
+        last_watch = now;
+        watch();
+    }
+    if ((changed || dirty) && panel_open) {
         dirty = 0;
         InvalidateRect(window, NULL, FALSE);
     }
@@ -358,7 +473,7 @@ static void tap(HWND window, int x, int y)
         index = TAB_COUNT - 1;
     log_wide(tab_names[index]);
     if (index == TAB_COUNT - 1) {
-        DestroyWindow(window);
+        close_panel("closed");
         return;
     }
     page = index;
@@ -369,7 +484,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
 {
     switch (message) {
     case WM_PAINT:
-        paint(window);
+        if (window == tile_window)
+            paint_tile(window);
+        else
+            paint(window);
         return 0;
     case WM_ERASEBKGND:
         return 1;
@@ -377,11 +495,20 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
         tick(window);
         return 0;
     case WM_LBUTTONDOWN:
-        tap(window, (short)LOWORD(lparam), (short)HIWORD(lparam));
+        if (window == tile_window)
+            tile_tapped();
+        else
+            tap(window, (short)LOWORD(lparam), (short)HIWORD(lparam));
         return 0;
     case WM_DESTROY:
-        KillTimer(window, TIMER_ID);
-        PostQuitMessage(0);
+        if (window == panel) {
+            HWND own_tile = tile_window;
+            tile_window = NULL;
+            if (own_tile)
+                DestroyWindow(own_tile);
+            KillTimer(window, TIMER_ID);
+            PostQuitMessage(0);
+        }
         return 0;
     default:
         (void)wparam;
@@ -419,12 +546,16 @@ int app_main(HINSTANCE instance)
         log_line("RegisterClassW failed");
         return 2;
     }
-    HWND window = CreateWindowExW(0, cls.lpszClassName, L"dCipher", WS_POPUP | WS_VISIBLE, 0, 0, width, height, NULL,
-                                  NULL, instance, NULL);
+    HWND window = CreateWindowExW(0, cls.lpszClassName, L"dCipher", WS_POPUP, 0, 0, width, height, NULL, NULL,
+                                  instance, NULL);
     if (!window) {
         log_line("CreateWindowExW failed");
         return 3;
     }
+    panel = window;
+    tile_window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, cls.lpszClassName, L"dCipher tile", WS_POPUP,
+                                  RADIO_LEFT, RADIO_TOP, RADIO_RIGHT - RADIO_LEFT, RADIO_BOTTOM - RADIO_TOP, NULL, NULL,
+                                  instance, NULL);
     HDC screen = GetDC(window);
     memory_dc = screen ? CreateCompatibleDC(screen) : NULL;
     memory_bitmap = memory_dc ? CreateCompatibleBitmap(screen, width, height) : NULL;
@@ -437,10 +568,16 @@ int app_main(HINSTANCE instance)
     if (screen)
         ReleaseDC(window, screen);
     log_line(memory_dc ? "window created, off-screen drawing" : "window created, direct drawing");
-    SetForegroundWindow(window);
     last_second = GetTickCount();
     read_values(last_second);
     freshness(last_second);
+    if (tile_window) {
+        last_watch = last_second;
+        watch();
+    } else {
+        log_line("tile not created: dashboard opened at once");
+        open_panel();
+    }
     SetTimer(window, TIMER_ID, TICK_MS, NULL);
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
