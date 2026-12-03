@@ -162,7 +162,7 @@ Five full-screen pages, Drive, Engine, Trip, Dynamics and Link, chosen by a tab 
 133 x 80 px, framed buttons, the open page's in reverse; the last one, Close, hides the dashboard). The other pages
 are grids of tiles: label, value, unit, and the signal's status in `definitions.yaml` when it is not plain
 (`[unverified]`, `[unseen]`). The Link page shows what the dashboard measures (records per second, time since the
-last record, bad reads, and the time a paint takes: last, longest, average) and what the producer reports
+last record, bad reads, and the time a paint of the Drive page takes: last, longest, average) and what the producer reports
 (`link_*` values). The header holds the freshness of the values on the left: `LIVE`, then in a box `STALE ns`
 after 2 s without a new record (values greyed), `NO DATA ns` after 5 s, `NO FILE` or `BAD FILE` before any
 readable record; `DPF CLOGGED` in a red box when `dpf_warning` is 1; the unit's clock (`GetLocalTime`) on the

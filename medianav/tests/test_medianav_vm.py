@@ -764,7 +764,8 @@ def test_launcher_starts_our_program_from_the_usb_key(usb_key_boot):
 def dash_key_image(work):
     """Key image with dash.exe as ULC2_recovery.exe and a values file holding the demo's first record. Returns the
     image, the start sector of its volume, and feed(qemu, seconds), which rewrites the record in place about ten
-    times a second while QEMU runs and returns the last sequence written."""
+    times a second while QEMU runs and returns the last sequence written. MEDIANAV_FEED_VALUES, a JSON object of
+    values, replaces those of the demo in the records fed, to look at a given state in the frames."""
     values_file = load_tool_from(VM.parent / "tools", "values_file")
     root = work / "key" / "Storage Card"
     root.mkdir(parents=True)
@@ -774,13 +775,15 @@ def dash_key_image(work):
     start = load_make_emmc().build(work / "key", image, [33])[0][0]
     offset = values_file.find(image)
     seq = 1
+    fixed = json.loads(os.environ.get("MEDIANAV_FEED_VALUES", "{}"))
 
     def feed(qemu, seconds):
         nonlocal seq
         begin = time.monotonic()
         while time.monotonic() - begin < seconds and qemu.poll() is None:
             seq += 1
-            values_file.write_in_place(image, values_file.encode(seq, values_file.demo(seq * 20, 10)), offset)
+            values = {**values_file.demo(seq * 20, 10), **fixed}
+            values_file.write_in_place(image, values_file.encode(seq, values), offset)
             time.sleep(0.1)
         return seq
 

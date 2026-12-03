@@ -375,7 +375,7 @@ def test_dash_pages_show_their_values_labels_and_units(dash):
         assert page in texts
     for label in ("Power", "Torque", "Boost", "Coolant", "Fuel", "Battery", "DPF soot", "Fuel in tank", "Lateral"):
         assert label in texts, label
-    for value in ("0.8", "0.00", "40", "12.4", "57", "8350", "0.11", "1480", "Records", "Bad reads", "Draw time"):
+    for value in ("0.8", "0.00", "40", "12.4", "57", "8350", "0.11", "1480", "Records", "Bad reads", "Drive draw"):
         assert value in texts, value
     engine, trip = page_texts(texts, "DPF soot"), page_texts(texts, "Fuel in tank")
     assert engine.count("[unverified]") == 2 and engine.count("[unseen]") == 1  # soot, regenerations; DPF warning
@@ -650,9 +650,15 @@ def test_drive_page_greys_its_values_and_says_stale_in_place_of_the_diagram(dash
     assert page_texts(report.texts, "NO DATA")[0].startswith("NO DATA ")
 
 
-def test_link_page_shows_the_draw_time(dash):
-    report, _log = run_dash(dash, [TIMER, TILE_TAP, tap("Link")], {VALUES: values_file.encode(1, DRIVING)})
-    link = page_texts(report.texts, "Draw time")
-    draw = link.index("Draw time")
-    assert link[draw + 1].isdigit() and int(link[draw + 1]) > 0
-    assert "Longest draw" in link and "Average draw" in link
+def test_link_page_shows_the_draw_times(dash):
+    script = [TIMER, TILE_TAP, tap("Link"), TIMER, TIMER, tap("Engine"), tap("Link")]
+    changes = {i: {VALUES: values_file.encode(10 + i, DRIVING)} for i in range(len(script))}
+    report, _log = run_dash(dash, script, {VALUES: values_file.encode(1, DRIVING)}, changes=changes)
+    texts = report.texts
+    shown = {tuple(texts[i + 1 + k * 3] for k in range(3)) for i, text in enumerate(texts) if text == "Drive draw"}
+    assert texts.count("Drive draw") >= 3 and texts[texts.index("Drive draw") + 3] == "Drive longest"
+    # Under cerun every paint takes one clock step, so the times agree whatever page is counted: what is checked
+    # here is that the three values are shown and consistent.
+    assert len(shown) == 1
+    (last, longest, average) = shown.pop()
+    assert int(last) > 0 and int(longest) >= int(last) and int(average) > 0

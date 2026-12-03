@@ -12,8 +12,8 @@
  * and the previous one stays. The header tells how fresh the values are: LIVE with the records per second, STALE
  * after STALE_MS without a new record (values greyed), NO DATA after LOST_MS, NO FILE or BAD FILE when nothing
  * readable came yet; the clock of the unit is on the right. The tab bar at the bottom changes page; its last tab,
- * Close, hides the dashboard. Drawing goes through an off-screen bitmap, then one BitBlt; the time a paint takes is
- * shown on the Link page.
+ * Close, hides the dashboard. Drawing goes through an off-screen bitmap, then one BitBlt; the time a paint of the
+ * Drive page takes, the costliest, is shown on the Link page.
  *
  * The program stays running from the key's launch until the key is pulled out (its own file gone), the dashboard
  * hidden at first. A tile of its own, topmost and never activated, covers the Radio tile of the unit's home screen
@@ -149,7 +149,7 @@ static int state = S_NO_FILE;
 static int dirty; /* the screen needs drawing again */
 static DWORD shown_age_s = 0xFFFFFFFF;
 static unsigned shown_minute = 0xFFFF;
-static DWORD draw_last, draw_max, draw_total, draws; /* milliseconds a paint took */
+static DWORD draw_last, draw_max, draw_total, draws; /* milliseconds a paint of the Drive page took */
 static GgMemory gg;
 static BatteryWatch battery_watch;
 static Verdict battery_verdict;
@@ -201,8 +201,8 @@ static void tile_value(unsigned id, LPWSTR out, DWORD now)
 
 static void tile(HDC dc, unsigned id, int font, int left, int top, int right, int bottom, DWORD now)
 {
-    static const LPCWSTR computed_labels[] = {L"Records",   L"Last record",  L"Bad reads",
-                                              L"Draw time", L"Longest draw", L"Average draw"};
+    static const LPCWSTR computed_labels[] = {L"Records",    L"Last record",   L"Bad reads",
+                                              L"Drive draw", L"Drive longest", L"Drive average"};
     static const LPCWSTR computed_units[] = {L"/s", L"ms ago", L"", L"ms", L"ms", L"ms"};
     LPCWSTR label = id < VALUE_COUNT ? value_labels[id] : computed_labels[id - VALUE_COUNT];
     LPCWSTR unit = id < VALUE_COUNT ? value_units[id] : computed_units[id - VALUE_COUNT];
@@ -551,6 +551,8 @@ static void paint(HWND window)
         draw(dc, now);
     }
     EndPaint(window, &ps);
+    if (page != 0)
+        return;
     draw_last = GetTickCount() - now;
     if (draw_last > draw_max)
         draw_max = draw_last;
