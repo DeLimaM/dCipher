@@ -12,6 +12,7 @@ import pytest
 
 from dcipher.core.definitions import parse
 from dcipher.core.livetable import (
+    KEY_SIZE,
     MAX_OUTPUTS,
     LiveReference,
     LiveTableError,
@@ -22,7 +23,7 @@ from dcipher.core.livetable import (
     live_table_text,
     rpn,
 )
-from dcipher.viewer.livekeys import KEYS, dashboard_outputs
+from dcipher.viewer.livekeys import KEYS, RAW_DIGITS, dashboard_outputs
 from dcipher.viewer.measures import MEASURE_BY_ID, scaled, source_series
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -181,7 +182,10 @@ def test_the_dashboard_table_is_the_catalogue(replay, tmp_path, defs):
     needed = {s["name"] for s in live_table(defs, outputs)["signals"]}
     frames = random_frames(defs, needed, seed=3, count=6000)
     ref, last = LiveReference(defs, outputs), {}
-    entries = [(key, MEASURE_BY_ID[m] if m else {"digits": 0, "sources": [{"s": key}]}) for key, m in KEYS.items()]
+    entries = [
+        (key, MEASURE_BY_ID[m] if m else {"digits": RAW_DIGITS.get(key, 0), "sources": [{"s": key}]})
+        for key, m in KEYS.items()
+    ]
     checked = 0
     for i, (ts, can_id, data) in enumerate(frames):
         for name, value in ref.frame(ts, can_id, data):
@@ -331,10 +335,10 @@ def test_table_limits(defs):
     one = [Output("speed", 0, (speed,))]
     cases = [
         ([], "0 outputs"),
-        (one * (MAX_OUTPUTS + 1), "33 outputs"),
+        (one * (MAX_OUTPUTS + 1), f"{MAX_OUTPUTS + 1} outputs"),
         ([Output("x", 0, (Source("nope"),))], "unknown signal nope"),
         ([Output("bad key", 0, (speed,))], "key 'bad key'"),
-        ([Output("k" * 16, 0, (speed,))], "key"),
+        ([Output("k" * KEY_SIZE, 0, (speed,))], "key"),
         ([Output("x", 7, (speed,))], "7 digits"),
         ([Output("x", 1, ())], "0 sources"),
         ([Output("x", 1, (Source("speed_can", valid=tuple(range(9))),))], "more than 8"),

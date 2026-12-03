@@ -43,13 +43,13 @@
 #define LIVE_MAX_SIGNALS 160u
 #define LIVE_MAX_TOKENS 2048u
 #define LIVE_MAX_CONSTS 384u
-#define LIVE_MAX_OUTPUTS 32u
+#define LIVE_MAX_OUTPUTS 28u
 #define LIVE_MAX_SOURCES 4u
 #define LIVE_MAX_TRIGGERS 4u
 #define LIVE_MAX_FILTER 8u /* raw values of a source's `valid` or `skip` list */
 #define LIVE_MAX_STACK 16u
 #define LIVE_NAME_SIZE 24u
-#define LIVE_KEY_SIZE 16u
+#define LIVE_KEY_SIZE 20u
 #define LIVE_ETAG_SIZE 17u
 #define LIVE_VERSION_SIZE 24u
 #define LIVE_VALUE_CHARS 11u /* VALUE_CHARS of the dashboard's values file */

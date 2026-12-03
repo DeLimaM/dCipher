@@ -50,6 +50,7 @@ Requirements: `clang-20`, `lld-20` (for `lld-link-20` and `llvm-dlltool-20`), `q
 | `src/dump.c` | Dump: inventory and copy of the unit's files to the USB key, live registry (below) |
 | `src/winprobe.c` | Window probe: the other programs' windows, the foreground, screen captures, a banner kept on top (below) |
 | `src/dash.c` | Dashboard: dCipher's values on five pages with a tab bar, from the values file next to it, opened from a tile over the home screen's Radio tile (below) |
+| `src/drive.h`, `src/drive.c` | The pages' rules: values as hundredths, tones and words, the battery's held alerts, the G-G memory and peaks, the trip since start (peaks, idle time, warm-up, coolant curve) |
 | `src/home.h`, `src/home.c` | The unit's home screen: the Radio tile's place, and the check that tells the home screen from a few screen pixels |
 | `src/values.h`, `src/values.c` | Values file: format, the one list of keys (`VALUE_LIST`), the record reader |
 | `src/selftest.c`, `src/selftest_data.c` | No window: computes values that depend on every relocation kind and logs them, the expected lines being fixed by the source |
@@ -158,12 +159,43 @@ is given back by destroying the panel, never by naming another window. Its files
 ## Dashboard (`dash.exe`)
 
 Five full-screen pages, Drive, Engine, Trip, Dynamics and Link, chosen by a tab bar at the bottom (six tabs of
-133 x 80 px, the last one, Close, hides the dashboard). Each page is a grid of tiles: label, value, unit, and the
-signal's status in `definitions.yaml` when it is not plain (`[unverified]`, `[unseen]`). The Link page shows what
-the dashboard measures (records per second, time since the last record, bad reads) and what the producer reports
-(`link_*` values). The header holds the page name, `DPF CLOGGED` in a red box when `dpf_warning` is 1, and the
-freshness of the values: `LIVE n/s`, `STALE ns` after 2 s without a new record (values greyed), `NO DATA ns` after
-5 s, `NO FILE` or `BAD FILE` before any readable record. Every state has its word; colour only repeats it.
+133 x 80 px, framed buttons, the open page's in reverse; the last one, Close, hides the dashboard). All pages share
+one look: black background, no frame around tiles, white values, light grey bold labels, the signal's status under
+its label when it is not plain (`unverified`, `never seen on bus`). The header holds the freshness of the values on the left: `LIVE`, then in a box `STALE ns`
+after 2 s without a new record (values greyed), `NO DATA ns` after 5 s, `NO FILE` or `BAD FILE` before any
+readable record; `DPF CLOGGED` in a red box when `dpf_warning` is 1; the unit's clock (`GetLocalTime`) on the
+right. Every state has its word; colour only repeats it.
+
+Drive, the main page, leaves out what the instrument cluster shows (speed, engine speed). Black background, no
+frame around its tiles, white values, light grey bold labels. On the left, power (kW), torque and boost; on the
+right, coolant, consumption and battery; each with a bar on its scale, and in the middle the G-G diagram:
+
+| Value | Scale | Rule (`src/drive.c`) |
+|---|---|---|
+| Power (`power_kw`, in hp as the NAS shows it) | -25 to 110 hp, from 0 | under 0: blue, `ENGINE BRAKE` |
+| Torque (`torque_can`) | -60 to 250 Nm, from 0 | under 0: blue |
+| Boost (`boost_rel_bar`) | -0.2 to 1.6 bar, from 0 | target (`boost_sp_rel_bar`) marked on the bar |
+| Coolant (`coolant_can`) | 0 to 120 °C | under 60: blue `COLD`; from 95: orange `WARM`; from 105: red `HOT` |
+| Consumption | `fuel_l100`, 0 to 25 L/100; under 3 km/h `fuel_inj_lh`, 0 to 2 L/h | `IDLE` in L/h; `FUEL CUT` at 0 while moving; no alert |
+| Battery (`battery`) | 11 to 16 V | under 12.0 V for 1 min: red `LOW`; under 12.5 V for 3 min, engine running (fuel flowing or car moving): orange `LOW`; over 15.3 V: orange `HIGH` |
+
+A word in blue, orange or red frames its tile in that colour; `IDLE` and `FUEL CUT` are the word alone. Coolant and
+battery bars carry their zones on a thin band underneath. The colours avoid green, yellow and cyan. The G-G
+diagram (lateral, positive to the left, drawn to the left; longitudinal, positive speeding up, drawn up) has rings
+at 0.25, 0.5 and 0.75 g, the furthest point reached in each of eight directions since the program started, the
+last five points and the present one, with both readings on top. Once the values are stale, it gives way to the
+state word and the bars to an empty track. Values are read as whole hundredths (`drive_number`), with no floating
+point.
+
+| Page | Content |
+|---|---|
+| Engine | coolant over the last 10 min (a sample every 10 s, 20 to 130 °C, COLD and WARM lines); boost minus its target, both written under the label, with the bar of the Drive page; intake air, rail pressure, DPF soot, regenerations, oil change, DPF (`OK`, or `CLOGGED` framed in red) |
+| Trip | distance, average consumption, trip fuel, average speed (from the car); peak power and boost, time at idle (engine running under 3 km/h) with its share of the running time, warm-up to 60 °C (`so far` while cold, `warm at start`), fuel in tank |
+| Dynamics | the G-G diagram; yaw rate (±50 °/s), brake (raw, 0 to 255) and steering (±540°) with bars from 0; peak lateral with its side, peak braking, peak acceleration |
+| Link | records per second, time since the last record, bad reads; the producer's `link_*` values; the time a paint of the Drive page takes (last, longest, average) |
+
+Peaks, time at idle, warm-up and the coolant curve count from the program's start (about the unit's power on),
+only while the values are live; a gap of more than 2 s between two ticks is not counted.
 
 Every 100 ms it reads `values.txt`, next to the executable, with `FILE_FLAG_NO_BUFFERING`, so that CE goes back to
 the key; a record is shown when its sequence changes, and a record that does not parse is counted and skipped, the
@@ -200,7 +232,8 @@ END <seq> <sum>        sum of the bytes before "END", modulo 65536, 4 lowercase 
 ```
 
 A record is taken only whole: same sequence in both lines, right sum, every line `key value` with a value of 1 to
-11 printable characters. Values are text, formatted by the producer; the dashboard does no arithmetic on them.
+11 printable characters. Values are text, formatted by the producer, shown as they come; the Drive page reads
+some of them as hundredths for its bars, rules and diagram.
 
 ```sh
 python3 -I tools/values_file.py write BUILD/key/values.txt                  # the demo's first record
@@ -211,10 +244,13 @@ python3 -I tools/values_file.py feed key.img --offset $(python3 -I tools/values_
 The last line rewrites the record inside a key image while the virtual unit has it plugged in.
 `tests/test_medianav_dash.py` checks the key list against `definitions.yaml`, the C reader (built for the host
 with AddressSanitizer) against the Python writer, the home screen check (built for the host) against made-up
-screens and, when they are on the laptop, the window probe's captures of the unit (`MEDIANAV_UNIT_SHOTS`), and the
+screens and, when they are on the laptop, the window probe's captures of the unit (`MEDIANAV_UNIT_SHOTS`), the pages'
+rules and memories (`tests/medianav_host/drive_test.c`, built for the host), and the
 program in `cerun.py` with the file and the screen changing between messages; `tests/test_medianav_vm.py` runs it
-from a key in the virtual unit with the unit's own screens: tile over the home screen, dashboard opened while the
-host rewrites the record, closed, tile hidden on the settings.
+from a key in the virtual unit with the unit's own screens: tile over the home screen, dashboard opened and each
+page shown while the host rewrites the record, closed, tile hidden on the settings. With `MEDIANAV_FRAMES` set to a
+folder, its screen dumps are kept there (`dash-N.ppm`); `MEDIANAV_FEED_VALUES`, a JSON object of values, replaces
+those of the demo in the records it writes, to look at a given state.
 
 ## GL test scenes (`gltest.exe`)
 

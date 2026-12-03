@@ -15,3 +15,10 @@ ExtTextOutW
 GetPixel
 CreateDIBSection
 ExtEscape
+CreatePen
+GetStockObject
+Ellipse
+Polygon
+MoveToEx
+LineTo
+Polyline

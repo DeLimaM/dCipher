@@ -11,14 +11,21 @@ from ..core.livetable import Output, Source
 from .measures import MEASURE_BY_ID
 
 # Dashboard key → catalogue measure, in the order of VALUE_LIST; the link_* values come from the sender, not from the
-# table. None: the raw signal of the same name, without decimals, for keys no measure carries as the dashboard labels
-# them (`regen_ok` is diagnostic only; the `brake` measure is the pressure brought to %, the page shows it raw).
+# table. None: the raw signal of the same name, with the decimals of RAW_DIGITS (none by default), for keys no
+# measure carries as the dashboard labels
+# them (`regen_ok` is diagnostic only; the `brake` measure is the pressure brought to %, the page shows it raw; the
+# `fuel_lh` measure falls back on a counter rate the table does not compute).
 KEYS: dict[str, str | None] = {
     "fuel_l100": "fuel_l100",
     "boost_rel_bar": "boost",
+    "boost_sp_rel_bar": "boost_sp",
+    "power_kw": "power",
+    "torque_can": "torque",
+    "fuel_inj_lh": None,
     "coolant_can": "coolant",
     "speed_can": "speed",
     "intake_temp": "intake",
+    "rail_kpa": "rail",
     "battery": "battery",
     "soot_g": "soot",
     "regen_ok": None,
@@ -35,6 +42,10 @@ KEYS: dict[str, str | None] = {
     "brake_pressure": None,
     "steering_angle": "steering_angle",
 }
+
+
+# Decimals of a raw signal, when not 0.
+RAW_DIGITS: dict[str, int] = {"fuel_inj_lh": 1}
 
 
 def measure_output(key: str, measure: dict) -> Output:
@@ -55,6 +66,8 @@ def measure_output(key: str, measure: dict) -> Output:
 def dashboard_outputs() -> list[Output]:
     """The board's outputs, in the order of the dashboard's keys."""
     return [
-        Output(key, 0, (Source(key),)) if measure is None else measure_output(key, MEASURE_BY_ID[measure])
+        Output(key, RAW_DIGITS.get(key, 0), (Source(key),))
+        if measure is None
+        else measure_output(key, MEASURE_BY_ID[measure])
         for key, measure in KEYS.items()
     ]
