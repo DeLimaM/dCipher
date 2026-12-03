@@ -183,7 +183,8 @@ between them, within 12 per channel) tell whether the home screen shows:
 
 A tap on the tile checks the screen again before it opens the dashboard (shown, then `SetForegroundWindow`): a tap
 that lands on the next screen before the tile hid opens nothing. Nothing is sent to the unit's programs. If the
-tile cannot be created, the dashboard opens at once, as a plain full-screen program.
+tile cannot be created, the dashboard opens at once, as a plain full-screen program; a build with
+`DEFINES=-DDASH_OPEN_AT_ONCE` creates no tile, for a preview of the pages under Wine, which has no home screen.
 
 Its log (`NAME.log`) has the start, the state changes, the tabs, the first read failures, one `seq` line every 50
 records, each change of the home screen check with the nine colours read (`home:` or `not home:`, COLORREF in
