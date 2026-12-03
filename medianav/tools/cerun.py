@@ -76,6 +76,7 @@ GW_HWNDNEXT, GW_CHILD = 2, 5
 GWL_STYLE, GWL_EXSTYLE = 0xFFFFFFF0, 0xFFFFFFEC  # -16 and -20 as argument words
 ERROR_NOT_ENOUGH_MEMORY, ERROR_INVALID_WINDOW_HANDLE = 8, 1400
 CLR_INVALID = 0xFFFFFFFF
+OWN_COLOUR = 0x00FF00FF  # what GetPixel reads on the program's own visible windows: magenta
 OWN_PROCESS = 0x05E00002  # process identifier of the program: model value
 MEMORY_DC = 0xD2
 
@@ -259,6 +260,8 @@ class Scene:
     windows: list[Foreign] = field(default_factory=list)
     foreground: int = 0
     colour: int = 0  # COLORREF read by GetPixel and copied by BitBlt
+    pixels: dict[tuple[int, int], int] = field(default_factory=dict)  # COLORREF of given points, colour elsewhere
+    over: bool = False  # its picture covers the program's windows that are not topmost (a screen opened above them)
     turns: int = 1  # number of EnumWindows calls the scene lasts; the last scene stays
 
 
@@ -274,6 +277,7 @@ class Report:
     library_calls: list[tuple[str, list[int]]] = field(default_factory=list)  # export name, argument words
     escapes: list[tuple[int, bytes]] = field(default_factory=list)  # ExtEscape calls: escape code, input bytes
     exit_code: int | None = None
+    waiting: bool = False  # the run ended with the program waiting for a message (Conditions.waits)
 
 
 @dataclass
@@ -294,6 +298,10 @@ class Conditions:
     # Input files replaced before the script message of that index (from 0) is delivered; None removes the file.
     changes: dict[int, dict[str, bytes | None]] = field(default_factory=dict)
     tick_step: int = 16  # milliseconds GetTickCount advances per call
+    waits: bool = False  # a program left waiting once the script is delivered ends the run instead of failing it
+    # Scene in place from the script message of that index on (from 0), instead of the scenes that EnumWindows walks.
+    scene_changes: dict[int, Scene] = field(default_factory=dict)
+    window_limit: int | None = None  # CreateWindowExW fails once the program has created that many windows
     escapes: dict[int, int] = field(default_factory=dict)  # what ExtEscape returns by escape code; 0 for the others
     # Libraries that LoadLibraryW finds, by file name (any case), with their exports: what a call returns, or a
     # function of the emulated system and the call's argument words that returns it.
@@ -338,6 +346,8 @@ class FakeCE:
         self.timer_window = 0
         self.front = 0  # window of the program that has the foreground, 0 when another program has it
         self.enumerations = 0
+        self.created = 0  # windows created so far
+        self.shown_scene: Scene | None = None  # set by Conditions.scene_changes
         self.dib = (0, 0)  # address and size of the bits of the DIB section
         self.quit = False
         self.handles: dict[int, str] = {}
@@ -387,8 +397,10 @@ class FakeCE:
 
     def CreateWindowExW(self, args):
         name = self.wide(args[1])
-        if name not in self.classes:
+        limit = self.conditions.window_limit
+        if name not in self.classes or (limit is not None and self.created >= limit):
             return 0
+        self.created += 1
         left, top = (v - (1 << 32) if v & 0x80000000 else v for v in args[4:6])
         window = Window(
             self.handle(), self.classes[name], name, self.wide(args[2]), args[3], args[0],
@@ -429,6 +441,7 @@ class FakeCE:
         while not self.quit and self.queue:
             hwnd, message, wparam, lparam = self.queue.pop(0)
             if hwnd is None:
+                self.shown_scene = self.conditions.scene_changes.get(self.delivered, self.shown_scene)
                 for path, data in self.conditions.changes.get(self.delivered, {}).items():
                     if data is None:
                         self.inputs.pop(path, None)
@@ -440,12 +453,18 @@ class FakeCE:
                 self.gdb.write(args[0], struct.pack("<IIIIIii", hwnd, message, wparam, lparam, self.tick, 0, 0))
                 return 0 if message == WM_QUIT else 1
         if not self.quit:
+            if self.conditions.waits:
+                self.report.waiting = True
+                raise _Exited
             raise RunError("GetMessageW with an empty queue and no quit message: the program would wait")
         return 0
 
     # Windows: those of the program, and those of the other programs given by the scenes.
     def scene(self) -> Scene:
-        """The scene in place after the EnumWindows calls made so far."""
+        """The scene in place: the last one Conditions.scene_changes set, or the one after the EnumWindows calls made so
+        far."""
+        if self.shown_scene is not None:
+            return self.shown_scene
         turns = 0
         for scene in self.conditions.scenes:
             turns += scene.turns
@@ -574,10 +593,18 @@ class FakeCE:
         style = window.style | WS_VISIBLE if window.visible else window.style & ~WS_VISIBLE
         return style if args[1] == GWL_STYLE else window.extended
 
-    # Screen: one colour per scene.
+    # Screen: one colour per scene, some points of their own; the program's visible windows read OWN_COLOUR.
     def GetPixel(self, args):
-        inside = args[1] < SCREEN[0] and args[2] < SCREEN[1]
-        return self.scene().colour if inside and not self.conditions.no_pixels else CLR_INVALID
+        x, y = args[1], args[2]
+        if not (x < SCREEN[0] and y < SCREEN[1]) or self.conditions.no_pixels:
+            return CLR_INVALID
+        scene = self.scene()
+        for window in self.windows.values():
+            left, top, right, bottom = window.rect
+            covered = scene.over and not window.extended & WS_EX_TOPMOST
+            if window.visible and not covered and left <= x < right and top <= y < bottom:
+                return OWN_COLOUR
+        return scene.pixels.get((x, y), scene.colour)
 
     def CreateDIBSection(self, args):
         if self.conditions.no_dib:

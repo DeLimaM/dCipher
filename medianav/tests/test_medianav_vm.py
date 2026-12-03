@@ -761,32 +761,57 @@ def test_launcher_starts_our_program_from_the_usb_key(usb_key_boot):
     assert "800x480, paint 1" in log
 
 
-@pytest.fixture(scope="module")
-def dash_key(tmp_path_factory):
-    """Boots with a USB key holding dash.exe as ULC2_recovery.exe and a values file, rewrites the record in the key
-    image from the host about ten times a second while the dashboard runs, taps the Link tab, then stops writing and
-    taps Exit. Returns the dashboard's log, the LCD frames (first record, after the new records, Link page) and the
-    last sequence written."""
-    if not (DASH.is_file() and EMMC_TOOLS):
-        pytest.skip("dash.exe MIPS build or FAT image tools missing")
+def dash_key_image(work):
+    """Key image with dash.exe as ULC2_recovery.exe and a values file holding the demo's first record. Returns the
+    image, the start sector of its volume, and feed(qemu, seconds), which rewrites the record in place about ten
+    times a second while QEMU runs and returns the last sequence written."""
     values_file = load_tool_from(VM.parent / "tools", "values_file")
-    work = tmp_path_factory.mktemp("medianav-dash")
     root = work / "key" / "Storage Card"
     root.mkdir(parents=True)
     shutil.copyfile(DASH, root / "ULC2_recovery.exe")
     (root / "values.txt").write_bytes(values_file.encode(1, values_file.demo(0, 10)))
-    image, screen = work / "key.img", work / "screen.ppm"
+    image = work / "key.img"
     start = load_make_emmc().build(work / "key", image, [33])[0][0]
     offset = values_file.find(image)
+    seq = 1
+
+    def feed(qemu, seconds):
+        nonlocal seq
+        begin = time.monotonic()
+        while time.monotonic() - begin < seconds and qemu.poll() is None:
+            seq += 1
+            values_file.write_in_place(image, values_file.encode(seq, values_file.demo(seq * 20, 10)), offset)
+            time.sleep(0.1)
+        return seq
+
+    return image, start, feed
+
+
+@pytest.fixture(scope="module")
+def dash_key(tmp_path_factory):
+    """Boots the unit's own files (MICOM responder) with a USB key holding dash.exe as ULC2_recovery.exe and a values
+    file, and goes through the dashboard as a driver would: waits for its tile over the home screen's Radio tile,
+    rewrites the record in the key image about ten times a second, taps the tile, the Link tab, then Close, and
+    once the tile is back opens the system settings. Returns the dashboard's log, the LCD frames (tile on the home
+    screen, dashboard opened, Link page, home screen again, settings) and the last sequence written."""
+    if not (DASH.is_file() and EMMC_TOOLS and UNIT_EMMC.is_file()):
+        pytest.skip("dash.exe MIPS build, FAT image tools or eMMC image of the unit's files missing")
+    work = tmp_path_factory.mktemp("medianav-dash")
+    image, start, feed = dash_key_image(work)
+    screen, table = work / "screen.ppm", work / "micom.txt"
+    load_tool("micom").write_table(table, {}, boot_flags=0x4)
     port = free_port()
     command = qemu_command(
         work,
+        "-drive",
+        f"if=none,id=emmc,format=raw,file={UNIT_EMMC},snapshot=on",
         "-drive",
         f"if=none,id=key,format=raw,file={image}",
         "-device",
         "usb-storage,bus=ehci.0,drive=key",
         "-qmp",
         f"tcp:127.0.0.1:{port},server=on,wait=off",
+        machine=f"medianav,micom=on,micom-table={table}",
     )
 
     def frame():
@@ -794,24 +819,40 @@ def dash_key(tmp_path_factory):
         time.sleep(1)
         return read_ppm(screen)
 
-    frames, seq = [], 1
+    def logged(line, after=0):
+        lines = key_log(image, start).replace("\r", "").splitlines()
+        return any(entry.split(" ", 1)[-1] == line for entry in lines[after:])
+
+    def tile_up():
+        # The "Nav / System Error" box can come over the home screen while the unit starts: OK closes it.
+        if is_nav_error_box(frame()):
+            qmp.tap(400, 358)
+        return logged("tile shown")
+
+    def count():
+        return len(key_log(image, start).splitlines())
+
+    frames = []
     qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     qmp = None
     try:
         qmp = Qmp(port)
-        wait_for(qemu, lambda: "seq 1" in key_log(image, start), BOOT_TIMEOUT + PROGRAM_TIMEOUT)
+        wait_for(qemu, lambda: logged("seq 1"), BOOT_TIMEOUT + PROGRAM_TIMEOUT)
+        wait_for(qemu, tile_up, PROGRAM_TIMEOUT)
         frames.append(frame())
-        begin = time.monotonic()
-        while time.monotonic() - begin < 15 and qemu.poll() is None:
-            seq += 1
-            values_file.write_in_place(image, values_file.encode(seq, values_file.demo(seq * 20, 10)), offset)
-            time.sleep(0.1)
+        seq = feed(qemu, 15)
+        for x, y, line in ((180, 180, "open"), (593, 440, "Link"), (740, 440, "closed")):
+            mark = count()
+            qmp.tap(x, y)
+            wait_for(qemu, lambda line=line, mark=mark: logged(line, mark), PROGRAM_TIMEOUT)
+            frames.append(frame())
+        mark = count()
+        wait_for(qemu, lambda: logged("tile shown", mark), PROGRAM_TIMEOUT)
+        frames[-1] = frame()
+        mark = count()
+        qmp.tap(617, 330)  # settings tile, bottom right
+        wait_for(qemu, lambda: logged("tile hidden", mark), PROGRAM_TIMEOUT)
         frames.append(frame())
-        qmp.tap(593, 440)  # Link
-        wait_for(qemu, lambda: "Link" in key_log(image, start), PROGRAM_TIMEOUT)
-        frames.append(frame())
-        qmp.tap(740, 440)  # Exit
-        wait_for(qemu, lambda: "exit" in key_log(image, start).split(), PROGRAM_TIMEOUT)
     finally:
         if qmp:
             qmp.close()
@@ -820,9 +861,20 @@ def dash_key(tmp_path_factory):
     return log, frames, seq, stderr
 
 
-def test_dashboard_on_the_key_follows_the_values_file(dash_key):
-    """CE reads the record again from the key at each tick (unbuffered): records rewritten in the key image by the
-    host reach the screen; the tabs answer the touch panel; Exit ends the program."""
+# A pixel of the tile's gauge icon (amber) where the Radio tile has its white radio icon, and the colours.
+TILE_ICON = (207, 170)
+AMBER = (255, 176, 0)
+
+
+def near(colour, expected, tolerance=12):
+    return all(abs(a - b) <= tolerance for a, b in zip(colour, expected, strict=True))
+
+
+def test_dashboard_on_the_key_opens_from_its_tile_and_follows_the_values_file(dash_key):
+    """With the unit's own screens: the dashboard starts hidden and its tile covers the Radio tile of the home
+    screen; a tap on the tile opens the dashboard, which follows the records the host rewrites in the key image
+    (CE reads the key again at each tick, unbuffered); Close gives the home screen back with the tile, and the
+    tile hides on another screen."""
     log, frames, seq, stderr = dash_key
     assert "window created, off-screen drawing" in log, f"dash log: {log}; qemu: {stderr}"
     seen = [int(line.split()[1]) for line in log if line.startswith("seq ")]
@@ -831,12 +883,14 @@ def test_dashboard_on_the_key_follows_the_values_file(dash_key):
     assert "state no file -> live" in log
     failed = [line for line in log if line.startswith("read:")]
     assert all(line.endswith(", torn") for line in failed), failed  # a record caught while rewritten is dropped
-    assert log[-2:] == ["Exit", "exit"] and "Link" in log
-    first, fed, link = frames
+    steps = [line for line in log if line in ("tile shown", "tile hidden", "open", "Link", "closed")]
+    assert steps == ["tile shown", "tile hidden", "open", "Link", "closed", "tile shown", "tile hidden"], steps
     assert all(f and f[:2] == (800, 480) for f in frames)
-    tiles = slice(3 * 800 * 60, 3 * 800 * 270)  # rows of the Drive page's big tiles
-    assert first[2][tiles] != fed[2][tiles]  # new values drawn
-    assert fed[2] != link[2]  # another page
+    home, opened, link, back, settings = frames
+    assert is_home_screen(home_tile_colours(home)) and near(pixel(home, *TILE_ICON), AMBER)
+    assert not is_home_screen(home_tile_colours(opened)) and opened[2] != link[2]
+    assert is_home_screen(home_tile_colours(back)) and near(pixel(back, *TILE_ICON), AMBER)
+    assert is_system_settings(settings) and not near(pixel(settings, *TILE_ICON), AMBER)
 
 
 WAVESHARE = VM.parent / "waveshare"

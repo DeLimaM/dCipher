@@ -181,6 +181,7 @@ typedef struct {
 #define LOWORD(l) ((WORD)((UINT_PTR)(l) & 0xffff))
 #define HIWORD(l) ((WORD)(((UINT_PTR)(l) >> 16) & 0xffff))
 #define INVALID_HANDLE_VALUE ((HANDLE)(LONG_PTR)-1)
+#define HWND_TOPMOST ((HWND)(LONG_PTR)-1)
 
 #define WS_POPUP 0x80000000u
 #define WS_VISIBLE 0x10000000u
@@ -190,6 +191,7 @@ typedef struct {
 #define SW_SHOW 5
 #define SW_SHOWNA 8
 #define SWP_NOSIZE 0x0001
+#define SWP_NOMOVE 0x0002
 #define SWP_NOZORDER 0x0004
 #define SWP_NOACTIVATE 0x0010
 #define GW_HWNDNEXT 2

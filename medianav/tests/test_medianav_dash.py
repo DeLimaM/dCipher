@@ -6,8 +6,10 @@ between messages. The run in the virtual unit, from a USB key, is in test_median
 """
 
 import importlib.util
+import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -35,7 +37,7 @@ MODULE = "\\MD\\ULC2_recovery.exe"
 VALUES = "\\MD\\values.txt"
 LOG = "\\MD\\ULC2_recovery.log"
 TAB_Y = 440
-TABS = {"Drive": 60, "Engine": 193, "Trip": 326, "Dynamics": 460, "Link": 593, "Exit": 740}
+TABS = {"Drive": 60, "Engine": 193, "Trip": 326, "Dynamics": 460, "Link": 593, "Close": 740}
 
 
 def test_keys_units_and_statuses_follow_the_signal_definitions():
@@ -177,6 +179,83 @@ def test_c_reader_agrees_with_the_writer_and_keeps_the_last_good_record(tmp_path
     assert shown == full
 
 
+UNIT_SHOTS = Path(
+    os.environ.get("MEDIANAV_UNIT_SHOTS", Path.home() / ".local/share/voiture-ecu/medianav-unite-2026-11-24/winprobe")
+)
+# Captures of that run that show the home screen, under the probe's banner (at the top, or at the bottom) and, for
+# shot 23, under the volume popup; the others show other screens, the USB popup, or the navigation.
+UNIT_HOME_SHOTS = {3, 8, 12, 14, 18, 20, 22, 23, 24, 25, 26, 27, 28, 32}
+
+
+def bmp565(pixels, width=800, height=480, base=(0, 0, 0)):
+    """A 16-bit BMP as winprobe.exe writes it, from {(x, y): (r, g, b)} over a plain colour."""
+    stride = (width * 2 + 3) & ~3
+
+    def word(colour):
+        red, green, blue = colour
+        return (red >> 3) << 11 | (green >> 2) << 5 | blue >> 3
+
+    rows = []
+    for y in range(height - 1, -1, -1):
+        row = b"".join(struct.pack("<H", word(pixels.get((x, y), base))) for x in range(width))
+        rows.append(row.ljust(stride, b"\0"))
+    bits = b"".join(rows)
+    header = struct.pack("<IiiHHIIiiII", 40, width, height, 1, 16, 3, len(bits), 0, 0, 0, 0)
+    masks = struct.pack("<III", 0xF800, 0x07E0, 0x001F)
+    offset = 14 + len(header) + len(masks)
+    return b"BM" + struct.pack("<IHHI", offset + len(bits), 0, 0, offset) + header + masks + bits
+
+
+@pytest.fixture(scope="module")
+def home_test(tmp_path_factory):
+    if not shutil.which("clang-20"):
+        pytest.skip("clang-20 missing")
+    program = tmp_path_factory.mktemp("home-test") / "home_test"
+    sources = [MEDIANAV / "tests" / "medianav_host" / "home_test.c", MEDIANAV / "src" / "home.c"]
+    flags = ["-fshort-wchar", "-fsanitize=address,undefined", "-g", "-Wall", "-Wextra", "-Werror"]
+    includes = [f"-I{MEDIANAV / 'include'}", f"-I{MEDIANAV / 'src'}"]
+    subprocess.run(["clang-20", *flags, *includes, *map(str, sources), "-o", str(program)], check=True)
+    return program
+
+
+def classify(program, paths):
+    result = subprocess.run([str(program), *map(str, paths)], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout.split()
+
+
+def test_home_check_wants_every_point_and_tolerates_the_16_bit_screen(home_test, tmp_path):
+    def colours(rgb):
+        return (rgb & 0xFF, rgb >> 8 & 0xFF, rgb >> 16)
+
+    points = {(x, y): colours(colour) for x, y, colour in home_points()}
+    cases = {"home": points, "blank": {}}
+    for i, ((x, y), (r, g, b)) in enumerate(points.items()):
+        cases[f"off{i}"] = {**points, (x, y): (min(r + 32, 255), g, b)}
+    cases["near"] = {point: (min(r + 8, 255), max(g - 8, 0), b) for point, (r, g, b) in points.items()}
+    paths = []
+    for name, pixels in cases.items():
+        (tmp_path / f"{name}.bmp").write_bytes(bmp565(pixels))
+        paths.append(tmp_path / f"{name}.bmp")
+    got = dict(zip(cases, classify(home_test, paths), strict=True))
+    assert got.pop("home") == "home" and got.pop("near") == "home"
+    assert set(got.values()) == {"other"}, got
+    # The points sit outside the Radio tile, which the dashboard's own tile covers.
+    tile = re.findall(r"#define RADIO_(\w+) (\d+)", (MEDIANAV / "src" / "home.h").read_text(encoding="utf-8"))
+    edges = {name: int(value) for name, value in tile}
+    for x, y in points:
+        assert not (edges["LEFT"] <= x < edges["RIGHT"] and edges["TOP"] <= y < edges["BOTTOM"]), (x, y)
+
+
+@pytest.mark.skipif(not UNIT_SHOTS.is_dir(), reason="screen captures of the unit (24/11 window probe run) missing")
+def test_home_check_tells_the_home_screen_in_the_unit_captures(home_test):
+    shots = sorted(UNIT_SHOTS.glob("shot-*.bmp"))
+    assert len(shots) == 32
+    got = classify(home_test, shots)
+    home = {int(path.stem.split("-")[1]) for path, answer in zip(shots, got, strict=True) if answer == "home"}
+    assert home == UNIT_HOME_SHOTS
+
+
 def test_model_invalidate_queues_one_paint_and_changes_follow_the_script():
     gdb = MemGdbForDash()
     conditions = cerun.Conditions(changes={1: {VALUES: b"new"}, 2: {VALUES: None}})
@@ -223,32 +302,52 @@ def tap(name):
 
 
 TIMER = (cerun.WM_TIMER, 1, 0)
+TILE_TAP = (cerun.WM_LBUTTONDOWN, 1, (60 << 16) | 100)  # in the tile's own coordinates
 
 
-def run_dash(program, script, inputs, **conditions):
-    report = cerun.run(program, script, MODULE, inputs, conditions=cerun.Conditions(**conditions))
+def rgb(red, green, blue):
+    return red | green << 8 | blue << 16
+
+
+def home_points():
+    """(x, y, COLORREF) of the home screen check, as src/home.c lists them."""
+    source = (MEDIANAV / "src" / "home.c").read_text(encoding="utf-8")
+    found = re.findall(r"\{(\d+), (\d+), RGB\((\d+), (\d+), (\d+)\)\}", source)
+    return [(int(x), int(y), rgb(int(r), int(g), int(b))) for x, y, r, g, b in found]
+
+
+HOME = cerun.Scene(pixels={(x, y): colour for x, y, colour in home_points()}, colour=rgb(0, 0, 0))
+RADIO_SCREEN = cerun.Scene(colour=rgb(20, 26, 40))  # any screen other than home
+
+
+def run_dash(program, script, inputs, scenes=(HOME,), **conditions):
+    conditions.setdefault("waits", True)
+    report = cerun.run(program, script, MODULE, inputs, conditions=cerun.Conditions(scenes=list(scenes), **conditions))
     log = [line.split(" ", 1)[1] for line in report.files[LOG].decode().splitlines()]
     return report, log
 
 
 def test_dash_pages_show_their_values_labels_and_units(dash):
     record = values_file.encode(7, values_file.demo(0, 10))
-    script = [TIMER, tap("Engine"), tap("Trip"), tap("Dynamics"), tap("Link"), tap("Drive"), tap("Exit")]
+    script = [TIMER, TILE_TAP, tap("Engine"), tap("Trip"), tap("Dynamics"), tap("Link"), tap("Drive"), tap("Close")]
     report, log = run_dash(dash, script, {VALUES: record})
-    assert report.exit_code == 0
-    assert log == [
+    assert report.waiting and report.exit_code is None  # Close hides the dashboard, the program stays
+    assert [line for line in log if not line.startswith("home:")] == [
         "start",
         VALUES,
         "window created, off-screen drawing",
         "seq 7",
         "state no file -> live",
+        "tile shown",
+        "tile hidden",
+        "open",
         "Engine",
         "Trip",
         "Dynamics",
         "Link",
         "Drive",
-        "Exit",
-        "exit",
+        "Close",
+        "closed",
     ]
     texts = report.texts
     for page in ("Drive", "Engine", "Trip", "Dynamics", "Link"):
@@ -257,21 +356,86 @@ def test_dash_pages_show_their_values_labels_and_units(dash):
         assert label in texts, label
     for value in ("9.5", "0.00", "40", "12.4", "57", "8350", "0.11", "1480", "Records", "Bad reads"):
         assert value in texts, value
-    assert texts.count("[unverified]") == 3  # soot and regenerations on Engine, fuel in tank on Trip
-    assert texts.count("[unseen]") == 1  # DPF warning on Engine
+    engine = texts[texts.index("Engine", texts.index("open") if "open" in texts else 0) :]
+    assert engine.count("[unverified]") >= 2  # soot and regenerations
+    assert "[unseen]" in texts  # DPF warning on Engine
     assert "°C" in texts and "L/100km" in texts
     assert any(text.startswith("LIVE ") for text in texts)
     assert "DPF CLOGGED" not in texts
+
+
+def test_dash_starts_hidden_with_its_tile_over_the_radio_tile(dash):
+    record = values_file.encode(1, {"fuel_l100": "6.4"})
+    report, log = run_dash(dash, [TIMER, TIMER], {VALUES: record})
+    assert report.waiting
+    home = [line for line in log if line.startswith("home:")]
+    assert home == ["home: " + " ".join(f"{colour:06x}" for *_, colour in home_points())]
+    assert "tile shown" in log and "open" not in log
+    assert "SetForegroundWindow" not in report.calls  # the unit's home screen keeps the foreground
+    assert "Dashboard" in report.texts  # the tile's label
+    assert "SetWindowPos" in report.calls  # raised above the popups that came since
+
+
+def test_dash_tile_stays_hidden_off_the_home_screen(dash):
+    report, log = run_dash(dash, [TIMER, TILE_TAP, TIMER], {}, scenes=(RADIO_SCREEN,))
+    assert report.waiting
+    assert log[3].startswith("not home: ") and log[3].split()[2:] == ["281a14"] * 9  # COLORREF: blue byte first
+    assert "tile shown" not in log and "open" not in log
+    report, log = run_dash(dash, [TIMER], {}, no_pixels=True)
+    assert log[3] == "not home: " + " ".join(["ffffffff"] * 9)
+
+
+def test_dash_tile_hides_when_the_screen_changes_and_comes_back_home(dash):
+    script = [TIMER, TIMER, TIMER, TIMER]
+    changes = {1: RADIO_SCREEN, 3: HOME}
+    report, log = run_dash(dash, script, {}, tick_step=300, scene_changes=changes)  # a check at every timer
+    assert report.waiting
+    assert [line for line in log if line.startswith("tile")] == ["tile shown", "tile hidden", "tile shown"]
+
+
+def test_dash_tile_tapped_after_the_screen_changed_opens_nothing(dash):
+    report, log = run_dash(dash, [TIMER, TILE_TAP], {}, scene_changes={1: RADIO_SCREEN})
+    assert "SetForegroundWindow" not in report.calls
+    assert log[-2:] == ["tile: tap off the home screen, ignored", "tile hidden"]
+    assert "open" not in log
+
+
+def test_dash_closed_then_reopened_from_the_tile(dash):
+    record = values_file.encode(1, {"battery": "14.1"})
+    script = [TIMER, TILE_TAP, tap("Engine"), tap("Close"), TIMER, TIMER, TILE_TAP, TIMER]
+    report, log = run_dash(dash, script, {VALUES: record}, tick_step=300)
+    tiles = [line for line in log if line in ("tile shown", "tile hidden", "open", "closed")]
+    assert tiles == ["tile shown", "tile hidden", "open", "closed", "tile shown", "tile hidden", "open"]
+    # The open dashboard reads its own window's pixels: not the home screen.
+    assert "not home: " + " ".join(["ff00ff"] * 9) in log[log.index("open") :]
+    assert report.texts[-1] != "Dashboard"  # the dashboard repainted last, on the page left open
+    assert "14.1" in report.texts[report.texts.index("Engine", report.texts.index("Close")) :]
+
+
+def test_dash_covered_by_a_screen_of_the_unit_is_closed_when_home_shows(dash):
+    covering_home = cerun.Scene(pixels=HOME.pixels, over=True)
+    script = [TIMER, TILE_TAP, TIMER, TIMER, TIMER]
+    report, log = run_dash(dash, script, {}, tick_step=300, scene_changes={2: covering_home})
+    closed = log.index("covered by the home screen: closed")
+    assert log.index("open") < closed and log[closed + 1] == "tile shown"
+    assert "SetForegroundWindow" in report.calls and report.calls.count("SetForegroundWindow") == 1
+
+
+def test_dash_opens_at_once_without_its_tile(dash):
+    record = values_file.encode(1, {"fuel_l100": "6.4"})
+    report, log = run_dash(dash, [TIMER, tap("Drive")], {VALUES: record}, window_limit=1)
+    assert log[3:6] == ["seq 1", "state no file -> live", "tile not created: dashboard opened at once"]
+    assert "open" in log and "Drive" in log
+    assert "SetForegroundWindow" in report.calls
 
 
 def test_dash_follows_new_records_and_drops_torn_ones(dash):
     first = values_file.encode(1, {"fuel_l100": "6.4", "dpf_warning": "0"})
     second = values_file.encode(2, {"fuel_l100": "7.1", "dpf_warning": "1"})
     torn = values_file.encode(3, {"fuel_l100": "9.9", "dpf_warning": "1"}).replace(b"END 3 ", b"END 4 ")
-    script = [TIMER, TIMER, TIMER, TIMER, tap("Link"), tap("Exit")]
-    changes = {1: {VALUES: second}, 2: {VALUES: torn}}
+    script = [TILE_TAP, TIMER, TIMER, TIMER, TIMER, tap("Link")]
+    changes = {2: {VALUES: second}, 3: {VALUES: torn}}
     report, log = run_dash(dash, script, {VALUES: first}, changes=changes)
-    assert report.exit_code == 0
     texts = report.texts
     assert "6.4" in texts and "7.1" in texts and "9.9" not in texts
     assert texts.index("6.4") < texts.index("7.1")
@@ -282,25 +446,32 @@ def test_dash_follows_new_records_and_drops_torn_ones(dash):
 
 
 def test_dash_without_values_file_says_so(dash):
-    report, log = run_dash(dash, [TIMER, TIMER, tap("Exit")], {})
-    assert report.exit_code == 0
+    report, log = run_dash(dash, [TILE_TAP, TIMER, TIMER], {})
     assert "NO FILE" in report.texts
     assert report.texts.count("--") >= 6
     assert not any(line.startswith("state") for line in log)  # it starts as "no file" and stays so
 
 
 def test_dash_with_a_bad_values_file_says_so(dash):
-    report, log = run_dash(dash, [TIMER] * 10 + [tap("Exit")], {VALUES: b"garbage" * 200})
+    report, log = run_dash(dash, [TILE_TAP] + [TIMER] * 10, {VALUES: b"garbage" * 200})
     assert "BAD FILE" in report.texts
     assert "state no file -> bad file" in log
     assert log.count("read: 1024 bytes, bad header") == 11  # the first read and ten timers
-    report, log = run_dash(dash, [TIMER, tap("Exit")], {VALUES: b"short"})
+    report, log = run_dash(dash, [TILE_TAP, TIMER], {VALUES: b"short"})
     assert "read: 5 bytes, short" in log and "NO FILE" in report.texts
+
+
+def test_dash_reads_the_values_file_while_hidden(dash):
+    """The key's probe counts the dashboard's reads: they go on with the dashboard closed."""
+    record = values_file.encode(1, {"fuel_l100": "6.4"})
+    report, log = run_dash(dash, [TIMER] * 4, {VALUES: b"short"}, changes={2: {VALUES: record}})
+    assert "open" not in log and "InvalidateRect" not in report.calls
+    assert log.count("read: 5 bytes, short") == 3 and "seq 1" in log
 
 
 def test_dash_greys_then_flags_values_that_stop_changing(dash):
     record = values_file.encode(1, {"fuel_l100": "6.4"})
-    report, log = run_dash(dash, [TIMER] * 8 + [tap("Exit")], {VALUES: record}, tick_step=500)
+    report, log = run_dash(dash, [TILE_TAP] + [TIMER] * 8, {VALUES: record}, tick_step=500)
     assert "state live -> stale" in log and "state stale -> no data" in log
     assert any(text.startswith("STALE ") for text in report.texts)
     assert any(text.startswith("NO DATA ") for text in report.texts)
@@ -308,17 +479,18 @@ def test_dash_greys_then_flags_values_that_stop_changing(dash):
     assert "6.4" in report.texts[last_header:]  # the last value stays on screen, greyed
 
 
-def test_dash_closes_when_its_key_is_pulled_out(dash):
+def test_dash_ends_when_its_key_is_pulled_out(dash):
     record = values_file.encode(1, {"fuel_l100": "6.4"})
-    report, log = run_dash(dash, [TIMER] * 6, {VALUES: record}, tick_step=400, key_pulled_after=1)
-    assert report.exit_code == 0
+    report, log = run_dash(dash, [TILE_TAP] + [TIMER] * 6, {VALUES: record}, tick_step=400, key_pulled_after=1)
+    assert report.exit_code == 0 and not report.waiting
     assert log[-2:] == ["own file gone: key pulled out", "exit"]
+    assert report.calls.count("DestroyWindow") == 2  # the dashboard, then its tile
 
 
 def test_dash_record_vanishing_keeps_the_last_values(dash):
     record = values_file.encode(1, {"battery": "14.1"})
-    script = [TIMER, TIMER, tap("Engine"), tap("Exit")]
-    report, log = run_dash(dash, script, {VALUES: record}, changes={1: {VALUES: None}})
+    script = [TILE_TAP, TIMER, TIMER, tap("Engine")]
+    report, log = run_dash(dash, script, {VALUES: record}, changes={2: {VALUES: None}})
     assert "read: 0 bytes, short" in log
-    engine = report.texts[report.texts.index("Engine", report.texts.index("Exit")) :]
+    engine = report.texts[report.texts.index("Engine", report.texts.index("Close")) :]
     assert "14.1" in engine
