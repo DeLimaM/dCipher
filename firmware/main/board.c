@@ -28,6 +28,7 @@ void board_can_tx_recessive(void)
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_adc/adc_oneshot.h"
+#include "esp_sleep.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "hal/usb_serial_jtag_ll.h"
@@ -35,6 +36,7 @@ void board_can_tx_recessive(void)
 
 /* TJA1044: 1 = standby (51 kΩ pull-up R66 to 3V3, so standby from power-up), 0 = active. */
 #define CAN_STB_GPIO GPIO_NUM_38
+#define CAN_STANDBY_SETTLE_MS 10 /* TJA1044 normal → standby: tens of µs; margin for RXD to settle high */
 /* OBD chip reset (OBD_NRST in the schematic), active low, open drain as in wican-fw. The chip shares CAN-H/CAN-L with
  * the TWAI; its transceiver is on pages 1-2 of the schematic, not published. State chosen by Kconfig
  * (DCIPHER_WICAN_OBD_CHIP, default: reset, it then cannot acknowledge anything; reception does not depend on it). */
@@ -132,6 +134,20 @@ void board_early_init(void)
 void board_transceiver(bool active)
 {
     gpio_set_level(CAN_STB_GPIO, active ? 0 : 1);
+}
+
+bool board_can_wake_arm(bool enable)
+{
+    /* Pull-up kept (gpio_reset_pin): an RXD left floating reads high and never wakes the board. */
+    gpio_reset_pin(BOARD_CAN_RX);
+    gpio_set_direction(BOARD_CAN_RX, GPIO_MODE_INPUT);
+    vTaskDelay(pdMS_TO_TICKS(CAN_STANDBY_SETTLE_MS));
+    bool high = gpio_get_level(BOARD_CAN_RX) == 1;
+    if (enable && high) {
+        gpio_wakeup_enable(BOARD_CAN_RX, GPIO_INTR_LOW_LEVEL);
+        esp_sleep_enable_gpio_wakeup();
+    }
+    return high;
 }
 
 static bool led_write(uint8_t reg, uint8_t value)

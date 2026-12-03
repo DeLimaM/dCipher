@@ -264,11 +264,13 @@ def test_etat_de_la_carte_enregistre(serveur, tmp_path):
 def test_chaque_demarrage_de_la_carte_garde_dans_l_historique(serveur, tmp_path):
     """One line per boot: the reason for a restart on the road survives the following statuses."""
     plante = {"boot": 1, "uptime_ms": 31000, "reset": "panic", "crash": {"reason": "LoadProhibited"}, "rssi": -40}
-    for etat in (plante, {**plante, "uptime_ms": 61000}, {"boot": 2, "reset": "sleep"}, {"fw": "sans boot"}):
+    reveil = {"boot": 2, "reset": "sleep_bus", "sleep": {"reason": 2, "bus_armed": True, "naps": 40}}
+    for etat in (plante, {**plante, "uptime_ms": 61000}, reveil, {"fw": "sans boot"}):
         assert call(serveur, "POST", "/api/device", json.dumps(etat).encode())[0] == 200
     boots = tmp_path / "data" / "status" / "boots.jsonl"
     lignes = [json.loads(x) for x in boots.read_text().splitlines()]
-    assert [(x["boot"], x["reset"]) for x in lignes] == [(1, "panic"), (2, "sleep")]
+    assert [(x["boot"], x["reset"]) for x in lignes] == [(1, "panic"), (2, "sleep_bus")]
+    assert lignes[1]["sleep"] == reveil["sleep"] and "sleep" not in lignes[0]  # report of the sleep it woke from
     assert lignes[0]["crash"] == {"reason": "LoadProhibited"} and lignes[0]["uptime_ms"] == 31000
     assert "rssi" not in lignes[0] and lignes[0]["received"]
     assert call(serveur, "POST", "/api/device", json.dumps({"boot": 2}).encode())[0] == 200  # after a status, no boot

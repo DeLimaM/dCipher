@@ -32,6 +32,10 @@ void board_early_init(void);
 void board_can_tx_recessive(void);
 /* Transceiver active (true) or in standby, with no effect on the line (false). Without a standby pin: nothing to do. */
 void board_transceiver(bool active);
+/* Asleep, transceiver in standby: the TWAI RX pin taken back as a GPIO, which wakes the light sleep when the
+ * transceiver flags bus activity (RXD low). Returns whether RXD is high, i.e. no activity flagged yet; armed only
+ * then, and only if `enable`. */
+bool board_can_wake_arm(bool enable);
 void board_led_init(void);
 /* Levels from 0 to 255. Single-colour LED: on as soon as one level is not zero. */
 void board_led_rgb(uint8_t r, uint8_t g, uint8_t b);

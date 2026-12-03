@@ -4,18 +4,25 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "tripnet.h"
+
 /* Before sleep, the current mode tidies up (recorder: capture written to the archive, CAN closed, Wi-Fi off;
  * bridge: tasks stopped, CAN closed). Called once, from the sleep task. */
 typedef void (*sleep_prepare_t)(void);
 
-/* Voltage monitoring and sleep. */
+/* Bus activity and voltage monitoring, and sleep. */
 void sleep_mode_start(sleep_prepare_t prepare);
-/* XS: sleep requested right away, computer plugged in or not (tests). No effect with the engine running. */
+/* XS: sleep requested right away, computer plugged in or not (tests). With the bus talking, it wakes the board at
+ * once. */
 void sleep_mode_force(void);
 /* Session with the NAS still busy (archive sectors to send, image to install: tn_hold_sleep), over a link that holds:
  * sleep delayed while true, within the limit of ts_hold (tripsleep.h). Set by the network task. */
 void sleep_mode_hold(bool hold);
 /* XV: "XV <mV> <state>" then the report of the previous sleep, kept in RTC memory across the restart. */
 size_t sleep_mode_report(char *out, size_t size);
-/* This boot is a wake-up from sleep (voltage back up): true both before and after sleep_mode_start. */
-bool sleep_mode_woke(void);
+/* What ended the sleep this boot comes out of (TN_WAKE_NONE: not a wake-up); same answer before and after
+ * sleep_mode_start. */
+tn_wake_t sleep_mode_wake(void);
+/* `,"sleep":{…}`: report of the sleep this boot comes out of, for the status sent to the NAS (ts_report_json); empty
+ * string and 0 if there is none (power cut, first boot). */
+size_t sleep_mode_status_json(char *out, size_t size);

@@ -122,7 +122,8 @@ last error even after a successful upload. During a catch-up, the board sends `s
 upload is no longer shown as in progress. The details also show the archive storage, the origin of the polling list
 (NAS or firmware), and the reason for the last restart (`reset`, alert for a fault: crash, brownout, watchdog), with the
 cause and the call stack of a crash. Each new `boot` appends a line to `status/boots.jsonl` (`received`, `boot`,
-`uptime_ms`, `reset`, `crash`, `firmware`): the reason for a restart on the road stays readable after the next wake-up.
+`uptime_ms`, `reset`, `crash`, `sleep`, `firmware`): the reason for a restart on the road stays readable after the
+next wake-up.
 
 ## Listen-only fallback, access
 

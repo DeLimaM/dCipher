@@ -90,9 +90,17 @@ typedef enum {
     TN_MARK_UPDATE,    /* restart on a firmware image received over the air (ota.c) */
 } tn_mark_t;
 
-/* Short name of an esp_reset_reason() reason (index in esp_reset_reason_t); "sleep" for the wake-up from sleep,
- * "settings" and "host_left" for the marked restarts, all going through esp_restart(). */
-const char *tn_reset_name(int reason, bool woke_from_sleep, tn_mark_t mark);
+/* What ended the previous sleep, if this boot is a wake-up (sleep_mode.c). */
+typedef enum {
+    TN_WAKE_NONE,
+    TN_WAKE_VOLTAGE, /* battery voltage back up: the fallback */
+    TN_WAKE_BUS,     /* activity on the CAN bus, flagged by the transceiver */
+} tn_wake_t;
+
+/* Short name of an esp_reset_reason() reason (index in esp_reset_reason_t); "sleep" for the wake-up from sleep on the
+ * voltage, "sleep_bus" on bus activity, "settings" and "host_left" for the marked restarts, all going through
+ * esp_restart(). */
+const char *tn_reset_name(int reason, tn_wake_t wake, tn_mark_t mark);
 /* JSON status fields about the current boot: `,"reset":"<name>"`, then `,"crash":{…}` if a crash caused it
  * (`crash` not null). Quotes and control characters in the cause are replaced. 0 if `size` is not enough. */
 size_t tn_reset_json(char *out, size_t size, const char *reset, const tn_crash_t *crash);

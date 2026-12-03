@@ -25,6 +25,8 @@ QueueHandle_t can_rx_queue(void);
 bool can_error_active(void);
 bool can_bus_off(void);
 uint32_t can_rx_dropped(void);
+/* Frames received since boot (wraps around): compared between two readings, it tells whether the bus talks. */
+uint32_t can_rx_count(void);
 /* slcan F flags: latched since the last call (then cleared), plus the current error state. */
 uint8_t can_status_flags(void);
 /* Latches an slcan flag for the next can_status_flags (callable from an interrupt). */
