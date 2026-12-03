@@ -17,6 +17,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from dcipher.viewer.livekeys import KEYS
+from dcipher.viewer.measures import MEASURE_BY_ID
+
 MEDIANAV = Path(__file__).resolve().parents[1]
 DEFINITIONS = MEDIANAV.parent / "definitions.yaml"
 
@@ -41,20 +44,26 @@ TABS = {"Drive": 60, "Engine": 193, "Trip": 326, "Dynamics": 460, "Link": 593, "
 
 
 def test_keys_units_and_statuses_follow_the_signal_definitions():
+    """A key has its signal's unit, or its measure's when the measure converts the signal (power, rail)."""
     definitions = yaml.safe_load(DEFINITIONS.read_text(encoding="utf-8"))
     signals = {s["name"]: s for section in ("signals", "derived", "broadcast") for s in definitions[section]}
+    converted = 0
     for key, _label, unit, status in values_file.value_list():
         if key.startswith("link_"):
             continue  # from the producer, not from the car
         assert key in signals, f"{key} is not a signal of definitions.yaml"
-        assert unit == str(signals[key].get("unit", "")), key
+        measure = MEASURE_BY_ID[KEYS[key]] if KEYS[key] else None
+        factor = next((src.get("k", 1) for src in measure["sources"] if src["s"] == key), 1) if measure else 1
+        converted += factor != 1
+        assert unit == (measure["unit"] if factor != 1 else str(signals[key].get("unit", ""))), key
         assert status == signals[key].get("status", ""), key
+    assert converted == 2  # power in hp, rail in bar
 
 
 def test_header_constants_and_key_list():
     assert values_file.constants() == {"VALUES_SIZE": values_file.SIZE, "VALUE_CHARS": values_file.VALUE_CHARS}
     keys = values_file.KEYS
-    assert len(keys) == len(set(keys)) == 27
+    assert len(keys) == len(set(keys)) == 28
     assert all(len(key) <= 20 for key in keys)
 
 
@@ -114,13 +123,12 @@ def test_write_without_values_gives_the_demo_record_and_find_prints_its_offset(t
 
 
 def test_every_key_is_on_a_page():
-    """Each key is on a page: in the pages' rows, or drawn by the Drive page."""
+    """Each key is drawn by a page."""
     source = (MEDIANAV / "src" / "dash.c").read_text(encoding="utf-8")
-    pages = source[source.index("static const Page pages[]") : source.index("_Static_assert")]
-    drive = source[source.index("/* ---- Drive page ---- */") : source.index("static void draw(")]
+    drive = source[source.index("/* ---- Pages ---- */") : source.index("static void paint(")]
     ids = re.findall(r'X\((\w+), "', (MEDIANAV / "src" / "values.h").read_text(encoding="utf-8"))
     assert len(ids) == len(values_file.KEYS)
-    assert [name for name in ids if f"V_{name}" not in pages + drive] == []
+    assert [name for name in ids if f"V_{name}" not in drive] == []
 
 
 def test_feed_rewrites_the_record_with_a_new_sequence(tmp_path, capsys):
@@ -373,13 +381,19 @@ def test_dash_pages_show_their_values_labels_and_units(dash):
     texts = report.texts
     for page in ("Drive", "Engine", "Trip", "Dynamics", "Link"):
         assert page in texts
-    for label in ("Power", "Torque", "Boost", "Coolant", "Fuel", "Battery", "DPF soot", "Fuel in tank", "Lateral"):
+    labels = ("Power", "Torque", "Boost", "Coolant", "Fuel", "Battery", "Coolant, last 10 min", "Boost vs target")
+    labels += ("Rail", "DPF soot", "Regenerations", "DPF", "Peak power", "Idle time", "Warm-up", "Fuel in tank")
+    labels += ("Yaw rate", "Brake", "Steering", "Peak lateral", "Peak braking", "Peak accel", "Records", "Drive draw")
+    for label in labels:
         assert label in texts, label
-    for value in ("0.8", "0.00", "40", "12.4", "57", "8350", "0.11", "1480", "Records", "Bad reads", "Drive draw"):
+    for value in ("0.8", "0.00", "40", "12.4", "57", "8350", "+0.11 g", "1480", "300", "OK", "40 °C", "0 min"):
         assert value in texts, value
     engine, trip = page_texts(texts, "DPF soot"), page_texts(texts, "Fuel in tank")
-    assert engine.count("[unverified]") == 2 and engine.count("[unseen]") == 1  # soot, regenerations; DPF warning
-    assert trip.count("[unverified]") == 1 and "[unseen]" not in trip  # fuel in tank
+    assert engine.count("unverified") == 2 and engine.count("never seen on bus") == 1  # soot, regenerations; DPF
+    assert trip.count("unverified") == 1 and "never seen on bus" not in trip  # fuel in tank
+    assert "COLD < 60" in engine and "actual 0.00   target 0.05" in engine and "-0.05" in engine
+    dynamics = page_texts(texts, "Peak lateral")
+    assert dynamics[dynamics.index("Peak lateral") + 1 : dynamics.index("Peak lateral") + 3] == ["0.02", "g L"]
     assert "°C" in texts and "L/100km" in texts
     assert "LIVE" in texts and "14:32" in texts
     assert "DPF CLOGGED" not in texts
@@ -422,7 +436,7 @@ def test_dash_tile_tapped_after_the_screen_changed_opens_nothing(dash):
 
 
 def test_dash_closed_then_reopened_from_the_tile(dash):
-    record = values_file.encode(1, {"battery": "14.1"})
+    record = values_file.encode(1, {"intake_temp": "17"})
     script = [TIMER, TILE_TAP, tap("Engine"), tap("Close"), TIMER, TIMER, TILE_TAP, TIMER]
     report, log = run_dash(dash, script, {VALUES: record}, tick_step=300)
     tiles = [line for line in log if line in ("tile shown", "tile hidden", "open", "closed")]
@@ -430,7 +444,7 @@ def test_dash_closed_then_reopened_from_the_tile(dash):
     # The open dashboard reads its own window's pixels: not the home screen.
     assert "not home: " + " ".join(["ff00ff"] * 9) in log[log.index("open") :]
     assert report.texts[-1] != "Dashboard"  # the dashboard repainted last, on the page left open
-    assert "14.1" in report.texts[report.texts.index("Engine", report.texts.index("Close")) :]
+    assert "17" in report.texts[report.texts.index("Engine", report.texts.index("Close")) :]
 
 
 def test_dash_covered_by_a_screen_of_the_unit_is_closed_when_home_shows(dash):
@@ -534,12 +548,12 @@ def test_dash_ends_when_its_key_is_pulled_out(dash):
 
 
 def test_dash_record_vanishing_keeps_the_last_values(dash):
-    record = values_file.encode(1, {"battery": "14.1"})
+    record = values_file.encode(1, {"intake_temp": "17"})
     script = [TILE_TAP, TIMER, TIMER, tap("Engine")]
     report, log = run_dash(dash, script, {VALUES: record}, changes={2: {VALUES: None}})
     assert "read: 0 bytes, short" in log
     engine = report.texts[report.texts.index("Engine", report.texts.index("Close")) :]
-    assert "14.1" in engine
+    assert "17" in engine
 
 
 @pytest.fixture(scope="module")
@@ -585,7 +599,7 @@ def test_drive_page_shows_its_six_values_the_clock_and_the_gg_readings(dash):
     texts, report = drive_texts(dash, DRIVING, local_time=(2026, 12, 3, 9, 5, 0))
     assert texts[:2] == ["LIVE", "09:05"]
     for label, value, unit in (
-        ("Power", "41", "kW"),
+        ("Power", "41", "hp"),
         ("Torque", "184", "Nm"),
         ("Boost", "0.92", "bar"),
         ("Coolant", "79", "°C"),
@@ -662,3 +676,55 @@ def test_link_page_shows_the_draw_times(dash):
     assert len(shown) == 1
     (last, longest, average) = shown.pop()
     assert int(last) > 0 and int(longest) >= int(last) and int(average) > 0
+
+
+def fed(values_by_timer, before):
+    """Script and file changes: the dashboard opened, `before` taps, then one timer per record of the list."""
+    script = [TIMER, TILE_TAP, *before] + [TIMER] * len(values_by_timer)
+    first = len(script) - len(values_by_timer)
+    changes = {first + i: {VALUES: values_file.encode(100 + i, values)} for i, values in enumerate(values_by_timer)}
+    return script, changes
+
+
+def test_trip_page_keeps_peaks_idle_time_and_warm_up(dash):
+    idle = {**DRIVING, "coolant_can": "40", "speed_can": "0", "fuel_inj_lh": "0.8", "power_kw": "3"}
+    moving = {**DRIVING, "coolant_can": "65", "power_kw": "52", "boost_rel_bar": "1.31"}
+    after = {**DRIVING, "power_kw": "20"}
+    script, changes = fed([idle] * 70 + [moving] * 5 + [after] * 3, [tap("Trip")])  # 1.2 s a timer
+    report, _log = run_dash(dash, script, {VALUES: values_file.encode(1, idle)}, changes=changes, tick_step=600)
+    trip = page_texts(report.texts, "Peak power")
+    at = trip.index
+    assert trip[at("Peak power") + 1 : at("Peak power") + 3] == ["52", "hp"]
+    assert trip[at("Peak boost") + 1 : at("Peak boost") + 3] == ["1.31", "bar"]
+    idle_minutes = int(trip[at("Idle time") + 1].split()[0])
+    assert idle_minutes >= 1 and trip[at("Idle time") + 2].endswith(" %")
+    assert trip[at("Warm-up") + 2] == "to 60 °C" and int(trip[at("Warm-up") + 1].split()[0]) >= 1
+
+
+def test_trip_page_warm_at_start_and_engine_page_curve(dash):
+    script, changes = fed([DRIVING] * 30, [])
+    script += [tap("Trip"), tap("Engine")]
+    report, _log = run_dash(dash, script, {VALUES: values_file.encode(1, DRIVING)}, changes=changes, tick_step=600)
+    trip = page_texts(report.texts, "Peak power")
+    assert trip[trip.index("Warm-up") + 1 : trip.index("Warm-up") + 3] == ["--", "warm at start"]
+    assert "Polyline" in report.calls and "79 °C" in page_texts(report.texts, "Coolant, last 10 min")
+
+
+def test_engine_page_flags_a_clogged_dpf(dash):
+    report, _log = run_dash(
+        dash, [TIMER, TILE_TAP, tap("Engine")], {VALUES: values_file.encode(1, {"dpf_warning": "1"})}
+    )
+    engine = page_texts(report.texts, "DPF soot")
+    assert "DPF CLOGGED" in engine and engine[engine.index("DPF") + 2] == "CLOGGED"
+
+
+def test_dynamics_page_keeps_the_peaks_with_their_side(dash):
+    points = [("0.30", "0.10"), ("-0.45", "-0.20"), ("0.10", "-0.42"), ("0.05", "0.26"), ("0.00", "0.00")]
+    records = [{**DRIVING, "lat_g": lat, "long_g": lon} for lat, lon in points]
+    script, changes = fed(records, [tap("Dynamics")])
+    report, _log = run_dash(dash, script, {VALUES: values_file.encode(1, records[0])}, changes=changes)
+    dynamics = page_texts(report.texts, "Peak lateral")
+    at = dynamics.index
+    assert dynamics[at("Peak lateral") + 1 : at("Peak lateral") + 3] == ["0.45", "g R"]
+    assert dynamics[at("Peak braking") + 1] == "0.42" and dynamics[at("Peak accel") + 1] == "0.26"
+    assert dynamics[at("Yaw rate") + 1 : at("Yaw rate") + 3] == ["--", "°/s"]

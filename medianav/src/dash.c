@@ -5,7 +5,9 @@
  * Drive, the main page, keeps to what the instrument cluster does not show: power, torque and boost on the left,
  * coolant, consumption and battery on the right, each with a bar on its scale, and the G-G diagram in the middle
  * (rules and memory in drive.h). Consumption shows in L/h with IDLE when the car stands still. A value past a
- * threshold frames its tile in the colour of its word; the colours avoid green, yellow and cyan.
+ * threshold frames its tile in the colour of its word; the colours avoid green, yellow and cyan. Engine has the
+ * coolant over the last 10 min and the boost against its target; Trip the peaks, time at idle and warm-up since
+ * the program started; Dynamics the G-G diagram, yaw, brake, steering and peaks.
  *
  * Every TICK_MS the record is read again, unbuffered, so that the USB storage stack goes back to the key instead
  * of answering from a cache. A record is shown when its sequence changes; a record that does not parse is skipped
@@ -47,23 +49,11 @@
 /* Values the program computes for the Link page, after the file's. */
 enum { C_RATE = VALUE_COUNT, C_LAST, C_BAD, C_DRAW, C_DRAW_MAX, C_DRAW_AVERAGE };
 
-typedef struct {
-    unsigned char height; /* pixels; 0 ends the page */
-    unsigned char font;   /* index in fonts[] of the value text */
-    unsigned char ids[3];
-} Row;
-
-typedef struct {
-    LPCWSTR name;
-    Row rows[3];
-} Page;
+enum { P_DRIVE, P_ENGINE, P_TRIP, P_DYNAMICS, P_LINK, PAGE_COUNT };
+_Static_assert(PAGE_COUNT == TAB_COUNT - 1, "one tab per page, then Close");
 
 enum {
     F_TAB,
-    F_LABEL,
-    F_SMALL,
-    F_BIG,
-    F_MEDIUM,
     F_TAB_BAR,
     F_STATE,
     F_CLOCK,
@@ -73,35 +63,21 @@ enum {
     F_WORD,
     F_GG,
     F_GG_STATE,
+    F_TILE_VALUE,
+    F_TILE_UNIT,
+    F_READING,
     FONT_COUNT
 };
 static const struct {
     short height;
     short weight;
-} font_specs[FONT_COUNT] = {{-24, FW_NORMAL}, {-22, FW_NORMAL}, {-18, FW_NORMAL}, {-64, FW_BOLD}, {-44, FW_BOLD},
-                            {-22, FW_BOLD},   {-20, FW_BOLD},    {-34, FW_BOLD},  {-19, FW_BOLD}, {-50, FW_BOLD},
-                            {-20, FW_BOLD},   {-14, FW_BOLD},    {-16, FW_BOLD},  {-40, FW_BOLD}};
-
-/* Drive has no rows: drive_page draws it. */
-static const Page pages[] = {
-    {L"Drive", {{0}}},
-    {L"Engine", {{172, F_BIG, {V_COOLANT, V_INTAKE_TEMP, V_BATTERY}}, {172, F_BIG, {V_SOOT, V_REGEN_OK, V_DPF_WARNING}}}},
-    {L"Trip",
-     {{172, F_BIG, {V_TRIP_KM, V_TRIP_FUEL, V_TRIP_L100}},
-      {172, F_BIG, {V_TRIP_AVG_SPEED, V_FUEL_LEVEL, V_OIL_DRAIN}}}},
-    {L"Dynamics",
-     {{172, F_BIG, {V_LAT_G, V_LONG_G, V_YAW_RATE}}, {172, F_BIG, {V_BRAKE_PRESSURE, V_STEERING, V_SPEED}}}},
-    {L"Link",
-     {{114, F_MEDIUM, {C_RATE, C_LAST, C_BAD}},
-      {114, F_MEDIUM, {V_LINK_FPS, V_LINK_AGE, V_LINK_DROPS}},
-      {116, F_MEDIUM, {C_DRAW, C_DRAW_MAX, C_DRAW_AVERAGE}}}},
-};
-_Static_assert(sizeof pages / sizeof pages[0] == TAB_COUNT - 1, "one tab per page, then Close");
+} font_specs[FONT_COUNT] = {{-24, FW_NORMAL}, {-22, FW_BOLD}, {-20, FW_BOLD}, {-34, FW_BOLD}, {-19, FW_BOLD},
+                            {-50, FW_BOLD},   {-20, FW_BOLD}, {-14, FW_BOLD}, {-16, FW_BOLD}, {-40, FW_BOLD},
+                            {-42, FW_BOLD},   {-18, FW_BOLD}, {-26, FW_BOLD}};
 static const LPCWSTR tab_names[TAB_COUNT] = {L"Drive", L"Engine", L"Trip", L"Dynamics", L"Link", L"Close"};
 
 /* Colours for a poor screen: black background, white values, light bold labels; blue for the low end of a scale
- * (cold, engine braking), orange to watch, red for an alert, each with its word. The other pages' tiles keep their
- * dark tiles and amber values. */
+ * (cold, engine braking), orange to watch, red for an alert, each with its word. */
 #define C_BACKGROUND RGB(0, 0, 0)
 #define C_WHITE RGB(255, 255, 255)
 #define C_LIGHT RGB(200, 206, 214)
@@ -115,9 +91,7 @@ static const LPCWSTR tab_names[TAB_COUNT] = {L"Drive", L"Engine", L"Trip", L"Dyn
 #define C_LOW RGB(91, 140, 255)
 #define C_WATCH RGB(255, 149, 0)
 #define C_RED RGB(255, 31, 61)
-#define C_TILE RGB(28, 36, 46)
 #define C_TEXT RGB(230, 230, 230)
-#define C_DIM RGB(150, 156, 164)
 #define C_VALUE RGB(255, 176, 0)
 /* The tile takes the frame and band colours of the Radio tile it covers, so that the home screen keeps its look. */
 #define C_RADIO_FRAME RGB(255, 194, 0)
@@ -151,6 +125,7 @@ static DWORD shown_age_s = 0xFFFFFFFF;
 static unsigned shown_minute = 0xFFFF;
 static DWORD draw_last, draw_max, draw_total, draws; /* milliseconds a paint of the Drive page took */
 static GgMemory gg;
+static TripMemory trip;
 static BatteryWatch battery_watch;
 static Verdict battery_verdict;
 
@@ -197,26 +172,6 @@ static void tile_value(unsigned id, LPWSTR out, DWORD now)
     } else {
         wsprintfW(out, L"--");
     }
-}
-
-static void tile(HDC dc, unsigned id, int font, int left, int top, int right, int bottom, DWORD now)
-{
-    static const LPCWSTR computed_labels[] = {L"Records",    L"Last record",   L"Bad reads",
-                                              L"Drive draw", L"Drive longest", L"Drive average"};
-    static const LPCWSTR computed_units[] = {L"/s", L"ms ago", L"", L"ms", L"ms", L"ms"};
-    LPCWSTR label = id < VALUE_COUNT ? value_labels[id] : computed_labels[id - VALUE_COUNT];
-    LPCWSTR unit = id < VALUE_COUNT ? value_units[id] : computed_units[id - VALUE_COUNT];
-    fill(dc, left, top, right, bottom, C_TILE);
-    text(dc, label, F_LABEL, C_DIM, left + 10, top + 6, right - 10, top + 34, DT_LEFT | DT_TOP);
-    if (id < VALUE_COUNT && value_status[id] != STATUS_OK) {
-        LPCWSTR status = value_status[id] == STATUS_UNSEEN ? L"[unseen]" : L"[unverified]";
-        text(dc, status, F_SMALL, C_DIM, left + 10, bottom - 28, right - 10, bottom - 6, DT_LEFT | DT_BOTTOM);
-    }
-    WCHAR value[VALUE_CHARS + 8];
-    tile_value(id, value, now);
-    int fresh = id >= VALUE_COUNT || state == S_LIVE;
-    text(dc, value, font, fresh ? C_VALUE : C_DIM, left + 6, top + 30, right - 6, bottom - 26, DT_CENTER | DT_VCENTER);
-    text(dc, unit, F_LABEL, C_DIM, left + 10, bottom - 32, right - 10, bottom - 6, DT_RIGHT | DT_BOTTOM);
 }
 
 static unsigned wide_length(LPCWSTR string)
@@ -288,7 +243,7 @@ static void tabs(HDC dc)
     }
 }
 
-/* ---- Drive page ---- */
+/* ---- Pages ---- */
 
 #define SIDE_W 220
 #define BAR_H 12
@@ -482,7 +437,7 @@ static void drive_page(HDC dc, DWORD now)
     int fresh = state == S_LIVE, top = HEADER_H + GAP, size = height - TABS_H - HEADER_H - 2 * GAP;
     int h = (size - 2 * GAP) / 3, speed, idle = number_of(V_SPEED, &speed) && speed < DRIVE_IDLE_SPEED;
     Gauge left[3] = {
-        {V_POWER, L"Power", L"kW", 0, 0, -2000, 8000, TONE_NORMAL, {TONE_NORMAL, NULL}, 1, 0, 0, NULL, 0},
+        {V_POWER, L"Power", L"hp", 0, 0, -2500, 11000, TONE_NORMAL, {TONE_NORMAL, NULL}, 1, 0, 0, NULL, 0},
         {V_TORQUE, L"Torque", L"Nm", 0, 0, -6000, 25000, TONE_NORMAL, {TONE_NORMAL, NULL}, 1, 0, 0, NULL, 0},
         {V_BOOST_REL_BAR, L"Boost", L"bar", 0, 0, -20, 160, TONE_NORMAL, {TONE_NORMAL, NULL}, 1, 0, 0, NULL, 0},
     };
@@ -520,21 +475,224 @@ static void drive_page(HDC dc, DWORD now)
     gg_panel(dc, GAP + SIDE_W + GAP, top, size, fresh);
 }
 
+/* Box of the i-th tile of a grid of cols x rows tiles between x0 and x1, over the whole height of the pages. */
+static RECT grid_box(int cols, int rows, int x0, int x1, int i)
+{
+    int w = (x1 - x0 - (cols - 1) * GAP) / cols, h = (height - TABS_H - HEADER_H - (rows + 1) * GAP) / rows;
+    int x = x0 + (i % cols) * (w + GAP), y = HEADER_H + GAP + (i / cols) * (h + GAP);
+    RECT box = {x, y, x + w, y + h};
+    return box;
+}
+
+static LPCWSTR status_tag(unsigned id)
+{
+    if (id >= VALUE_COUNT || value_status[id] == STATUS_OK)
+        return NULL;
+    return value_status[id] == STATUS_UNSEEN ? L"never seen on bus" : L"unverified";
+}
+
+/* A tile of a grid page: label, a line under it (the signal's status, or a detail), value, unit, and a bar when
+ * a gauge is given; a word frames the tile in its colour. */
+static void cell(HDC dc, RECT box, LPCWSTR label, LPCWSTR line, LPCWSTR value, LPCWSTR unit, int fresh,
+                 const Gauge *gauge)
+{
+    int x = box.left, y = box.top, w = box.right - box.left, h = box.bottom - box.top;
+    if (gauge && fresh && gauge->have && gauge->verdict.word && gauge->verdict.tone != TONE_NORMAL)
+        frame(dc, x + 2, y + 2, x + w - 2, y + h - 2, 4, tone_colour(gauge->verdict.tone));
+    text(dc, label, F_GAUGE_LABEL, C_LIGHT, x + 12, y + 8, x + w - 12, y + 36, DT_LEFT | DT_VCENTER);
+    if (line)
+        text(dc, line, F_GG, C_LIGHT, x + 12, y + 34, x + w - 12, y + 54, DT_LEFT | DT_VCENTER);
+    int base = y + h - (gauge && gauge->low != gauge->high ? 30 : 22);
+    text(dc, value, F_TILE_VALUE, fresh ? C_WHITE : C_GREYED, x + 10, base - 50, x + w - 60, base + 9,
+         DT_LEFT | DT_BOTTOM);
+    text(dc, unit, F_TILE_UNIT, C_LIGHT, x + 12, base - 24, x + w - 12, base + 4, DT_RIGHT | DT_BOTTOM);
+    if (gauge && gauge->low != gauge->high)
+        bar(dc, x + 12, y + h - 22, w - 24, gauge, fresh);
+}
+
+/* A value of the file in a tile, with its label, unit and status. */
+static void value_cell(HDC dc, RECT box, unsigned id, int fresh, DWORD now, const Gauge *gauge)
+{
+    WCHAR value[VALUE_CHARS + 8];
+    tile_value(id, value, now);
+    cell(dc, box, value_labels[id], status_tag(id), value, value_units[id], fresh, gauge);
+}
+
+/* A value read as hundredths, written back with `digits` decimals (0 to 2) and a sign when `sign`. */
+static void hundredths_text(LPWSTR out, int have, int value, int digits, int sign)
+{
+    if (!have) {
+        wsprintfW(out, L"--");
+        return;
+    }
+    int magnitude = value < 0 ? -value : value;
+    LPCWSTR prefix = value < 0 ? L"-" : sign && value > 0 ? L"+" : L"";
+    if (digits == 0)
+        wsprintfW(out, L"%s%d", prefix, (magnitude + 50) / 100);
+    else if (digits == 1)
+        wsprintfW(out, L"%s%d.%d", prefix, magnitude / 100, magnitude % 100 / 10);
+    else
+        wsprintfW(out, L"%s%d.%02d", prefix, magnitude / 100, magnitude % 100);
+}
+
+static Gauge plain_gauge(unsigned id, int low, int high, int zero)
+{
+    Gauge g = {id, NULL, NULL, 0, 0, low, high, TONE_NORMAL, {TONE_NORMAL, NULL}, zero, 0, 0, NULL, 0};
+    g.have = number_of(id, &g.value);
+    return g;
+}
+
+/* Coolant over the last 10 min, 20 to 130 °C, with the COLD and WARM thresholds. */
+static void coolant_graph(HDC dc, RECT box, int fresh)
+{
+    int x = box.left, y = box.top, w = box.right - box.left, h = box.bottom - box.top;
+    text(dc, L"Coolant, last 10 min", F_GAUGE_LABEL, C_LIGHT, x + 12, y + 8, x + w - 12, y + 36, DT_LEFT | DT_VCENTER);
+    WCHAR now_text[VALUE_CHARS + 8];
+    tile_value(V_COOLANT, now_text, 0);
+    if (have_values && values.text[V_COOLANT][0])
+        wsprintfW(now_text + wide_length(now_text), L" °C");
+    text(dc, now_text, F_READING, fresh ? C_WHITE : C_GREYED, x + w - 160, y + 4, x + w - 12, y + 40,
+         DT_RIGHT | DT_VCENTER);
+    int gx = x + 12, gy = y + 44, gw = w - 24, gh = h - 66;
+    fill(dc, gx, gy, gx + gw, gy + gh, C_TRACK);
+#define GRAPH_Y(t) (gy + gh - ((t) < 2000 ? 0 : (t) > 13000 ? 11000 : (t) - 2000) * gh / 11000)
+    fill(dc, gx, GRAPH_Y(DRIVE_WARM) - 1, gx + gw, GRAPH_Y(DRIVE_WARM) + 1, C_LOW);
+    fill(dc, gx, GRAPH_Y(9500) - 1, gx + gw, GRAPH_Y(9500) + 1, C_WATCH);
+    text(dc, L"COLD < 60", F_GG, C_LOW, gx + 4, GRAPH_Y(DRIVE_WARM) + 2, gx + 200, GRAPH_Y(DRIVE_WARM) + 22,
+         DT_LEFT | DT_TOP);
+    if (trip.samples >= 2) {
+        POINT points[DRIVE_HISTORY];
+        for (unsigned i = 0; i < trip.samples; i++) {
+            points[i].x = gx + gw - (int)(trip.samples - 1 - i) * gw / (DRIVE_HISTORY - 1);
+            points[i].y = GRAPH_Y(trip.coolant[i]);
+        }
+        HPEN pen = CreatePen(PS_SOLID, 3, C_NEUTRAL);
+        HGDIOBJ old_pen = SelectObject(dc, pen);
+        Polyline(dc, points, (int)trip.samples);
+        SelectObject(dc, old_pen);
+        DeleteObject(pen);
+    }
+#undef GRAPH_Y
+    text(dc, L"-10 min", F_GG, C_LIGHT, gx, gy + gh + 2, gx + 120, gy + gh + 22, DT_LEFT | DT_TOP);
+    text(dc, L"now", F_GG, C_LIGHT, gx + gw - 120, gy + gh + 2, gx + gw, gy + gh + 22, DT_RIGHT | DT_TOP);
+}
+
+static void engine_page(HDC dc, DWORD now)
+{
+    int fresh = state == S_LIVE, half = (height - TABS_H - HEADER_H - 3 * GAP) / 2;
+    RECT graph = {GAP, HEADER_H + GAP, 400 - GAP, HEADER_H + GAP + half};
+    coolant_graph(dc, graph, fresh);
+    RECT boost_box = {GAP, graph.bottom + GAP, 400 - GAP, graph.bottom + GAP + half};
+    Gauge boost = plain_gauge(V_BOOST_REL_BAR, -20, 160, 1);
+    boost.have_mark = number_of(V_BOOST_SP, &boost.mark);
+    WCHAR difference[16], actual[16], target[16], line[48];
+    hundredths_text(difference, boost.have && boost.have_mark, boost.value - boost.mark, 2, 1);
+    hundredths_text(actual, boost.have, boost.value, 2, 0);
+    hundredths_text(target, boost.have_mark, boost.mark, 2, 0);
+    wsprintfW(line, L"actual %s   target %s", actual, target);
+    cell(dc, boost_box, L"Boost vs target", line, difference, L"bar", fresh, &boost);
+    value_cell(dc, grid_box(2, 3, 400, width - GAP, 0), V_INTAKE_TEMP, fresh, now, NULL);
+    value_cell(dc, grid_box(2, 3, 400, width - GAP, 1), V_RAIL, fresh, now, NULL);
+    value_cell(dc, grid_box(2, 3, 400, width - GAP, 2), V_SOOT, fresh, now, NULL);
+    value_cell(dc, grid_box(2, 3, 400, width - GAP, 3), V_REGEN_OK, fresh, now, NULL);
+    value_cell(dc, grid_box(2, 3, 400, width - GAP, 4), V_OIL_DRAIN, fresh, now, NULL);
+    int warning, have = number_of(V_DPF_WARNING, &warning);
+    Gauge dpf = {V_DPF_WARNING, NULL, NULL, have, 0, 0, 0, TONE_NORMAL, {TONE_NORMAL, NULL}, 0, 0, 0, NULL, 0};
+    if (have && warning == 100)
+        dpf.verdict = (Verdict){TONE_ALERT, L"CLOGGED"};
+    cell(dc, grid_box(2, 3, 400, width - GAP, 5), value_labels[V_DPF_WARNING], status_tag(V_DPF_WARNING),
+         !have ? L"--" : warning == 100 ? L"CLOGGED" : L"OK", L"", fresh, &dpf);
+}
+
+static void trip_page(HDC dc, DWORD now)
+{
+    int fresh = state == S_LIVE;
+    value_cell(dc, grid_box(3, 3, GAP, width - GAP, 0), V_TRIP_KM, fresh, now, NULL);
+    value_cell(dc, grid_box(3, 3, GAP, width - GAP, 1), V_TRIP_L100, fresh, now, NULL);
+    value_cell(dc, grid_box(3, 3, GAP, width - GAP, 2), V_TRIP_FUEL, fresh, now, NULL);
+    value_cell(dc, grid_box(3, 3, GAP, width - GAP, 3), V_TRIP_AVG_SPEED, fresh, now, NULL);
+    WCHAR value[24], unit[24];
+    hundredths_text(value, trip.have_peak_power, trip.peak_power, 0, 0);
+    cell(dc, grid_box(3, 3, GAP, width - GAP, 4), L"Peak power", NULL, value, L"hp", 1, NULL);
+    hundredths_text(value, trip.have_peak_boost, trip.peak_boost, 2, 0);
+    cell(dc, grid_box(3, 3, GAP, width - GAP, 5), L"Peak boost", NULL, value, L"bar", 1, NULL);
+    wsprintfW(value, L"%u min", (unsigned)(trip.idle_ms / 60000));
+    unit[0] = 0;
+    if (trip.running_ms >= 60000)
+        wsprintfW(unit, L"%u %%", (unsigned)(trip.idle_ms * 100 / trip.running_ms));
+    cell(dc, grid_box(3, 3, GAP, width - GAP, 6), L"Idle time", NULL, value, unit, 1, NULL);
+    DWORD warm = drive_warm_ms(&trip, now);
+    if (trip.warm == WARM_GOING || trip.warm == WARM_DONE)
+        wsprintfW(value, L"%u min", (unsigned)(warm / 60000));
+    else
+        wsprintfW(value, L"--");
+    LPCWSTR warm_unit = trip.warm == WARM_DONE ? L"to 60 °C" : trip.warm == WARM_GOING ? L"so far"
+                        : trip.warm == WARM_AT_START                                  ? L"warm at start"
+                                                                                      : L"";
+    cell(dc, grid_box(3, 3, GAP, width - GAP, 7), L"Warm-up", NULL, value, warm_unit, 1, NULL);
+    value_cell(dc, grid_box(3, 3, GAP, width - GAP, 8), V_FUEL_LEVEL, fresh, now, NULL);
+}
+
+static void dynamics_page(HDC dc, DWORD now)
+{
+    int fresh = state == S_LIVE, size = height - TABS_H - HEADER_H - 2 * GAP, x0 = size + 2 * GAP;
+    gg_panel(dc, GAP, HEADER_H + GAP, size, fresh);
+    Gauge yaw = plain_gauge(V_YAW_RATE, -5000, 5000, 1), brake = plain_gauge(V_BRAKE_PRESSURE, 0, 25500, 0);
+    Gauge steering = plain_gauge(V_STEERING, -54000, 54000, 1);
+    value_cell(dc, grid_box(2, 3, x0, width - GAP, 0), V_YAW_RATE, fresh, now, &yaw);
+    value_cell(dc, grid_box(2, 3, x0, width - GAP, 1), V_BRAKE_PRESSURE, fresh, now, &brake);
+    value_cell(dc, grid_box(2, 3, x0, width - GAP, 2), V_STEERING, fresh, now, &steering);
+    WCHAR value[16];
+    int seen = gg.count > 0;
+    hundredths_text(value, seen, gg.peak_lat < 0 ? -gg.peak_lat : gg.peak_lat, 2, 0);
+    cell(dc, grid_box(2, 3, x0, width - GAP, 3), L"Peak lateral", NULL, value,
+         gg.peak_lat > 0 ? L"g L" : gg.peak_lat < 0 ? L"g R" : L"g", 1, NULL);
+    hundredths_text(value, seen, gg.peak_braking, 2, 0);
+    cell(dc, grid_box(2, 3, x0, width - GAP, 4), L"Peak braking", NULL, value, L"g", 1, NULL);
+    hundredths_text(value, seen, gg.peak_accel, 2, 0);
+    cell(dc, grid_box(2, 3, x0, width - GAP, 5), L"Peak accel", NULL, value, L"g", 1, NULL);
+}
+
+static void link_page(HDC dc, DWORD now)
+{
+    static const LPCWSTR labels[] = {L"Records", L"Last record", L"Bad reads", L"Drive draw", L"Drive longest",
+                                     L"Drive average"};
+    static const LPCWSTR units[] = {L"/s", L"ms ago", L"", L"ms", L"ms", L"ms"};
+    static const unsigned short ids[9] = {C_RATE,     C_LAST,     C_BAD,        V_LINK_FPS,    V_LINK_AGE,
+                                          V_LINK_DROPS, C_DRAW, C_DRAW_MAX, C_DRAW_AVERAGE};
+    for (unsigned i = 0; i < 9; i++) {
+        RECT box = grid_box(3, 3, GAP, width - GAP, (int)i);
+        if (ids[i] < VALUE_COUNT) {
+            value_cell(dc, box, ids[i], state == S_LIVE, now, NULL);
+        } else {
+            WCHAR value[16];
+            tile_value(ids[i], value, now);
+            cell(dc, box, labels[ids[i] - VALUE_COUNT], NULL, value, units[ids[i] - VALUE_COUNT], 1, NULL);
+        }
+    }
+}
+
 static void draw(HDC dc, DWORD now)
 {
     SetBkMode(dc, TRANSPARENT);
     fill(dc, 0, HEADER_H, width, height - TABS_H, C_BACKGROUND);
     header(dc, now);
-    if (page == 0)
+    switch (page) {
+    case P_DRIVE:
         drive_page(dc, now);
-    int top = HEADER_H;
-    for (unsigned r = 0; r < 3 && pages[page].rows[r].height; r++) {
-        const Row *row = &pages[page].rows[r];
-        for (unsigned c = 0; c < 3; c++) {
-            int left = (int)(c * (unsigned)width / 3), right = (int)((c + 1) * (unsigned)width / 3);
-            tile(dc, row->ids[c], row->font, left + GAP, top + GAP, right - GAP, top + row->height - GAP, now);
-        }
-        top += row->height;
+        break;
+    case P_ENGINE:
+        engine_page(dc, now);
+        break;
+    case P_TRIP:
+        trip_page(dc, now);
+        break;
+    case P_DYNAMICS:
+        dynamics_page(dc, now);
+        break;
+    default:
+        link_page(dc, now);
+        break;
     }
     tabs(dc);
 }
@@ -551,7 +709,7 @@ static void paint(HWND window)
         draw(dc, now);
     }
     EndPaint(window, &ps);
-    if (page != 0)
+    if (page != P_DRIVE)
         return;
     draw_last = GetTickCount() - now;
     if (draw_last > draw_max)
@@ -787,6 +945,13 @@ static void tick(HWND window)
     }
     freshness(now);
     watch_battery(now);
+    TripSample sample = {0};
+    sample.have_power = number_of(V_POWER, &sample.power);
+    sample.have_boost = number_of(V_BOOST_REL_BAR, &sample.boost);
+    sample.have_coolant = number_of(V_COOLANT, &sample.coolant);
+    sample.have_speed = number_of(V_SPEED, &sample.speed);
+    sample.have_flow = number_of(V_FUEL_LH, &sample.flow);
+    drive_trip_feed(&trip, &sample, state == S_LIVE, now);
     if (now - last_watch >= WATCH_MS) {
         last_watch = now;
         watch();

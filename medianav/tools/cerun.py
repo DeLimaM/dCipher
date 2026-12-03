@@ -1062,6 +1062,7 @@ NEUTRAL = {
     "GetStockObject": (1, 0xB3),
     "Ellipse": (5, 1),
     "Polygon": (3, 1),
+    "Polyline": (3, 1),
     "MoveToEx": (4, 1),
     "LineTo": (3, 1),
 }

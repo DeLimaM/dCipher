@@ -120,6 +120,59 @@ static void test_gg(void)
         CHECK(drive_sine[i] * drive_sine[i] + drive_cosine[i] * drive_cosine[i] >= 999000);
 }
 
+static void test_gg_peaks(void)
+{
+    GgMemory gg = {0};
+    drive_gg_add(&gg, 30, 10);
+    drive_gg_add(&gg, -45, -20);
+    drive_gg_add(&gg, 40, 26);
+    drive_gg_add(&gg, 0, -42);
+    CHECK(gg.peak_lat == -45 && gg.peak_braking == 42 && gg.peak_accel == 26);
+}
+
+static void test_trip(void)
+{
+    TripMemory trip = {0};
+    TripSample s = {1, 3000, 1, 92, 1, 3000, 1, 0, 1, 8}; /* idling, cold */
+    drive_trip_feed(&trip, &s, 1, 1000);
+    CHECK(trip.warm == WARM_GOING && trip.samples == 1 && trip.coolant[0] == 3000);
+    CHECK(trip.have_peak_power && trip.peak_power == 3000 && trip.peak_boost == 92);
+    drive_trip_feed(&trip, &s, 1, 1100);
+    CHECK(trip.running_ms == 100 && trip.idle_ms == 100 && drive_warm_ms(&trip, 1100) == 100);
+    s.speed = 5000;
+    s.power = 4100;
+    s.boost = 131;
+    drive_trip_feed(&trip, &s, 1, 1300);
+    CHECK(trip.running_ms == 300 && trip.idle_ms == 100 && trip.peak_power == 4100 && trip.peak_boost == 131);
+    s.power = -600;
+    drive_trip_feed(&trip, &s, 1, 3400); /* a gap over DRIVE_TICK_MAX_MS: not counted */
+    CHECK(trip.running_ms == 300 && trip.peak_power == 4100);
+    drive_trip_feed(&trip, &s, 0, 3500); /* stale: nothing counted, the next tick starts again */
+    drive_trip_feed(&trip, &s, 1, 3600);
+    CHECK(trip.running_ms == 300);
+    s.speed = 0;
+    s.flow = 0; /* engine off: neither running nor idle */
+    drive_trip_feed(&trip, &s, 1, 3700);
+    CHECK(trip.running_ms == 300 && trip.idle_ms == 100);
+    s.coolant = 6000;
+    drive_trip_feed(&trip, &s, 1, 1000 + DRIVE_HISTORY_MS);
+    CHECK(trip.warm == WARM_DONE && drive_warm_ms(&trip, 99999) == DRIVE_HISTORY_MS);
+    CHECK(trip.samples == 2 && trip.coolant[1] == 6000);
+    for (unsigned i = 2; i <= DRIVE_HISTORY + 3; i++) {
+        s.coolant = 6000 + (int)i;
+        drive_trip_feed(&trip, &s, 1, 1000 + i * DRIVE_HISTORY_MS);
+    }
+    CHECK(trip.samples == DRIVE_HISTORY && trip.coolant[DRIVE_HISTORY - 1] == 6000 + DRIVE_HISTORY + 3);
+    CHECK(trip.coolant[0] == 6000 + 4);
+    TripMemory warm = {0};
+    TripSample hot = {0, 0, 0, 0, 1, 8000, 0, 0, 0, 0};
+    drive_trip_feed(&warm, &hot, 1, 5);
+    CHECK(warm.warm == WARM_AT_START && drive_warm_ms(&warm, 100) == 0 && !warm.have_peak_power);
+    TripMemory none = {0};
+    drive_trip_feed(&none, &(TripSample){0}, 1, 5);
+    CHECK(none.warm == WARM_UNKNOWN && none.samples == 0 && drive_warm_ms(&none, 9) == 0);
+}
+
 static void test_scale(void)
 {
     CHECK(drive_scale(-2000, -2000, 8000, 10, 200) == 10);
@@ -134,6 +187,8 @@ int main(void)
     test_rules();
     test_battery();
     test_gg();
+    test_gg_peaks();
+    test_trip();
     test_scale();
     printf("drive_test: %u checks, %u failures\n", checks, failures);
     return failures != 0;

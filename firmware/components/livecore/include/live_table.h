@@ -5,11 +5,12 @@
  * the board uses it as long as it has not received one. */
 #define LIVE_TABLE_DEFAULT \
     "dcipher-decode 1\n" \
-    "etag 47ed814e69e11d44\n" \
+    "etag 84318cc90e762330\n" \
     "version 2026-11-22.3\n" \
-    "signals 35\n" \
+    "signals 36\n" \
     "sig map_kpa 01 0B 1 A 10 *\n" \
     "sig fuel_rate 01 5E 2 A 256 * B + 20 /\n" \
+    "sig rail_kpa 01 23 2 A 256 * B + 10 *\n" \
     "sig intake_temp 01 0F 1 A 40 -\n" \
     "sig baro_kpa 01 33 1 A\n" \
     "sig battery 01 42 2 A 256 * B + 1000 /\n" \
@@ -36,35 +37,36 @@
     "bc trip_avg_speed 646 8 5.0 G 8 << H | 4 >> 0.1 *\n" \
     "bc fuel_level_l 6FB 4 5.0 D 1 >>\n" \
     "bc dpf_warning 66A 3 0.0 C 2 >> 1 &\n" \
-    "der boost_kpa 2 0 3 #0 #3 -\n" \
-    "der boost_rel_bar 2 3 6 #6 1000 / #3 100 / -\n" \
-    "der boost_sp_rel_bar 2 3 7 #7 1000 / #3 100 / -\n" \
-    "der fuel_l100 1 1 #1 100 * #12 1 max2 /\n" \
-    "der fuel_inj_lh 1 5 #5 #10 * 120 * 1000000 / 0.83 /\n" \
-    "der fuel_inj_l100 1 5 #5 #10 * 120 * 1000000 / 0.83 / 100 * #12 1 max2 /\n" \
-    "der power_kw 2 10 11 #11 #10 * 9549 /\n" \
-    "out fuel_l100 1 - 2 33 1.0 0.0 0 0 31 1.0 0.0 0 0\n" \
-    "out boost_rel_bar 2 - 2 29 1.0 0.0 0 0 28 0.01 0.0 0 0\n" \
-    "out boost_sp_rel_bar 2 - 1 30 1.0 0.0 0 0\n" \
-    "out power_kw 0 - 1 34 1.0 0.0 0 0\n" \
-    "out torque_can 0 - 1 11 1.0 0.0 0 0\n" \
-    "out fuel_inj_lh 1 - 1 32 1.0 0.0 0 0\n" \
-    "out coolant_can 0 - 1 13 1.0 0.0 0 1 215\n" \
-    "out speed_can 0 - 2 12 1.0 0.0 0 0 22 1.0 0.0 0 0\n" \
-    "out intake_temp 0 - 1 2 1.0 0.0 0 0\n" \
-    "out battery 1 - 2 23 1.0 0.0 0 0 4 1.0 0.0 0 0\n" \
-    "out soot_g 2 - 1 8 1.0 0.0 0 0\n" \
-    "out regen_ok 0 - 1 9 1.0 0.0 0 0\n" \
-    "out dpf_warning 0 - 1 27 1.0 0.0 2 0 1 0\n" \
-    "out trip_km 1 - 1 15 1.0 0.0 0 0\n" \
-    "out trip_l100 1 - 1 14 1.0 0.0 0 0\n" \
-    "out trip_avg_speed 1 - 1 25 1.0 0.0 0 0\n" \
-    "out trip_fuel_l 1 - 1 16 1.0 0.0 0 0\n" \
-    "out fuel_level_l 0 - 1 26 1.0 0.0 0 0\n" \
-    "out oil_drain_km 0 - 1 24 1.0 0.0 0 0\n" \
-    "out lat_g 2 - 1 17 1.0 0.0 0 0\n" \
-    "out long_g 2 - 1 18 1.0 0.0 0 0\n" \
-    "out yaw_rate 1 - 1 19 1.0 0.0 0 0\n" \
-    "out brake_pressure 0 - 1 20 1.0 0.0 0 0\n" \
-    "out steering_angle 0 - 1 21 1.0 0.0 0 0\n" \
-    "end 24\n"
+    "der boost_kpa 2 0 4 #0 #4 -\n" \
+    "der boost_rel_bar 2 4 7 #7 1000 / #4 100 / -\n" \
+    "der boost_sp_rel_bar 2 4 8 #8 1000 / #4 100 / -\n" \
+    "der fuel_l100 1 1 #1 100 * #13 1 max2 /\n" \
+    "der fuel_inj_lh 1 6 #6 #11 * 120 * 1000000 / 0.83 /\n" \
+    "der fuel_inj_l100 1 6 #6 #11 * 120 * 1000000 / 0.83 / 100 * #13 1 max2 /\n" \
+    "der power_kw 2 11 12 #12 #11 * 9549 /\n" \
+    "out fuel_l100 1 - 2 34 1.0 0.0 0 0 32 1.0 0.0 0 0\n" \
+    "out boost_rel_bar 2 - 2 30 1.0 0.0 0 0 29 0.01 0.0 0 0\n" \
+    "out boost_sp_rel_bar 2 - 1 31 1.0 0.0 0 0\n" \
+    "out power_kw 0 - 1 35 1.35962 0.0 0 0\n" \
+    "out torque_can 0 - 1 12 1.0 0.0 0 0\n" \
+    "out fuel_inj_lh 1 - 1 33 1.0 0.0 0 0\n" \
+    "out coolant_can 0 - 1 14 1.0 0.0 0 1 215\n" \
+    "out speed_can 0 - 2 13 1.0 0.0 0 0 23 1.0 0.0 0 0\n" \
+    "out intake_temp 0 - 1 3 1.0 0.0 0 0\n" \
+    "out rail_kpa 0 - 1 2 0.01 0.0 0 0\n" \
+    "out battery 1 - 2 24 1.0 0.0 0 0 5 1.0 0.0 0 0\n" \
+    "out soot_g 2 - 1 9 1.0 0.0 0 0\n" \
+    "out regen_ok 0 - 1 10 1.0 0.0 0 0\n" \
+    "out dpf_warning 0 - 1 28 1.0 0.0 2 0 1 0\n" \
+    "out trip_km 1 - 1 16 1.0 0.0 0 0\n" \
+    "out trip_l100 1 - 1 15 1.0 0.0 0 0\n" \
+    "out trip_avg_speed 1 - 1 26 1.0 0.0 0 0\n" \
+    "out trip_fuel_l 1 - 1 17 1.0 0.0 0 0\n" \
+    "out fuel_level_l 0 - 1 27 1.0 0.0 0 0\n" \
+    "out oil_drain_km 0 - 1 25 1.0 0.0 0 0\n" \
+    "out lat_g 2 - 1 18 1.0 0.0 0 0\n" \
+    "out long_g 2 - 1 19 1.0 0.0 0 0\n" \
+    "out yaw_rate 1 - 1 20 1.0 0.0 0 0\n" \
+    "out brake_pressure 0 - 1 21 1.0 0.0 0 0\n" \
+    "out steering_angle 0 - 1 22 1.0 0.0 0 0\n" \
+    "end 25\n"

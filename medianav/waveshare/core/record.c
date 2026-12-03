@@ -101,12 +101,13 @@ void record_demo(uint32_t step, uint32_t rate, record_value values[RECORD_DEMO_V
     set_value(v++, "fuel_l100", 0, fuel / 10, 1, fuel % 10);
     set_value(v++, "boost_rel_bar", 0, boost / 100, 2, boost % 100);
     set_value(v++, "boost_sp_rel_bar", 0, (boost + 5) / 100, 2, (boost + 5) % 100);
-    set_value(v++, "power_kw", 0, phase >= 40000 ? 0 : speed / 2, 0, 0);
+    set_value(v++, "power_kw", 0, phase >= 40000 ? 0 : speed * 2 / 3, 0, 0);
     set_value(v++, "torque_can", phase >= 40000, phase >= 40000 ? 30 : 60 + speed * 2, 0, 0);
     set_value(v++, "fuel_inj_lh", 0, flow / 10, 1, flow % 10);
     set_value(v++, "coolant_can", 0, coolant < 88 ? coolant : 88, 0, 0);
     set_value(v++, "speed_can", 0, speed, 0, 0);
     set_value(v++, "intake_temp", 0, 24, 0, 0);
+    set_value(v++, "rail_kpa", 0, 300 + speed * 8, 0, 0);
     set_value(v++, "battery", 0, 14, 1, 1 + step % 2);
     set_value(v++, "soot_g", 0, 12, 1, 4);
     set_value(v++, "regen_ok", 0, 57, 0, 0);

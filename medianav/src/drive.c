@@ -139,6 +139,60 @@ void drive_gg_add(GgMemory *gg, int lat, int lon)
         distance = 32767;
     if (distance > gg->reach[sector])
         gg->reach[sector] = (short)distance;
+    if ((lat < 0 ? -lat : lat) > (gg->peak_lat < 0 ? -gg->peak_lat : gg->peak_lat))
+        gg->peak_lat = (short)lat;
+    if (-lon > gg->peak_braking)
+        gg->peak_braking = (short)-lon;
+    if (lon > gg->peak_accel)
+        gg->peak_accel = (short)lon;
+}
+
+void drive_trip_feed(TripMemory *trip, const TripSample *sample, int live, DWORD now)
+{
+    if (!live) {
+        trip->ticked = 0;
+        return;
+    }
+    if (sample->have_power && (!trip->have_peak_power || sample->power > trip->peak_power)) {
+        trip->have_peak_power = 1;
+        trip->peak_power = sample->power;
+    }
+    if (sample->have_boost && (!trip->have_peak_boost || sample->boost > trip->peak_boost)) {
+        trip->have_peak_boost = 1;
+        trip->peak_boost = sample->boost;
+    }
+    int running = (sample->have_flow && sample->flow > 0) || (sample->have_speed && sample->speed > 0);
+    DWORD step = now - trip->last_tick;
+    if (trip->ticked && step <= DRIVE_TICK_MAX_MS && running) {
+        trip->running_ms += step;
+        if (sample->have_speed && sample->speed < DRIVE_IDLE_SPEED)
+            trip->idle_ms += step;
+    }
+    trip->ticked = 1;
+    trip->last_tick = now;
+    if (!sample->have_coolant)
+        return;
+    if (trip->warm == WARM_UNKNOWN) {
+        trip->warm = sample->coolant < DRIVE_WARM ? WARM_GOING : WARM_AT_START;
+        trip->warm_start = now;
+    } else if (trip->warm == WARM_GOING && sample->coolant >= DRIVE_WARM) {
+        trip->warm = WARM_DONE;
+        trip->warm_ms = now - trip->warm_start;
+    }
+    if (trip->samples && now - trip->last_sample < DRIVE_HISTORY_MS)
+        return;
+    if (trip->samples == DRIVE_HISTORY) {
+        for (unsigned i = 1; i < DRIVE_HISTORY; i++)
+            trip->coolant[i - 1] = trip->coolant[i];
+        trip->samples--;
+    }
+    trip->coolant[trip->samples++] = (short)(sample->coolant > 32767 ? 32767 : sample->coolant);
+    trip->last_sample = now;
+}
+
+DWORD drive_warm_ms(const TripMemory *trip, DWORD now)
+{
+    return trip->warm == WARM_GOING ? now - trip->warm_start : trip->warm == WARM_DONE ? trip->warm_ms : 0;
 }
 
 int drive_scale(int value, int lo, int hi, int x, int w)

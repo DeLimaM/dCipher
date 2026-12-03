@@ -307,6 +307,7 @@ HPEN WINAPI CreatePen(int, int, COLORREF);
 HGDIOBJ WINAPI GetStockObject(int);
 BOOL WINAPI Ellipse(HDC, int, int, int, int);
 BOOL WINAPI Polygon(HDC, const POINT *, int);
+BOOL WINAPI Polyline(HDC, const POINT *, int);
 BOOL WINAPI MoveToEx(HDC, int, int, POINT *);
 BOOL WINAPI LineTo(HDC, int, int);
 void WINAPI GetLocalTime(SYSTEMTIME *);

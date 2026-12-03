@@ -82,7 +82,7 @@ static void test_fallback_table(void)
 {
     unsigned bad = 99;
     CHECK(live_table_parse(LIVE_TABLE_DEFAULT, strlen(LIVE_TABLE_DEFAULT), &table, &bad) && bad == 0);
-    CHECK(table.noutputs == 24 && strcmp(table.out[6].key, "coolant_can") == 0 && table.out[6].src[0].nskip == 1);
+    CHECK(table.noutputs == 25 && strcmp(table.out[6].key, "coolant_can") == 0 && table.out[6].src[0].nskip == 1);
     CHECK(strcmp(table.out[2].key, "boost_sp_rel_bar") == 0); /* a 16-character key */
 }
 

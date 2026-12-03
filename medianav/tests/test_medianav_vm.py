@@ -794,9 +794,10 @@ def dash_key_image(work):
 def dash_key(tmp_path_factory):
     """Boots the unit's own files (MICOM responder) with a USB key holding dash.exe as ULC2_recovery.exe and a values
     file, and goes through the dashboard as a driver would: waits for its tile over the home screen's Radio tile,
-    rewrites the record in the key image about ten times a second, taps the tile, the Link tab, then Close, and
-    once the tile is back opens the system settings. Returns the dashboard's log, the LCD frames (tile on the home
-    screen, dashboard opened, Link page, home screen again, settings) and the last sequence written. With
+    rewrites the record in the key image about ten times a second, taps the tile, each tab, then Close, and once
+    the tile is back opens the system settings. Returns the dashboard's log, the LCD frames (tile on the home screen,
+    dashboard opened, Engine, Trip, Dynamics and Link pages, home screen again, settings) and the last sequence
+    written. With
     MEDIANAV_FRAMES set to a folder, the frames are also kept there as dash-N.ppm, to be looked at."""
     if not (DASH.is_file() and EMMC_TOOLS and UNIT_EMMC.is_file()):
         pytest.skip("dash.exe MIPS build, FAT image tools or eMMC image of the unit's files missing")
@@ -847,7 +848,9 @@ def dash_key(tmp_path_factory):
         wait_for(qemu, tile_up, PROGRAM_TIMEOUT)
         frames.append(frame())
         seq = feed(qemu, 15)
-        for x, y, line in ((180, 180, "open"), (593, 440, "Link"), (740, 440, "closed")):
+        taps = ((180, 180, "open"), (193, 440, "Engine"), (326, 440, "Trip"), (460, 440, "Dynamics"))
+        for x, y, line in (*taps, (593, 440, "Link"), (740, 440, "closed")):
+            seq = feed(qemu, 3)  # values live on each page
             mark = count()
             qmp.tap(x, y)
             wait_for(qemu, lambda line=line, mark=mark: logged(line, mark), PROGRAM_TIMEOUT)
@@ -889,10 +892,12 @@ def test_dashboard_on_the_key_opens_from_its_tile_and_follows_the_values_file(da
     assert "state no file -> live" in log
     failed = [line for line in log if line.startswith("read:")]
     assert all(line.endswith(", torn") for line in failed), failed  # a record caught while rewritten is dropped
-    steps = [line for line in log if line in ("tile shown", "tile hidden", "open", "Link", "closed")]
-    assert steps == ["tile shown", "tile hidden", "open", "Link", "closed", "tile shown", "tile hidden"], steps
+    names = ("tile shown", "tile hidden", "open", "Engine", "Trip", "Dynamics", "Link", "closed")
+    steps = [line for line in log if line in names]
+    assert steps == [*names, "tile shown", "tile hidden"], steps
     assert all(f and f[:2] == (800, 480) for f in frames)
-    home, opened, link, back, settings = frames
+    home, opened, engine, trip, dynamics, link, back, settings = frames
+    assert len({opened[2], engine[2], trip[2], dynamics[2], link[2]}) == 5
     assert is_home_screen(home_tile_colours(home)) and near(pixel(home, *TILE_ICON), AMBER)
     assert not is_home_screen(home_tile_colours(opened)) and opened[2] != link[2]
     assert is_home_screen(home_tile_colours(back)) and near(pixel(back, *TILE_ICON), AMBER)
