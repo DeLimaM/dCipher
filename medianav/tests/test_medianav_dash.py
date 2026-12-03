@@ -320,6 +320,16 @@ HOME = cerun.Scene(pixels={(x, y): colour for x, y, colour in home_points()}, co
 RADIO_SCREEN = cerun.Scene(colour=rgb(20, 26, 40))  # any screen other than home
 
 
+def page_texts(texts, page):
+    """Texts of the last paint of a page: its title in the header, followed by the freshness, to the Close tab."""
+    starts = [i for i in range(len(texts) - 1) if texts[i] == page and texts[i + 1].split()[0] in FRESHNESS]
+    assert starts, page
+    return texts[starts[-1] : texts.index("Close", starts[-1]) + 1]
+
+
+FRESHNESS = {"LIVE", "STALE", "NO", "BAD"}
+
+
 def run_dash(program, script, inputs, scenes=(HOME,), **conditions):
     conditions.setdefault("waits", True)
     report = cerun.run(program, script, MODULE, inputs, conditions=cerun.Conditions(scenes=list(scenes), **conditions))
@@ -356,9 +366,9 @@ def test_dash_pages_show_their_values_labels_and_units(dash):
         assert label in texts, label
     for value in ("9.5", "0.00", "40", "12.4", "57", "8350", "0.11", "1480", "Records", "Bad reads"):
         assert value in texts, value
-    engine = texts[texts.index("Engine", texts.index("open") if "open" in texts else 0) :]
-    assert engine.count("[unverified]") >= 2  # soot and regenerations
-    assert "[unseen]" in texts  # DPF warning on Engine
+    engine, trip = page_texts(texts, "Engine"), page_texts(texts, "Trip")
+    assert engine.count("[unverified]") == 2 and engine.count("[unseen]") == 1  # soot, regenerations; DPF warning
+    assert trip.count("[unverified]") == 1 and "[unseen]" not in trip  # fuel in tank
     assert "°C" in texts and "L/100km" in texts
     assert any(text.startswith("LIVE ") for text in texts)
     assert "DPF CLOGGED" not in texts
@@ -419,6 +429,31 @@ def test_dash_covered_by_a_screen_of_the_unit_is_closed_when_home_shows(dash):
     closed = log.index("covered by the home screen: closed")
     assert log.index("open") < closed and log[closed + 1] == "tile shown"
     assert "SetForegroundWindow" in report.calls and report.calls.count("SetForegroundWindow") == 1
+
+
+@pytest.fixture(scope="module")
+def dash_preview(tmp_path_factory):
+    if not (TOOLS and QEMU):
+        pytest.skip("clang-20, lld tools, make or qemu-system-mipsel missing")
+    build = tmp_path_factory.mktemp("medianav-preview")
+    target = build / "mips" / "dash.exe"
+    command = ["make", "-s", "-C", str(MEDIANAV), f"BUILD={build}", "DEFINES=-DDASH_OPEN_AT_ONCE", str(target)]
+    subprocess.run(command, check=True, capture_output=True)
+    return target
+
+
+def test_dash_preview_build_opens_at_once_without_a_tile(dash_preview):
+    report, log = run_dash(dash_preview, [TIMER], {}, scenes=(RADIO_SCREEN,))
+    assert "tile not created: dashboard opened at once" in log and "open" in log
+    assert report.calls.count("CreateWindowExW") == 1
+
+
+def test_cerun_command_line_ends_on_a_waiting_program(dash, capsys):
+    assert cerun.main(["--module-path", MODULE, "--timer", str(dash)]) == 1  # without --waits: an error
+    assert "the program would wait" in capsys.readouterr().err
+    assert cerun.main(["--module-path", MODULE, "--timer", "--waits", str(dash)]) == 0
+    out = capsys.readouterr().out
+    assert out.rstrip().endswith("waiting for a message") and "not home: " in out
 
 
 def test_dash_opens_at_once_without_its_tile(dash):

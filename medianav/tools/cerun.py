@@ -1315,6 +1315,7 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--timer", action="store_true", help="send WM_TIMER instead of a tap")
     group.add_argument("--messages", help="messages sent after the first paint: timer, timer*N, tap:X:Y, ...")
     parser.add_argument("--scenes", action="store_true", help="show the program windows of other programs")
+    parser.add_argument("--waits", action="store_true", help="a program left waiting ends the run (Conditions.waits)")
     parser.add_argument("--module-path", default="\\MD\\hello.exe")
     parser.add_argument("--file", action="append", default=[], help="LOCAL=CE_PATH: a file the program can open")
     args = parser.parse_args(argv)
@@ -1330,7 +1331,7 @@ def main(argv: list[str] | None = None) -> int:
         x, y = (int(v) for v in args.tap.split(","))
         script = [(WM_LBUTTONDOWN, 1, (y << 16) | x)]
     try:
-        conditions = Conditions(scenes=demo_scenes() if args.scenes else [])
+        conditions = Conditions(scenes=demo_scenes() if args.scenes else [], waits=args.waits)
         report = run(args.program, script, args.module_path, inputs, conditions=conditions)
     except RunError as error:
         print(f"cerun: {error}", file=sys.stderr)
@@ -1344,6 +1345,9 @@ def main(argv: list[str] | None = None) -> int:
             continue
         print(f"file {path}:")
         print(content.decode("utf-8", "replace"), end="")
+    if report.waiting:
+        print("waiting for a message")
+        return 0
     print("exit code:", report.exit_code)
     return 0 if report.exit_code is not None else 1
 

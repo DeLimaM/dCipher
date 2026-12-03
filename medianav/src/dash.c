@@ -553,9 +553,11 @@ int app_main(HINSTANCE instance)
         return 3;
     }
     panel = window;
+#ifndef DASH_OPEN_AT_ONCE /* defined for a preview of the pages without the unit's home screen (Wine) */
     tile_window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, cls.lpszClassName, L"dCipher tile", WS_POPUP,
                                   RADIO_LEFT, RADIO_TOP, RADIO_RIGHT - RADIO_LEFT, RADIO_BOTTOM - RADIO_TOP, NULL, NULL,
                                   instance, NULL);
+#endif
     HDC screen = GetDC(window);
     memory_dc = screen ? CreateCompatibleDC(screen) : NULL;
     memory_bitmap = memory_dc ? CreateCompatibleBitmap(screen, width, height) : NULL;

@@ -68,6 +68,7 @@ $(BUILD)/mips $(BUILD)/desktop:
 	mkdir -p $@
 
 # Messages and windows of other programs given to one program in QEMU (default: one tap).
+RUN_dash := --waits --timer  # it stays running: the run ends once it waits
 RUN_winprobe := --scenes --messages 'timer*6,tap:200:30,tap:10:30,timer*2,tap:400:240,timer*14,tap:700:30'
 
 $(addprefix run-,$(PROGRAMS)): run-%: $(BUILD)/mips/%.exe $(BUILD)/probe.dat
