@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offers the firmware to the board over the air: builds, checks the signature, then copies the image to the NAS
-# (<data>/firmware/dcipher.bin, served by GET /api/firmware). The board installs it on its next connection over a known
-# Wi-Fi, if its version differs from the running one (firmware/main/ota.c).
+# (<data>/firmware/dcipher.bin, served by GET /api/firmware). The board installs it on its next connection, over any
+# network, if its version differs from the running one (firmware/main/ota.c).
 # Usage: firmware/publish.sh   (PROJECT_VER of firmware/CMakeLists.txt raised first)
 # Environment: DCIPHER_SSH (ssh host, default nas), DCIPHER_SIGNING_KEY (as idf.sh).
 # Withdraw: ssh nas rm /mnt/apps/dCipher/data/firmware/dcipher.bin
