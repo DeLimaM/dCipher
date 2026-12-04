@@ -72,6 +72,13 @@ bool tn_ap_visible(const char *ssid, const tn_ap_t *aps, size_t ap_count);
 
 bool tn_parse_now_ms(const char *json, uint64_t *out);
 
+/* Tailscale relay (DERP region) of the board. MicroLink holds a single relay and sends everything through it: it must
+ * be the NAS's, which the NAS picks and may change. 18 (Paris) until the NAS's is known. */
+#define TN_RELAY_DEFAULT 18u
+/* After a tunnel attempt on region `used`: the region to keep from now on, the NAS's (`nas`, 0 if unknown) when it
+ * differs; 0 if there is nothing to change. */
+uint16_t tn_relay_follow(uint16_t used, uint16_t nas);
+
 #define TN_CRASH_REASON_SIZE 96u
 #define TN_CRASH_DEPTH 8u
 /* Crash kept across the restart (reset_info.c): cause given by ESP-IDF, call stack addresses. */

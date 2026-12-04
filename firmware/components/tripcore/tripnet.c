@@ -189,6 +189,11 @@ bool tn_parse_now_ms(const char *json, uint64_t *out)
     return true;
 }
 
+uint16_t tn_relay_follow(uint16_t used, uint16_t nas)
+{
+    return nas != 0 && nas != used ? nas : 0;
+}
+
 bool tn_parse_archive_ack(int http_status, const char *json, const char *sha256, uint32_t upto)
 {
     uint64_t next;

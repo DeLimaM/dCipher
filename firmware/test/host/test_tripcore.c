@@ -240,6 +240,14 @@ static void test_scan_decisions(void)
     CHECK(!tn_ap_visible("", hidden, 1));
 }
 
+static void test_relay_follow(void)
+{
+    CHECK(tn_relay_follow(TN_RELAY_DEFAULT, 8) == 8);                /* NAS moved to London: follow it */
+    CHECK(tn_relay_follow(8, 8) == 0);                               /* same relay: nothing to change */
+    CHECK(tn_relay_follow(TN_RELAY_DEFAULT, 0) == 0);                /* NAS region unknown: keep ours */
+    CHECK(tn_relay_follow(8, TN_RELAY_DEFAULT) == TN_RELAY_DEFAULT); /* and back */
+}
+
 static void test_reset_reason(void)
 {
     CHECK(strcmp(tn_reset_name(1, TN_WAKE_NONE, TN_MARK_NONE), "poweron") == 0);
@@ -836,6 +844,7 @@ int main(void)
     test_net_decisions();
     test_parse_time();
     test_scan_decisions();
+    test_relay_follow();
     test_sleep_hold();
     test_reset_reason();
     test_archive_ack();

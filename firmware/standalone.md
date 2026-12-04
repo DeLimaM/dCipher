@@ -95,8 +95,12 @@ state of the cable (3 s absent, then 1 s present): no restart loop.
   Addresses are translated with the ELF of the same build:
   `xtensa-esp32s3-elf-addr2line -pfiaC -e slcan_bridge.elf <addresses>`.
 - MicroLink: ordinary sockets fail with `EHOSTUNREACH` until the tunnel is up, hence `tailnet_wake`. MicroLink only
-  opens one DERP relay, hard-coded: `tools/fetch_tailnet.py` forces the NAS's one. Its identity is kept in NVS
-  (namespaces `microlink`, `ml_peers`). The same script patches `wireguard_lwip`: over the DERP relay, the MicroLink
+  opens one DERP relay and sends everything through it: it must be the NAS's, which the NAS picks and may change.
+  `tools/fetch_tailnet.py` turns MicroLink's hard-coded region into a variable and exposes each peer's region;
+  `main/tailnet.c` starts on the region kept in NVS (namespace `tailnet`, key `derp`; 18, Paris, by default). Once
+  the NAS's region is known and differs (`tn_relay_follow`), the board keeps it, and if the tunnel failed, starts
+  again on it once, within the same session. The status gives the region in use (`relay`), the error of a failed
+  tunnel both regions (`relay <board>/<NAS>`). Its identity is kept in NVS (namespaces `microlink`, `ml_peers`). The same script patches `wireguard_lwip`: over the DERP relay, the MicroLink
   task that processes received packets reset `netif->state` to NULL while the tcpip thread was sending (lwIP without
   core locking), causing a `LoadProhibited` crash during uploads. The link is now only reported on a real change, and
   sending drops the packet if the state is NULL (TCP retransmits it). After changing these patches: rerun

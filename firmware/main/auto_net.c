@@ -417,14 +417,14 @@ static void post_status(const char *progress)
                      "},\"archive_lost\":%" PRIu32 ",\"archive_uploads_ok\":%" PRIu32
                      ",\"archive_uploads_failed\":%" PRIu32
                      "%s%s%s%s%s,\"heap\":{\"internal_free\":%u,\"internal_min\":%u}"
-                     ",\"rssi\":%d,\"time_known\":%s,\"last_error\":\"%s\"%s}",
+                     ",\"rssi\":%d,\"relay\":%u,\"time_known\":%s,\"last_error\":\"%s\"%s}",
                      FW_VERSION, s_plan_version, s_plan_etag, s_plan_from_nas ? "nas" : "firmware", am_cfg.config_etag,
                      s_config_stored, am_boot_id,
                      am_now_ms(), am_cfg.bench ? "bench" : am_cfg.poll ? "poll" : "listen", am_stats.frames,
                      am_stats.captures, am_stats.rx_dropped, am_stats.bus_off, am_poll.requests, am_poll.answers,
                      am_poll.timeouts, am_poll.refused, am_stats.archive_lost, am_stats.archive_ok, am_stats.archive_fail,
                      archive, reset, ota, medianav, sleep, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-                     (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), rssi,
+                     (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), rssi, (unsigned)tailnet_relay(),
                      atomic_load(&am_time_known) ? "true" : "false", am_stats.last_error, progress);
     esp_http_client_handle_t c = client_for("/api/device", HTTP_METHOD_POST);
     if (c == NULL) {
