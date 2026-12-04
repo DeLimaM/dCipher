@@ -12,6 +12,7 @@
 
 #include "archive.h"
 #include "auto_mode_internal.h"
+#include "esp_attr.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
@@ -31,6 +32,7 @@
 #include "tailnet.h"
 #include "tcarchive.h"
 #include "tripcore.h"
+#include "tripheap.h"
 
 #define WIFI_TIMEOUT_MS 15000
 #define NET_TICK_MS 1000u
@@ -54,6 +56,21 @@ static EventGroupHandle_t s_wifi_events;
 static char s_plan_etag[TC_POLL_ETAG_SIZE];
 static char s_plan_version[TC_POLL_VERSION_SIZE];
 static bool s_plan_from_nas; /* list received from the NAS or confirmed by it (304) */
+
+/* Internal RAM report (tripheap.h): network task only. Refused allocations: written by the allocator's callback, from
+ * any task and possibly with the flash cache off, read by the network task. */
+static th_t s_heap;
+static const char *s_ssid = ""; /* network of the connection in progress (status field `ssid`) */
+static uint32_t s_refused, s_refused_size, s_refused_caps;
+static const char *volatile s_refused_in;
+
+static IRAM_ATTR void on_alloc_failed(size_t size, uint32_t caps, const char *function_name)
+{
+    s_refused_size = (uint32_t)size;
+    s_refused_caps = caps;
+    s_refused_in = function_name;
+    __atomic_fetch_add(&s_refused, 1u, __ATOMIC_RELAXED);
+}
 
 /* -------------------------------------------------------------- Wi-Fi ---- */
 
@@ -396,7 +413,9 @@ static bool settings_restart_due(void)
 /* `progress`: JSON fields of the upload in progress (see boardstatus.py), empty otherwise. Network task only. */
 static void post_status(const char *progress)
 {
-    static char body[2432], archive[640], reset[256], ota[160], medianav[128], sleep[192];
+    /* In PSRAM: only this task touches them, never with the flash cache off. */
+    static EXT_RAM_BSS_ATTR char body[2944], archive[640], reset[256], ota[160], medianav[128], sleep[192], heap[256],
+        ssid[TN_SSID_JSON_SIZE];
     archive_status_json(archive, sizeof(archive));
     if (reset_info_json(reset, sizeof(reset)) == 0) {
         reset[0] = '\0';
@@ -406,6 +425,17 @@ static void post_status(const char *progress)
     }
     medianav_link_status_json(medianav, sizeof(medianav));
     sleep_mode_status_json(sleep, sizeof(sleep));
+    th_sample_t mem = {
+        .free = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+        .reported_min = (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+        .largest = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+        .refused = __atomic_load_n(&s_refused, __ATOMIC_RELAXED),
+        .refused_size = s_refused_size,
+        .refused_caps = s_refused_caps,
+        .refused_in = s_refused_in,
+    };
+    th_json(heap, sizeof(heap), &s_heap, &mem);
+    tn_ssid_json(ssid, sizeof(ssid), s_ssid);
     int rssi = 0;
     esp_wifi_sta_get_rssi(&rssi);
     int n = snprintf(body, sizeof(body),
@@ -416,15 +446,14 @@ static void post_status(const char *progress)
                      ",\"answers\":%" PRIu32 ",\"timeouts\":%" PRIu32 ",\"refused\":%" PRIu32
                      "},\"archive_lost\":%" PRIu32 ",\"archive_uploads_ok\":%" PRIu32
                      ",\"archive_uploads_failed\":%" PRIu32
-                     "%s%s%s%s%s,\"heap\":{\"internal_free\":%u,\"internal_min\":%u}"
-                     ",\"rssi\":%d,\"relay\":%u,\"time_known\":%s,\"last_error\":\"%s\"%s}",
+                     "%s%s%s%s%s%s"
+                     ",\"rssi\":%d,\"ssid\":%s,\"relay\":%u,\"time_known\":%s,\"last_error\":\"%s\"%s}",
                      FW_VERSION, s_plan_version, s_plan_etag, s_plan_from_nas ? "nas" : "firmware", am_cfg.config_etag,
                      s_config_stored, am_boot_id,
                      am_now_ms(), am_cfg.bench ? "bench" : am_cfg.poll ? "poll" : "listen", am_stats.frames,
                      am_stats.captures, am_stats.rx_dropped, am_stats.bus_off, am_poll.requests, am_poll.answers,
                      am_poll.timeouts, am_poll.refused, am_stats.archive_lost, am_stats.archive_ok, am_stats.archive_fail,
-                     archive, reset, ota, medianav, sleep, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-                     (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), rssi, (unsigned)tailnet_relay(),
+                     archive, reset, ota, medianav, sleep, heap, rssi, ssid, (unsigned)tailnet_relay(),
                      atomic_load(&am_time_known) ? "true" : "false", am_stats.last_error, progress);
     esp_http_client_handle_t c = client_for("/api/device", HTTP_METHOD_POST);
     if (c == NULL) {
@@ -501,6 +530,10 @@ static bool drain(bool tunnel, bool image_waiting)
  * or the NAS failed. */
 static bool link_session(const auto_network_t *net)
 {
+    /* Internal RAM watched over the whole connection, from the Wi-Fi association to the disconnection. */
+    th_link_start(&s_heap, (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    heap_caps_monitor_local_minimum_free_size_start();
+    s_ssid = net->ssid;
     bool tunnel = s_tunnel_ready;
     bool ok = wifi_connect(net);
     if (!ok) {
@@ -532,6 +565,8 @@ static bool link_session(const auto_network_t *net)
         s_base_url = am_cfg.url;
     }
     esp_wifi_disconnect();
+    th_link_end(&s_heap, (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    heap_caps_monitor_local_minimum_free_size_stop();
     return ok;
 }
 
@@ -606,5 +641,7 @@ void auto_net_start(const tc_poll_plan_t *plan, bool plan_from_nas)
     snprintf(s_config_stored, sizeof(s_config_stored), "%s", am_cfg.config_etag);
     snprintf(s_plan_etag, sizeof(s_plan_etag), "%s", plan->etag);
     snprintf(s_plan_version, sizeof(s_plan_version), "%s", plan->version);
+    th_init(&s_heap);
+    heap_caps_register_failed_alloc_callback(on_alloc_failed);
     xTaskCreatePinnedToCore(net_task, "net", 8192, NULL, NET_PRIORITY, NULL, 0);
 }

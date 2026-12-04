@@ -248,6 +248,32 @@ static void test_relay_follow(void)
     CHECK(tn_relay_follow(8, TN_RELAY_DEFAULT) == TN_RELAY_DEFAULT); /* and back */
 }
 
+static void test_ssid_json(void)
+{
+    char out[TN_SSID_JSON_SIZE];
+    CHECK(tn_ssid_json(out, sizeof(out), "Livebox-1234") == 14 && strcmp(out, "\"Livebox-1234\"") == 0);
+    /* iPhone hotspot: curly apostrophe (UTF-8) kept as is */
+    CHECK(tn_ssid_json(out, sizeof(out), "Martin\xE2\x80\x99s iPhone") > 0 && strcmp(out, "\"Martin\xE2\x80\x99s iPhone\"") == 0);
+    CHECK(tn_ssid_json(out, sizeof(out), "\xC3\xA9t\xC3\xA9 \xF0\x9F\x9A\x97") > 0 &&
+          strcmp(out, "\"\xC3\xA9t\xC3\xA9 \xF0\x9F\x9A\x97\"") == 0);
+    CHECK(tn_ssid_json(out, sizeof(out), "a\"b\\c\td") > 0 && strcmp(out, "\"a\\\"b\\\\c\\u0009d\"") == 0);
+    /* not UTF-8: lone continuation byte, truncated sequence, invalid lead byte */
+    CHECK(tn_ssid_json(out, sizeof(out), "\x80x\xC3(\xFF") > 0 && strcmp(out, "\"\\u0080x\\u00c3(\\u00ff\"") == 0);
+    CHECK(tn_ssid_json(out, sizeof(out), "\xE2\x80") > 0 && strcmp(out, "\"\\u00e2\\u0080\"") == 0);
+    CHECK(tn_ssid_json(out, sizeof(out), "") == 2 && strcmp(out, "\"\"") == 0);
+    /* longest name, every byte escaped: fits TN_SSID_JSON_SIZE */
+    char worst[TN_SSID_SIZE];
+    memset(worst, 0x01, sizeof(worst) - 1);
+    worst[sizeof(worst) - 1] = '\0';
+    CHECK(tn_ssid_json(out, sizeof(out), worst) == sizeof(out) - 1);
+    /* too small: nothing written */
+    char small[6] = "x";
+    CHECK(tn_ssid_json(small, sizeof(small), "abcd") == 0 && small[0] == '\0');
+    CHECK(tn_ssid_json(small, sizeof(small), "abc") == 5 && strcmp(small, "\"abc\"") == 0);
+    CHECK(tn_ssid_json(small, 1, "") == 0 && small[0] == '\0');
+    CHECK(tn_ssid_json(small, 0, "a") == 0);
+}
+
 static void test_reset_reason(void)
 {
     CHECK(strcmp(tn_reset_name(1, TN_WAKE_NONE, TN_MARK_NONE), "poweron") == 0);
@@ -845,6 +871,7 @@ int main(void)
     test_parse_time();
     test_scan_decisions();
     test_relay_follow();
+    test_ssid_json();
     test_sleep_hold();
     test_reset_reason();
     test_archive_ack();

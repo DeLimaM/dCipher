@@ -277,6 +277,29 @@ def test_chaque_demarrage_de_la_carte_garde_dans_l_historique(serveur, tmp_path)
     assert len(boots.read_text().splitlines()) == 3
 
 
+def test_chaque_releve_de_memoire_garde_dans_l_historique(serveur, tmp_path):
+    """One line per status with `heap`: the low points of a connection survive the following statuses."""
+    heap = {"internal_free": 40531, "internal_min": 404, "largest": 9000, "link_min": 404, "refused": 0}
+    envoi = {
+        "boot": 7,
+        "uptime_ms": 60000,
+        "state": "uploading",
+        "upload_done": 64,
+        "rssi": -73,
+        "ssid": "Martin’s iPhone",
+        "relay": 8,
+        "heap": heap,
+        "frames": 12,
+    }
+    for etat in (envoi, {**envoi, "uptime_ms": 90000, "upload_done": 128}, {"boot": 7}, {"boot": 7, "heap": "x"}):
+        assert call(serveur, "POST", "/api/device", json.dumps(etat).encode())[0] == 200
+    lignes = [json.loads(x) for x in (tmp_path / "data" / "status" / "heap.jsonl").read_text().splitlines()]
+    assert [(x["uptime_ms"], x["upload_done"]) for x in lignes] == [(60000, 64), (90000, 128)]
+    assert lignes[0]["heap"] == heap and lignes[0]["relay"] == 8 and lignes[0]["state"] == "uploading"
+    assert lignes[0]["ssid"] == "Martin’s iPhone"
+    assert "frames" not in lignes[0] and lignes[0]["received"]
+
+
 def test_historique_des_demarrages_malgre_un_etat_illisible(serveur, tmp_path):
     (tmp_path / "data" / "status" / "device.json").write_text("{abîmé")
     assert call(serveur, "POST", "/api/device", json.dumps({"boot": 5}).encode())[0] == 200

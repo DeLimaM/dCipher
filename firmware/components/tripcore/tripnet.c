@@ -274,3 +274,56 @@ bool tn_host_gone_due(tn_gone_t *g, bool connected, uint64_t now_ms)
     }
     return now_ms - g->since_ms >= TN_HOST_GONE_MS;
 }
+
+/* Length of the valid UTF-8 sequence starting at `s` (lead byte >= 0x80), 0 if it is not one. */
+static size_t utf8_length(const unsigned char *s)
+{
+    size_t n = s[0] >= 0xC2 && s[0] <= 0xDF ? 2u : s[0] >= 0xE0 && s[0] <= 0xEF ? 3u : s[0] >= 0xF0 && s[0] <= 0xF4 ? 4u : 0u;
+    for (size_t i = 1; i < n; i++) {
+        if ((s[i] & 0xC0) != 0x80) {
+            return 0;
+        }
+    }
+    return n;
+}
+
+size_t tn_ssid_json(char *out, size_t size, const char *ssid)
+{
+    const unsigned char *s = (const unsigned char *)ssid;
+    size_t len = 0;
+    bool fits = size > 0;
+    if (fits) {
+        out[len++] = '"';
+    }
+    while (fits && *s != '\0') {
+        char piece[8];
+        size_t n;
+        if (*s == '"' || *s == '\\') {
+            piece[0] = '\\';
+            piece[1] = (char)*s;
+            n = 2;
+            s++;
+        } else if (*s < 0x20 || (*s >= 0x80 && utf8_length(s) == 0)) {
+            n = (size_t)snprintf(piece, sizeof(piece), "\\u%04x", (unsigned)*s);
+            s++;
+        } else {
+            n = *s < 0x80 ? 1u : utf8_length(s);
+            memcpy(piece, s, n);
+            s += n;
+        }
+        fits = len + n + 2 <= size; /* room left for the closing quote and the terminator */
+        if (fits) {
+            memcpy(out + len, piece, n);
+            len += n;
+        }
+    }
+    if (!fits || len + 2 > size) {
+        if (size > 0) {
+            out[0] = '\0';
+        }
+        return 0;
+    }
+    out[len++] = '"';
+    out[len] = '\0';
+    return len;
+}

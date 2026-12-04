@@ -46,6 +46,15 @@ def repere(delai, unix_ms):
 def test_memoire_interne():
     resume = summarize(etat(heap={"internal_free": 81920, "internal_min": 52000}), NOW)
     assert faits(resume)["Internal RAM free"]["value"] == "80 KiB, 50 KiB at least"
+    assert faits(resume)["Internal RAM free"]["alert"] is False
+    refus = summarize(etat(heap={"internal_free": 40960, "internal_min": 404, "refused": 1}), NOW)
+    assert faits(refus)["Internal RAM free"] == {
+        "label": "Internal RAM free",
+        "value": "40 KiB, 0 KiB at least, 1 allocation refused",
+        "alert": True,
+    }
+    refus = summarize(etat(heap={"internal_free": 40960, "internal_min": 404, "refused": 3}), NOW)
+    assert faits(refus)["Internal RAM free"]["value"].endswith(", 3 allocations refused")
     assert "Internal RAM free" not in faits(summarize(etat(), NOW))
     assert "Internal RAM free" not in faits(summarize(etat(heap="x"), NOW))
 
