@@ -1,7 +1,7 @@
 /*
  * Standalone recorder: the board, alone on the OBD port, is only a buffer towards the NAS. The whole bus, unfiltered,
  * goes into the archive (archive.h: the microSD, or the internal flash as a fallback), then to the NAS, from the oldest
- * sector to the newest, as soon as a link exists: a known network preferably, the phone hotspot otherwise. Power can
+ * sector to the newest, as soon as a link exists: the strongest visible network, phone hotspot included. Power can
  * be cut at any time. The same frames, as received, go to the MediaNav key over ESP-NOW (medianav_link.h). Trips and
  * signals belong to the NAS, the live view to the key, never to the board: changing that logic does not require
  * flashing it.

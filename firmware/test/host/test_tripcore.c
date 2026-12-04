@@ -118,15 +118,50 @@ static void test_pick_network(void)
 {
     const char *known[] = {"maison", "", "secours"};
     tn_ap_t aps[] = {{"voisin", -30}, {"secours", -70}, {"maison", -60}, {"maison", -50}, {"", -20}};
-    CHECK(tn_pick_network(known, 3, aps, 5) == 0); /* best signal among the known networks */
-    CHECK(tn_pick_network(known, 3, aps, 2) == 2);
-    CHECK(tn_pick_network(known, 3, aps, 1) == -1);
-    CHECK(tn_pick_network(known, 3, aps, 0) == -1);
+    CHECK(tn_pick_network(known, 3, aps, 5, NULL) == 0); /* best signal among the known networks */
+    CHECK(tn_pick_network(known, 3, aps, 2, NULL) == 2);
+    CHECK(tn_pick_network(known, 3, aps, 1, NULL) == -1);
+    CHECK(tn_pick_network(known, 3, aps, 0, NULL) == -1);
     tn_ap_t reverse[] = {{"secours", -40}, {"maison", -80}};
-    CHECK(tn_pick_network(known, 3, reverse, 2) == 2);
+    CHECK(tn_pick_network(known, 3, reverse, 2, NULL) == 2);
     const char *none[] = {""};
     tn_ap_t hidden[] = {{"", -20}};
-    CHECK(tn_pick_network(none, 1, hidden, 1) == -1); /* hidden network: never mistaken for an empty slot */
+    CHECK(tn_pick_network(none, 1, hidden, 1, NULL) == -1); /* hidden network: never mistaken for an empty slot */
+
+    /* The phone hotspot is one more network of the list: the best signal wins, whichever it is. */
+    const char *links[] = {"maison", "iPhone"};
+    tn_ap_t home[] = {{"maison", -70}, {"iPhone", -40}};
+    CHECK(tn_pick_network(links, 2, home, 2, NULL) == 1);
+    home[0].rssi = -30;
+    CHECK(tn_pick_network(links, 2, home, 2, NULL) == 0);
+    /* A network set aside after a failed session is skipped, the others stay usable. */
+    bool aside[] = {true, false};
+    CHECK(tn_pick_network(links, 2, home, 2, aside) == 1);
+    aside[1] = true;
+    CHECK(tn_pick_network(links, 2, home, 2, aside) == -1);
+    aside[0] = false;
+    CHECK(tn_pick_network(links, 2, home, 2, aside) == 0);
+}
+
+static void test_probe_next(void)
+{
+    const char *links[] = {"maison", "", "iPhone", "bureau"};
+    tn_ap_t none[] = {{"voisin", -30}};
+    size_t cursor = 0;
+    /* Nothing seen: each named network is probed in turn, the empty slot skipped. */
+    CHECK(tn_probe_next(links, 4, none, 1, NULL, &cursor) == 0);
+    CHECK(tn_probe_next(links, 4, none, 1, NULL, &cursor) == 2);
+    CHECK(tn_probe_next(links, 4, none, 1, NULL, &cursor) == 3);
+    CHECK(tn_probe_next(links, 4, none, 1, NULL, &cursor) == 0);
+    /* A network seen by the plain scan is not probed again, nor one set aside. */
+    tn_ap_t some[] = {{"bureau", -60}};
+    bool aside[] = {true, false, false, false};
+    cursor = 0;
+    CHECK(tn_probe_next(links, 4, some, 1, aside, &cursor) == 2);
+    CHECK(tn_probe_next(links, 4, some, 1, aside, &cursor) == 2);
+    aside[2] = true;
+    CHECK(tn_probe_next(links, 4, some, 1, aside, &cursor) == -1);
+    CHECK(tn_probe_next(links, 0, some, 1, NULL, &cursor) == -1); /* empty list */
 }
 
 static void test_net_decisions(void)
@@ -169,77 +204,42 @@ static void test_parse_time(void)
 
 static void test_sleep_hold(void)
 {
-    CHECK(!tn_hold_sleep(false, false, 0)); /* nothing left: sleep as usual */
-    CHECK(!tn_hold_sleep(true, false, 0));
-    CHECK(tn_hold_sleep(false, false, 1)); /* sectors left: held, known Wi-Fi or hotspot */
-    CHECK(tn_hold_sleep(true, false, 4293));
-    CHECK(tn_hold_sleep(false, true, 0)); /* image waiting: known Wi-Fi only */
-    CHECK(!tn_hold_sleep(true, true, 0));
-    CHECK(tn_hold_sleep(true, true, 1));
+    CHECK(!tn_hold_sleep(false, 0)); /* nothing left: sleep as usual */
+    CHECK(tn_hold_sleep(false, 1));  /* sectors left: held, whatever the network */
+    CHECK(tn_hold_sleep(false, 4293));
+    CHECK(tn_hold_sleep(true, 0)); /* image waiting: held too, phone hotspot included */
+    CHECK(tn_hold_sleep(true, 1));
 }
 
-static void test_hotspot_decisions(void)
+static void test_scan_decisions(void)
 {
     tn_t n;
     tn_init(&n);
-    tn_inputs_t trip = {.configured = true, .time_known = true, .capturing = true, .hotspot_ready = true};
+    /* Capture starting: frequent scans, whatever networks are configured (a phone hotspot is only visible briefly). */
+    tn_inputs_t trip = {.configured = true, .time_known = true, .capturing = true};
     CHECK(tn_scan_interval(&trip) == TN_SCAN_FAST_MS);
     trip.capture_elapsed_ms = TN_FAST_WINDOW_MS;
     CHECK(tn_scan_interval(&trip) == TN_SCAN_TRIP_MS);
-    tn_inputs_t no_hotspot = {.configured = true, .time_known = true, .capturing = true};
-    CHECK(tn_scan_interval(&no_hotspot) == TN_SCAN_INTERVAL_MS);
-    tn_inputs_t parked = {.configured = true, .time_known = true, .hotspot_ready = true};
+    tn_inputs_t parked = {.configured = true, .time_known = true};
     CHECK(tn_scan_interval(&parked) == TN_SCAN_INTERVAL_MS);
     trip.capture_elapsed_ms = 0;
     tn_scan_done(&n, 1000);
     CHECK(!tn_scan_due(&n, &trip, 5999) && tn_scan_due(&n, &trip, 6000));
-
-    /* On the hotspot: a known network would replace it, it is looked for at regular intervals. */
-    CHECK(!tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS - 1, false, false));
-    CHECK(tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS, false, false));
-    /* The MediaNav key is present: the radio stays on its channel. */
-    CHECK(!tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS, false, true));
-    /* Known networks set aside after a failed session: the hotspot is kept. */
-    CHECK(!tn_known_recheck_due(1000, 1000 + TN_SCAN_INTERVAL_MS, true, false));
-
-    tn_ap_t aps[] = {{"voisin", -30}, {"iPhone", -50}};
-    CHECK(tn_ap_visible("iPhone", aps, 2) && !tn_ap_visible("autre", aps, 2));
-    CHECK(!tn_ap_visible("", aps, 2)); /* no hotspot configured: never seen, even next to a hidden network */
-    tn_ap_t hidden[] = {{"", -20}};
-    CHECK(!tn_ap_visible("", hidden, 1));
-
-    /* Capture in progress: a known network first, the hotspot otherwise. */
-    CHECK(tn_choose_link(&trip, true, 0) == TN_LINK_KNOWN);
-    CHECK(tn_choose_link(&trip, true, -1) == TN_LINK_HOTSPOT);
-    CHECK(tn_choose_link(&trip, false, 0) == TN_LINK_KNOWN);
-    CHECK(tn_choose_link(&trip, false, -1) == TN_LINK_NONE);
-    /* Sectors behind, car parked: same rule, Wi-Fi or hotspot have the same effect. */
+    /* Sectors behind, car parked: a scan is due; stopped with nothing to send: nothing is woken up. */
     tn_inputs_t unsent = parked;
     unsent.unsent = 1;
     CHECK(tn_wants_connection(&unsent) && tn_scan_due(&n, &unsent, 1000000));
-    CHECK(tn_choose_link(&unsent, true, 0) == TN_LINK_KNOWN);
-    CHECK(tn_choose_link(&unsent, true, -1) == TN_LINK_HOTSPOT);
-    CHECK(tn_choose_link(&unsent, false, 2) == TN_LINK_KNOWN);
-    CHECK(tn_choose_link(&unsent, false, -1) == TN_LINK_NONE);
-    tn_inputs_t status = parked; /* status to report or time to get: same rule */
-    status.status_due = true;
-    CHECK(tn_choose_link(&status, true, 1) == TN_LINK_KNOWN);
-    CHECK(tn_choose_link(&status, true, -1) == TN_LINK_HOTSPOT);
-    /* Stopped with nothing to send: nothing is woken up. */
-    CHECK(tn_choose_link(&parked, true, 0) == TN_LINK_NONE);
-    /* Hotspot seen, but Tailscale missing from the firmware or not configured. */
-    tn_inputs_t unready = unsent;
-    unready.hotspot_ready = false;
-    CHECK(tn_choose_link(&unready, true, 1) == TN_LINK_KNOWN);
-    CHECK(tn_choose_link(&unready, true, -1) == TN_LINK_NONE);
-    /* A session over a known network failed: the hotspot takes over while known networks are set aside. */
-    tn_inputs_t aside = unsent;
-    aside.known_set_aside = true;
-    CHECK(tn_choose_link(&aside, true, 0) == TN_LINK_HOTSPOT);
-    CHECK(tn_choose_link(&aside, false, 0) == TN_LINK_NONE);
-    aside.hotspot_ready = false;
-    CHECK(tn_choose_link(&aside, true, 0) == TN_LINK_NONE);
+    CHECK(!tn_wants_connection(&parked) && !tn_scan_due(&n, &parked, 1000000));
+    /* A network set aside after a failure comes back before sleep: a second attempt in the same stop. */
+    CHECK(TN_RETRY_MS < TS_SLEEP_DELAY_MS);
+
+    tn_ap_t aps[] = {{"voisin", -30}, {"iPhone", -50}};
+    CHECK(tn_ap_visible("iPhone", aps, 2) && !tn_ap_visible("autre", aps, 2));
+    CHECK(!tn_ap_visible("", aps, 2)); /* no name: never seen, even next to a hidden network */
+    tn_ap_t hidden[] = {{"", -20}};
+    CHECK(!tn_ap_visible("", hidden, 1));
 }
+
 static void test_reset_reason(void)
 {
     CHECK(strcmp(tn_reset_name(1, TN_WAKE_NONE, TN_MARK_NONE), "poweron") == 0);
@@ -832,9 +832,10 @@ int main(void)
     test_poll_plan_settings();
     test_generated_tables();
     test_pick_network();
+    test_probe_next();
     test_net_decisions();
     test_parse_time();
-    test_hotspot_decisions();
+    test_scan_decisions();
     test_sleep_hold();
     test_reset_reason();
     test_archive_ack();

@@ -1,6 +1,7 @@
 /*
- * Network task of the standalone recorder: joins the strongest known Wi-Fi, otherwise the phone hotspot, and reaches
- * the NAS through Tailscale on either one (directly, at the provisioned address, only when Tailscale is not set up).
+ * Network task of the standalone recorder: joins the strongest visible network of its list (the known Wi-Fi networks
+ * and the phone hotspot, treated alike) and reaches the NAS through Tailscale (directly, at the provisioned address,
+ * only when Tailscale is not set up; the hotspot is then left out of the list).
  * Then sends the archive sector by sector, takes the poll list and the settings, and posts the board status. Never
  * touches the CAN: it only reads the archive, under lock.
  */
@@ -38,7 +39,6 @@
 #define TAILNET_TIMEOUT_MS 45000u
 #define STATUS_PERIOD_MS 30000u  /* status to the NAS during a long connection */
 #define LINK_MAX_FAILS 5u
-#define HOTSPOT_RETRY_MS 120000u /* hotspot seen but unusable: do not block uploads over known networks */
 #define ARCHIVE_HTTP_TIMEOUT_MS 20000
 #define ARCHIVE_RETRY_MS 600000u /* archive refused by the NAS: no connection for it alone before this delay */
 /* Through the tunnel: 64 KB per upload, so that a slow mobile link (3.2 KB/s at least) fits in
@@ -83,21 +83,21 @@ static void wifi_init(void)
     esp_wifi_start();
 }
 
-static const char *s_known[TN_MAX_NETWORKS];
-static bool s_tunnel_ready;  /* Tailscale built in and configured: every session goes through it */
-static bool s_hotspot_ready; /* and a phone hotspot to join */
-static uint64_t s_hotspot_retry_at;
-static uint64_t s_known_retry_at; /* known networks set aside until then (TN_KNOWN_RETRY_MS) */
-static int s_switch_to_known = -1; /* seen while connected to the hotspot: join without waiting */
+/* Networks to join (tcfg_link_list): network task only, after boot. */
+static const auto_network_t *s_links[TN_MAX_LINKS];
+static const char *s_ssids[TN_MAX_LINKS];
+static size_t s_link_count;
+static uint64_t s_retry_at[TN_MAX_LINKS]; /* each network set aside until then after a failed session (TN_RETRY_MS) */
+static size_t s_probe_cursor;
+static bool s_tunnel_ready; /* Tailscale built in and configured: every session goes through it */
 
-/* Index of the strongest known network, -1 if none is visible. Also tells whether the hotspot is there. */
-static int scan_best(const char *const *known, bool *hotspot)
+/* Index in s_links of the strongest visible network not set aside, -1 if none. */
+static int scan_best(const bool *aside)
 {
     static wifi_ap_record_t records[SCAN_MAX_AP];
     static tn_ap_t aps[SCAN_MAX_AP];
     wifi_scan_config_t scan = {.show_hidden = false};
     uint16_t count = SCAN_MAX_AP;
-    *hotspot = false;
     if (esp_wifi_scan_start(&scan, true) != ESP_OK || esp_wifi_scan_get_ap_records(&count, records) != ESP_OK) {
         return -1;
     }
@@ -106,14 +106,18 @@ static int scan_best(const char *const *known, bool *hotspot)
         aps[i].ssid[TN_SSID_SIZE - 1] = '\0';
         aps[i].rssi = records[i].rssi;
     }
-    *hotspot = tn_ap_visible(am_cfg.hotspot.ssid, aps, count);
-    int best = tn_pick_network(known, am_cfg.net_count, aps, count);
-    if (!*hotspot && am_cfg.hotspot.ssid[0] != '\0' && am_capturing) {
+    int best = tn_pick_network(s_ssids, s_link_count, aps, count, aside);
+    int probe = -1;
+    if (best < 0 && am_capturing) {
+        probe = tn_probe_next(s_ssids, s_link_count, aps, count, aside, &s_probe_cursor);
+    }
+    if (probe >= 0) {
         /* An iPhone may only answer a probe request that names it. */
-        wifi_scan_config_t directed = {.ssid = (uint8_t *)am_cfg.hotspot.ssid};
+        wifi_scan_config_t directed = {.ssid = (uint8_t *)s_ssids[probe]};
         uint16_t found = 0;
-        if (esp_wifi_scan_start(&directed, true) == ESP_OK && esp_wifi_scan_get_ap_num(&found) == ESP_OK) {
-            *hotspot = found > 0;
+        if (esp_wifi_scan_start(&directed, true) == ESP_OK && esp_wifi_scan_get_ap_num(&found) == ESP_OK &&
+            found > 0) {
+            best = probe;
         }
         esp_wifi_clear_ap_list();
     }
@@ -370,12 +374,11 @@ static void fetch_config(void)
     snprintf(s_config_stored, sizeof(s_config_stored), "%s", cfg.etag);
 }
 
-/* Settings kept in NVS but not in use: over a known Wi-Fi, the board restarts to apply them, without waiting for the
- * end of the capture or of the upload (both resume after the restart). Over the hotspot, they wait for the next boot.
- * True if the restart is requested. */
-static bool settings_restart_due(bool via_hotspot)
+/* Settings kept in NVS but not in use: the board restarts to apply them, without waiting for the end of the capture or
+ * of the upload (both resume after the restart). True if the restart is requested. */
+static bool settings_restart_due(void)
 {
-    switch (tcfg_restart_check(am_cfg.config_etag, s_config_stored, reset_info_settings_etag(), !via_hotspot)) {
+    switch (tcfg_restart_check(am_cfg.config_etag, s_config_stored, reset_info_settings_etag())) {
     case TCFG_RESTART_NOW:
         snprintf(am_settings_restart_etag, sizeof(am_settings_restart_etag), "%s", s_config_stored);
         atomic_store(&am_settings_restart, true);
@@ -439,24 +442,15 @@ static void post_status(const char *progress)
 
 /* While the link holds: the archive, from the oldest sector to the newest, then following the current capture.
  * True if the link did not fail. */
-static bool drain(bool via_hotspot, bool tunnel, bool image_waiting)
+static bool drain(bool tunnel, bool image_waiting)
 {
     uint32_t fails = 0, done = 0, total = 0;
-    uint64_t status_at = 0, known_checked_at = am_now_ms();
+    uint64_t status_at = 0;
     while (!(xEventGroupGetBits(s_wifi_events) & WIFI_FAILED) && fails < LINK_MAX_FAILS && !atomic_load(&am_park)) {
         uint64_t t = am_now_ms();
-        if (via_hotspot && tn_known_recheck_due(known_checked_at, t, t < s_known_retry_at, medianav_link_present())) {
-            bool hotspot;
-            int best = scan_best(s_known, &hotspot);
-            known_checked_at = am_now_ms();
-            if (best >= 0) { /* a known network always comes first: join it right away */
-                s_switch_to_known = best;
-                return true;
-            }
-        }
         uint32_t waiting = archive_waiting(t), sent = 0;
         bool ok = true;
-        sleep_mode_hold(tn_hold_sleep(via_hotspot, image_waiting, waiting));
+        sleep_mode_hold(tn_hold_sleep(image_waiting, waiting));
         if (waiting > 0) {
             total = done + waiting > total ? done + waiting : total;
             /* Nothing behind during a capture: live, not catching up. */
@@ -481,13 +475,11 @@ static bool drain(bool via_hotspot, bool tunnel, bool image_waiting)
         } else {
             status_led_net(TN_LED_SYNCED); /* without waiting for the end of the connection */
             post_status("");
-            /* Nothing to send, no capture: a firmware image, over a known Wi-Fi only (the hotspot is metered). */
-            if (!via_hotspot) {
-                if (ota_check(client_for)) {
-                    atomic_store(&am_update_restart, true);
-                }
-                post_status(""); /* the outcome of that check, without waiting for the next connection */
+            /* Nothing to send, no capture: a firmware image. */
+            if (ota_check(client_for)) {
+                atomic_store(&am_update_restart, true);
             }
+            post_status(""); /* the outcome of that check, without waiting for the next connection */
             return true;
         }
         fails = ok ? 0 : fails + 1;
@@ -505,14 +497,14 @@ static bool drain(bool via_hotspot, bool tunnel, bool image_waiting)
     return true; /* link lost: normal when driving away, the archive waits for the next one */
 }
 
-/* One connection, to the known Wi-Fi or to the hotspot, then through Tailscale if it is set up. False if the network,
- * the tunnel or the NAS failed. */
-static bool link_session(const auto_network_t *net, bool via_hotspot)
+/* One connection, to a network of the list, then through Tailscale if it is set up. False if the network, the tunnel
+ * or the NAS failed. */
+static bool link_session(const auto_network_t *net)
 {
     bool tunnel = s_tunnel_ready;
     bool ok = wifi_connect(net);
     if (!ok) {
-        am_note_error(via_hotspot ? "hotspot unreachable" : "Wi-Fi unreachable");
+        am_note_error("Wi-Fi unreachable");
     }
     if (ok && tunnel) {
         ok = tailnet_start(am_cfg.ts_key, am_cfg.ts_url, TAILNET_TIMEOUT_MS);
@@ -528,11 +520,10 @@ static bool link_session(const auto_network_t *net, bool via_hotspot)
     if (ok) {
         fetch_plan();
         fetch_config();
-        /* An image to install, over a known Wi-Fi only like the installation, holds sleep back while this link lasts;
-         * so do the sectors left to send, over any link (tn_hold_sleep). */
-        bool image_waiting = !via_hotspot && ota_peek(client_for);
-        if (!settings_restart_due(via_hotspot)) {
-            ok = drain(via_hotspot, tunnel, image_waiting);
+        /* An image to install holds sleep back while this link lasts, as do sectors left to send (tn_hold_sleep). */
+        bool image_waiting = ota_peek(client_for);
+        if (!settings_restart_due()) {
+            ok = drain(tunnel, image_waiting);
         }
         sleep_mode_hold(false);
     }
@@ -549,15 +540,16 @@ static void net_task(void *arg)
     (void)arg;
     wifi_init();
     medianav_link_start();
-    for (size_t i = 0; i < am_cfg.net_count; i++) {
-        s_known[i] = am_cfg.net[i].ssid;
-    }
     tn_t net;
     tn_init(&net);
     bool status_due = true; /* one status after each boot, even without a capture */
     bool configured = am_cfg.net_count > 0 && am_cfg.url[0] != '\0';
     s_tunnel_ready = configured && tailnet_available() && am_cfg.ts_key[0] != '\0' && am_cfg.ts_url[0] != '\0';
-    s_hotspot_ready = s_tunnel_ready && am_cfg.hotspot.ssid[0] != '\0';
+    /* The hotspot is only reachable through the tunnel: without it, the NAS address is a local one. */
+    s_link_count = tcfg_link_list(am_cfg.net, am_cfg.net_count, s_tunnel_ready ? &am_cfg.hotspot : NULL, s_links);
+    for (size_t i = 0; i < s_link_count; i++) {
+        s_ssids[i] = s_links[i]->ssid;
+    }
     s_base_url = am_cfg.url;
     s_arc_chunk = heap_caps_malloc((size_t)ARCHIVE_CHUNK_SECTORS * TA_SECTOR_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (s_arc_chunk == NULL) {
@@ -584,33 +576,26 @@ static void net_task(void *arg)
             .time_known = atomic_load(&am_time_known),
             .status_due = status_due,
             .configured = configured,
-            .hotspot_ready = s_hotspot_ready && t >= s_hotspot_retry_at,
-            .known_set_aside = t < s_known_retry_at,
             .capture_elapsed_ms = (uint32_t)t - atomic_load(&am_capture_started_ms),
             .key_present = medianav_link_present(),
         };
         status_led_net(configured && in.unsent > 0 ? TN_LED_WAITING : TN_LED_SYNCED);
-        bool hotspot = false;
-        int best = s_switch_to_known;
-        s_switch_to_known = -1;
-        if (best < 0) {
-            if (!tn_scan_due(&net, &in, t)) {
-                continue;
-            }
-            best = scan_best(s_known, &hotspot);
-            tn_scan_done(&net, am_now_ms());
-        }
-        tn_link_t link = tn_choose_link(&in, hotspot, best);
-        if (link == TN_LINK_NONE) {
+        if (!tn_scan_due(&net, &in, t)) {
             continue;
         }
-        bool via_hotspot = link == TN_LINK_HOTSPOT;
-        if (link_session(via_hotspot ? &am_cfg.hotspot : &am_cfg.net[best], via_hotspot)) {
+        bool aside[TN_MAX_LINKS];
+        for (size_t i = 0; i < s_link_count; i++) {
+            aside[i] = t < s_retry_at[i];
+        }
+        int best = scan_best(aside);
+        tn_scan_done(&net, am_now_ms());
+        if (best < 0) {
+            continue;
+        }
+        if (link_session(s_links[best])) {
             status_due = false;
-        } else if (via_hotspot) {
-            s_hotspot_retry_at = am_now_ms() + HOTSPOT_RETRY_MS;
         } else {
-            s_known_retry_at = am_now_ms() + TN_KNOWN_RETRY_MS;
+            s_retry_at[best] = am_now_ms() + TN_RETRY_MS;
         }
     }
 }

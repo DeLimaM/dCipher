@@ -9,11 +9,12 @@
 #define LED_IDLE_ON_MS 100u
 #define LED_LEVEL 200u /* out of 255: wican-fw level */
 
-int tn_pick_network(const char *const *known, size_t known_count, const tn_ap_t *aps, size_t ap_count)
+int tn_pick_network(const char *const *known, size_t known_count, const tn_ap_t *aps, size_t ap_count,
+                    const bool *aside)
 {
     int best = -1, best_rssi = 0;
     for (size_t k = 0; k < known_count; k++) {
-        if (known[k][0] == '\0') {
+        if (known[k][0] == '\0' || (aside != NULL && aside[k])) {
             continue;
         }
         for (size_t a = 0; a < ap_count; a++) {
@@ -24,6 +25,19 @@ int tn_pick_network(const char *const *known, size_t known_count, const tn_ap_t 
         }
     }
     return best;
+}
+
+int tn_probe_next(const char *const *known, size_t known_count, const tn_ap_t *aps, size_t ap_count,
+                  const bool *aside, size_t *cursor)
+{
+    for (size_t i = 0; i < known_count; i++) {
+        size_t k = (*cursor + i) % known_count;
+        if (known[k][0] != '\0' && (aside == NULL || !aside[k]) && !tn_ap_visible(known[k], aps, ap_count)) {
+            *cursor = (k + 1) % known_count;
+            return (int)k;
+        }
+    }
+    return -1;
 }
 
 void tn_init(tn_t *n)
@@ -46,20 +60,15 @@ bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms)
 
 uint32_t tn_scan_interval(const tn_inputs_t *in)
 {
-    if (in->hotspot_ready && in->capturing) {
+    if (in->capturing) {
         return in->capture_elapsed_ms < TN_FAST_WINDOW_MS ? TN_SCAN_FAST_MS : TN_SCAN_TRIP_MS;
     }
     return TN_SCAN_INTERVAL_MS;
 }
 
-bool tn_known_recheck_due(uint64_t last_scan_ms, uint64_t now_ms, bool known_set_aside, bool key_present)
+bool tn_hold_sleep(bool image_waiting, uint32_t unsent)
 {
-    return !known_set_aside && !key_present && now_ms - last_scan_ms >= TN_SCAN_INTERVAL_MS;
-}
-
-bool tn_hold_sleep(bool via_hotspot, bool image_waiting, uint32_t unsent)
-{
-    return unsent > 0 || (image_waiting && !via_hotspot);
+    return unsent > 0 || image_waiting;
 }
 
 void tn_scan_done(tn_t *n, uint64_t now_ms)
@@ -81,17 +90,6 @@ bool tn_ap_visible(const char *ssid, const tn_ap_t *aps, size_t ap_count)
         }
     }
     return false;
-}
-
-tn_link_t tn_choose_link(const tn_inputs_t *in, bool hotspot_seen, int best_known)
-{
-    if (!tn_wants_connection(in)) {
-        return TN_LINK_NONE;
-    }
-    if (best_known >= 0 && !in->known_set_aside) {
-        return TN_LINK_KNOWN;
-    }
-    return hotspot_seen && in->hotspot_ready ? TN_LINK_HOTSPOT : TN_LINK_NONE;
 }
 
 /* The number following "key": in a JSON answer from the NAS. */

@@ -8,16 +8,20 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define TN_MAX_NETWORKS 4u
+#define TN_MAX_NETWORKS 4u /* known networks from the settings */
+/* Networks the board joins, in one list: the known networks, then the phone hotspot (tcfg_link_list). Apart from its
+ * name, the hotspot is a network like the others. */
+#define TN_MAX_LINKS (TN_MAX_NETWORKS + 1u)
 #define TN_SSID_SIZE 33u
 #define TN_SCAN_INTERVAL_MS 30000u
-#define TN_SCAN_FAST_MS 5000u    /* capture starting: the phone hotspot is only visible briefly */
+#define TN_SCAN_FAST_MS 5000u    /* capture starting: a phone hotspot is only visible briefly */
 #define TN_SCAN_TRIP_MS 15000u   /* afterwards, for a hotspot started on the way */
 #define TN_FAST_WINDOW_MS 180000u
 #define TN_LIVE_PERIOD_MS 1000u
-/* A session over a known network failed (Wi-Fi, tunnel or NAS): known networks are set aside for this long, so that
- * the phone hotspot can take over instead of the same network being joined again at every scan. */
-#define TN_KNOWN_RETRY_MS 600000u
+/* A session over a network failed (Wi-Fi, tunnel or NAS): that network alone is set aside for this long, so that
+ * another one can take over instead of the same one being joined again at every scan. Shorter than the delay before
+ * sleep once the bus is silent (TS_SLEEP_DELAY_MS, tripsleep.h), so that a second attempt fits in the same stop. */
+#define TN_RETRY_MS 120000u
 #define TN_MIN_TIME_MS 1577836800000ull /* 2020: below that, the time received makes no sense */
 
 typedef struct {
@@ -25,8 +29,14 @@ typedef struct {
     int rssi;
 } tn_ap_t;
 
-/* Index of the known network with the best signal, -1 if none is visible. */
-int tn_pick_network(const char *const *known, size_t known_count, const tn_ap_t *aps, size_t ap_count);
+/* Index of the network with the best signal, -1 if none is visible. `aside[k]`: network k is set aside (TN_RETRY_MS);
+ * NULL if none is. */
+int tn_pick_network(const char *const *known, size_t known_count, const tn_ap_t *aps, size_t ap_count,
+                    const bool *aside);
+/* A phone may only answer a probe request that names it: the network to probe by name after a scan that found none,
+ * -1 if every network was seen, is set aside or has no name. One per scan, in turn (`cursor`, starting at 0). */
+int tn_probe_next(const char *const *known, size_t known_count, const tn_ap_t *aps, size_t ap_count,
+                  const bool *aside, size_t *cursor);
 
 typedef struct {
     uint32_t unsent; /* archive sectors not yet confirmed by the NAS (also 0 if it refused them recently) */
@@ -34,8 +44,6 @@ typedef struct {
     bool time_known;
     bool status_due;
     bool configured;
-    bool hotspot_ready;          /* phone hotspot and Tailscale configured */
-    bool known_set_aside;        /* a session over a known network failed less than TN_KNOWN_RETRY_MS ago */
     uint32_t capture_elapsed_ms; /* since the start of the open capture */
     bool key_present;            /* the MediaNav key acknowledges the raw bus (buslink.h): the radio is its own */
 } tn_inputs_t;
@@ -51,25 +59,16 @@ bool tn_wants_connection(const tn_inputs_t *in);
 /* Never while the MediaNav key is present: a scan leaves the channel for seconds and the dashboard goes stale. Once
  * the key is off (ignition off), the usual delays apply. */
 bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms);
-/* Delay between two scans: short at the start of a capture if the phone hotspot is configured. */
+/* Delay between two scans: short at the start of a capture. */
 uint32_t tn_scan_interval(const tn_inputs_t *in);
-/* Connected to the phone hotspot: is it time to look for a known network to replace it? Never while known networks
- * are set aside, nor while the MediaNav key is present. */
-bool tn_known_recheck_due(uint64_t last_scan_ms, uint64_t now_ms, bool known_set_aside, bool key_present);
 void tn_scan_done(tn_t *n, uint64_t now_ms);
-/* Sleep held back while a session with the NAS lasts (ts_hold, tripsleep.h): archive sectors left to send, over any
- * link, the phone hotspot included; a firmware image waiting to be installed, over a known Wi-Fi only (the hotspot is
- * metered and the image is not downloaded there). */
-bool tn_hold_sleep(bool via_hotspot, bool image_waiting, uint32_t unsent);
+/* Sleep held back while a session with the NAS lasts (ts_hold, tripsleep.h): archive sectors left to send, or a
+ * firmware image waiting to be installed. */
+bool tn_hold_sleep(bool image_waiting, uint32_t unsent);
 /* A capture just closed: scan right away, the ignition can be turned off any moment. */
 void tn_scan_request(tn_t *n);
 
 bool tn_ap_visible(const char *ssid, const tn_ap_t *aps, size_t ap_count);
-
-typedef enum { TN_LINK_NONE, TN_LINK_KNOWN, TN_LINK_HOTSPOT } tn_link_t;
-/* A known network comes before the phone hotspot, unless known networks are set aside after a failed session. Both
- * send the same thing, through the same tunnel: the whole-bus archive, from the oldest sector to the newest. */
-tn_link_t tn_choose_link(const tn_inputs_t *in, bool hotspot_seen, int best_known);
 
 bool tn_parse_now_ms(const char *json, uint64_t *out);
 

@@ -529,7 +529,7 @@ sha256 <64 lowercase hex>
 end
 ```
 
-The board asks only over a known Wi-Fi, with nothing left to send and no capture, and installs when the version differs
+The board asks over any network, phone hotspot included, with nothing left to send and no capture, and installs when the version differs
 from the running one and from the one the bootloader rolled back, and the image fits a slot. It checks size and SHA-256
 as the image arrives, then the RSA-3072 signature (`esp_ota_end`): the NAS can offer an image, never make the board run
 one that is not signed with the key of the running firmware. The new image restarts the board (`reset`: `update`) and
@@ -538,7 +538,7 @@ confirms itself on the first answer of the NAS that accepts its token (`POST /ap
 talks to the NAS). A status follows each check, so `ota.last` gives its outcome. Status fields: `ota.pending`,
 `ota.offered`, `ota.rejected`, `ota.last`.
 
-The same decision runs, without downloading, when a session opens over a known Wi-Fi (`ota.offered`: an image waits to
+The same decision runs, without downloading, when a session opens (`ota.offered`: an image waits to
 be installed, `ota.last`: `install`): sleep then waits for it while the link holds, 10 min at most beyond the usual
 delay (`firmware/sleep.md`). Archive sectors left to send hold sleep back the same way, within the same limit, over
 any link, the phone hotspot included.
@@ -546,9 +546,9 @@ any link, the phone hotspot included.
 **Board settings** (`GET /api/config`, `core/boardconfig.py`): what may change without flashing, beyond the polling
 list. Source: the file given by `dcipher ingest --board-config` (on the NAS, `config/board.env`), in the format of the
 laptop's `board.env` (`firmware/tools/provision.py`), read again when its date or size changes. The board keeps the
-text in NVS and applies it at boot, on top of its provisioned bootstrap: received over a known Wi-Fi, the board restarts
-right away to apply it (a capture in progress is closed, the NAS joins the trip back); over the hotspot, at the next
-boot. `etag`: hash of the content keyed with the ingest token (it shows on the dashboard):
+text in NVS and applies it at boot, on top of its provisioned bootstrap: once received, over any network, the board
+restarts right away to apply it (a capture in progress is closed, the NAS joins the trip back). `etag`: hash of the
+content keyed with the ingest token (it shows on the dashboard):
 
 | Key in the file | Board side |
 |---|---|
@@ -588,7 +588,7 @@ sequenceDiagram
     participant C as Board
     participant N as ingest
 
-    C->>C: strongest known network (unless set aside after a failed session), otherwise phone hotspot
+    C->>C: strongest visible network of the list, phone hotspot included (unless set aside after a failed session)
     C->>C: Tailscale tunnel to the NAS
     C->>N: GET /api/health
     N-->>C: now_ms
@@ -607,7 +607,7 @@ sequenceDiagram
     else Unchanged or no settings
         N-->>C: 304 or 404
     end
-    opt Settings kept but not in use, over a known Wi-Fi
+    opt Settings kept but not in use
         C->>C: restart to apply them (no upload in this connection)
     end
     loop While the link holds and sectors or a capture in progress remain
