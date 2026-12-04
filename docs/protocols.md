@@ -426,7 +426,7 @@ source address (`--allow-from`, 403), method (405 with `Allow`), route (404), to
 |---|---|---|---|
 | `GET /api/health` | no | | `ok`, `build`, `now_ms`, `clock_offset_s` |
 | `PUT /api/archive` | board | whole-bus archive: `card`, `first`, `count`, `sha256`, `boot` and `uptime_ms` (optional, for dating), `count` raw 4 KiB sectors, 1 MiB at most | `sha256`, `next` (next expected sector), `stored`, `duplicate`, `gaps`; 422: sector refused |
-| `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash; `sleep`: report of the sleep the board woke from; `config`: etags of the settings `applied` and `stored`; `heap`: internal RAM free and lowest since boot; `medianav`: the raw bus link, see below); new `boot`: line appended to `status/boots.jsonl` | `ok` |
+| `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash; `sleep`: report of the sleep the board woke from; `config`: etags of the settings `applied` and `stored`; `heap`: internal RAM, see below; `ssid`: name of the network of the connection, known Wi-Fi and hotspot alike; `medianav`: the raw bus link, see below); new `boot`: line appended to `status/boots.jsonl`; `heap`: line appended to `status/heap.jsonl` | `ok` |
 | `GET /api/sessions` | laptop | | `files`: name, size, date |
 | `GET /api/poll` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the list held | polling list, `ETag` header; 304: unchanged; 400: unknown format; 503: list refused by the NAS |
 | `GET /api/decode` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the table held | decoding table of the MediaNav dashboard, `ETag` header; 304: unchanged; 400: unknown format; 503: table refused by the NAS |
@@ -646,6 +646,14 @@ numbers) and lost frames (gaps in the frame numbers, counted apart across its ow
 board, the longest gap and its channel in `report.txt`. Status field: `medianav` with `present`, `sent`
 (acknowledged), `failed` (not acknowledged) and `dropped` (frames lost while the key was present because the radio
 had not taken the packet before).
+
+**Internal RAM report** (status field `heap`, `firmware/components/tripcore/include/tripheap.h`), in bytes:
+`internal_free` now; `internal_min`, lowest since boot; `largest`, largest free internal block now; `link_min`, lowest
+since the connection in progress started (Wi-Fi association to disconnection); `last_link_min`, lowest of the previous
+connection, whole; `refused`, allocations the allocator could not satisfy since boot, with `refused_size`,
+`refused_caps` (`MALLOC_CAP_*` flags) and `refused_in` (allocator function) for the last one. Each minimum adds up
+the lowest point of every heap region, possibly reached at different moments: a floor. When internal RAM runs out,
+ordinary `malloc` calls fall back to PSRAM, so a minimum near zero does not mean an allocation failed; `refused` does.
 
 ## 14. Dating a trip
 

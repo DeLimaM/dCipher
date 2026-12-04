@@ -123,7 +123,9 @@ upload is no longer shown as in progress. The details also show the archive stor
 (NAS or firmware), and the reason for the last restart (`reset`, alert for a fault: crash, brownout, watchdog), with the
 cause and the call stack of a crash. Each new `boot` appends a line to `status/boots.jsonl` (`received`, `boot`,
 `uptime_ms`, `reset`, `crash`, `sleep`, `firmware`): the reason for a restart on the road stays readable after the
-next wake-up.
+next wake-up. Each status with `heap` appends a line to `status/heap.jsonl` (`received`, `boot`, `uptime_ms`, `state`,
+`upload_done`, `rssi`, `ssid`, `relay`, `heap`): the internal RAM low points of every connection, dated to within 30 s, and the
+upload progress to compare them with.
 
 ## Listen-only fallback, access
 

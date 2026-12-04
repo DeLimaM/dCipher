@@ -6,7 +6,8 @@ During an upload, it adds `state` set to "uploading" (archive behind), `upload_d
 during a capture followed live, `state` set to "live". `plan` says where the poll list comes from; `config`, which NAS
 settings (`/api/config`) are `applied` at this boot and which are `stored` for the next one (etags, never the values).
 `reset` says why the current boot happened, `crash` the cause and call stack of the crash that caused it.
-`heap` gives the internal RAM free now and its lowest point since boot, in bytes (`internal_free`, `internal_min`).
+`heap` gives the internal RAM free now and its lowest point since boot, in bytes (`internal_free`, `internal_min`),
+and the allocations refused since boot (`refused`, docs/protocols.md).
 The content comes from the network: any field can be missing or wrong.
 """
 
@@ -172,14 +173,16 @@ def _reset_facts(status: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _heap_fact(status: dict[str, Any]) -> dict[str, Any] | None:
-    """Internal RAM of the board: free now, lowest since boot. None for a firmware that does not send it."""
+    """Internal RAM of the board: free now, lowest since boot, refused allocations (an alert). None for a firmware that
+    does not send it."""
     heap = _block(status, "heap")
     if "internal_free" not in heap:
         return None
-    return {
-        "label": "Internal RAM free",
-        "value": f"{_count(heap, 'internal_free') // 1024} KiB, {_count(heap, 'internal_min') // 1024} KiB at least",
-    }
+    value = f"{_count(heap, 'internal_free') // 1024} KiB, {_count(heap, 'internal_min') // 1024} KiB at least"
+    refused = _count(heap, "refused")
+    if refused:
+        value += f", {refused} allocation{'s' if refused > 1 else ''} refused"
+    return {"label": "Internal RAM free", "value": value, "alert": refused > 0}
 
 
 def _update_fact(status: dict[str, Any]) -> dict[str, Any] | None:

@@ -180,3 +180,9 @@ typedef struct {
 
 void tn_gone_init(tn_gone_t *g);
 bool tn_host_gone_due(tn_gone_t *g, bool connected, uint64_t now_ms);
+
+/* Network name as a JSON string, quotes included, for the status (`ssid`): `"` and `\\` escaped, control bytes and
+ * bytes that are not valid UTF-8 written as \u00XX (the NAS refuses a body that is not UTF-8), valid UTF-8 kept as is.
+ * TN_SSID_JSON_SIZE is enough for any name of TN_SSID_SIZE. 0 if `size` is not enough (`out` empty). */
+#define TN_SSID_JSON_SIZE (2u + 6u * (TN_SSID_SIZE - 1u) + 1u)
+size_t tn_ssid_json(char *out, size_t size, const char *ssid);

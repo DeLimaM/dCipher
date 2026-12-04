@@ -9,6 +9,7 @@ SLEEP := ../../components/tripcore/tripsleep.c
 ARCHIVE := ../../components/tripcore/tcarchive.c
 CONF := ../../components/tripcore/tripconf.c
 OTA := ../../components/tripcore/tripota.c
+HEAP := ../../components/tripcore/tripheap.c
 LIVE := ../../components/livecore/livecore.c
 LINK := ../../components/buslink/buslink.c
 KEY := ../../../medianav/waveshare/core
@@ -26,7 +27,7 @@ endef
 
 .PHONY: test clean
 test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive $(BUILD)/test_tripconf $(BUILD)/test_tripota \
-      $(BUILD)/test_livecore $(BUILD)/test_buslink $(BUILD)/test_keylive
+      $(BUILD)/test_tripheap $(BUILD)/test_livecore $(BUILD)/test_buslink $(BUILD)/test_keylive
 	cd $(BUILD) && ./test_slcan
 	$(call cover,test_slcan-slcan.gcda,slcan.c)
 	cd $(BUILD) && ./test_tripcore
@@ -39,6 +40,8 @@ test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive $(BUILD
 	$(call cover,test_tripconf-tripconf.gcda,tripconf.c)
 	cd $(BUILD) && ./test_tripota
 	$(call cover,test_tripota-tripota.gcda,tripota.c)
+	cd $(BUILD) && ./test_tripheap
+	$(call cover,test_tripheap-tripheap.gcda,tripheap.c)
 	cd $(BUILD) && ./test_livecore
 	$(call cover,test_livecore-livecore.gcda,livecore.c)
 	cd $(BUILD) && ./test_buslink
@@ -62,6 +65,11 @@ $(BUILD)/test_tripota: test_tripota.c $(OTA) ../../components/tripcore/include/t
 	mkdir -p $(BUILD)
 	rm -f $(BUILD)/test_tripota-*.gcda
 	cd $(BUILD) && $(CC) $(CFLAGS) $(abspath $(OTA)) $(abspath test_tripota.c) -o test_tripota
+
+$(BUILD)/test_tripheap: test_tripheap.c $(HEAP) ../../components/tripcore/include/tripheap.h
+	mkdir -p $(BUILD)
+	rm -f $(BUILD)/test_tripheap-*.gcda
+	cd $(BUILD) && $(CC) $(CFLAGS) $(abspath $(HEAP)) $(abspath test_tripheap.c) -o test_tripheap
 
 $(BUILD)/test_livecore: test_livecore.c $(LIVE) ../../components/livecore/include/livecore.h \
                          ../../components/livecore/include/live_table.h

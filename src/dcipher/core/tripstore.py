@@ -72,6 +72,9 @@ CLOCK_SEED_OFFSET_S = 1465097376.7
 
 # Kept from each board boot in `status/boots.jsonl` (save_status).
 BOOT_FIELDS = ("received", "boot", "uptime_ms", "reset", "crash", "sleep", "firmware")
+# Kept from each status that reports the internal RAM, in `status/heap.jsonl` (save_status): the board sends one every
+# 30 s during a connection, each low point is dated to within that.
+HEAP_FIELDS = ("received", "boot", "uptime_ms", "state", "upload_done", "rssi", "ssid", "relay", "heap")
 
 
 def _atomic_bytes(path: Path, data: bytes) -> None:
@@ -321,10 +324,11 @@ class TripStore:
             temp.unlink(missing_ok=True)
 
     def save_status(self, status: dict[str, Any], now: float | None = None) -> None:
-        """Last board status (`device.json`); on each new boot, one more line in `boots.jsonl`.
+        """Last board status (`device.json`); on each new boot, one more line in `boots.jsonl`; on each status with
+        `heap`, one more line in `heap.jsonl`.
 
-        The status only describes the current boot: without this history, the reason for a restart on the road would
-        be overwritten at the next wake-up.
+        The status only describes the current boot and its last moment: without these histories, the reason for a
+        restart on the road and the internal RAM low points of a connection would be overwritten by the next status.
         """
         stamped = {**status, "received": utc_iso(time.time() if now is None else now)}
         path = self.status / "device.json"
@@ -336,5 +340,9 @@ class TripStore:
         if boot is not None and (not isinstance(previous, dict) or previous.get("boot") != boot):
             line = {key: stamped[key] for key in BOOT_FIELDS if key in stamped}
             with (self.status / "boots.jsonl").open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(line, ensure_ascii=False) + "\n")
+        if isinstance(status.get("heap"), dict):
+            line = {key: stamped[key] for key in HEAP_FIELDS if key in stamped}
+            with (self.status / "heap.jsonl").open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(line, ensure_ascii=False) + "\n")
         _atomic_bytes(path, json.dumps(stamped, ensure_ascii=False, indent=1).encode())
