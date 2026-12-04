@@ -171,5 +171,6 @@ Hotspot components: `.venv/bin/python firmware/tools/fetch_tailnet.py` (pinned v
 changing `sdkconfig.defaults`: `rm ~/.cache/voiture-ecu/firmware-build-wican/sdkconfig`, otherwise it is ignored. Flashing
 only writes 0x0, 0x8000 and 0x10000: neither NVS nor archive.
 
-**Test without the car**: `BENCH=1`, board on a USB charger, 90 s of simulated bus, archived then sent to the NAS. Its
+**Test without the car**: `BENCH=1`, 90 s of simulated bus, archived then sent to the NAS. The WiCAN is powered only
+through the OBD socket (12 V on pin 16, not through USB-C): a bench needs a 12 V supply on an OBD socket. Its
 simulated `350` counter recalibrates the NAS clock (`status/clock.json`): reset it afterwards.

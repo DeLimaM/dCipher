@@ -38,6 +38,14 @@ CONFIG_SPIRAM_SPEED_80M=y
 # Static data of lwip, net80211, pp and wpa_supplicant in PSRAM (about 14 KB of internal RAM back for the Wi-Fi buffers
 # and the tunnel during uploads), and buffers marked EXT_RAM_BSS_ATTR. The rest of the firmware stays in internal RAM.
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+# ESP-IDF's PSRAM mode for the network: lwIP and the Wi-Fi driver allocate in PSRAM first; the Wi-Fi TX buffers, which
+# must be DMA-capable internal RAM, become a fixed pool (the Kconfig of esp_wifi asks for static TX buffers with PSRAM).
+# 16 buffers of about 1.6 KB: the ESP-IDF default, above the 6 of Espressif's "memory saving" rank (37 Mbit/s TCP on an
+# ESP32-S3 with octal PSRAM) because the raw bus to the MediaNav key also goes through them. Packets beyond them wait in
+# a queue in PSRAM.
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER=y
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=16
 CONFIG_ML_MAX_PEERS=24
 CONFIG_ML_NVS_MAX_PEERS=16
 # CONFIG_ML_ENABLE_CONFIG_HTTPD is not set
