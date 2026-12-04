@@ -49,18 +49,58 @@ def test_main_pose_chaque_composant(tmp_path, monkeypatch, capsys):
     assert (tmp_path / "a" / "CMakeLists.txt").exists() and "a:" in capsys.readouterr().out
 
 
-def archive_avec(contenu):
+def archive_avec(contenu, autres=None):
     tampon = io.BytesIO()
     with zipfile.ZipFile(tampon, "w") as zf:
         zf.writestr("include/microlink_internal.h", contenu)
+        for nom, texte in (autres or {}).items():
+            zf.writestr(nom, texte)
     return tampon.getvalue()
 
 
-def test_relais_du_nas_impose_a_microlink(tmp_path):
-    donnees = archive_avec("#define ML_DERP_REGION          9\n#define ML_DERP_PORT 443\n")
+MICROLINK = {
+    "include/microlink.h": (
+        "typedef struct {\n    uint32_t vpn_ip;\n    bool online;\n"
+        "    bool direct_path;           /* true if communicating via direct UDP */\n} microlink_peer_info_t;\n"
+    ),
+    "src/microlink.c": (
+        "esp_err_t microlink_get_peer_info(const microlink_t *ml, int index, microlink_peer_info_t *info) {\n"
+        "    info->online = p->active;\n    info->direct_path = p->has_direct_path;\n    return ESP_OK;\n}\n"
+    ),
+    "src/ml_coord.c": (
+        "        if (ml->derp_home_region == 0) {\n            ml->derp_home_region = ML_DERP_REGION;\n"
+        "            if (ml->derp_home_region == 0) {\n"
+    ),
+}
+
+
+def installe_microlink(tmp_path, interne, autres):
+    donnees = archive_avec(interne, autres)
     fetch_tailnet.install("microlink", donnees, hashlib.sha256(donnees).hexdigest(), tmp_path)
-    texte = (tmp_path / "microlink" / "include" / "microlink_internal.h").read_text()
-    assert "#define ML_DERP_REGION          18\n" in texte and "ML_DERP_PORT 443" in texte
+    return {nom: (tmp_path / "microlink" / nom).read_text() for nom in ("include/microlink_internal.h", *autres)}
+
+
+def test_relais_reglable_et_relais_du_pair_expose(tmp_path):
+    interne = "#define ML_DERP_REGION          9       /* Dallas (dfw) */\n#define ML_DERP_PORT 443\n"
+    textes = installe_microlink(tmp_path, interne, MICROLINK)
+    interne = textes["include/microlink_internal.h"]
+    assert "#define ML_DERP_REGION          ml_derp_region /* microlink.h */\n" in interne and "Dallas" not in interne
+    assert "ML_DERP_PORT 443" in interne
+    entete = textes["include/microlink.h"]
+    assert "    uint16_t derp_region;" in entete.split("} microlink_peer_info_t;")[0]
+    assert "extern uint16_t ml_derp_region;" in entete
+    source = textes["src/microlink.c"]
+    assert source.startswith("uint16_t ml_derp_region = 18;")
+    assert "info->direct_path = p->has_direct_path;\n    info->derp_region = p->derp_region;\n" in source
+    # The board's relay wins over the one the control server still holds, at both places it is read.
+    coord = textes["src/ml_coord.c"]
+    assert coord.count("if (ml->derp_home_region != ML_DERP_REGION) {") == 2 and "== 0" not in coord
+
+
+def test_relais_refuse_si_microlink_a_change(tmp_path):
+    sans_relais = {**MICROLINK, "src/ml_coord.c": "        if (ml->derp_home_region == 0) {\n"}
+    with pytest.raises(SystemExit, match=r"ml_coord.c \(1 instead of 2\)"):
+        installe_microlink(tmp_path, "#define ML_DERP_REGION 9\n", sans_relais)
 
 
 def test_correctif_introuvable_refuse(tmp_path):

@@ -1,7 +1,7 @@
 /*
  * Standalone recorder: the board, alone on the OBD port, is only a buffer towards the NAS. The whole bus, unfiltered,
  * goes into the archive (archive.h: the microSD, or the internal flash as a fallback), then to the NAS, from the oldest
- * sector to the newest, as soon as a link exists: a known network preferably, the phone hotspot otherwise. Power can
+ * sector to the newest, as soon as a link exists: the strongest visible network, phone hotspot included. Power can
  * be cut at any time. The same frames, as received, go to the MediaNav key over ESP-NOW (medianav_link.h). Trips and
  * signals belong to the NAS, the live view to the key, never to the board: changing that logic does not require
  * flashing it.
@@ -205,7 +205,7 @@ static void restart_for_host(logger_t *l)
     esp_restart();
 }
 
-/* NAS settings or a firmware image received over a known Wi-Fi: same tidy stop as for a computer, capture included
+/* NAS settings or a firmware image received: same tidy stop as for a computer, capture included
  * (the NAS joins the two halves of a trip cut by a restart), then the next boot reads the settings from NVS or runs
  * the new image. */
 static void restart_for_nas(logger_t *l)

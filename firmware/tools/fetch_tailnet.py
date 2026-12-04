@@ -40,7 +40,10 @@ COMPONENTS = (
 
 
 # MicroLink opens only one DERP relay and sends everything there, including to a peer attached to another one: its
-# relay must be the NAS one. Region hard-coded in the component (9, Dallas), 18 = Paris, the NAS one.
+# relay must be the NAS one, which can change. The region hard-coded in the component (9, Dallas) becomes a variable,
+# `ml_derp_region` (18, Paris, by default), set by main/tailnet.c before microlink_init: announced to the control
+# server and used for the connection, even when the server still holds the previous one. The peer's region is exposed
+# in microlink_peer_info_t, so that the board can follow the NAS.
 #
 # wireguard_lwip sets netif->state to NULL while it reports the link up or down, and does so on every data packet
 # received. Through the DERP relay, the MicroLink task handles these packets while the tcpip thread sends (lwIP
@@ -55,7 +58,41 @@ _STATE_READ = (
 )
 # (file, pattern, replacement, expected number of occurrences)
 PATCHES = {
-    "microlink": (("include/microlink_internal.h", r"^(#define ML_DERP_REGION\s+)9\b", r"\g<1>18", 1),),
+    "microlink": (
+        (
+            "include/microlink_internal.h",
+            r"^(#define ML_DERP_REGION\s+)9\b.*$",
+            r"\g<1>ml_derp_region /* microlink.h */",
+            1,
+        ),
+        (
+            "include/microlink.h",
+            r"(\n    bool direct_path;[^\n]*\n)(\} microlink_peer_info_t;\n)",
+            "\\g<1>    uint16_t derp_region;       /* home DERP region of the peer, 0 if unknown */\n\\g<2>"
+            "\n/* DERP region announced and joined (Tailscale region id), read when the stack starts. */\n"
+            "extern uint16_t ml_derp_region;\n",
+            1,
+        ),
+        (
+            "src/microlink.c",
+            r"^(esp_err_t microlink_get_peer_info\(const microlink_t \*ml, int index, "
+            r"microlink_peer_info_t \*info\) \{)",
+            "uint16_t ml_derp_region = 18; /* Paris */\n\n\\g<1>",
+            1,
+        ),
+        (
+            "src/microlink.c",
+            r"(\n    info->direct_path = p->has_direct_path;\n)",
+            "\\g<1>    info->derp_region = p->derp_region;\n",
+            1,
+        ),
+        (
+            "src/ml_coord.c",
+            r"if \(ml->derp_home_region == 0\) \{",
+            "if (ml->derp_home_region != ML_DERP_REGION) {",
+            2,
+        ),
+    ),
     "wireguard_lwip": (
         (
             "src/wireguardif.c",

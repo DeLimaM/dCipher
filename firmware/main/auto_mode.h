@@ -22,7 +22,7 @@ typedef struct {
     size_t net_count;
     char url[96];   /* e.g. http://192.168.1.161:30131 */
     char token[80];
-    auto_network_t hotspot; /* phone hotspot: comes before net[], through Tailscale */
+    auto_network_t hotspot; /* phone hotspot: joined like net[] (tcfg_link_list), through Tailscale only */
     char ts_key[128];       /* Tailscale auth key */
     char ts_url[96];        /* the NAS on the tailnet, e.g. http://100.99.89.56:30131 */
     bool poll;      /* false (default): listen-only, nothing is transmitted on the bus */

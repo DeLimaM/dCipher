@@ -178,15 +178,36 @@ static void test_poll_ceiling(void)
 
 static void test_restart(void)
 {
-    CHECK(tcfg_restart_check("", "", "", true) == TCFG_RESTART_NONE); /* nothing received */
-    CHECK(tcfg_restart_check("aaaa", "aaaa", "", true) == TCFG_RESTART_NONE); /* already in use */
-    CHECK(tcfg_restart_check("aaaa", "aaaa", "aaaa", true) == TCFG_RESTART_NONE); /* applied after the restart */
-    CHECK(tcfg_restart_check("", "bbbb", "", true) == TCFG_RESTART_NOW); /* first settings */
-    CHECK(tcfg_restart_check("aaaa", "bbbb", "", true) == TCFG_RESTART_NOW);
-    CHECK(tcfg_restart_check("aaaa", "bbbb", "aaaa", true) == TCFG_RESTART_NOW); /* changed again since the restart */
-    CHECK(tcfg_restart_check("aaaa", "bbbb", "", false) == TCFG_RESTART_NONE); /* hotspot: at the next boot */
-    CHECK(tcfg_restart_check("aaaa", "bbbb", "bbbb", true) == TCFG_RESTART_STUCK); /* never a restart loop */
-    CHECK(tcfg_restart_check("", "bbbb", "bbbb", false) == TCFG_RESTART_STUCK);
+    CHECK(tcfg_restart_check("", "", "") == TCFG_RESTART_NONE);             /* nothing received */
+    CHECK(tcfg_restart_check("aaaa", "aaaa", "") == TCFG_RESTART_NONE);     /* already in use */
+    CHECK(tcfg_restart_check("aaaa", "aaaa", "aaaa") == TCFG_RESTART_NONE); /* applied after the restart */
+    CHECK(tcfg_restart_check("", "bbbb", "") == TCFG_RESTART_NOW);          /* first settings */
+    CHECK(tcfg_restart_check("aaaa", "bbbb", "") == TCFG_RESTART_NOW);
+    CHECK(tcfg_restart_check("aaaa", "bbbb", "aaaa") == TCFG_RESTART_NOW);  /* changed again since the restart */
+    CHECK(tcfg_restart_check("aaaa", "bbbb", "bbbb") == TCFG_RESTART_STUCK); /* never a restart loop */
+    CHECK(tcfg_restart_check("", "bbbb", "bbbb") == TCFG_RESTART_STUCK);
+}
+
+static void test_link_list(void)
+{
+    tcfg_network_t net[TN_MAX_NETWORKS] = {{"maison", "p1"}, {"", ""}, {"bureau", "p2"}};
+    tcfg_network_t hotspot = {"iPhone", "p3"};
+    const tcfg_network_t *out[TN_MAX_LINKS];
+    /* The known networks with a name, then the hotspot, last. */
+    CHECK(tcfg_link_list(net, 3, &hotspot, out) == 3);
+    CHECK(out[0] == &net[0] && out[1] == &net[2] && out[2] == &hotspot);
+    /* No tunnel (NULL) or no hotspot configured: the known networks only. */
+    CHECK(tcfg_link_list(net, 3, NULL, out) == 2);
+    tcfg_network_t unnamed = {"", "x"};
+    CHECK(tcfg_link_list(net, 3, &unnamed, out) == 2);
+    /* Same name as a known network: listed once, with the known one's password. */
+    tcfg_network_t twin = {"bureau", "other"};
+    CHECK(tcfg_link_list(net, 3, &twin, out) == 2 && out[1] == &net[2]);
+    /* Four known networks: the hotspot still has its place. */
+    tcfg_network_t full[TN_MAX_NETWORKS] = {{"a", ""}, {"b", ""}, {"c", ""}, {"d", ""}};
+    CHECK(tcfg_link_list(full, TN_MAX_NETWORKS, &hotspot, out) == TN_MAX_LINKS);
+    CHECK(out[TN_MAX_LINKS - 1] == &hotspot);
+    CHECK(tcfg_link_list(full, 0, &hotspot, out) == 1 && out[0] == &hotspot);
 }
 
 int main(void)
@@ -197,6 +218,7 @@ int main(void)
     test_merge();
     test_poll_ceiling();
     test_restart();
+    test_link_list();
     printf("%d checks, %d failure(s)\n", checks, failures);
     return failures ? 1 : 0;
 }

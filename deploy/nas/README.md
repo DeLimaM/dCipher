@@ -59,8 +59,8 @@ That network is assigned by docker to the proxy app: recreating the app may chan
    `midclt call -j filesystem.chown` to 568: without it, the file belongs to `truenas_admin` and the containers (568)
    cannot read it. **Redo after every `rsync`** to the dataset. Same for `config/board.env` (board settings,
    optional): copied from the laptop's `board.env`, the NAS ignores `INGEST_URL`, `INGEST_TOKEN`, `BENCH`, `SYNC_URL` and `SYNC_TOKEN`. Read
-   again when it changes, no redeploy needed; the board restarts to apply it on its next connection over a known Wi-Fi
-   (over the phone hotspot: at its next boot).
+   again when it changes, no redeploy needed; the board restarts to apply it on its next connection, over any
+   network.
 3. Sources (without sudo), then the image (**sudo, run by hand**). `rsync` exit code 23 on the root folder's date: no
    consequence, the user does not own it. Sources are 660 and `COPY` keeps those permissions: the Dockerfile's
    `chmod -R a+rX /app` is required (without it: `Permission denied` on `/app/definitions.yaml`, containers stopped

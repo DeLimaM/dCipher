@@ -13,10 +13,10 @@ void ota_start(void);
 /* The NAS accepted the board's token: the running image works, the bootloader keeps it from now on. */
 void ota_confirm(void);
 /* Whether the NAS serves an image that ota_check would install, without downloading it: the same decision. Called
- * when a session opens over a known Wi-Fi; the answer stays until the next ota_peek or ota_check. */
+ * when a session opens, over any network; the answer stays until the next ota_peek or ota_check. */
 bool ota_peek(ota_client_fn client_for);
 /* Image served by the NAS installed into the other slot if it is newer, complete, intact and signed with the same key.
- * Only over a known Wi-Fi, with nothing left to send and no capture (the caller checks). True if the board has to
+ * Over any network, with nothing left to send and no capture (the caller checks). True if the board has to
  * restart on it. */
 bool ota_check(ota_client_fn client_for);
 /* JSON status fields `,"ota":{…}` (`offered`: the last ota_peek found an image to install); 0 if `size` is not

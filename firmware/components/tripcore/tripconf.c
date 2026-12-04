@@ -210,12 +210,31 @@ size_t tcfg_merge_networks(tcfg_network_t *dst, size_t count, const tcfg_network
     return count;
 }
 
+size_t tcfg_link_list(const tcfg_network_t *net, size_t count, const tcfg_network_t *hotspot,
+                      const tcfg_network_t **out)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < count && n < TN_MAX_NETWORKS; i++) {
+        if (net[i].ssid[0] != '\0') {
+            out[n++] = &net[i];
+        }
+    }
+    bool listed = hotspot == NULL || hotspot->ssid[0] == '\0';
+    for (size_t i = 0; i < n && !listed; i++) {
+        listed = strcmp(out[i]->ssid, hotspot->ssid) == 0;
+    }
+    if (!listed) {
+        out[n++] = hotspot;
+    }
+    return n;
+}
+
 bool tcfg_poll_allowed(bool provisioned, tcfg_poll_t nas)
 {
     return provisioned && nas != TCFG_POLL_OFF;
 }
 
-tcfg_restart_t tcfg_restart_check(const char *applied, const char *stored, const char *retried, bool known_wifi)
+tcfg_restart_t tcfg_restart_check(const char *applied, const char *stored, const char *retried)
 {
     if (stored[0] == '\0' || strcmp(stored, applied) == 0) {
         return TCFG_RESTART_NONE;
@@ -223,5 +242,5 @@ tcfg_restart_t tcfg_restart_check(const char *applied, const char *stored, const
     if (strcmp(stored, retried) == 0) {
         return TCFG_RESTART_STUCK;
     }
-    return known_wifi ? TCFG_RESTART_NOW : TCFG_RESTART_NONE;
+    return TCFG_RESTART_NOW;
 }

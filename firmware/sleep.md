@@ -31,12 +31,12 @@ alternator and can hold the battery at about 12 V for minutes with the engine ru
 - Differences from wican-fw: the bus decides instead of the voltage; no sleep while a computer is plugged into USB;
   after six attempts without effect, the chip is put in reset and the board keeps sleeping (wican-fw restarts).
 - **Session with the NAS still busy** (`tn_hold_sleep`): while a link to the NAS holds and archive sectors remain to
-  be sent, over a known Wi-Fi or the phone hotspot, or a firmware image waits to be installed (`ota_peek` when a
-  session opens over a known Wi-Fi, docs/protocols.md), sleep waits up to 10 more minutes (`TS_HOLD_MAX_MS`), counted
+  be sent, or a firmware image waits to be installed (`ota_peek` when a session opens, docs/protocols.md), whatever
+  the network, phone hotspot included, sleep waits up to 10 more minutes (`TS_HOLD_MAX_MS`), counted
   from the start of the silence, so 15 min of silent bus at most. Once everything is sent, or the link lost, sleep
   comes at the next reading. The image only installs once the capture is over and the archive sent; installed, the
-  board restarts (`update`) and the 5 min start over. No hold for
-  an image over the hotspot, nor once it installed, refused or failed. What the limit leaves unsent goes at the next
+  board restarts (`update`) and the 5 min start over. No hold
+  for an image once it installed, refused or failed. What the limit leaves unsent goes at the next
   wake-up.
 - Same ESP32 side as wican-fw: CPU power-down in light sleep, flash and PSRAM leakage fixes, internal RTC clock, no
   automatic light sleep (`PM_ENABLE`). AW2023 LED left active, PWM at 0.

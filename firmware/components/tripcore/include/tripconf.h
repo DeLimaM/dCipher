@@ -14,8 +14,9 @@
  *   poll <0 or 1>
  *   medianav <MAC hex, 6 bytes> <secret hex, 32 bytes>   the MediaNav key the raw bus goes to over ESP-NOW
  *   end <number of wifi lines>
- * Unknown directives are ignored (added by a newer NAS). The settings are kept in NVS and take effect at the next boot:
- * received over a known Wi-Fi, the board restarts right away to apply them (tcfg_restart_check).
+ * Unknown directives are ignored (added by a newer NAS). The settings are kept in NVS and take effect at the next boot,
+ * which the board starts right away (tcfg_restart_check). The NAS keeps the hotspot apart; the board puts it in its
+ * list of networks (tcfg_link_list).
  */
 #pragma once
 
@@ -61,17 +62,22 @@ bool tcfg_parse(const char *text, size_t len, tcfg_t *out);
  * NAS entry with the same name is skipped. Returns the new count. */
 size_t tcfg_merge_networks(tcfg_network_t *dst, size_t count, const tcfg_network_t *add, size_t add_count);
 
+/* Networks the board joins (TN_MAX_LINKS at most): the known ones with a name, then the hotspot, unless it is NULL,
+ * unnamed or already listed under the same name. Points into `net` and `hotspot`. Returns the count. */
+size_t tcfg_link_list(const tcfg_network_t *net, size_t count, const tcfg_network_t *hotspot,
+                      const tcfg_network_t **out);
+
 /* Polling in effect: the provisioned value is a ceiling, the NAS can only turn it off. */
 bool tcfg_poll_allowed(bool provisioned, tcfg_poll_t nas);
 
 typedef enum {
-    TCFG_RESTART_NONE,  /* nothing waiting, or waiting for the next boot (connection over the hotspot) */
+    TCFG_RESTART_NONE,  /* nothing waiting */
     TCFG_RESTART_NOW,   /* restart to apply the settings kept in NVS */
     TCFG_RESTART_STUCK, /* the previous boot already restarted for these settings and they are still not applied */
 } tcfg_restart_t;
 
 /* After reading the NAS settings, on each connection. `applied`: etag in use since this boot (empty: provisioning
- * only); `stored`: etag kept in NVS; `retried`: etag the previous boot restarted for (empty if it did not);
- * `known_wifi`: connection over a known Wi-Fi rather than the hotspot. Never twice in a row for the same etag, so that
- * settings that cannot be read back from NVS do not restart the board on every connection. */
-tcfg_restart_t tcfg_restart_check(const char *applied, const char *stored, const char *retried, bool known_wifi);
+ * only); `stored`: etag kept in NVS; `retried`: etag the previous boot restarted for (empty if it did not). Never twice
+ * in a row for the same etag, so that settings that cannot be read back from NVS do not restart the board on every
+ * connection. */
+tcfg_restart_t tcfg_restart_check(const char *applied, const char *stored, const char *retried);

@@ -63,21 +63,22 @@ state of the cable (3 s absent, then 1 s present): no restart loop.
 
 ## Upload
 
-- Networks: a **phone hotspot** (`HOTSPOT_SSID`) and up to 4 known Wi-Fi networks, the strongest one joined. **A known
-  network comes before the hotspot**, which is only used as a fallback. Both send the same thing: everything waiting
-  in the archive, whatever its age.
+- Networks: up to 4 known Wi-Fi networks and a **phone hotspot** (`HOTSPOT_SSID`), in **one list**
+  (`tcfg_link_list`): apart from its name, the hotspot is a network like the others. The strongest visible one is
+  joined, and every network sends the same thing: everything waiting in the archive, whatever its age, the firmware
+  image and the settings included. The hotspot enters the list only with Tailscale set up.
 - **Always through Tailscale** (MicroLink, `main/tailnet.c`): on a known Wi-Fi as on the hotspot, the board reaches
   the NAS at its tailnet address (`TS_URL`), so a known network need not share the NAS's LAN. The provisioned
   `INGEST_URL` is only used, directly, by a board without Tailscale settings or built without MicroLink; a tunnel that
   fails never falls back to it.
-- A session over a known network that fails (Wi-Fi, tunnel or NAS) sets known networks aside for 10 min
-  (`TN_KNOWN_RETRY_MS`): the hotspot takes over meanwhile, instead of the same network being joined again at every
-  scan.
+- A session that fails (Wi-Fi, tunnel or NAS) sets that network alone aside for 2 min (`TN_RETRY_MS`): another one
+  takes over meanwhile, instead of the same network being joined again at every scan, and the network comes back
+  before sleep (5 min of silent bus), for a second attempt in the same stop.
 - Scan when there is a reason to connect (capture in progress or to send, status to report, time to get): every 30 s,
-  and immediately when a capture closes. Hotspot configured and capture in progress: every 5 s during the first
-  3 minutes of the capture (a hotspot is only visible briefly), then every 15 s. Connected to the hotspot, the board
-  looks for a known network every 30 s and joins it as soon as it appears, capture in progress or not (arriving
-  home), unless known networks are set aside.
+  and immediately when a capture closes. Capture in progress: every 5 s during the first 3 minutes of the capture (a
+  phone hotspot is only visible briefly), then every 15 s. A scan that sees no network of the list, during a capture,
+  is followed by one probe naming a network not seen, each in turn (`tn_probe_next`): an iPhone may only answer a
+  probe that names it. A link stays open as long as it holds: no switch to a stronger network meanwhile.
 - **No scan at all while the MediaNav key acknowledges the raw bus** (`medianav_link.h`, NAS setting `medianav`): a
   scan leaves the radio's channel for seconds. A link already open stays open; once the key is off (ignition off),
   the scans above resume and the archive goes to the NAS. A trip without any connection is dated by the NAS from the
@@ -94,8 +95,12 @@ state of the cable (3 s absent, then 1 s present): no restart loop.
   Addresses are translated with the ELF of the same build:
   `xtensa-esp32s3-elf-addr2line -pfiaC -e slcan_bridge.elf <addresses>`.
 - MicroLink: ordinary sockets fail with `EHOSTUNREACH` until the tunnel is up, hence `tailnet_wake`. MicroLink only
-  opens one DERP relay, hard-coded: `tools/fetch_tailnet.py` forces the NAS's one. Its identity is kept in NVS
-  (namespaces `microlink`, `ml_peers`). The same script patches `wireguard_lwip`: over the DERP relay, the MicroLink
+  opens one DERP relay and sends everything through it: it must be the NAS's, which the NAS picks and may change.
+  `tools/fetch_tailnet.py` turns MicroLink's hard-coded region into a variable and exposes each peer's region;
+  `main/tailnet.c` starts on the region kept in NVS (namespace `tailnet`, key `derp`; 18, Paris, by default). Once
+  the NAS's region is known and differs (`tn_relay_follow`), the board keeps it, and if the tunnel failed, starts
+  again on it once, within the same session. The status gives the region in use (`relay`), the error of a failed
+  tunnel both regions (`relay <board>/<NAS>`). Its identity is kept in NVS (namespaces `microlink`, `ml_peers`). The same script patches `wireguard_lwip`: over the DERP relay, the MicroLink
   task that processes received packets reset `netif->state` to NULL while the tcpip thread was sending (lwIP without
   core locking), causing a `LoadProhibited` crash during uploads. The link is now only reported on a real change, and
   sending drops the packet if the state is NULL (TCP retransmits it). After changing these patches: rerun
@@ -110,11 +115,10 @@ Two layers, so that the firmware does not change when a network, the hotspot or 
 - **NAS settings** (`GET /api/config?format=text`, `main/nas_config.c`, format and keys: `../docs/protocols.md`):
   extra known networks (after the provisioned ones, four in all, a provisioned name never replaced), hotspot and
   Tailscale (replace the provisioned ones), `poll 0` (turns polling off). Read on every connection (`If-None-Match`),
-  checked by `tcfg_parse`, kept in NVS (`config` key) and applied at boot, before the first connection. Received
-  over a **known Wi-Fi**, new settings restart the board right away (`settings_restart_due`, `restart_for_settings`):
-  the upload is skipped, a capture in progress is closed like for a computer (last sector written, CAN closed), and
-  both resume after the restart; the NAS joins the two halves of the trip. Received over the hotspot, they wait for
-  the next boot (every wake-up from sleep is one), so as not to cut a trip on the road. Never two restarts in a row for
+  checked by `tcfg_parse`, kept in NVS (`config` key) and applied at boot, before the first connection. New settings
+  restart the board right away, over any network (`settings_restart_due`, `restart_for_settings`): the upload is
+  skipped, a capture in progress is closed like for a computer (last sector written, CAN closed), and both resume
+  after the restart; the NAS joins the two halves of the trip. Never two restarts in a row for
   the same settings: the etag goes into RTC memory (`reset_info_mark_settings`), and settings still not applied after
   their restart are reported (`last_error`) instead of restarting again.
 - **Polling**: the provisioned `POLL` is a ceiling. The NAS can turn it off, never on: transmitting on the bus stays a
@@ -151,7 +155,7 @@ RGB LED, the colour also says where the data stands: `led.md`.
 The bootstrap (previous section). From `~/.config/voiture-ecu/board.env`: Wi-Fi (`WIFI_SSID`, extra networks `WIFI_SSID_1` to `_3`), NAS (`INGEST_URL`,
 `INGEST_TOKEN`), hotspot (`HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL`), `POLL`, `BENCH`. `--flash` writes the
 image to the NVS partition (0x9000) only: archive kept, NAS polling list and settings erased (fetched again on the next
-connection, then applied by a restart if it is a known Wi-Fi),
+connection, then applied by a restart),
 MicroLink identity erased (the board registers again, hence a reusable, pre-approved Tailscale key). Without
 provisioning, the board records but sends nothing and does not poll.
 
@@ -163,7 +167,7 @@ PATH=$HOME/.espressif/python_env/idf6.0_py3.12_env/bin:$PATH python firmware/too
 provisioned on the OBD port, ignition off.
 
 Hotspot components: `.venv/bin/python firmware/tools/fetch_tailnet.py` (pinned versions, hashes checked, in
-`~/.cache/voiture-ecu/third_party/`). Without them, the firmware still builds, uploading directly to `INGEST_URL` over known Wi-Fi only. After
+`~/.cache/voiture-ecu/third_party/`). Without them, the firmware still builds, uploading directly to `INGEST_URL` over known Wi-Fi only (the hotspot is left out). After
 changing `sdkconfig.defaults`: `rm ~/.cache/voiture-ecu/firmware-build-wican/sdkconfig`, otherwise it is ignored. Flashing
 only writes 0x0, 0x8000 and 0x10000: neither NVS nor archive.
 
