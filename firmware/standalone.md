@@ -155,7 +155,7 @@ RGB LED, the colour also says where the data stands: `led.md`.
 The bootstrap (previous section). From `~/.config/voiture-ecu/board.env`: Wi-Fi (`WIFI_SSID`, extra networks `WIFI_SSID_1` to `_3`), NAS (`INGEST_URL`,
 `INGEST_TOKEN`), hotspot (`HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL`), `POLL`, `BENCH`. `--flash` writes the
 image to the NVS partition (0x9000) only: archive kept, NAS polling list and settings erased (fetched again on the next
-connection, then applied by a restart if it is a known Wi-Fi),
+connection, then applied by a restart),
 MicroLink identity erased (the board registers again, hence a reusable, pre-approved Tailscale key). Without
 provisioning, the board records but sends nothing and does not poll.
 
@@ -167,7 +167,7 @@ PATH=$HOME/.espressif/python_env/idf6.0_py3.12_env/bin:$PATH python firmware/too
 provisioned on the OBD port, ignition off.
 
 Hotspot components: `.venv/bin/python firmware/tools/fetch_tailnet.py` (pinned versions, hashes checked, in
-`~/.cache/voiture-ecu/third_party/`). Without them, the firmware still builds, uploading directly to `INGEST_URL` over known Wi-Fi only. After
+`~/.cache/voiture-ecu/third_party/`). Without them, the firmware still builds, uploading directly to `INGEST_URL` over known Wi-Fi only (the hotspot is left out). After
 changing `sdkconfig.defaults`: `rm ~/.cache/voiture-ecu/firmware-build-wican/sdkconfig`, otherwise it is ignored. Flashing
 only writes 0x0, 0x8000 and 0x10000: neither NVS nor archive.
 

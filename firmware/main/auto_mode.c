@@ -205,7 +205,7 @@ static void restart_for_host(logger_t *l)
     esp_restart();
 }
 
-/* NAS settings or a firmware image received over a known Wi-Fi: same tidy stop as for a computer, capture included
+/* NAS settings or a firmware image received: same tidy stop as for a computer, capture included
  * (the NAS joins the two halves of a trip cut by a restart), then the next boot reads the settings from NVS or runs
  * the new image. */
 static void restart_for_nas(logger_t *l)

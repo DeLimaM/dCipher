@@ -9,7 +9,7 @@
  * - the image the bootloader rolled back is never installed again, whatever the NAS keeps serving;
  * - a crash while installing puts that version aside until the next power-on: the mark is in RTC memory, kept
  *   across restarts and sleep, lost when power goes;
- * - an image to install, seen when a session opens over a known Wi-Fi (ota_peek), holds sleep back while that link
+ * - an image to install, seen when a session opens, over any network (ota_peek), holds sleep back while that link
  *   lasts (sleep_mode_hold), up to the limit in tripsleep.h: the installation itself waits for the end of the
  *   capture and of the upload.
  */
