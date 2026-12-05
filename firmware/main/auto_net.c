@@ -61,7 +61,7 @@ static bool s_plan_from_nas; /* list received from the NAS or confirmed by it (3
  * any task and possibly with the flash cache off, read by the network task. */
 static th_t s_heap;
 static const char *s_ssid = ""; /* network of the connection in progress (status field `ssid`) */
-static bool s_status_sent;      /* the NAS accepted a status since boot; network task only */
+static bool s_status_posted;    /* a status reached the NAS since boot, whatever its answer; network task only */
 static uint32_t s_refused, s_refused_size, s_refused_caps;
 static const char *volatile s_refused_in;
 
@@ -160,8 +160,20 @@ static bool wifi_connect(const auto_network_t *net)
 
 /* -------------------------------------------------------------- HTTP ---- */
 
+/* The network rule (tn_net_allowed) applied to the board as it is now. */
+static bool net_allowed_now(void)
+{
+    tn_inputs_t in = {.capturing = am_capturing, .key_present = medianav_link_present()};
+    return tn_net_allowed(&in);
+}
+
+/* Every request to the NAS goes through here: none once a capture has started (tn_net_allowed), NULL as for a
+ * client that could not be made. */
 static esp_http_client_handle_t client_for(const char *path, esp_http_client_method_t method)
 {
+    if (!net_allowed_now()) {
+        return NULL;
+    }
     char url[256];
     snprintf(url, sizeof(url), "%s%s", am_cfg.ts_url, path);
     esp_http_client_config_t hc = {.url = url, .method = method, .timeout_ms = 15000};
@@ -391,8 +403,9 @@ static void fetch_config(void)
     snprintf(s_config_stored, sizeof(s_config_stored), "%s", cfg.etag);
 }
 
-/* Settings kept in NVS but not in use: the board restarts to apply them, without waiting for the end of the capture or
- * of the upload (both resume after the restart). True if the restart is requested. */
+/* Settings kept in NVS but not in use: the board restarts to apply them, without waiting for the end of the upload
+ * (it resumes after the restart); the recorder holds the restart while a capture runs. True if the restart is
+ * requested. */
 static bool settings_restart_due(void)
 {
     switch (tcfg_restart_check(am_cfg.config_etag, s_config_stored, reset_info_settings_etag())) {
@@ -462,21 +475,16 @@ static void post_status(const char *progress)
     }
     esp_http_client_set_header(c, "Content-Type", "application/json");
     esp_http_client_set_post_field(c, body, n < (int)sizeof(body) ? n : (int)sizeof(body) - 1);
-    if (esp_http_client_perform(c) == ESP_OK && esp_http_client_get_status_code(c) == 200) {
-        ota_confirm(); /* the NAS accepted the token: this image works */
-        s_status_sent = true;
+    if (esp_http_client_perform(c) == ESP_OK) {
+        s_status_posted = true;
+        if (esp_http_client_get_status_code(c) == 200) {
+            ota_confirm(); /* the NAS accepted the token: this image works */
+        }
     }
     esp_http_client_cleanup(c);
 }
 
 /* ------------------------------------------------------------------------------------------- connection ---- */
-
-/* The network rule (tn_net_allowed) applied to the board as it is now. */
-static bool net_allowed_now(void)
-{
-    tn_inputs_t in = {.capturing = am_capturing, .key_present = medianav_link_present()};
-    return tn_net_allowed(&in);
-}
 
 /* While the link holds and no capture runs: the archive, from the oldest sector to the newest. True if the link did
  * not fail. */
@@ -510,7 +518,7 @@ static bool drain(bool image_waiting)
             status_led_net(TN_LED_SYNCED); /* without waiting for the end of the connection */
             post_status("");
             /* Nothing to send, no capture: a firmware image. */
-            if (ota_check(client_for, net_allowed_now)) {
+            if (net_allowed_now() && ota_check(client_for, net_allowed_now)) {
                 atomic_store(&am_update_restart, true);
             }
             if (net_allowed_now()) {
@@ -627,7 +635,7 @@ static void net_task(void *arg)
             continue;
         }
         if (link_session(s_links[best])) {
-            status_due = status_due && !s_status_sent; /* a capture may have cut the session before any status */
+            status_due = tn_status_still_due(status_due, s_status_posted);
         } else {
             s_retry_at[best] = am_now_ms() + TN_RETRY_MS;
         }

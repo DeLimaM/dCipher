@@ -346,9 +346,8 @@ static void logger_task(void *arg)
         if (tn_host_switch_due(&host, usb_serial_jtag_is_connected(), t)) {
             restart_for_host(&l);
         }
-        /* Not during a capture: the restart waits for it to close. Parking: the wake-up restarts the board anyway. */
-        if ((atomic_load(&am_settings_restart) || atomic_load(&am_update_restart)) && !atomic_load(&am_park) &&
-            !am_capturing) {
+        if (tn_restart_now(atomic_load(&am_settings_restart) || atomic_load(&am_update_restart), atomic_load(&am_park),
+                           am_capturing)) {
             restart_for_nas();
         }
         if (atomic_load(&am_park)) {

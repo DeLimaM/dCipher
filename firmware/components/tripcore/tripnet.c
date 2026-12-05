@@ -68,6 +68,16 @@ bool tn_hold_sleep(bool image_waiting, uint32_t unsent)
     return unsent > 0 || image_waiting;
 }
 
+bool tn_status_still_due(bool due, bool status_posted)
+{
+    return due && !status_posted;
+}
+
+bool tn_restart_now(bool requested, bool parking, bool capturing)
+{
+    return requested && !parking && !capturing;
+}
+
 void tn_scan_done(tn_t *n, uint64_t now_ms)
 {
     n->scanned = true;

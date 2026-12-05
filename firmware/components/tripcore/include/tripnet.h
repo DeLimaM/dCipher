@@ -58,6 +58,12 @@ bool tn_wants_connection(const tn_inputs_t *in);
 bool tn_net_allowed(const tn_inputs_t *in);
 /* A reason to connect, the network allowed, and TN_SCAN_INTERVAL_MS since the last scan (or a scan requested). */
 bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms);
+/* Whether the boot status is still to be sent after a session: until one has reached the NAS, whatever its answer
+ * (a NAS that refuses it would otherwise be joined again every scan). A session cut by a capture may have sent none. */
+bool tn_status_still_due(bool due, bool status_posted);
+/* Restart asked by the NAS (new settings or a new image): never during a capture, which it would cut; not when the
+ * board is going to sleep either, the wake-up restarts it anyway. */
+bool tn_restart_now(bool requested, bool parking, bool capturing);
 void tn_scan_done(tn_t *n, uint64_t now_ms);
 /* Sleep held back while a session with the NAS lasts (ts_hold, tripsleep.h): archive sectors left to send, or a
  * firmware image waiting to be installed. */

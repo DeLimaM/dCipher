@@ -202,6 +202,15 @@ static void test_net_decisions(void)
     CHECK(!tn_scan_due(&n, &key, 1001) && !tn_scan_due(&n, &key, 1000000));
     key.key_present = false; /* the key went off with the ignition: back to the usual scans */
     CHECK(tn_scan_due(&n, &key, 1001));
+
+    /* Boot status: due until one reached the NAS, whatever its answer; a session cut by a capture keeps it due. */
+    CHECK(tn_status_still_due(true, false) && !tn_status_still_due(true, true));
+    CHECK(!tn_status_still_due(false, false) && !tn_status_still_due(false, true));
+
+    /* Restart asked by the NAS: held during a capture and when going to sleep, done once neither holds. */
+    CHECK(tn_restart_now(true, false, false));
+    CHECK(!tn_restart_now(true, false, true) && !tn_restart_now(true, true, false) && !tn_restart_now(true, true, true));
+    CHECK(!tn_restart_now(false, false, false) && !tn_restart_now(false, false, true));
 }
 static void test_parse_time(void)
 {

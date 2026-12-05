@@ -121,14 +121,16 @@ static bool fetch_manifest(ota_client_fn client_for, tota_manifest_t *m)
     return true;
 }
 
-/* Downloads the image into `part`; true if complete, with the manifest's size and hash, and accepted by esp_ota_end. */
-/* False if the image is not installed; `*stopped`: because `go_on` said so, not because of the image or the link. */
+/* Downloads the image into `part`; true if complete, with the manifest's size and hash, and accepted by esp_ota_end.
+ * `*stopped`: false returned because `go_on` said so, not because of the image or the link. */
 static bool download(ota_client_fn client_for, ota_continue_fn go_on, const tota_manifest_t *m,
                      const esp_partition_t *part, bool *stopped)
 {
-    *stopped = false;
-    esp_http_client_handle_t c = client_for("/api/firmware/image", HTTP_METHOD_GET);
+    /* Asked again after the manifest, before the slot is erased (seconds of flash work). */
+    esp_http_client_handle_t c = go_on() ? client_for("/api/firmware/image", HTTP_METHOD_GET) : NULL;
     if (c == NULL) {
+        *stopped = !go_on();
+        s_last = *stopped ? "download stopped (network not allowed)" : "download failed";
         return false;
     }
     esp_http_client_set_timeout_ms(c, OTA_HTTP_TIMEOUT_MS);
@@ -136,6 +138,7 @@ static bool download(ota_client_fn client_for, ota_continue_fn go_on, const tota
     psa_hash_operation_t hash = PSA_HASH_OPERATION_INIT;
     uint32_t received = 0;
     /* The slot is erased (seconds) before the request: nothing waits on an open connection meanwhile. */
+    *stopped = false;
     bool ok = esp_ota_begin(part, m->size, &ota) == ESP_OK && psa_hash_setup(&hash, PSA_ALG_SHA_256) == PSA_SUCCESS &&
               esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) == (int64_t)m->size &&
               esp_http_client_get_status_code(c) == 200;
@@ -158,7 +161,7 @@ static bool download(ota_client_fn client_for, ota_continue_fn go_on, const tota
          memcmp(digest, m->sha256, sizeof(digest)) == 0;
     psa_hash_abort(&hash);
     if (!ok) {
-        s_last = *stopped ? "download stopped by a capture" : "download failed";
+        s_last = *stopped ? "download stopped (network not allowed)" : "download failed";
         if (ota != 0) {
             esp_ota_abort(ota);
         }

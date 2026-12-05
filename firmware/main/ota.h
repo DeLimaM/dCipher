@@ -18,8 +18,8 @@ void ota_confirm(void);
  * when a session opens, over any network; the answer stays until the next ota_peek or ota_check. */
 bool ota_peek(ota_client_fn client_for);
 /* Image served by the NAS installed into the other slot if it is newer, complete, intact and signed with the same key.
- * Over any network, with nothing left to send and no capture (the caller checks). A download that `go_on` stops is
- * dropped and tried again at the next connection. True if the board has to restart on it. */
+ * Over any network, with nothing left to send and no capture (the caller checks). A download that `go_on` stops (capture, MediaNav
+ * key) is dropped and tried again at the next connection. True if the board has to restart on it. */
 bool ota_check(ota_client_fn client_for, ota_continue_fn go_on);
 /* JSON status fields `,"ota":{…}` (`offered`: the last ota_peek found an image to install); 0 if `size` is not
  * enough. */
