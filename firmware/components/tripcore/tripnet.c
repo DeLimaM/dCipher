@@ -47,28 +47,35 @@ void tn_init(tn_t *n)
 
 bool tn_wants_connection(const tn_inputs_t *in)
 {
-    return in->configured && (in->capturing || in->unsent > 0 || in->status_due || !in->time_known);
+    return in->configured && (in->unsent > 0 || in->status_due || !in->time_known);
+}
+
+bool tn_net_allowed(const tn_inputs_t *in)
+{
+    return !in->capturing && !in->key_present;
 }
 
 bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms)
 {
-    if (!tn_wants_connection(in) || in->key_present) {
+    if (!tn_wants_connection(in) || !tn_net_allowed(in)) {
         return false;
     }
-    return !n->scanned || now_ms - n->last_scan_ms >= tn_scan_interval(in);
-}
-
-uint32_t tn_scan_interval(const tn_inputs_t *in)
-{
-    if (in->capturing) {
-        return in->capture_elapsed_ms < TN_FAST_WINDOW_MS ? TN_SCAN_FAST_MS : TN_SCAN_TRIP_MS;
-    }
-    return TN_SCAN_INTERVAL_MS;
+    return !n->scanned || now_ms - n->last_scan_ms >= TN_SCAN_INTERVAL_MS;
 }
 
 bool tn_hold_sleep(bool image_waiting, uint32_t unsent)
 {
     return unsent > 0 || image_waiting;
+}
+
+bool tn_status_still_due(bool due, bool status_posted)
+{
+    return due && !status_posted;
+}
+
+bool tn_restart_now(bool requested, bool parking, bool capturing)
+{
+    return requested && !parking && !capturing;
 }
 
 void tn_scan_done(tn_t *n, uint64_t now_ms)

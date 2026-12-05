@@ -118,7 +118,8 @@ opens the details. `boardstatus.py` decides everything, `board.js` displays it (
 catch-up in progress, live, alert (archive failure, write errors, sectors overwritten before upload, lost records,
 bus-off, lost frames), sectors waiting, everything sent. `last_error` alone does not raise an alert: the board keeps its
 last error even after a successful upload. During a catch-up, the board sends `state: "uploading"`, `upload_done`,
-`upload_total` (in sectors, shown in MB); up to date during a capture, `state: "live"`. With no message for 2 min, the
+`upload_total` (in sectors, shown in MB). The board connects only outside a capture and never sends `state: "live"`,
+which the NAS still shows if it receives it. With no message for 2 min, the
 upload is no longer shown as in progress. The details also show the archive storage, the origin of the polling list
 (NAS or firmware), and the reason for the last restart (`reset`, alert for a fault: crash, brownout, watchdog), with the
 cause and the call stack of a crash. Each new `boot` appends a line to `status/boots.jsonl` (`received`, `boot`,

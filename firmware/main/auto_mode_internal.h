@@ -14,7 +14,8 @@
 extern auto_config_t am_cfg;
 /* Sleep (auto_mode_park): each task stops by itself at a safe point, outside the archive lock. */
 extern atomic_bool am_park, am_net_parked;
-/* New NAS settings to apply: raised by the network task, the recorder restarts the board (restart_for_settings). */
+/* New NAS settings to apply: raised by the network task, the recorder restarts the board once no capture runs
+ * (restart_for_nas). */
 extern atomic_bool am_settings_restart;
 extern atomic_bool am_update_restart; /* an image received over the air waits for the restart */
 extern char am_settings_restart_etag[TCFG_ETAG_SIZE]; /* written before am_settings_restart is raised */
@@ -23,7 +24,6 @@ extern volatile bool am_capturing;
 extern atomic_bool am_capture_closed;
 extern atomic_bool am_time_known;
 extern uint64_t am_time_offset_ms; /* written only once, before am_time_known */
-extern atomic_uint am_capture_started_ms;
 
 /* Counters sent to the NAS with the board status (no console on this setup). */
 typedef struct {

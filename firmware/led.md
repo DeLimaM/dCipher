@@ -8,7 +8,7 @@ what the board is doing.
 | Colour | The data… |
 |---|---|
 | Solid blue | slcan bridge (computer plugged in): no recorder; turns to the recorder colours within 3 s of unplugging |
-| Green | everything is on the NAS (nothing waiting, or streaming during a capture); also when no network is configured |
+| Green | everything is on the NAS (nothing waiting); also when no network is configured |
 | Magenta | data is waiting for the NAS |
 | Solid red | archive unavailable (neither microSD nor internal memory): nothing is recorded |
 

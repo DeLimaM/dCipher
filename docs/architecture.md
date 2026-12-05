@@ -550,7 +550,7 @@ flowchart TB
     end
 
     subgraph NET["net_task: core 0, priority 4"]
-        SCAN["Scan<br/>every 30 s, 5 s at the start of a capture"] --> PICK["Strongest network of the list,<br/>hotspot included;<br/>Tailscale on all"]
+        SCAN["Scan<br/>every 30 s, never during a capture"] --> PICK["Strongest network of the list,<br/>hotspot included;<br/>Tailscale on all"]
         PICK --> SESSION["Time, polling list,<br/>archive oldest first, status"]
     end
 

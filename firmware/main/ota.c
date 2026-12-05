@@ -121,11 +121,17 @@ static bool fetch_manifest(ota_client_fn client_for, tota_manifest_t *m)
     return true;
 }
 
-/* Downloads the image into `part`; true if complete, with the manifest's size and hash, and accepted by esp_ota_end. */
-static bool download(ota_client_fn client_for, const tota_manifest_t *m, const esp_partition_t *part)
+/* Downloads the image into `part`; true if complete, with the manifest's size and hash, and accepted by esp_ota_end.
+ * `*stopped`: false returned because `go_on` said so, not because of the image or the link. */
+static bool download(ota_client_fn client_for, ota_continue_fn go_on, const tota_manifest_t *m,
+                     const esp_partition_t *part, bool *stopped)
 {
-    esp_http_client_handle_t c = client_for("/api/firmware/image", HTTP_METHOD_GET);
+    /* Asked again after the manifest, before the slot is erased (seconds of flash work), and after it. */
+    bool allowed = go_on();
+    esp_http_client_handle_t c = allowed ? client_for("/api/firmware/image", HTTP_METHOD_GET) : NULL;
     if (c == NULL) {
+        *stopped = !allowed || !go_on(); /* client_for refuses too once the network is no longer allowed */
+        s_last = *stopped ? "download stopped (network not allowed)" : "download failed";
         return false;
     }
     esp_http_client_set_timeout_ms(c, OTA_HTTP_TIMEOUT_MS);
@@ -133,10 +139,16 @@ static bool download(ota_client_fn client_for, const tota_manifest_t *m, const e
     psa_hash_operation_t hash = PSA_HASH_OPERATION_INIT;
     uint32_t received = 0;
     /* The slot is erased (seconds) before the request: nothing waits on an open connection meanwhile. */
-    bool ok = esp_ota_begin(part, m->size, &ota) == ESP_OK && psa_hash_setup(&hash, PSA_ALG_SHA_256) == PSA_SUCCESS &&
-              esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) == (int64_t)m->size &&
-              esp_http_client_get_status_code(c) == 200;
+    bool ok = esp_ota_begin(part, m->size, &ota) == ESP_OK && psa_hash_setup(&hash, PSA_ALG_SHA_256) == PSA_SUCCESS;
+    *stopped = ok && !go_on();
+    ok = ok && !*stopped && esp_http_client_open(c, 0) == ESP_OK &&
+         esp_http_client_fetch_headers(c) == (int64_t)m->size && esp_http_client_get_status_code(c) == 200;
     while (ok && received < m->size) {
+        if (!go_on()) {
+            *stopped = true;
+            ok = false;
+            break;
+        }
         int got = esp_http_client_read(c, (char *)s_buf, sizeof(s_buf));
         ok = got > 0 && received + (uint32_t)got <= m->size &&
              psa_hash_update(&hash, s_buf, (size_t)got) == PSA_SUCCESS && esp_ota_write(ota, s_buf, (size_t)got) == ESP_OK;
@@ -149,8 +161,10 @@ static bool download(ota_client_fn client_for, const tota_manifest_t *m, const e
     ok = ok && psa_hash_finish(&hash, digest, sizeof(digest), &digest_len) == PSA_SUCCESS &&
          memcmp(digest, m->sha256, sizeof(digest)) == 0;
     psa_hash_abort(&hash);
+    /* A request that failed once the network was no longer allowed is not held against the image. */
+    *stopped = *stopped || (!ok && !go_on());
     if (!ok) {
-        s_last = "download failed";
+        s_last = *stopped ? "download stopped (network not allowed)" : "download failed";
         if (ota != 0) {
             esp_ota_abort(ota);
         }
@@ -192,7 +206,7 @@ bool ota_peek(ota_client_fn client_for)
     return s_offer;
 }
 
-bool ota_check(ota_client_fn client_for)
+bool ota_check(ota_client_fn client_for, ota_continue_fn go_on)
 {
     tota_manifest_t m;
     const esp_partition_t *part;
@@ -202,10 +216,13 @@ bool ota_check(ota_client_fn client_for)
     }
     snprintf(s_attempt, sizeof(s_attempt), "%s", m.version);
     s_attempt_magic = ATTEMPT_MAGIC;
-    bool installed = download(client_for, &m, part) && esp_ota_set_boot_partition(part) == ESP_OK;
+    bool stopped = false;
+    bool installed = download(client_for, go_on, &m, part, &stopped) && esp_ota_set_boot_partition(part) == ESP_OK;
     s_attempt_magic = 0;
     if (!installed) {
-        snprintf(s_failed, sizeof(s_failed), "%s", m.version);
+        if (!stopped) {
+            snprintf(s_failed, sizeof(s_failed), "%s", m.version); /* not tried again before a boot */
+        }
         return false;
     }
     s_last = "installed";
