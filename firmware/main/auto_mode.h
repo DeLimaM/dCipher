@@ -26,7 +26,6 @@ typedef struct {
     char ts_key[128];       /* Tailscale auth key */
     char ts_url[96];        /* the NAS on the tailnet, e.g. http://100.99.89.56:30131 */
     bool poll;      /* false (default): listen-only, nothing is transmitted on the bus */
-    bool bench;     /* simulated trip, CAN never opened: to exercise flash, Wi-Fi and upload on the bench */
     char config_etag[TCFG_ETAG_SIZE]; /* NAS settings applied at this boot, empty if none */
     bool has_medianav;                /* the MediaNav key the raw bus goes to (medianav_link.h), NAS settings only */
     uint8_t medianav_mac[TCFG_MAC_SIZE];
@@ -34,9 +33,9 @@ typedef struct {
 } auto_config_t;
 
 void auto_config_load(auto_config_t *cfg);
-/* watch_host: a computer plugged in along the way (tn_host_switch_due) closes the capture and restarts the board,
- * which then picks the slcan bridge. host_armed: false if this boot already follows a switch the bridge missed. */
-void auto_mode_start(const auto_config_t *cfg, bool watch_host, bool host_armed);
+/* A computer plugged in along the way (tn_host_switch_due) closes the capture and restarts the board, which then picks
+ * the slcan bridge. host_armed: false if this boot already follows a switch the bridge missed. */
+void auto_mode_start(const auto_config_t *cfg, bool host_armed);
 /* Before sleep (sleep_mode.c): capture closed and written, CAN closed, LED off, Wi-Fi off, tasks stopped. */
 void auto_mode_park(void);
 /* Once at boot: true if the board just restarted for a computer. The mark is cleared. */

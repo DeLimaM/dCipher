@@ -200,12 +200,11 @@ void app_main(void)
     usb_serial_jtag_ll_disable_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_OUT_RECV_PKT);
     portEXIT_CRITICAL(&s_usb_mux);
 
-    /* Settings read first: bench mode forces the recorder even when plugged into a computer. */
     auto_config_t cfg;
     auto_config_load(&cfg);
     bool host_retried = auto_host_restart_marked();
     bool host = false;
-    for (int waited = 0; waited < USB_DETECT_MS && !cfg.bench; waited += 50) {
+    for (int waited = 0; waited < USB_DETECT_MS; waited += 50) {
         if (usb_serial_jtag_is_connected()) {
             host = true;
             break;
@@ -213,10 +212,10 @@ void app_main(void)
         vTaskDelay(pdMS_TO_TICKS(50));
     }
     if (!host) {
-        /* Computer plugged in later: switch to bridge by restarting, except on the bench (it forces the recorder, that
-         * would be a loop). After a failed switch, it must be unplugged first (TN_HOST_REARM_MS). */
+        /* Computer plugged in later: switch to bridge by restarting. After a failed switch, it must be unplugged
+         * first (TN_HOST_REARM_MS). */
         cpu_load_start();
-        auto_mode_start(&cfg, !cfg.bench, !host_retried);
+        auto_mode_start(&cfg, !host_retried);
         sleep_mode_start(auto_mode_park);
         return;
     }

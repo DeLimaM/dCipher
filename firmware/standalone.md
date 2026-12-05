@@ -12,8 +12,7 @@ At boot (`app_main`): **computer detected on USB** within 1.5 s (SOF frames) →
 terminal block, USB charger, WiCAN's OBD port) → recorder. The two never use CAN at the same time.
 
 A computer plugged in during recording, present for 1 s without interruption (`tn_host_switch_due`), closes the
-capture (RAM sector written), closes CAN and restarts the board, which then picks the bridge. Not with `BENCH=1` (that
-would loop). Marker in RTC memory: if the bridge does not find the computer again after that restart, the board goes
+capture (RAM sector written), closes CAN and restarts the board, which then picks the bridge. Marker in RTC memory: if the bridge does not find the computer again after that restart, the board goes
 back to standalone and only switches again after being unplugged for at least 5 s (`TN_HOST_REARM_MS`) followed by a
 new plug-in: never a restart loop. A USB charger sends no SOF: no effect. Asleep, USB does not wake the board
 (`sleep.md`).
@@ -153,7 +152,7 @@ RGB LED, the colour also says where the data stands: `led.md`.
 ## Provisioning (`tools/provision.py`)
 
 The bootstrap (previous section). From `~/.config/voiture-ecu/board.env`: Wi-Fi (`WIFI_SSID`, extra networks `WIFI_SSID_1` to `_3`), NAS (`INGEST_URL`,
-`INGEST_TOKEN`), hotspot (`HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL`), `POLL`, `BENCH`. `--flash` writes the
+`INGEST_TOKEN`), hotspot (`HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL`), `POLL`. `--flash` writes the
 image to the NVS partition (0x9000) only: archive kept, NAS polling list and settings erased (fetched again on the next
 connection, then applied by a restart),
 MicroLink identity erased (the board registers again, hence a reusable, pre-approved Tailscale key). Without
@@ -171,6 +170,3 @@ Hotspot components: `.venv/bin/python firmware/tools/fetch_tailnet.py` (pinned v
 changing `sdkconfig.defaults`: `rm ~/.cache/voiture-ecu/firmware-build-wican/sdkconfig`, otherwise it is ignored. Flashing
 only writes 0x0, 0x8000 and 0x10000: neither NVS nor archive.
 
-**Test without the car**: `BENCH=1`, 90 s of simulated bus, archived then sent to the NAS. The WiCAN is powered only
-through the OBD socket (12 V on pin 16, not through USB-C): a bench needs a 12 V supply on an OBD socket. Its
-simulated `350` counter recalibrates the NAS clock (`status/clock.json`): reset it afterwards.

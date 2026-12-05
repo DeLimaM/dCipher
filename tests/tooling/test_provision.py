@@ -17,7 +17,7 @@ def test_reseau_unique_garde_les_cles_d_origine():
     provision.check(BASE)
     lignes = {r[0]: r[3] for r in provision.nvs_rows(BASE)}
     assert lignes["ssid"] == "maison" and lignes["pass"] == "motdepasse"
-    assert "ssid1" not in lignes and lignes["poll"] == "0" and lignes["bench"] == "0"
+    assert "ssid1" not in lignes and lignes["poll"] == "0" and "bench" not in lignes
 
 
 def test_reseaux_supplementaires():

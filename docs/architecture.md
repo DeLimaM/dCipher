@@ -511,9 +511,7 @@ Every 3 s, the trip list is reread if the page is visible. After a finished trip
 ```mermaid
 flowchart TB
     BOOT["app_main"] --> NVS["Reads the NVS settings"]
-    NVS --> BENCH{"BENCH=1?"}
-    BENCH -->|yes| AUTO
-    BENCH -->|no| USB{"USB SOF frames<br/>within 1.5 s?"}
+    NVS --> USB{"USB SOF frames<br/>within 1.5 s?"}
     USB -->|"yes: a computer"| BRIDGE["slcan bridge"]
     USB -->|"no: terminal block, charger"| AUTO["Standalone recorder"]
 ```

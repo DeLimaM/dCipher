@@ -13,7 +13,6 @@ Secrets stay outside Nextcloud: ~/.config/voiture-ecu/board.env (mode 600), for 
     TS_AUTHKEY=tskey-auth-...
     TS_URL=http://100.99.89.56:30131   (the NAS on the tailnet)
     POLL=0                      (0: listen-only; 1: polls the ECU with the engine running)
-    BENCH=0                     (1: simulated trip on the bench, CAN never opened)
 
 This is the bootstrap: the NAS never replaces it. Extra networks, hotspot, Tailscale and turning polling off can also
 come from the NAS (`GET /api/config`, `docs/protocols.md`), without provisioning again; POLL=1 can only be set here.
@@ -79,9 +78,8 @@ def check(values: dict[str, str]) -> None:
             raise SystemExit(f"{key} too long ({HOTSPOT_LIMITS[key]} characters at most)")
     if given and not values["TS_URL"].startswith("http://"):
         raise SystemExit("TS_URL: http://<NAS Tailscale address>:30131")
-    for key in ("POLL", "BENCH"):
-        if values.get(key, "0") not in ("0", "1"):
-            raise SystemExit(f"{key} is 0 or 1")
+    if values.get("POLL", "0") not in ("0", "1"):
+        raise SystemExit("POLL is 0 or 1")
 
 
 def nvs_rows(values: dict[str, str]) -> list[tuple[str, str, str, str]]:
@@ -93,7 +91,6 @@ def nvs_rows(values: dict[str, str]) -> list[tuple[str, str, str, str]]:
         ("url", "data", "string", values["INGEST_URL"]),
         ("token", "data", "string", values["INGEST_TOKEN"]),
         ("poll", "data", "u8", values.get("POLL", "0")),
-        ("bench", "data", "u8", values.get("BENCH", "0")),
     ]
     for n in EXTRA_NETWORKS:
         if values.get(f"WIFI_SSID_{n}"):
@@ -147,7 +144,7 @@ def main() -> int:
         str(out),
     ]
     mode = "polling" if values.get("POLL") == "1" else "listen-only"
-    print(f"image NVS: {out} ({mode}{', bench' if values.get('BENCH') == '1' else ''})")
+    print(f"image NVS: {out} ({mode})")
     if not args.flash:
         print("to write, board on USB and off the bus:", " ".join(command))
         return 0

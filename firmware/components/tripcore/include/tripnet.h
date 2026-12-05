@@ -155,16 +155,14 @@ tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms, bool rgb);
 #define TN_HOST_REARM_MS 5000u
 
 typedef struct {
-    bool enabled;
     bool armed;
     bool present;
     bool absent;
     uint64_t since_ms;
 } tn_host_t;
 
-/* enabled: false in bench mode (it forces the recorder even when plugged in). armed: false after a restart for a
- * computer the bridge did not find (TN_HOST_REARM_MS). */
-void tn_host_init(tn_host_t *h, bool enabled, bool armed);
+/* armed: false after a restart for a computer the bridge did not find (TN_HOST_REARM_MS). */
+void tn_host_init(tn_host_t *h, bool armed);
 bool tn_host_switch_due(tn_host_t *h, bool connected, uint64_t now_ms);
 
 /* slcan bridge: computer absent (no USB SOF) without interruption for TN_HOST_GONE_MS, the board closes CAN and
