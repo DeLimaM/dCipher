@@ -176,7 +176,7 @@ static void test_net_decisions(void)
     clock.time_known = false;
     trip.capturing = true;
     CHECK(tn_wants_connection(&unsent) && tn_wants_connection(&status) && tn_wants_connection(&clock));
-    CHECK(tn_wants_connection(&trip) && tn_scan_due(&n, &trip, 0)); /* a capture in progress: any link will do */
+    CHECK(!tn_wants_connection(&trip) && !tn_scan_due(&n, &trip, 0)); /* a capture alone is no reason to connect */
     CHECK(!tn_wants_connection(&off) && !tn_scan_due(&n, &off, 0));
     CHECK(tn_scan_due(&n, &unsent, 0));
     tn_scan_done(&n, 1000);
@@ -184,10 +184,22 @@ static void test_net_decisions(void)
     tn_scan_request(&n);
     CHECK(tn_scan_due(&n, &unsent, 1001));
 
-    /* The MediaNav key acknowledges the raw bus: no scan at all, even one requested at the end of a capture. */
-    tn_inputs_t key = trip;
+    /* No network during a capture, whatever the reasons to connect and with or without the MediaNav key. */
+    CHECK(tn_net_allowed(&idle) && tn_net_allowed(&unsent));
+    tn_inputs_t busy = unsent;
+    busy.capturing = true;
+    busy.status_due = true;
+    busy.time_known = false;
+    CHECK(tn_wants_connection(&busy) && !tn_net_allowed(&busy));
+    CHECK(!tn_scan_due(&n, &busy, 1001) && !tn_scan_due(&n, &busy, 1000000));
+    busy.capturing = false; /* the capture closed: the requested scan goes ahead */
+    CHECK(tn_net_allowed(&busy) && tn_scan_due(&n, &busy, 1001));
+
+    /* The MediaNav key acknowledges the raw bus: no network either, even a scan requested at the end of a capture. */
+    tn_inputs_t key = unsent;
     key.key_present = true;
-    CHECK(tn_wants_connection(&key) && !tn_scan_due(&n, &key, 1001) && !tn_scan_due(&n, &key, 1000000));
+    CHECK(tn_wants_connection(&key) && !tn_net_allowed(&key));
+    CHECK(!tn_scan_due(&n, &key, 1001) && !tn_scan_due(&n, &key, 1000000));
     key.key_present = false; /* the key went off with the ignition: back to the usual scans */
     CHECK(tn_scan_due(&n, &key, 1001));
 }
@@ -215,16 +227,8 @@ static void test_scan_decisions(void)
 {
     tn_t n;
     tn_init(&n);
-    /* Capture starting: frequent scans, whatever networks are configured (a phone hotspot is only visible briefly). */
-    tn_inputs_t trip = {.configured = true, .time_known = true, .capturing = true};
-    CHECK(tn_scan_interval(&trip) == TN_SCAN_FAST_MS);
-    trip.capture_elapsed_ms = TN_FAST_WINDOW_MS;
-    CHECK(tn_scan_interval(&trip) == TN_SCAN_TRIP_MS);
     tn_inputs_t parked = {.configured = true, .time_known = true};
-    CHECK(tn_scan_interval(&parked) == TN_SCAN_INTERVAL_MS);
-    trip.capture_elapsed_ms = 0;
     tn_scan_done(&n, 1000);
-    CHECK(!tn_scan_due(&n, &trip, 5999) && tn_scan_due(&n, &trip, 6000));
     /* Sectors behind, car parked: a scan is due; stopped with nothing to send: nothing is woken up. */
     tn_inputs_t unsent = parked;
     unsent.unsent = 1;

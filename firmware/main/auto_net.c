@@ -41,6 +41,7 @@
 #define TAILNET_TIMEOUT_MS 45000u
 #define STATUS_PERIOD_MS 30000u  /* status to the NAS during a long connection */
 #define LINK_MAX_FAILS 5u
+#define SEND_PAUSE_MS 1000u /* nothing went out: pause before the next attempt */
 #define ARCHIVE_HTTP_TIMEOUT_MS 20000
 #define ARCHIVE_RETRY_MS 600000u /* archive refused by the NAS: no connection for it alone before this delay */
 /* Through the tunnel: 64 KB per upload, so that a slow mobile link (3.2 KB/s at least) fits in
@@ -123,7 +124,7 @@ static int scan_best(const bool *aside)
     }
     int best = tn_pick_network(s_ssids, s_link_count, aps, count, aside);
     int probe = -1;
-    if (best < 0 && am_capturing) {
+    if (best < 0) {
         probe = tn_probe_next(s_ssids, s_link_count, aps, count, aside, &s_probe_cursor);
     }
     if (probe >= 0) {
@@ -468,38 +469,38 @@ static void post_status(const char *progress)
 
 /* ------------------------------------------------------------------------------------------- connection ---- */
 
-/* While the link holds: the archive, from the oldest sector to the newest, then following the current capture.
- * True if the link did not fail. */
+/* The network rule (tn_net_allowed) applied to the board as it is now. */
+static bool net_allowed_now(void)
+{
+    tn_inputs_t in = {.capturing = am_capturing, .key_present = medianav_link_present()};
+    return tn_net_allowed(&in);
+}
+
+/* While the link holds and no capture runs: the archive, from the oldest sector to the newest. True if the link did
+ * not fail. */
 static bool drain(bool image_waiting)
 {
     uint32_t fails = 0, done = 0, total = 0;
     uint64_t status_at = 0;
-    while (!(xEventGroupGetBits(s_wifi_events) & WIFI_FAILED) && fails < LINK_MAX_FAILS && !atomic_load(&am_park)) {
+    while (!(xEventGroupGetBits(s_wifi_events) & WIFI_FAILED) && fails < LINK_MAX_FAILS && !atomic_load(&am_park) &&
+           net_allowed_now()) {
         uint64_t t = am_now_ms();
         uint32_t waiting = archive_waiting(t), sent = 0;
         bool ok = true;
         sleep_mode_hold(tn_hold_sleep(image_waiting, waiting));
         if (waiting > 0) {
             total = done + waiting > total ? done + waiting : total;
-            /* Nothing behind during a capture: live, not catching up. */
-            bool behind = !am_capturing || waiting > ARCHIVE_CHUNK_SECTORS;
-            status_led_net(behind ? TN_LED_SENDING : TN_LED_SYNCED);
+            status_led_net(TN_LED_SENDING);
             if (t - status_at >= STATUS_PERIOD_MS) {
                 char progress[96];
                 snprintf(progress, sizeof(progress),
-                         ",\"state\":\"%s\",\"upload_done\":%" PRIu32 ",\"upload_total\":%" PRIu32,
-                         behind ? "uploading" : "live", done, total);
+                         ",\"state\":\"uploading\",\"upload_done\":%" PRIu32 ",\"upload_total\":%" PRIu32, done,
+                         total);
                 status_at = t;
                 post_status(progress);
             }
             ok = archive_send(&sent);
             done += sent;
-        } else if (am_capturing) {
-            status_led_net(TN_LED_SYNCED);
-            if (t - status_at >= STATUS_PERIOD_MS) {
-                status_at = t;
-                post_status(",\"state\":\"live\"");
-            }
         } else {
             status_led_net(TN_LED_SYNCED); /* without waiting for the end of the connection */
             post_status("");
@@ -514,15 +515,15 @@ static bool drain(bool image_waiting)
         if (!ok) {
             tailnet_wake(am_cfg.ts_url); /* tunnel dropped: a plain connect() would return EHOSTUNREACH */
         }
-        if (sent == 0 || archive_waiting(am_now_ms()) < ARCHIVE_CHUNK_TAILNET) {
-            vTaskDelay(pdMS_TO_TICKS(TN_LIVE_PERIOD_MS)); /* up to date: let sectors pile up a little */
+        if (sent == 0) {
+            vTaskDelay(pdMS_TO_TICKS(SEND_PAUSE_MS));
         }
     }
     if (fails >= LINK_MAX_FAILS) {
         am_note_error("upload interrupted");
         return false;
     }
-    return true; /* link lost: normal when driving away, the archive waits for the next one */
+    return true; /* link lost or a capture started: the archive waits for the next link */
 }
 
 /* One connection, to a network of the list, then through Tailscale. False if the network, the tunnel or the NAS
@@ -544,7 +545,7 @@ static bool link_session(const auto_network_t *net)
     if (ok && !(ok = sync_time())) {
         am_note_error("NAS unreachable");
     }
-    if (ok) {
+    if (ok && net_allowed_now()) { /* a capture may have started while the link was being set up */
         fetch_plan();
         fetch_config();
         /* An image to install holds sleep back while this link lasts, as do sectors left to send (tn_hold_sleep). */
@@ -600,7 +601,6 @@ static void net_task(void *arg)
             .time_known = atomic_load(&am_time_known),
             .status_due = status_due,
             .configured = configured,
-            .capture_elapsed_ms = (uint32_t)t - atomic_load(&am_capture_started_ms),
             .key_present = medianav_link_present(),
         };
         status_led_net(configured && in.unsent > 0 ? TN_LED_WAITING : TN_LED_SYNCED);
@@ -614,7 +614,7 @@ static void net_task(void *arg)
         cpu_load_set_link(true); /* the scan is network activity too; link_session clears it */
         int best = scan_best(aside);
         tn_scan_done(&net, am_now_ms());
-        if (best < 0) {
+        if (best < 0 || !net_allowed_now()) { /* or a capture started during the scan */
             cpu_load_set_link(false);
             continue;
         }

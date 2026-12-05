@@ -63,7 +63,6 @@ volatile bool am_capturing;
 atomic_bool am_capture_closed;
 atomic_bool am_time_known;
 uint64_t am_time_offset_ms;
-atomic_uint am_capture_started_ms;
 am_stats_t am_stats;
 tc_poll_t am_poll;
 tc_poll_plan_t am_plan_next;
@@ -174,7 +173,6 @@ static void capture_begin(logger_t *l, uint64_t t)
     l->bus_off_noted = false;
     tc_poll_reset(&am_poll, t);
     am_stats.captures++;
-    atomic_store(&am_capture_started_ms, (uint32_t)t);
     am_capturing = true;
     status_led_capturing(true);
 }

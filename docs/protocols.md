@@ -609,9 +609,9 @@ sequenceDiagram
     opt Settings kept but not in use
         C->>C: restart to apply them (no upload in this connection)
     end
-    loop While the link holds and sectors or a capture in progress remain
-        C->>N: POST /api/device every 30 s (state uploading or live, upload_done, upload_total)
-        C->>C: reads up to 16 sectors through the tunnel (64 directly), from the oldest unconfirmed, SHA-256
+    loop While the link holds, sectors remain and no capture runs
+        C->>N: POST /api/device every 30 s (state uploading, upload_done, upload_total)
+        C->>C: reads up to 16 sectors through the tunnel, from the oldest unconfirmed, SHA-256
         C->>N: PUT /api/archive?card&first&count&sha256&boot&uptime_ms
         N->>N: checks each sector (CRC, identifier, consecutive numbers), then writes
         alt Accepted or already received

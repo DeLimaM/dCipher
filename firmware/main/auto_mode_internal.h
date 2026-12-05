@@ -23,7 +23,6 @@ extern volatile bool am_capturing;
 extern atomic_bool am_capture_closed;
 extern atomic_bool am_time_known;
 extern uint64_t am_time_offset_ms; /* written only once, before am_time_known */
-extern atomic_uint am_capture_started_ms;
 
 /* Counters sent to the NAS with the board status (no console on this setup). */
 typedef struct {

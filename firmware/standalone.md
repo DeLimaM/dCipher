@@ -72,21 +72,20 @@ state of the cable (3 s absent, then 1 s present): no restart loop.
 - A session that fails (Wi-Fi, tunnel or NAS) sets that network alone aside for 2 min (`TN_RETRY_MS`): another one
   takes over meanwhile, instead of the same network being joined again at every scan, and the network comes back
   before sleep (5 min of silent bus), for a second attempt in the same stop.
-- Scan when there is a reason to connect (capture in progress or to send, status to report, time to get): every 30 s,
-  and immediately when a capture closes. Capture in progress: every 5 s during the first 3 minutes of the capture (a
-  phone hotspot is only visible briefly), then every 15 s. A scan that sees no network of the list, during a capture,
-  is followed by one probe naming a network not seen, each in turn (`tn_probe_next`): an iPhone may only answer a
-  probe that names it. A link stays open as long as it holds: no switch to a stronger network meanwhile.
-- **No scan at all while the MediaNav key acknowledges the raw bus** (`medianav_link.h`, NAS setting `medianav`): a
-  scan leaves the radio's channel for seconds. A link already open stays open; once the key is off (ignition off),
-  the scans above resume and the archive goes to the NAS. A trip without any connection is dated by the NAS from the
-  board's uptime (same boot) or the vehicle clock.
+- **No network during a capture** (`tn_net_allowed`): no scan, and a link open when a capture starts is closed. The
+  upload drains the internal RAM and must not overlap the MediaNav dashboard. The same holds while the MediaNav key
+  acknowledges the raw bus (`medianav_link.h`, NAS setting `medianav`): a scan leaves the radio's channel for
+  seconds. A trip is therefore sent once its capture has closed; it is dated by the NAS from the board's time anchor,
+  its uptime (same boot) or the vehicle clock.
+- Outside a capture, scan when there is a reason to connect (sectors to send, status to report, time to get): every
+  30 s, and immediately when a capture closes. A scan that sees no network of the list is followed by one probe
+  naming a network not seen, each in turn (`tn_probe_next`): an iPhone may only answer a probe that names it. A link
+  stays open as long as it holds: no switch to a stronger network meanwhile.
 - On every connection: time (`GET /api/health`), polling list, settings (`GET /api/config`, next section), then the archive **from the oldest sector to the
-  newest** (`PUT /api/archive`, chunks of 16 sectors through the tunnel, 64 directly, SHA-256 hash; marked as sent only when the
-  NAS returns the same one; body in one write, TCP send buffer of 16 KiB in `sdkconfig.defaults`). Once caught up during a capture, sectors go out as they come, once per second: that is
-  the live view, nothing more. The NAS refuses a chunk: new attempt in 10 min. Format: `../docs/protocols.md`.
+  newest** (`PUT /api/archive`, chunks of 16 sectors through the tunnel, SHA-256 hash; marked as sent only when the
+  NAS returns the same one; body in one write, TCP send buffer of 16 KiB in `sdkconfig.defaults`). The NAS refuses a chunk: new attempt in 10 min. Format: `../docs/protocols.md`.
 - `POST /api/device`: board status, every 30 s during a lasting connection (`state: uploading`, `upload_done`,
-  `upload_total` in sectors during a catch-up; `live` once caught up during a capture): the only status feedback, no
+  `upload_total` in sectors): the only status feedback, no
   console. `reset` gives the reason for the current boot (`esp_reset_reason` name, `sleep_bus` for a wake-up from
   sleep on bus activity, `sleep` on the battery voltage), and `sleep` the report of that sleep (`firmware/sleep.md`);
   after a crash, `crash` gives its cause and call stack (`main/reset_info.c`: wrapped panic handler, RTC memory).

@@ -14,10 +14,6 @@
 #define TN_MAX_LINKS (TN_MAX_NETWORKS + 1u)
 #define TN_SSID_SIZE 33u
 #define TN_SCAN_INTERVAL_MS 30000u
-#define TN_SCAN_FAST_MS 5000u    /* capture starting: a phone hotspot is only visible briefly */
-#define TN_SCAN_TRIP_MS 15000u   /* afterwards, for a hotspot started on the way */
-#define TN_FAST_WINDOW_MS 180000u
-#define TN_LIVE_PERIOD_MS 1000u
 /* A session over a network failed (Wi-Fi, tunnel or NAS): that network alone is set aside for this long, so that
  * another one can take over instead of the same one being joined again at every scan. Shorter than the delay before
  * sleep once the bus is silent (TS_SLEEP_DELAY_MS, tripsleep.h), so that a second attempt fits in the same stop. */
@@ -44,8 +40,7 @@ typedef struct {
     bool time_known;
     bool status_due;
     bool configured;
-    uint32_t capture_elapsed_ms; /* since the start of the open capture */
-    bool key_present;            /* the MediaNav key acknowledges the raw bus (buslink.h): the radio is its own */
+    bool key_present; /* the MediaNav key acknowledges the raw bus (buslink.h): the radio is its own */
 } tn_inputs_t;
 
 typedef struct {
@@ -54,13 +49,14 @@ typedef struct {
 } tn_t;
 
 void tn_init(tn_t *n);
-/* Is there a reason to connect: capture in progress, sectors to send, status to report, time to get? */
+/* Is there a reason to connect: sectors to send, status to report, time to get? A capture is not one. */
 bool tn_wants_connection(const tn_inputs_t *in);
-/* Never while the MediaNav key is present: a scan leaves the channel for seconds and the dashboard goes stale. Once
- * the key is off (ignition off), the usual delays apply. */
+/* Is the network allowed at all? Never during a capture: the upload drains the internal RAM and must not overlap
+ * the MediaNav dashboard; never while the MediaNav key is present either (a scan leaves the radio's channel for
+ * seconds). A link open when a capture starts is closed. */
+bool tn_net_allowed(const tn_inputs_t *in);
+/* A reason to connect, the network allowed, and TN_SCAN_INTERVAL_MS since the last scan (or a scan requested). */
 bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms);
-/* Delay between two scans: short at the start of a capture. */
-uint32_t tn_scan_interval(const tn_inputs_t *in);
 void tn_scan_done(tn_t *n, uint64_t now_ms);
 /* Sleep held back while a session with the NAS lasts (ts_hold, tripsleep.h): archive sectors left to send, or a
  * firmware image waiting to be installed. */
