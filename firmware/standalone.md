@@ -8,22 +8,22 @@ board: changing that logic does not require flashing. Code: `main/auto_mode.c` (
 
 ## Bridge or recorder
 
-At boot (`app_main`): **computer detected on USB** within 1.5 s (SOF frames) → slcan bridge; **otherwise** (12 V
-terminal block, USB charger, WiCAN's OBD port) → recorder. The two never use CAN at the same time.
-
-A computer plugged in during recording, present for 1 s without interruption (`tn_host_switch_due`), closes the
-capture (RAM sector written), closes CAN and restarts the board, which then picks the bridge. Marker in RTC memory: if the bridge does not find the computer again after that restart, the board goes
-back to standalone and only switches again after being unplugged for at least 5 s (`TN_HOST_REARM_MS`) followed by a
-new plug-in: never a restart loop. A USB charger sends no SOF: no effect. Asleep, USB does not wake the board
-(`sleep.md`).
+The native USB has two uses, one per boot (`components/tripcore/include/tripusb.h`). By default the board runs the
+recorder and serves the MediaNav key on the USB (`main/medianav_key.c`, `../medianav/key/`). A host that configures
+the key (the head unit, or a laptop) holds the network and the sleep for the silent bus while it uses it, not the mode;
+a charger never configures it. The slcan bridge only comes after the laptop asks for it: a vendor
+request on the key's control endpoint (`bmRequestType` 0x40, `bRequest` 0x42, `wValue` 0xDC1F, `wIndex` 0, no data
+stage). Once its status stage is acknowledged, the recorder closes the capture (RAM sector written), closes CAN, writes
+the bridge mark in RTC memory and restarts; `app_main` reads the mark before any USB driver, clears it and starts the
+bridge on the USB-Serial-JTAG. Any other vendor request is stalled; the head unit sends none. The SOF frames do not
+choose the mode: the head unit sends them too. Asleep, USB does not wake the board (`sleep.md`).
 
 The computer gone from the bridge (no SOF for 3 s without interruption, `tn_host_gone_due`): the bridge closes CAN,
-even with `slcand` still holding the channel open, and restarts the board, which then finds no computer and picks the
-recorder. The boot after it is named `host_left` (`reset` sent to the NAS). Checked between two slcan commands, so a
-service command in progress (`XT erase`) finishes first. A computer that stops its SOFs without being unplugged
-(system sleep, USB autosuspend of the port) counts as gone: the recorder switches back to the bridge as soon as they
-return, since this restart leaves no mark that would disarm `tn_host_switch_due`. The two directions need a change of
-state of the cable (3 s absent, then 1 s present): no restart loop.
+even with `slcand` still holding the channel open, and restarts the board into the recorder and the key. The boot after
+it is named `host_left` (`reset` sent to the NAS). Checked between two slcan commands, so a service command in progress
+(`XT erase`) finishes first. A computer that never comes after its request, or that stops its SOFs without being
+unplugged (system sleep, USB autosuspend of the port), counts as gone the same way: the mark only counts for one boot,
+so there is no restart loop, and the laptop asks again.
 
 ## Captures and archive
 
@@ -77,9 +77,9 @@ state of the cable (3 s absent, then 1 s present): no restart loop.
   download (asked again at the next connection). Every HTTP request to the NAS is made through `client_for`, which
   refuses it during a capture; a refusal stops the remaining requests without counting as a failure. A failed image
   download is not held against the image (tried again at the next connection) if the network was no longer allowed.
-  The upload drains the internal RAM and must not overlap the MediaNav dashboard. The same holds while the MediaNav
-  key acknowledges the raw bus (`medianav_link.h`, NAS setting `medianav`): a scan leaves the radio's channel for
-  seconds. A trip is therefore sent once its capture has closed; it is dated by the NAS from the board's time anchor
+  The upload drains the internal RAM and must not overlap the MediaNav dashboard. The same holds while the head unit
+  uses the key (configured and not suspended, `tu_key_in_use`): with the engine off and the head unit on, the trip
+  waits until the head unit turns off. A trip is therefore sent once its capture has closed; it is dated by the NAS from the board's time anchor
   (written in a capture once the board has the time from the NAS in the same boot), its uptime (same boot) or the
   vehicle clock. The whole trip has to fit in the archive until then: on the microSD it does; on the internal memory
   (12.5 MB, without a usable microSD), the oldest unsent sectors of a trip longer than about 15 min (45 to 55 MB per

@@ -2,7 +2,7 @@
  * WiCAN Pro sleep. Hardware side ported from light_sleep_task (main/sleep_mode.c) and elm327_sleep (main/elm327.c) of
  * wican-fw v4.52p, © 2022 Meatpi Electronics (Ali Slim), GNU GPL v3 or later. The rule is in tripsleep.c.
  *
- * Awake: voltage and bus activity (frames received) read every 3 s. Bus silent for 5 min, with no computer on USB:
+ * Awake: voltage and bus activity (frames received) read every 3 s. Bus silent for 5 min, with no host on the USB:
  * the current mode tidies up, transceiver in standby, LED off, OBD chip asleep (STSLEEP0), then 2 s light sleeps in a
  * loop. Bus activity flagged by the transceiver (RXD low) wakes the light sleep at once: restart. Fallback, voltage
  * read again on each nap: above 13.2 V for 1 s, restart. A restart redoes everything from the start.
@@ -22,7 +22,6 @@
 
 #include "board.h"
 #include "can_node.h"
-#include "driver/usb_serial_jtag.h"
 #include "esp_attr.h"
 #include "esp_sleep.h"
 #include "esp_system.h"
@@ -72,6 +71,7 @@ static atomic_bool s_hold;
 static bool s_started;
 
 static sleep_prepare_t s_prepare;
+static sleep_host_t s_host;
 
 static uint64_t now_ms(void)
 {
@@ -109,7 +109,7 @@ static void sleep_task(void *arg)
         }
         atomic_store(&s_last_mv, mv);
         ts_hold(&ts, atomic_load(&s_hold));
-        ts_action_t action = ts_step(&ts, mv, bus, usb_serial_jtag_is_connected(), now_ms());
+        ts_action_t action = ts_step(&ts, mv, bus, s_host(), now_ms());
         atomic_store(&s_state, (unsigned)ts.state);
         if (action == TS_ENTER_SLEEP) {
             break;
@@ -167,7 +167,7 @@ static void sleep_task(void *arg)
 }
 
 
-void sleep_mode_start(sleep_prepare_t prepare)
+void sleep_mode_start(sleep_prepare_t prepare, sleep_host_t host)
 {
     if (s_report.magic == REPORT_MAGIC) {
         s_previous = s_report;
@@ -178,6 +178,7 @@ void sleep_mode_start(sleep_prepare_t prepare)
     s_idle.count = bus_wake && s_idle.magic == IDLE_MAGIC ? s_idle.count + 1 : 0;
     s_idle.magic = IDLE_MAGIC;
     s_prepare = prepare;
+    s_host = host;
     s_started = xTaskCreate(sleep_task, "sleep", 4096, NULL, 5, NULL) == pdPASS;
 }
 

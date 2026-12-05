@@ -4,6 +4,7 @@
 #include "tripcore.h"
 #include "tripnet.h"
 #include "tripsleep.h"
+#include "tripusb.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -195,12 +196,12 @@ static void test_net_decisions(void)
     busy.capturing = false; /* the capture closed: the requested scan goes ahead */
     CHECK(tn_net_allowed(&busy) && tn_scan_due(&n, &busy, 1001));
 
-    /* The MediaNav key acknowledges the raw bus: no network either, even a scan requested at the end of a capture. */
+    /* The head unit uses the MediaNav key: no network either, even a scan requested at the end of a capture. */
     tn_inputs_t key = unsent;
-    key.key_present = true;
+    key.key_in_use = true;
     CHECK(tn_wants_connection(&key) && !tn_net_allowed(&key));
     CHECK(!tn_scan_due(&n, &key, 1001) && !tn_scan_due(&n, &key, 1000000));
-    key.key_present = false; /* the key went off with the ignition: back to the usual scans */
+    key.key_in_use = false; /* the head unit went off with the ignition: back to the usual scans */
     CHECK(tn_scan_due(&n, &key, 1001));
 
     /* Boot status: due until one reached the NAS, whatever its answer; a session cut by a capture keeps it due. */
@@ -390,11 +391,15 @@ static void test_sleep_states(void)
     CHECK(ts_step(&s, 12600, false, false, 250000 + TS_SLEEP_DELAY_MS - 1) == TS_NONE);
     CHECK(ts_step(&s, 12600, false, false, 250000 + TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP);
 
-    ts_init(&s); /* computer plugged in: never sleep, and the delay starts over when it leaves */
+    ts_init(&s); /* a host on the USB: no sleep for the silent bus, and the delay starts over when it leaves */
     CHECK(ts_step(&s, 12600, false, true, 0) == TS_NONE && s.state == TS_NORMAL);
-    CHECK(ts_step(&s, 11000, false, true, 10 * TS_SLEEP_DELAY_MS) == TS_NONE && s.state == TS_NORMAL && !s.low);
+    CHECK(ts_step(&s, 12600, false, true, 10 * TS_SLEEP_DELAY_MS) == TS_NONE && s.state == TS_NORMAL);
     CHECK(ts_step(&s, 12600, false, false, 11 * TS_SLEEP_DELAY_MS) == TS_NONE && s.state == TS_QUIET);
     CHECK(ts_step(&s, 12600, false, true, 11 * TS_SLEEP_DELAY_MS + 1000) == TS_NONE && s.state == TS_NORMAL);
+    /* The battery guard holds even with a host (the head unit left on with the ignition off). */
+    CHECK(ts_step(&s, 11000, false, true, 20 * TS_SLEEP_DELAY_MS) == TS_NONE && s.low);
+    CHECK(ts_step(&s, 11000, false, true, 21 * TS_SLEEP_DELAY_MS - 1) == TS_NONE);
+    CHECK(ts_step(&s, 11000, false, true, 21 * TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && s.guard);
 
     ts_init(&s); /* battery guard: below TS_GUARD_MV for TS_SLEEP_DELAY_MS, asleep with the bus talking */
     CHECK(ts_step(&s, 11400, true, false, 0) == TS_NONE && s.low && s.state == TS_NORMAL);
@@ -496,37 +501,39 @@ static void test_sleep_chip(void)
     CHECK(ts_chip_step(&c, true) == TS_CHIP_KEEP && c.given_up);     /* in reset, the pin no longer tells anything */
 }
 
-static void test_host_switch(void)
+static void test_usb(void)
 {
-    tn_host_t h;
-    tn_host_init(&h, true);
-    CHECK(!tn_host_switch_due(&h, false, 0) && !tn_host_switch_due(&h, false, 5000)); /* charger, nothing plugged in */
-    CHECK(!tn_host_switch_due(&h, true, 10000));                                       /* computer arriving */
-    CHECK(!tn_host_switch_due(&h, true, 10999));
-    CHECK(tn_host_switch_due(&h, true, 11000)); /* present without interruption for TN_HOST_CONFIRM_MS */
-    CHECK(tn_host_switch_due(&h, true, 11005));
+    /* The use of the boot: the bridge only with the mark, never from what a power cut leaves in RTC memory. */
+    CHECK(tu_boot_mode(TU_BRIDGE_MARK) == TU_BRIDGE);
+    CHECK(tu_boot_mode(0) == TU_KEY && tu_boot_mode(0xFFFFFFFFu) == TU_KEY && tu_boot_mode(0x484F5354u) == TU_KEY);
+    CHECK(tu_boot_mode(TU_BRIDGE_MARK ^ 1u) == TU_KEY);
 
-    tn_host_init(&h, true); /* an absence restarts the delay: no switch on isolated SOFs */
-    CHECK(!tn_host_switch_due(&h, true, 0));
-    CHECK(!tn_host_switch_due(&h, true, 900));
-    CHECK(!tn_host_switch_due(&h, false, 905));
-    CHECK(!tn_host_switch_due(&h, true, 910));
-    CHECK(!tn_host_switch_due(&h, true, 1909));
-    CHECK(tn_host_switch_due(&h, true, 1910));
+    /* The bridge request, and the requests that only look like it. */
+    static const struct {
+        uint8_t type, request;
+        uint16_t value, index, length;
+        bool bridge;
+    } requests[] = {
+        {0x40, 0x42, 0xDC1F, 0, 0, true},
+        {0xC0, 0x42, 0xDC1F, 0, 0, false}, /* device to host */
+        {0x41, 0x42, 0xDC1F, 0, 0, false}, /* to an interface */
+        {0x00, 0x42, 0xDC1F, 0, 0, false}, /* standard type */
+        {0x21, 0xFF, 0x0000, 0, 0, false}, /* mass storage reset, which the head unit sends */
+        {0x40, 0x43, 0xDC1F, 0, 0, false},
+        {0x40, 0x42, 0xDC1E, 0, 0, false},
+        {0x40, 0x42, 0xDC1F, 1, 0, false},
+        {0x40, 0x42, 0xDC1F, 0, 1, false}, /* with a data stage */
+    };
+    for (size_t i = 0; i < sizeof requests / sizeof requests[0]; i++) {
+        CHECK(tu_bridge_request(requests[i].type, requests[i].request, requests[i].value, requests[i].index,
+                                requests[i].length) == requests[i].bridge);
+    }
 
-    /* Switch failed on the previous boot: the computer still plugged in does not count (no restart loop);
-     * unplugged for TN_HOST_REARM_MS, a new plug-in switches. */
-    tn_host_init(&h, false);
-    CHECK(!tn_host_switch_due(&h, true, 0) && !tn_host_switch_due(&h, true, 60000));
-    CHECK(!tn_host_switch_due(&h, false, 61000));                  /* absence too short */
-    CHECK(!tn_host_switch_due(&h, false, 61000 + TN_HOST_REARM_MS - 1));
-    CHECK(!tn_host_switch_due(&h, true, 67000) && !h.armed);       /* delay started over */
-    CHECK(!tn_host_switch_due(&h, true, 90000));
-    CHECK(!tn_host_switch_due(&h, false, 100000));
-    CHECK(!tn_host_switch_due(&h, false, 100000 + TN_HOST_REARM_MS) && h.armed);
-    CHECK(!tn_host_switch_due(&h, false, 200000));                 /* already re-armed: nothing changes */
-    CHECK(!tn_host_switch_due(&h, true, 300000));
-    CHECK(tn_host_switch_due(&h, true, 300000 + TN_HOST_CONFIRM_MS));
+    /* The key in use: the head unit on and reading; off (suspended, configured or not), charger, nothing plugged. */
+    CHECK(tu_key_in_use(true, false));
+    CHECK(!tu_key_in_use(true, true));   /* head unit turned off: its port's power cut, the bus idle */
+    CHECK(!tu_key_in_use(false, false)); /* charger, or nothing plugged in: never configured */
+    CHECK(!tu_key_in_use(false, true));
 }
 
 static void test_host_gone(void)
@@ -884,7 +891,7 @@ int main(void)
     test_reset_reason();
     test_archive_ack();
     test_led_rgb();
-    test_host_switch();
+    test_usb();
     test_host_gone();
     test_sleep_voltage();
     test_sleep_states();

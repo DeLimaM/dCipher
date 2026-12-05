@@ -5,10 +5,10 @@
  *   used exclusively by slcan (console sent to UART0).
  * - CAN: TWAI controller, pins and transceiver depending on the board (board.h).
  *
- * At boot, two exclusive uses (README, "Standalone recording"):
- * - board plugged into a computer (USB active): slcan bridge;
- * - otherwise (12 V terminal, USB charger): standalone recorder, auto_mode.c.
- * Each switches to the other by a restart: computer plugged in during recording (auto_mode.c), computer gone from
+ * At boot, two exclusive uses of the native USB (tripusb.h; README, "Standalone recording"):
+ * - by default: standalone recorder (auto_mode.c) and the MediaNav key on the USB (medianav_key.h);
+ * - after the laptop's request on the key: slcan bridge, for that boot.
+ * Each switches to the other by a restart: request acknowledged during recording (auto_mode.c), computer gone from
  * the bridge (host_task).
  *
  * Bridge side: USB reading and writing, the two bridge tasks, and the choice at boot. The CAN controller is in
@@ -24,6 +24,7 @@
 #include "driver/usb_serial_jtag.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "medianav_key.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -35,6 +36,7 @@
 #include "slcan.h"
 #include "status_led.h"
 #include "tripnet.h"
+#include "tripusb.h"
 
 #define USB_RX_BUF 1024
 #define USB_TX_BUF 4096
@@ -42,8 +44,6 @@
 #define USB_SERVICE_TIMEOUT pdMS_TO_TICKS(1000)
 #define USB_SERVICE_CHUNK 1024u
 #define RX_BATCH_BYTES 512
-
-#define USB_DETECT_MS 1500 /* delay to see a computer's USB start-of-frame packets */
 
 static SemaphoreHandle_t s_usb_lock;
 static slcan_t s_slcan;
@@ -187,9 +187,21 @@ void app_main(void)
 {
     reset_info_start();
     ota_start();
+    /* Decided before any USB driver, from the mark alone: the head unit sends SOFs too, they no longer tell a computer. */
+    bool bridge = tu_boot_mode(auto_bridge_mark_take()) == TU_BRIDGE;
     board_early_init();
 
     can_init();
+    auto_config_t cfg;
+    auto_config_load(&cfg); /* NVS ready for the key's probe and for the bridge's service commands */
+    if (!bridge) {
+        cpu_load_start();
+        auto_mode_start(&cfg);
+        sleep_mode_start(auto_mode_park, medianav_key_in_use);
+        return;
+    }
+
+    board_usb_bridge();
     s_usb_lock = xSemaphoreCreateMutex();
     usb_serial_jtag_driver_config_t usb_cfg = {.tx_buffer_size = USB_TX_BUF, .rx_buffer_size = USB_RX_BUF};
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb_cfg));
@@ -199,26 +211,6 @@ void app_main(void)
     portENTER_CRITICAL(&s_usb_mux);
     usb_serial_jtag_ll_disable_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_OUT_RECV_PKT);
     portEXIT_CRITICAL(&s_usb_mux);
-
-    auto_config_t cfg;
-    auto_config_load(&cfg);
-    bool host_retried = auto_host_restart_marked();
-    bool host = false;
-    for (int waited = 0; waited < USB_DETECT_MS; waited += 50) {
-        if (usb_serial_jtag_is_connected()) {
-            host = true;
-            break;
-        }
-        vTaskDelay(pdMS_TO_TICKS(50));
-    }
-    if (!host) {
-        /* Computer plugged in later: switch to bridge by restarting. After a failed switch, it must be unplugged
-         * first (TN_HOST_REARM_MS). */
-        cpu_load_start();
-        auto_mode_start(&cfg, !host_retried);
-        sleep_mode_start(auto_mode_park);
-        return;
-    }
 
     slcan_hal_t hal = {
         .open = hal_open,
@@ -235,5 +227,5 @@ void app_main(void)
 
     xTaskCreatePinnedToCore(bus_task, "bus", 4096, NULL, 6, &s_bus_task, 1);
     xTaskCreatePinnedToCore(host_task, "host", 4096, NULL, 5, &s_host_task, 0);
-    sleep_mode_start(bridge_park);
+    sleep_mode_start(bridge_park, usb_serial_jtag_is_connected);
 }

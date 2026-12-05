@@ -20,11 +20,14 @@ USB-C goes through a PI3USB102E: SEL (GPIO11) = 0 → CH342F (two ports, Serial-
 DTR/RTS), 1 → native USB. At boot:
 
 1. **cold boot** (power-up, EN): 3 s with USB-C left on the CH342F, the **rescue window**;
-2. D+/D− pulled to ground, SEL = 1 held by `gpio_hold`, 250 ms, then D+ pulled up to 3V3 (forcing left active):
-   the host sees the CH342F leave and the native USB arrive.
+2. D+/D− pulled to ground, SEL = 1 held by `gpio_hold`, 250 ms: the host sees the CH342F leave;
+3. one of the two uses of the native USB (`standalone.md`, "Bridge or recorder"): the MediaNav key, the OTG controller
+   taking the PHY and TinyUSB its pulls (the USB-Serial-JTAG's forcing released); or, after the laptop's request, the
+   slcan bridge, D+ pulled up to 3V3 with the forcing left active: the host sees the USB-Serial-JTAG arrive.
 
 After a software reset or an esptool reset, `gpio_hold` keeps SEL at 1: esptool stays on the same port and flashes
-over the native USB.
+over the native USB, the board in the bridge. GPIO10 (`USB_OTG_PWR_EN` of wican-fw) is held low: the board never puts
+5 V on the USB-C.
 
 Why these steps: without D+/D− pulled to ground during the switch, the native USB keeps D+ high; the host sees no
 disconnection and keeps talking to the CH342F, which no longer answers (`EPROTO`). Releasing the forcing at the end
@@ -33,7 +36,8 @@ firmware stops responding.
 
 ## Regaining control
 
-- **Firmware responding**: normal flash above.
+- **Firmware responding**: normal flash above, once the laptop asked for the bridge (the board serves the MediaNav
+  key otherwise).
 - **Native USB missing**: `tools/wican_rescue.py`. WiCAN unplugged from the OBD port, USB-C to the laptop, run the
   script, plug into the OBD port. It grabs Serial-A before ModemManager (TIOCEXCL), holds the ESP32 in reset through
   RTS, puts it in download mode and flashes the WiCAN build during the 3 s window.
@@ -49,9 +53,9 @@ firmware stops responding.
   `TWAI_LL_HAS_LOM_DOM_ISSUE`, `twai_hal_v1.c`); `0x80` signals bus errors (bit timing: `README.md`). CRC errors raise
   no bit in `F`. In `on_error`, the capture register is not reliable (already the next capture in a burst): rely on the
   driver flags.
-- **WiCAN asleep (LED off)**: plugging in the laptop does not wake it, no `/dev/ttyACM0` (the kernel sees a device that
-  does not answer: `device descriptor read/64, error -71`). Unplug it and plug it back into the OBD port with the
-  laptop already connected: cold boot, bridge, no sleep while the laptop is there.
+- **WiCAN asleep (LED off)**: plugging in the laptop does not wake it, no key and no `/dev/ttyACM0`. Unplug it and
+  plug it back into the OBD port with the laptop already connected: cold boot, the key appears; the laptop asks for
+  the bridge, no sleep while it uses it (the battery guard aside).
 - **Laptop unplugged**: the bridge restarts into the recorder within 3 s (`standalone.md`, "Bridge or recorder"); no
   need to unplug the WiCAN from the OBD port.
 - ModemManager probes every new `ttyACM` for several seconds: transient `EBUSY`.

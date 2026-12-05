@@ -13,10 +13,11 @@ alternator and can hold the battery at about 12 V for minutes with the engine ru
 - Every 3 s, awake: bus activity (frames received since the previous reading, `can_rx_count`) and battery voltage
   (GPIO4, ADC1 channel 3, 6 dB, 8 calibrated readings, × 11 + 0.1 V, rounded to the tenth: `ts_battery_mv`).
 - **Bus silent for 5 min** (wican-fw sleep time): the current mode stops (recorder: capture closed and written, CAN
-  closed, LED off, Wi-Fi off, ongoing upload given up to 60 s; bridge: tasks stopped, CAN closed), transceiver in
-  standby, OBD chip put to sleep, then a 2 s *light sleep* in a loop. The bus stays awake 3.5 to 5 min after the engine
+  closed, LED off, Wi-Fi off, ongoing upload given up to 60 s, the MediaNav key off the USB so that the head unit sees
+  it unplugged; bridge: tasks stopped, CAN closed), transceiver in standby, OBD chip put to sleep, then a 2 s *light
+  sleep* in a loop. The bus stays awake 3.5 to 5 min after the engine
   stops, so the board sleeps about 10 min after it.
-- **Battery guard**: below 11.5 V for 5 min, asleep even with the bus talking (lower than the 11.7 V the engine
+- **Battery guard**: below 11.5 V for 5 min, asleep even with the bus talking or a host on the USB (lower than the 11.7 V the engine
   computer holds with the engine running). That sleep wakes on the voltage only.
 - **Wake-up on the bus**: in standby, the TJA1044 watches the bus and drives RXD low on a wake-up pattern (dominant,
   recessive, dominant: any CAN traffic). The TWAI RX pin (GPIO1) is taken back as a GPIO and wakes the light sleep on a
@@ -28,7 +29,8 @@ alternator and can hold the battery at about 12 V for minutes with the engine ru
   13.2 V during this sleep (a charger on the battery would otherwise restart the board at every nap).
 - The OBD chip is checked at every nap, as in wican-fw: found awake, it is put back to sleep, six times in a row at
   most.
-- Differences from wican-fw: the bus decides instead of the voltage; no sleep while a computer is plugged into USB;
+- Differences from wican-fw: the bus decides instead of the voltage; no sleep while a host uses the USB (the head unit
+  reading the MediaNav key: configured and not suspended, `tu_key_in_use`; the computer on the bridge), the battery guard aside;
   after six attempts without effect, the chip is put in reset and the board keeps sleeping (wican-fw restarts).
 - **Session with the NAS still busy** (`tn_hold_sleep`): while a link to the NAS holds and archive sectors remain to
   be sent, or a firmware image waits to be installed (`ota_peek` when a session opens, docs/protocols.md), whatever

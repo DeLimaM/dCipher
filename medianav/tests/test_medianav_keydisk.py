@@ -1,4 +1,4 @@
-"""medianav/waveshare/core: the key disk built sector by sector, through the host tool (built with AddressSanitizer):
+"""medianav/key/core: the key disk built sector by sector, through the host tool (built with AddressSanitizer):
 the whole image against fsck.fat and mtools, the board's demo records against tools/values_file.py, the overlay and
 the root file reader, the probe and its report file, and the NBD server against QEMU's own client and a minimal
 one."""
@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 MEDIANAV = Path(__file__).resolve().parents[1]
-WAVESHARE = MEDIANAV / "waveshare"
+KEY = MEDIANAV / "key"
 SECTOR = 512
 PART_START = 2048
 DISK_SECTORS = 2048 + 67584
@@ -42,12 +42,10 @@ values_file = load_values_file()
 def host(tmp_path_factory):
     work = tmp_path_factory.mktemp("keydisk")
     program = work / "keydisk_host"
-    sources = [WAVESHARE / "core" / name for name in ("keydisk.c", "probe.c", "record.c")] + [
-        WAVESHARE / "host" / "keydisk_host.c"
-    ]
+    sources = [KEY / "core" / name for name in ("keydisk.c", "probe.c", "record.c")] + [KEY / "host" / "keydisk_host.c"]
     flags = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-g", "-Wall", "-Wextra", "-Werror"]
     subprocess.run(
-        ["clang-20", *flags, "-Wconversion", f"-I{WAVESHARE / 'core'}", *map(str, sources), "-o", str(program)],
+        ["clang-20", *flags, "-Wconversion", f"-I{KEY / 'core'}", *map(str, sources), "-o", str(program)],
         check=True,
     )
     exe = work / "program.exe"

@@ -425,7 +425,7 @@ source address (`--allow-from`, 403), method (405 with `Allow`), route (404), to
 |---|---|---|---|
 | `GET /api/health` | no | | `ok`, `build`, `now_ms`, `clock_offset_s` |
 | `PUT /api/archive` | board | whole-bus archive: `card`, `first`, `count`, `sha256`, `boot` and `uptime_ms` (optional, for dating), `count` raw 4 KiB sectors, 1 MiB at most | `sha256`, `next` (next expected sector), `stored`, `duplicate`, `gaps`; 422: sector refused |
-| `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash; `sleep`: report of the sleep the board woke from; `config`: etags of the settings `applied` and `stored`; `heap`: internal RAM, see below; `cpu`: CPU load, see below; `ssid`: name of the network of the connection, known Wi-Fi and hotspot alike; `medianav`: the raw bus link, see below); new `boot`: line appended to `status/boots.jsonl`; `heap`: line appended to `status/heap.jsonl` | `ok` |
+| `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash; `sleep`: report of the sleep the board woke from; `config`: etags of the settings `applied` and `stored`; `heap`: internal RAM, see below; `cpu`: CPU load, see below; `ssid`: name of the network of the connection, known Wi-Fi and hotspot alike; `key`: the MediaNav key, see below); new `boot`: line appended to `status/boots.jsonl`; `heap`: line appended to `status/heap.jsonl` | `ok` |
 | `GET /api/sessions` | laptop | | `files`: name, size, date |
 | `GET /api/poll` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the list held | polling list, `ETag` header; 304: unchanged; 400: unknown format; 503: list refused by the NAS |
 | `GET /api/decode` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the table held | decoding table of the MediaNav dashboard, `ETag` header; 304: unchanged; 400: unknown format; 503: table refused by the NAS |
@@ -486,7 +486,7 @@ formulas in postfix form) and, per value, its decimals, its cap and its sources 
 `valid` and `skip` raw values. A source keeps its last raw value that passes its filter; the first source that has one
 gives the value. `firmware/tools/gen_tables.py` generates the same table as a fallback header (`live_table.h`); the
 C core (`firmware/components/livecore/`) reads it in the MediaNav key, which builds that header in
-(`medianav/waveshare/README.md`); the WiCAN does not decode. The NAS
+(`medianav/key/README.md`); the key runs in the WiCAN, so a change of the table means an update of its image. The NAS
 refuses to serve (503) a table the board could not hold (limits in `firmware/components/livecore/include/livecore.h`:
 160 signals, 2,048 formula tokens, 384 constants, 28 values with keys of 19 characters at most, 4 sources, 8
 filtered values per list) or a source missing from `definitions.yaml`. `etag` only depends on the content served.
@@ -531,7 +531,7 @@ end
 The board asks over any network, phone hotspot included, with nothing left to send and no capture, and installs when the version differs
 from the running one and from the one the bootloader rolled back, and the image fits a slot. It checks size and SHA-256
 as the image arrives, then the RSA-3072 signature (`esp_ota_end`): the NAS can offer an image, never make the board run
-one that is not signed with the key of the running firmware. A capture (or the MediaNav key) that appears during the
+one that is not signed with the key of the running firmware. A capture (or the head unit using the MediaNav key) that appears during the
 download stops it (asked again at the next connection). The new image restarts the board once no capture runs (`reset`: `update`) and
 confirms itself on the first answer of the NAS that accepts its token (`POST /api/device` or `GET /api/config`
 200 or 304, or an archive acknowledgement); any restart before that rolls it back, the bridge mode included (it never
@@ -555,7 +555,7 @@ content keyed with the ingest token (it shows on the dashboard):
 | `WIFI_SSID` / `WIFI_PASS`, `WIFI_SSID_1` to `_3` / `WIFI_PASS_n` | known networks added after the provisioned ones, four in all; a provisioned name is never replaced |
 | `HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL` (all four or none) | replace the provisioned hotspot and Tailscale settings |
 | `POLL` | `0` turns polling off; `1` keeps it only if the provisioning allowed it: the NAS never turns transmission on |
-| `MEDIANAV_MAC`, `MEDIANAV_SECRET` (both or none) | the MediaNav key the raw bus goes to over ESP-NOW: its station MAC (`aa:bb:cc:dd:ee:ff`) and 32 bytes in hexadecimal, ESP-NOW's primary master key then the key's local master key, the same secret as the key's image (`medianav/waveshare/key.sh`) |
+| `MEDIANAV_MAC`, `MEDIANAV_SECRET` (both or none) | the Waveshare key, for a sender of the raw bus over ESP-NOW (ignored by this firmware, which serves the key itself): the key's station MAC (`aa:bb:cc:dd:ee:ff`) and 32 bytes in hexadecimal, ESP-NOW's primary master key then the key's local master key, the same secret as the key's image (`medianav/waveshare/key.sh`) |
 | `INGEST_URL`, `INGEST_TOKEN`, `BENCH`; `SYNC_URL`, `SYNC_TOKEN` | ignored: provisioning only, so a mistake on the NAS cannot cut the board off from it; laptop only |
 
 Unknown keys, a key given twice, a lone SSID or password, an SSID over 32 bytes, a password outside 8 to 64 bytes, a
@@ -567,7 +567,8 @@ It travels inside the WireGuard tunnel, over a known Wi-Fi as over the hotspot; 
 Tailscale settings, which reaches the NAS directly at its provisioned address.
 
 Text form, read by `tcfg_parse` (`firmware/components/tripcore/include/tripconf.h`); strings in hexadecimal (an SSID
-or a password may hold spaces or any byte), the MediaNav key as `medianav <MAC> <secret>` in hexadecimal, `end` gives
+or a password may hold spaces or any byte), the Waveshare key's radio as `medianav <MAC> <secret>` in hexadecimal
+(ignored by the current firmware, as any unknown line), `end` gives
 the number of `wifi` lines:
 
 ```
@@ -629,23 +630,25 @@ sequenceDiagram
 The board only marks as sent if the response contains its hash and a `next` at least equal to the last sector sent. A
 lost acknowledgement causes at worst a resend, which the NAS recognises (`duplicate`).
 
-**Raw bus to the MediaNav key** (ESP-NOW; WiCAN `firmware/main/medianav_link.c`, key
-`medianav/waveshare/main/link.c`, format and state machines in `firmware/components/buslink/include/buslink.h`). With
-the `medianav` setting, the board sends every frame it receives, unfiltered, to the key alone, unicast and encrypted.
-A packet (`DCB1`, at most 1,470 bytes, about 120 frames of 8 bytes) carries the board's boot id, its number among the
-packets sent, the number of its first frame among the frames received since boot, a time base, the board's channel
-and the frames with their offset in milliseconds; it leaves when full or 100 ms after its first frame, one at a time, each awaited through
-ESP-NOW's send callback. The radio acknowledges each packet at the MAC level: that proves the key is listening on the
-channel, not that it decrypted the packet. While the key acknowledged a packet within the last 5 s it is present: the
-board streams, with a probe (a packet without frames) when nothing else left for 250 ms, and never scans for a Wi-Fi
-network (`tn_scan_due`, `tn_known_recheck_due`), so the radio stays on its channel. Otherwise it sends a probe every
-250 ms and keeps its usual scans and uploads. The key (country set to France: channels 1 to 13) listens on each
-channel for 400 ms until a packet arrives, locks on the channel the packet carries (a packet may be heard on a
-neighbouring channel), and searches again after 1 s of silence. It counts packets, probes, frames, lost packets (gaps in the packet
-numbers) and lost frames (gaps in the frame numbers, counted apart across its own saves to flash), restarts of the
-board, the longest gap and its channel in `report.txt`. Status field: `medianav` with `present`, `sent`
-(acknowledged), `failed` (not acknowledged) and `dropped` (frames lost while the key was present because the radio
-had not taken the packet before).
+**Raw bus to the MediaNav key.** The WiCAN serves the MediaNav's USB key itself, on its native USB
+(`firmware/main/medianav_key.c`, the key's code in `medianav/key/`): every frame the recorder receives, unfiltered,
+goes into packets of the buslink format (`firmware/components/buslink/include/buslink.h`), handed straight to the
+key's queue; the key checks them (lost and stale packets, a new boot) and decodes their frames for the dashboard. A
+packet (`DCB1`, at most 1,470 bytes, about 120 frames of 8 bytes) carries the board's boot id, its number among the
+packets sent, the number of its first frame among the frames received since boot, a time base and the frames with
+their offset in milliseconds; it leaves when full or 100 ms after its first frame. The recorder never waits for the
+key: a packet its queue (8 packets) cannot take is lost for the key alone. While the head unit uses the key
+(configured by a host and not suspended: `tu_key_in_use`, `firmware/components/tripcore/include/tripusb.h`) the board
+neither scans for a network nor uploads: the upload's internal RAM low must not overlap the dashboard. Status field
+`key` (sent only while no host uses the key, like any request to the NAS): `mounts` and `suspends` (USB events of this
+boot); `reads` of the record, `late` (intervals over
+500 ms between two reads) and `interval_max_ms`; `saves` of the probe to NVS and `save_max_ms`; `packets` received,
+`lost_packets`, `queue_full`; `frames` decoded, `records` written, `formula_errors`, `selftest_bad` (formatting and
+reading cases that differ from the laptop's), `stack_free` (bytes of the decoding task's stack never used);
+`psram_free` and `psram_min` (PSRAM left now and at its lowest since boot, the key taking about 2.6 MB of it).
+
+The Waveshare board can serve the same key from buslink packets received over ESP-NOW
+(`medianav/waveshare/README.md`); the `medianav` setting below names it for a sender, this firmware ignores it.
 
 **Internal RAM report** (status field `heap`, `firmware/components/tripcore/include/tripheap.h`), in bytes:
 `internal_free` now; `internal_min`, lowest since boot; `largest`, largest free internal block now; `link_min`, lowest

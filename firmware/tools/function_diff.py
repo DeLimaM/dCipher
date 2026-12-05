@@ -9,7 +9,7 @@ Functions in IRAM are named by the function they hold (the assembler numbers .ir
 static variables inside functions without the number GCC appends in file order (`l$1`). Variables without initial
 value (.bss, no bytes in the object) are compared by size, other sections by bytes and relocations (type, symbol,
 addend). ESP-IDF's own libraries are only rebuilt differently when the configuration changes: sdkconfig.h is compared
-too.
+too. A component of this repository that COMPONENTS does not list stops the comparison: its code would go unseen.
 
 Prints the sections removed, added and changed, then the configuration lines that differ; exit status 1 if any.
 Usage: function_diff.py <build before> <build after> (the idf.sh build directories).
@@ -18,13 +18,15 @@ Usage: function_diff.py <build before> <build after> (the idf.sh build directori
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-COMPONENTS = ("main", "tripcore", "livecore", "buslink", "slcan")
+COMPONENTS = ("main", "tripcore", "livecore", "buslink", "slcan", "key")
+REPOSITORY = Path(__file__).resolve().parents[2]
 MEMBER = re.compile(r"^(?P<member>\S+\.obj):\s+file format")
 CONTENTS = re.compile(r"^Contents of section (?P<section>\S+):$")
 RELOCATIONS = re.compile(r"^RELOCATION RECORDS FOR \[(?P<section>[^\]]+)\]:$")
@@ -168,10 +170,33 @@ def code(listing: str, names: dict[tuple[str, str], str] | None = None) -> dict[
     return result
 
 
+def built(build: Path) -> dict[str, dict[str, str]]:
+    """The components of a build, by name."""
+    info: dict[str, dict[str, str]] = json.loads((build / "project_description.json").read_text())[
+        "build_component_info"
+    ]
+    return info
+
+
+def unlisted(build: Path, repository: Path = REPOSITORY) -> list[str]:
+    """Components of the build whose sources are in this repository and that COMPONENTS does not list."""
+    info = built(build)
+    return sorted(
+        name
+        for name, component in info.items()
+        if Path(component["dir"]).resolve().is_relative_to(repository) and name not in COMPONENTS
+    )
+
+
 def sections(build: Path) -> dict[Section, str]:
-    """Every section of the project's components in one build."""
+    """Every section of the project's components in one build (none for a component the build does not have)."""
+    if missing := unlisted(build):
+        sys.exit(f"function_diff.py: {build}: components not compared, add them to COMPONENTS: {', '.join(missing)}")
     result: dict[Section, str] = {}
+    present = built(build)
     for component in COMPONENTS:
+        if component not in present:
+            continue
         archive = build / "esp-idf" / component / f"lib{component}.a"
         if not archive.exists():
             sys.exit(f"function_diff.py: {archive} missing")

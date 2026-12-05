@@ -21,7 +21,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
-#include "medianav_link.h"
+#include "medianav_key.h"
 #include "nas_config.h"
 #include "ota.h"
 #include "poll_plan.h"
@@ -163,7 +163,7 @@ static bool wifi_connect(const auto_network_t *net)
 /* The network rule (tn_net_allowed) applied to the board as it is now. */
 static bool net_allowed_now(void)
 {
-    tn_inputs_t in = {.capturing = am_capturing, .key_present = medianav_link_present()};
+    tn_inputs_t in = {.capturing = am_capturing, .key_in_use = medianav_key_in_use()};
     return tn_net_allowed(&in);
 }
 
@@ -430,7 +430,7 @@ static bool settings_restart_due(void)
 static void post_status(const char *progress)
 {
     /* In PSRAM: only this task touches them, never with the flash cache off. */
-    static EXT_RAM_BSS_ATTR char body[3456], archive[640], reset[256], ota[160], medianav[128], sleep[192], heap[256],
+    static EXT_RAM_BSS_ATTR char body[3776], archive[640], reset[256], ota[160], key[448], sleep[192], heap[256],
         cpu[512], ssid[TN_SSID_JSON_SIZE];
     archive_status_json(archive, sizeof(archive));
     if (reset_info_json(reset, sizeof(reset)) == 0) {
@@ -439,7 +439,7 @@ static void post_status(const char *progress)
     if (ota_status_json(ota, sizeof(ota)) == 0) {
         ota[0] = '\0';
     }
-    medianav_link_status_json(medianav, sizeof(medianav));
+    medianav_key_status_json(key, sizeof(key));
     sleep_mode_status_json(sleep, sizeof(sleep));
     th_sample_t mem = {
         .free = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
@@ -470,7 +470,7 @@ static void post_status(const char *progress)
                      am_now_ms(), am_cfg.poll ? "poll" : "listen", am_stats.frames,
                      am_stats.captures, am_stats.rx_dropped, am_stats.bus_off, am_poll.requests, am_poll.answers,
                      am_poll.timeouts, am_poll.refused, am_stats.archive_lost, am_stats.archive_ok, am_stats.archive_fail,
-                     archive, reset, ota, medianav, sleep, heap, cpu, rssi, ssid, (unsigned)tailnet_relay(),
+                     archive, reset, ota, key, sleep, heap, cpu, rssi, ssid, (unsigned)tailnet_relay(),
                      atomic_load(&am_time_known) ? "true" : "false", am_stats.last_error, progress);
     esp_http_client_handle_t c = client_for("/api/device", HTTP_METHOD_POST);
     if (c == NULL) {
@@ -594,7 +594,6 @@ static void net_task(void *arg)
 {
     (void)arg;
     wifi_init();
-    medianav_link_start();
     tn_t net;
     tn_init(&net);
     bool status_due = true; /* one status after each boot, even without a capture */
@@ -628,7 +627,7 @@ static void net_task(void *arg)
             .time_known = atomic_load(&am_time_known),
             .status_due = status_due,
             .configured = configured,
-            .key_present = medianav_link_present(),
+            .key_in_use = medianav_key_in_use(),
         };
         status_led_net(configured && in.unsent > 0 ? TN_LED_WAITING : TN_LED_SYNCED);
         if (!tn_scan_due(&net, &in, t)) {

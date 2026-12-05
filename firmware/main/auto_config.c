@@ -15,8 +15,7 @@ static void read_str(nvs_handle_t h, const char *key, char *out, size_t size)
     }
 }
 
-/* Last settings received from the NAS, on top of the bootstrap: extra networks, hotspot and Tailscale, polling off,
- * the MediaNav key. */
+/* Last settings received from the NAS, on top of the bootstrap: extra networks, hotspot and Tailscale, polling off. */
 static void apply_nas_config(auto_config_t *cfg)
 {
     static tcfg_t nas;
@@ -30,9 +29,6 @@ static void apply_nas_config(auto_config_t *cfg)
         snprintf(cfg->ts_key, sizeof(cfg->ts_key), "%s", nas.ts_key);
     }
     cfg->poll = tcfg_poll_allowed(cfg->poll, nas.poll);
-    cfg->has_medianav = nas.has_medianav;
-    memcpy(cfg->medianav_mac, nas.medianav_mac, sizeof(cfg->medianav_mac));
-    memcpy(cfg->medianav_secret, nas.medianav_secret, sizeof(cfg->medianav_secret));
     snprintf(cfg->config_etag, sizeof(cfg->config_etag), "%s", nas.etag);
 }
 

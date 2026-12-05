@@ -52,7 +52,7 @@ bool tn_wants_connection(const tn_inputs_t *in)
 
 bool tn_net_allowed(const tn_inputs_t *in)
 {
-    return !in->capturing && !in->key_present;
+    return !in->capturing && !in->key_in_use;
 }
 
 bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms)
@@ -228,36 +228,6 @@ tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms, bool rgb)
         return off;
     }
     return rgb ? color : white;
-}
-
-void tn_host_init(tn_host_t *h, bool armed)
-{
-    memset(h, 0, sizeof(*h));
-    h->armed = armed;
-}
-
-bool tn_host_switch_due(tn_host_t *h, bool connected, uint64_t now_ms)
-{
-    if (!connected) {
-        h->present = false; /* a single absence and the delay starts over */
-        if (!h->armed) {
-            if (!h->absent) {
-                h->absent = true;
-                h->since_ms = now_ms;
-            }
-            h->armed = now_ms - h->since_ms >= TN_HOST_REARM_MS;
-        }
-        return false;
-    }
-    h->absent = false;
-    if (!h->armed) {
-        return false;
-    }
-    if (!h->present) {
-        h->present = true;
-        h->since_ms = now_ms;
-    }
-    return now_ms - h->since_ms >= TN_HOST_CONFIRM_MS;
 }
 
 void tn_gone_init(tn_gone_t *g)
