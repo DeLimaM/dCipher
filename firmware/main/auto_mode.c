@@ -201,14 +201,10 @@ static void restart_for_host(logger_t *l)
     esp_restart();
 }
 
-/* NAS settings or a firmware image received: same tidy stop as for a computer, capture included
- * (the NAS joins the two halves of a trip cut by a restart), then the next boot reads the settings from NVS or runs
- * the new image. */
-static void restart_for_nas(logger_t *l)
+/* NAS settings or a firmware image received, outside a capture: the archive and the bus put away, then the next boot
+ * reads the settings from NVS or runs the new image. */
+static void restart_for_nas(void)
 {
-    if (am_capturing) {
-        capture_end(l);
-    }
     archive_park(PARK_ARCHIVE_TIMEOUT_MS);
     can_close();
     if (atomic_load(&am_update_restart)) {
@@ -350,8 +346,10 @@ static void logger_task(void *arg)
         if (tn_host_switch_due(&host, usb_serial_jtag_is_connected(), t)) {
             restart_for_host(&l);
         }
-        if ((atomic_load(&am_settings_restart) || atomic_load(&am_update_restart)) && !atomic_load(&am_park)) {
-            restart_for_nas(&l); /* going to sleep instead: the wake-up restarts the board anyway */
+        /* Not during a capture: the restart waits for it to close. Parking: the wake-up restarts the board anyway. */
+        if ((atomic_load(&am_settings_restart) || atomic_load(&am_update_restart)) && !atomic_load(&am_park) &&
+            !am_capturing) {
+            restart_for_nas();
         }
         if (atomic_load(&am_park)) {
             if (am_capturing) {

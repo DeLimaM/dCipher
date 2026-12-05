@@ -122,8 +122,11 @@ static bool fetch_manifest(ota_client_fn client_for, tota_manifest_t *m)
 }
 
 /* Downloads the image into `part`; true if complete, with the manifest's size and hash, and accepted by esp_ota_end. */
-static bool download(ota_client_fn client_for, const tota_manifest_t *m, const esp_partition_t *part)
+/* False if the image is not installed; `*stopped`: because `go_on` said so, not because of the image or the link. */
+static bool download(ota_client_fn client_for, ota_continue_fn go_on, const tota_manifest_t *m,
+                     const esp_partition_t *part, bool *stopped)
 {
+    *stopped = false;
     esp_http_client_handle_t c = client_for("/api/firmware/image", HTTP_METHOD_GET);
     if (c == NULL) {
         return false;
@@ -137,6 +140,11 @@ static bool download(ota_client_fn client_for, const tota_manifest_t *m, const e
               esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) == (int64_t)m->size &&
               esp_http_client_get_status_code(c) == 200;
     while (ok && received < m->size) {
+        if (!go_on()) {
+            *stopped = true;
+            ok = false;
+            break;
+        }
         int got = esp_http_client_read(c, (char *)s_buf, sizeof(s_buf));
         ok = got > 0 && received + (uint32_t)got <= m->size &&
              psa_hash_update(&hash, s_buf, (size_t)got) == PSA_SUCCESS && esp_ota_write(ota, s_buf, (size_t)got) == ESP_OK;
@@ -150,7 +158,7 @@ static bool download(ota_client_fn client_for, const tota_manifest_t *m, const e
          memcmp(digest, m->sha256, sizeof(digest)) == 0;
     psa_hash_abort(&hash);
     if (!ok) {
-        s_last = "download failed";
+        s_last = *stopped ? "download stopped by a capture" : "download failed";
         if (ota != 0) {
             esp_ota_abort(ota);
         }
@@ -192,7 +200,7 @@ bool ota_peek(ota_client_fn client_for)
     return s_offer;
 }
 
-bool ota_check(ota_client_fn client_for)
+bool ota_check(ota_client_fn client_for, ota_continue_fn go_on)
 {
     tota_manifest_t m;
     const esp_partition_t *part;
@@ -202,10 +210,13 @@ bool ota_check(ota_client_fn client_for)
     }
     snprintf(s_attempt, sizeof(s_attempt), "%s", m.version);
     s_attempt_magic = ATTEMPT_MAGIC;
-    bool installed = download(client_for, &m, part) && esp_ota_set_boot_partition(part) == ESP_OK;
+    bool stopped = false;
+    bool installed = download(client_for, go_on, &m, part, &stopped) && esp_ota_set_boot_partition(part) == ESP_OK;
     s_attempt_magic = 0;
     if (!installed) {
-        snprintf(s_failed, sizeof(s_failed), "%s", m.version);
+        if (!stopped) {
+            snprintf(s_failed, sizeof(s_failed), "%s", m.version); /* not tried again before a boot */
+        }
         return false;
     }
     s_last = "installed";

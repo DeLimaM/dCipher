@@ -61,6 +61,7 @@ static bool s_plan_from_nas; /* list received from the NAS or confirmed by it (3
  * any task and possibly with the flash cache off, read by the network task. */
 static th_t s_heap;
 static const char *s_ssid = ""; /* network of the connection in progress (status field `ssid`) */
+static bool s_status_sent;      /* the NAS accepted a status since boot; network task only */
 static uint32_t s_refused, s_refused_size, s_refused_caps;
 static const char *volatile s_refused_in;
 
@@ -463,6 +464,7 @@ static void post_status(const char *progress)
     esp_http_client_set_post_field(c, body, n < (int)sizeof(body) ? n : (int)sizeof(body) - 1);
     if (esp_http_client_perform(c) == ESP_OK && esp_http_client_get_status_code(c) == 200) {
         ota_confirm(); /* the NAS accepted the token: this image works */
+        s_status_sent = true;
     }
     esp_http_client_cleanup(c);
 }
@@ -499,13 +501,16 @@ static bool drain(bool image_waiting)
                 status_at = t;
                 post_status(progress);
             }
+            if (!net_allowed_now()) {
+                break; /* a capture started during the status */
+            }
             ok = archive_send(&sent);
             done += sent;
         } else {
             status_led_net(TN_LED_SYNCED); /* without waiting for the end of the connection */
             post_status("");
             /* Nothing to send, no capture: a firmware image. */
-            if (ota_check(client_for)) {
+            if (ota_check(client_for, net_allowed_now)) {
                 atomic_store(&am_update_restart, true);
             }
             post_status(""); /* the outcome of that check, without waiting for the next connection */
@@ -619,7 +624,7 @@ static void net_task(void *arg)
             continue;
         }
         if (link_session(s_links[best])) {
-            status_due = false;
+            status_due = status_due && !s_status_sent; /* a capture may have cut the session before any status */
         } else {
             s_retry_at[best] = am_now_ms() + TN_RETRY_MS;
         }

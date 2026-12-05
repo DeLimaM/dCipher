@@ -531,7 +531,8 @@ end
 The board asks over any network, phone hotspot included, with nothing left to send and no capture, and installs when the version differs
 from the running one and from the one the bootloader rolled back, and the image fits a slot. It checks size and SHA-256
 as the image arrives, then the RSA-3072 signature (`esp_ota_end`): the NAS can offer an image, never make the board run
-one that is not signed with the key of the running firmware. The new image restarts the board (`reset`: `update`) and
+one that is not signed with the key of the running firmware. A capture that starts during the download stops it (asked
+again at the next connection). The new image restarts the board once no capture runs (`reset`: `update`) and
 confirms itself on the first answer of the NAS that accepts its token (`POST /api/device` or `GET /api/config`
 200 or 304, or an archive acknowledgement); any restart before that rolls it back, the bridge mode included (it never
 talks to the NAS). A status follows each check, so `ota.last` gives its outcome. Status fields: `ota.pending`,
@@ -546,7 +547,7 @@ any link, the phone hotspot included.
 list. Source: the file given by `dcipher ingest --board-config` (on the NAS, `config/board.env`), in the format of the
 laptop's `board.env` (`firmware/tools/provision.py`), read again when its date or size changes. The board keeps the
 text in NVS and applies it at boot, on top of its provisioned bootstrap: once received, over any network, the board
-restarts right away to apply it (a capture in progress is closed, the NAS joins the trip back). `etag`: hash of the
+restarts to apply it as soon as no capture runs. `etag`: hash of the
 content keyed with the ingest token (it shows on the dashboard):
 
 | Key in the file | Board side |
@@ -591,7 +592,7 @@ sequenceDiagram
     C->>C: Tailscale tunnel to the NAS
     C->>N: GET /api/health
     N-->>C: now_ms
-    C->>C: time anchor in the current capture
+    C->>C: time known: anchor in the later captures of this boot
     C->>N: GET /api/poll?format=text (If-None-Match)
     alt List changed
         N-->>C: 200, text list

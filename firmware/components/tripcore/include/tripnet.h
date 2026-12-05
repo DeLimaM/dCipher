@@ -53,7 +53,7 @@ void tn_init(tn_t *n);
 bool tn_wants_connection(const tn_inputs_t *in);
 /* Is the network allowed at all? Never during a capture: the upload drains the internal RAM and must not overlap
  * the MediaNav dashboard; never while the MediaNav key is present either (a scan leaves the radio's channel for
- * seconds). A link open when a capture starts is closed. */
+ * seconds). A link open when a capture starts is closed once the exchange in progress ends. */
 bool tn_net_allowed(const tn_inputs_t *in);
 /* A reason to connect, the network allowed, and TN_SCAN_INTERVAL_MS since the last scan (or a scan requested). */
 bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms);
@@ -114,7 +114,7 @@ bool tn_parse_archive_ack(int http_status, const char *json, const char *sha256,
 
 /* Where the recorder's data stands, as seen from the network task. */
 typedef enum {
-    TN_LED_SYNCED,  /* nothing waiting (or streaming during a capture); also without network settings */
+    TN_LED_SYNCED,  /* nothing waiting; also without network settings */
     TN_LED_WAITING, /* sectors are waiting for the NAS, no connection */
     TN_LED_SENDING, /* connected, sending the backlog */
 } tn_led_t;
