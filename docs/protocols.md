@@ -486,7 +486,7 @@ formulas in postfix form) and, per value, its decimals, its cap and its sources 
 `valid` and `skip` raw values. A source keeps its last raw value that passes its filter; the first source that has one
 gives the value. `firmware/tools/gen_tables.py` generates the same table as a fallback header (`live_table.h`); the
 C core (`firmware/components/livecore/`) reads it in the MediaNav key, which builds that header in
-(`medianav/waveshare/README.md`); the WiCAN does not decode. The NAS
+(`medianav/key/README.md`); the WiCAN does not decode. The NAS
 refuses to serve (503) a table the board could not hold (limits in `firmware/components/livecore/include/livecore.h`:
 160 signals, 2,048 formula tokens, 384 constants, 28 values with keys of 19 characters at most, 4 sources, 8
 filtered values per list) or a source missing from `definitions.yaml`. `etag` only depends on the content served.

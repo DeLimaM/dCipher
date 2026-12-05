@@ -27,7 +27,7 @@ OUT = HERE.parent / "components" / "tripcore" / "include" / "poll_table.h"
 LIVE_OUT = HERE.parent / "components" / "livecore" / "include" / "live_table.h"
 WHITELIST_OUT = HERE.parent / "components" / "slcan" / "include" / "slcan_whitelist.h"
 CORPUS_OUT = HERE.parent / "test" / "host" / "whitelist_corpus.h"
-FORMAT_OUT = ROOT / "medianav" / "waveshare" / "core" / "format_cases.h"
+FORMAT_OUT = ROOT / "medianav" / "key" / "core" / "format_cases.h"
 FORMAT_DIGITS = 4  # outputs show 0 to 2 decimals: a margin
 
 # Services tried by the corpus besides the allowed ones: every known forbidden one plus a few others.

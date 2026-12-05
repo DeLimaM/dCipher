@@ -1,4 +1,4 @@
-/* Host tests of the MediaNav key's live values (medianav/waveshare/core/keylive.c): packets from the WiCAN decoded
+/* Host tests of the MediaNav key's live values (medianav/key/core/keylive.c): packets from the WiCAN decoded
  * into records of the values file, and the self-test of the C library's number formatting. */
 #include "keylive.h"
 

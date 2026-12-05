@@ -1,4 +1,4 @@
-"""medianav/waveshare/core/keylive.c: the MediaNav key decodes the raw bus it receives from the WiCAN into the records
+"""medianav/key/core/keylive.c: the MediaNav key decodes the raw bus it receives from the WiCAN into the records
 dash.exe reads. Frames go through the WiCAN's sender, the radio and the key's receiver (host/keylive_replay.c); the
 frames the key got, decoded by the NAS decoder (LiveReference, with the same millisecond times), give the same values
 in every record, written the same way."""
@@ -16,7 +16,7 @@ from dcipher.core.livetable import LiveReference, live_table, live_table_text
 from dcipher.viewer.livekeys import dashboard_outputs
 
 ROOT = Path(__file__).resolve().parents[2]
-WAVESHARE = ROOT / "medianav" / "waveshare"
+KEY = ROOT / "medianav" / "key"
 FIRMWARE = ROOT / "firmware" / "components"
 CC = shutil.which("gcc") or shutil.which("clang")
 
@@ -35,13 +35,13 @@ def replay(tmp_path_factory):
     work = tmp_path_factory.mktemp("keylive")
     program = work / "keylive_replay"
     sources = [
-        WAVESHARE / "core" / "keylive.c",
-        WAVESHARE / "core" / "record.c",
-        WAVESHARE / "host" / "keylive_replay.c",
+        KEY / "core" / "keylive.c",
+        KEY / "core" / "record.c",
+        KEY / "host" / "keylive_replay.c",
         FIRMWARE / "livecore" / "livecore.c",
         FIRMWARE / "buslink" / "buslink.c",
     ]
-    includes = [WAVESHARE / "core", FIRMWARE / "livecore" / "include", FIRMWARE / "buslink" / "include"]
+    includes = [KEY / "core", FIRMWARE / "livecore" / "include", FIRMWARE / "buslink" / "include"]
     flags = ["-std=c11", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-ffp-contract=off", "-g"]
     command = [CC, *flags, "-Wall", "-Wextra", "-Werror", *(f"-I{i}" for i in includes), *map(str, sources)]
     subprocess.run([*command, "-o", str(program), "-lm"], check=True)

@@ -13,7 +13,7 @@ HEAP := ../../components/tripcore/tripheap.c
 CPU := ../../components/tripcore/tripcpu.c
 LIVE := ../../components/livecore/livecore.c
 LINK := ../../components/buslink/buslink.c
-KEY := ../../../medianav/waveshare/core
+KEY := ../../../medianav/key/core
 CFLAGS := -std=c11 -Wall -Wextra -Werror -Wconversion -Wno-sign-conversion -O0 -g --coverage -ffp-contract=off \
           -fsanitize=address,undefined -fno-sanitize-recover=all -I$(abspath ../../components/slcan/include) \
           -I$(abspath ../../components/tripcore/include) \
