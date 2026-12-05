@@ -40,7 +40,7 @@ typedef struct {
     bool time_known;
     bool status_due;
     bool configured;
-    bool key_present; /* the MediaNav key acknowledges the raw bus (buslink.h): the radio is its own */
+    bool key_in_use; /* the head unit uses the MediaNav key (tu_key_in_use): the dashboard is on */
 } tn_inputs_t;
 
 typedef struct {
@@ -51,9 +51,8 @@ typedef struct {
 void tn_init(tn_t *n);
 /* Is there a reason to connect: sectors to send, status to report, time to get? A capture is not one. */
 bool tn_wants_connection(const tn_inputs_t *in);
-/* Is the network allowed at all? Never during a capture: the upload drains the internal RAM and must not overlap
- * the MediaNav dashboard; never while the MediaNav key is present either (a scan leaves the radio's channel for
- * seconds). A link open when a capture starts is closed once the step in progress ends (association, tunnel setup,
+/* Is the network allowed at all? Never during a capture, nor while the head unit uses the MediaNav key: the upload
+ * drains the internal RAM and must not overlap the dashboard. A link open when a capture starts is closed once the step in progress ends (association, tunnel setup,
  * one request). */
 bool tn_net_allowed(const tn_inputs_t *in);
 /* A reason to connect, the network allowed, and TN_SCAN_INTERVAL_MS since the last scan (or a scan requested). */
@@ -149,29 +148,9 @@ typedef struct {
 /* Colour to show now; now_ms paces the flash and the blinking. */
 tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms, bool rgb);
 
-/* Computer plugged in during standalone recording (USB SOF packets): present without interruption for
- * TN_HOST_CONFIRM_MS, the board restarts to hand it the slcan bridge. The WiCAN, powered by the OBD port alone, almost
- * always boots before the computer is plugged in. A USB charger sends no SOF: no effect. */
-#define TN_HOST_CONFIRM_MS 1000u
-/* After a restart for a computer the bridge did not find: the computer must first be absent for as long (unplugged)
- * before a new plug-in counts, so as never to restart in a loop. */
-#define TN_HOST_REARM_MS 5000u
-
-typedef struct {
-    bool armed;
-    bool present;
-    bool absent;
-    uint64_t since_ms;
-} tn_host_t;
-
-/* armed: false after a restart for a computer the bridge did not find (TN_HOST_REARM_MS). */
-void tn_host_init(tn_host_t *h, bool armed);
-bool tn_host_switch_due(tn_host_t *h, bool connected, uint64_t now_ms);
-
 /* slcan bridge: computer absent (no USB SOF) without interruption for TN_HOST_GONE_MS, the board closes CAN and
- * restarts; app_main then finds no computer and picks the recorder. Covers an unplugged cable, and also a host that
- * stops its SOFs (sleep, USB autosuspend): the recorder switches back to the bridge once they return
- * (tn_host_switch_due, armed after this restart). */
+ * restarts into the key and the recorder (tripusb.h). Covers an unplugged cable, a computer that never came after its
+ * request, and also a host that stops its SOFs (sleep, USB autosuspend): the laptop asks for the bridge again. */
 #define TN_HOST_GONE_MS 3000u
 
 typedef struct {

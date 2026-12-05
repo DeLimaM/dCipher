@@ -4,8 +4,8 @@
  *
  * The CAN bus decides, not the battery voltage: the engine computer drives the alternator and can hold the battery at
  * about 12 V for minutes with the engine running, so a voltage threshold says nothing about a trip.
- * - Awake: asleep once the bus has been silent for TS_SLEEP_DELAY_MS. A computer plugged into USB prevents sleep
- *   (laptop session); a session with the NAS that still has archive sectors to send or a firmware image to install
+ * - Awake: asleep once the bus has been silent for TS_SLEEP_DELAY_MS. A host using the USB prevents sleep (laptop
+ *   session on the bridge, head unit reading the key); a session with the NAS that still has archive sectors to send or a firmware image to install
  *   delays it, up to TS_HOLD_MAX_MS. Battery guard: below TS_GUARD_MV for TS_SLEEP_DELAY_MS, asleep even with the bus
  *   talking.
  * - Asleep: the transceiver in standby signals bus activity on RXD (the caller wakes on it, ts_bus_wake); the voltage
@@ -57,8 +57,9 @@ typedef struct {
 
 void ts_init(ts_t *s);
 /* One reading: battery voltage (ts_battery_mv), and whether a CAN frame was received since the previous reading.
- * host: computer plugged in, sleep waits for it to leave. TS_ENTER_SLEEP is returned only once, on the transition;
- * TS_WAKE as long as the voltage holds (the caller restarts). */
+ * host: a host uses the USB (the laptop on the bridge, the head unit on the key), sleep waits for it to leave.
+ * TS_ENTER_SLEEP is returned only once, on the transition; TS_WAKE as long as the voltage holds (the caller
+ * restarts). */
 ts_action_t ts_step(ts_t *s, uint32_t battery_mv, bool bus, bool host, uint64_t now_ms);
 /* Forces sleep (XS command, tests): TS_ENTER_SLEEP on the next ts_step, computer plugged in or not. With the bus
  * talking, the bus wakes the board right away. */

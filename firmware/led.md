@@ -7,7 +7,7 @@ what the board is doing.
 
 | Colour | The data… |
 |---|---|
-| Solid blue | slcan bridge (computer plugged in): no recorder; turns to the recorder colours within 3 s of unplugging |
+| Solid blue | slcan bridge (asked by the laptop): no recorder; turns to the recorder colours within 3 s of unplugging |
 | Green | everything is on the NAS (nothing waiting); also when no network is configured |
 | Magenta | data is waiting for the NAS |
 | Solid red | archive unavailable (neither microSD nor internal memory): nothing is recorded |
@@ -24,7 +24,7 @@ A trip without network: solid green or solid magenta during the capture, flashin
 retries at the next scan): `last_error` in the status received by the NAS. Brightness 200 out of 255, as in wican-fw.
 
 No yellow, cyan or white: pairs easily confused with green behind the diffuser. Blue and magenta look a little alike,
-but blue only appears with a computer plugged in.
+but blue only appears when the laptop asked for the bridge.
 
 ## Code
 

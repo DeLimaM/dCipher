@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "buslink.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -60,7 +61,7 @@ static uint32_t now_ms(void)
 
 void key_bus_deliver(const uint8_t *data, size_t len, uint8_t channel)
 {
-    static packet p; /* the transport's single caller */
+    EXT_RAM_BSS_ATTR static packet p; /* the transport's single caller; PSRAM as below */
     if (queue == NULL || len == 0)
         return;
     if (len > BL_PACKET_MAX) {
@@ -83,7 +84,7 @@ static uint64_t clock_us(void)
 /* The next record, if the bus brought something since the last (bus task, or key_bus_values_start before it). */
 static void write_record(uint32_t now)
 {
-    static uint8_t out[RECORD_SIZE];
+    EXT_RAM_BSS_ATTR static uint8_t out[RECORD_SIZE];
     uint32_t seq = keylive_record(&live, now, rx.lost_packets, out);
     if (seq == 0)
         return;
@@ -149,7 +150,8 @@ static void publish(void)
 static void bus_task(void *argument)
 {
     (void)argument;
-    static packet p;
+    /* In PSRAM when the build allows it (CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY): tasks only touch it. */
+    EXT_RAM_BSS_ATTR static packet p;
     unsigned seen_saves = 0;
     self_test();
     uint32_t next_record = now_ms();
@@ -216,14 +218,17 @@ bool key_bus_open(void)
     return true;
 }
 
-void key_bus_run(const key_bus_transport *transport)
+void key_bus_run(const key_bus_transport *transport, bool psram_stack)
 {
     if (queue == NULL)
         return;
     if (transport)
         hooks = *transport;
     publish();
-    if (xTaskCreatePinnedToCore(bus_task, "link", BUS_STACK, NULL, BUS_PRIORITY, NULL, BUS_CORE) != pdPASS)
+    BaseType_t made = psram_stack ? xTaskCreatePinnedToCoreWithCaps(bus_task, "link", BUS_STACK, NULL, BUS_PRIORITY, NULL,
+                                                                     BUS_CORE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+                                  : xTaskCreatePinnedToCore(bus_task, "link", BUS_STACK, NULL, BUS_PRIORITY, NULL, BUS_CORE);
+    if (made != pdPASS)
         ESP_LOGE(TAG, "no memory for the task: no link");
 }
 

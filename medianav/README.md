@@ -72,8 +72,8 @@ Requirements: `clang-20`, `lld-20` (for `lld-link-20` and `llvm-dlltool-20`), `q
 | `vm/mali_dump.py` | Mali-200 job snapshots: command lists, render states, shaders as MBS1 files for Lima's disassembler |
 | `vm/build_lima_disasm.sh` | Builds `lima_disasm` from a Mesa source tree, without the NIR compiler |
 | `vm/libvirt_domain.py` | Libvirt session domain `medianav`, to start the machine and watch its LCD in virt-manager |
-| `key/` | The unit's USB key, whatever board serves it (ESP-IDF component and plain C cores): a FAT32 disk built sector by sector with dash.exe and a values record decoded from the raw bus; the same core served over NBD to the virtual unit ([key/README.md](key/README.md)) |
-| `waveshare/` | Firmware of the Waveshare board serving the key, the bus received from the WiCAN over ESP-NOW ([waveshare/README.md](waveshare/README.md)) |
+| `key/` | The unit's USB key, served by the WiCAN itself or by the Waveshare board (ESP-IDF component and plain C cores): a FAT32 disk built sector by sector with dash.exe and a values record decoded from the raw bus; the same core served over NBD to the virtual unit ([key/README.md](key/README.md)) |
+| `waveshare/` | Firmware of the Waveshare board serving the key, the bus received over ESP-NOW from an earlier WiCAN firmware ([waveshare/README.md](waveshare/README.md)) |
 
 ## Probe (`probe.exe`)
 

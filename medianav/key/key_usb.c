@@ -14,6 +14,7 @@
  */
 #include <string.h>
 
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_private/usb_phy.h"
@@ -48,11 +49,15 @@ static const char *TAG = "medianav-key";
 extern const uint8_t dash_start[] asm("_binary_dash_exe_start");
 extern const uint8_t dash_end[] asm("_binary_dash_exe_end");
 
-static keydisk disk;
+/* The largest statics in PSRAM when the board's build allows it (CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY): only
+ * tasks touch them, never with the flash cache off. */
+EXT_RAM_BSS_ATTR static keydisk disk;
 static bool writable;
+static bool started;
+static key_usb_hooks hooks;
 
-static probe_stats current;
-static probe_stats stored[SESSIONS - 1]; /* most recent first */
+EXT_RAM_BSS_ATTR static probe_stats current;
+EXT_RAM_BSS_ATTR static probe_stats stored[SESSIONS - 1]; /* most recent first */
 static unsigned stored_count;
 static nvs_handle_t store;
 static bool has_store;
@@ -302,6 +307,19 @@ int32_t tud_msc_scsi_cb(uint8_t lun, uint8_t const scsi_cmd[16], void *buffer, u
     return -1;
 }
 
+/* Vendor requests, from the TinyUSB task: the board's hooks decide. */
+bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_request_t const *request)
+{
+    if (hooks.vendor == NULL || !hooks.vendor(request->bmRequestType, request->bRequest, request->wValue,
+                                              request->wIndex, request->wLength))
+        return false;
+    if (stage == CONTROL_STAGE_SETUP)
+        return tud_control_status(rhport, request);
+    if (stage == CONTROL_STAGE_ACK && hooks.vendor_done)
+        hooks.vendor_done();
+    return true;
+}
+
 static void usb_task(void *argument)
 {
     (void)argument;
@@ -327,8 +345,10 @@ static void usb_task(void *argument)
     }
 }
 
-bool key_usb_start(void)
+bool key_usb_start(const key_usb_hooks *with)
 {
+    if (with)
+        hooks = *with;
     open_store();
     uint8_t *overlay = NULL;
     uint32_t *overlay_lba = NULL;
@@ -358,5 +378,23 @@ bool key_usb_start(void)
     }
     key_bus_values_start();
     xTaskCreatePinnedToCore(usb_task, "usb", 8192, NULL, 5, NULL, 0);
+    started = true;
     return true;
+}
+
+void key_usb_state(bool *mounted, bool *suspended)
+{
+    *mounted = started && tud_mounted();
+    *suspended = started && tud_suspended();
+}
+
+void key_usb_detach(void)
+{
+    if (started)
+        tud_disconnect();
+}
+
+void key_usb_stats(probe_stats *out)
+{
+    *out = current;
 }

@@ -40,8 +40,9 @@ bool key_bus_values_start(void);
  * values: packets are then ignored. */
 bool key_bus_open(void);
 
-/* Once, after key_bus_open: the task, with the transport's hooks (copied; NULL members, or NULL: none). */
-void key_bus_run(const key_bus_transport *transport);
+/* Once, after key_bus_open: the task, with the transport's hooks (copied; NULL members, or NULL: none). psram_stack:
+ * its stack in PSRAM, which the task allows since it never writes to flash. */
+void key_bus_run(const key_bus_transport *transport, bool psram_stack);
 
 /* A packet of the raw bus, as sent; `channel`: where it was heard (0 for a transport without channels). Always from
  * the same task or callback (one static buffer); never waits. */

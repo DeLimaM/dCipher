@@ -8,7 +8,10 @@ measures what the unit does with them and shows the result in `report.txt` on th
 
 The code is one ESP-IDF component (`key`, this folder) and plain C cores (`core/`, also built on the laptop). The
 board's firmware gives it the raw bus as packets of the buslink format (`key_bus_deliver`) and starts it
-(`key_usb_start`): the Waveshare board receives them from the WiCAN over ESP-NOW (`../waveshare/README.md`).
+(`key_usb_start`). The WiCAN serves the key itself (`../../firmware/main/medianav_key.c`): its recorder hands the
+packets straight over, and the laptop asks it for the slcan bridge with a vendor request the key passes on
+(`../../firmware/standalone.md`, "Bridge or recorder"). The Waveshare board can serve it too, the packets coming over
+ESP-NOW from an earlier WiCAN firmware (`../waveshare/README.md`).
 
 ## Key disk (`core/`)
 
@@ -92,10 +95,13 @@ board into the laptop and open `report.txt` on the key: that is a new session, t
 
 | File | Role |
 |---|---|
-| `key_usb.{h,c}` | TinyUSB mass storage callbacks on the key disk; overlay in PSRAM (4096 sectors, 2 MiB), key shown write protected without it; the last record decoded from the bus (`KEY_DEMO=1`: the demo record from the board's clock); probe sessions in NVS (namespace `probe`, NVS initialised by the board's firmware), USB event callbacks; the disk, the probe and the saves all in the TinyUSB task (core 0, 8 KiB stack) |
-| `key_bus.{h,c}` | The raw bus received and decoded: `key_bus_deliver` copies each packet into a queue (PSRAM, 8 packets, a full queue drops and counts), a task on core 1 counts it (`buslink.h`: `bl_rx_t`), decodes its frames and writes a record every 100 ms (`keylive.h`; table, state and record in PSRAM, the first record written before the USB starts); a transport's hooks run in that task (a radio's channel search); the TinyUSB task takes a copy of the last record and of the counters |
+| `key_usb.{h,c}` | TinyUSB mass storage callbacks on the key disk; overlay in PSRAM (4096 sectors, 2 MiB), key shown write protected without it; the last record decoded from the bus (`KEY_DEMO=1`: the demo record from the board's clock); probe sessions in NVS (namespace `probe`, NVS initialised by the board's firmware), USB event callbacks; vendor requests on the control endpoint handed to the board's hooks (stalled without them); TinyUSB's state (configured, suspended) and leaving the bus before a light sleep; the disk, the probe and the saves all in the TinyUSB task (core 0, 8 KiB stack in internal RAM: it writes to flash) |
+| `key_bus.{h,c}` | The raw bus received and decoded: `key_bus_deliver` copies each packet into a queue (PSRAM, 8 packets, a full queue drops and counts), a task on core 1 counts it (`buslink.h`: `bl_rx_t`), decodes its frames and writes a record every 100 ms (`keylive.h`; table, state and record in PSRAM, the first record written before the USB starts); its stack in PSRAM when the board asks; a transport's hooks run in that task (a radio's channel search); the TinyUSB task takes a copy of the last record and of the counters |
 | `usb_descriptors.c` | Device, configuration (one bulk-only mass storage interface, full speed) and string descriptors |
 | `tusb_config.h` | TinyUSB configuration: device mode, mass storage only, 4096-byte transfer buffer |
+
+The disk, the probe's sessions and the packet buffers are marked `EXT_RAM_BSS_ATTR`: in PSRAM on a board whose build
+allows it (`CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY`, the WiCAN), in internal RAM otherwise.
 
 TinyUSB comes from `~/.cache/voiture-ecu/components/tinyusb` (version 0.21.0~2 of the Espressif registry, the
 component manager is off). esp_tinyusb is not used: with its mass storage module enabled it defines the same

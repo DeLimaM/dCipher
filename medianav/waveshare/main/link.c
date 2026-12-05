@@ -119,7 +119,7 @@ void link_start(void)
     if (!wifi_start() || !espnow_start())
         return;
     static const key_bus_transport radio = {.turn = turn, .heard = heard, .counters = counters};
-    key_bus_run(&radio);
+    key_bus_run(&radio, false);
     ESP_LOGI(TAG, "listening for %02x:%02x:%02x:%02x:%02x:%02x as %02x:%02x:%02x:%02x:%02x:%02x", wican_mac[0],
              wican_mac[1], wican_mac[2], wican_mac[3], wican_mac[4], wican_mac[5], own_mac[0], own_mac[1], own_mac[2],
              own_mac[3], own_mac[4], own_mac[5]);

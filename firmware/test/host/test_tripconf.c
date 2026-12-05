@@ -21,9 +21,8 @@ static int checks;
 #define HOTSPOT "hotspot 6950686f6e652064652d4d 686f7473706f742d70617373\n"
 #define TAILNET "tailnet 687474703a2f2f3130302e312e322e333a3330313331 74736b65792d616263\n"
 #define ETAG "etag 0123456789ABCdef\n"
-/* a4:cb:8f:00:cf:4c, a secret holding zero bytes */
-#define SECRET "00112233445566778899aabbccddeeff000102030405060708090a0b0c0d0e0f"
-#define MEDIANAV "medianav a4cB8f00cf4c " SECRET "\n"
+/* Served by the NAS for the Waveshare key's radio, which this firmware no longer has: ignored, as any unknown line. */
+#define MEDIANAV "medianav a4cb8f00cf4c 00112233445566778899aabbccddeeff000102030405060708090a0b0c0d0e0f\n"
 
 static bool parse(const char *text, tcfg_t *out)
 {
@@ -40,10 +39,8 @@ static void test_parse(void)
     CHECK(c.has_hotspot && strcmp(c.hotspot.ssid, "iPhone de-M") == 0 && strcmp(c.hotspot.pass, "hotspot-pass") == 0);
     CHECK(strcmp(c.ts_url, "http://100.1.2.3:30131") == 0 && strcmp(c.ts_key, "tskey-abc") == 0);
     CHECK(c.poll == TCFG_POLL_ON);
-    CHECK(!c.has_medianav);
-    CHECK(parse("dcipher-config 1\n" ETAG MEDIANAV "end 0\n", &c) && c.has_medianav);
-    CHECK(c.medianav_mac[0] == 0xA4 && c.medianav_mac[1] == 0xCB && c.medianav_mac[3] == 0 && c.medianav_mac[5] == 0x4C);
-    CHECK(c.medianav_secret[0] == 0 && c.medianav_secret[15] == 0xFF && c.medianav_secret[31] == 0x0F);
+    CHECK(parse("dcipher-config 1\n" ETAG MEDIANAV "end 0\n", &c) && c.net_count == 0);
+    CHECK(parse("dcipher-config 1\n" ETAG "medianav a4cb8f00cf4c\nend 0\n", &c)); /* even malformed */
 
     /* Minimal: no network, no hotspot, polling left to the provisioning. CRLF and blank lines accepted. */
     CHECK(parse("\r\ndcipher-config 1\r\n\r\n" ETAG "end 0\r\n", &c));
@@ -85,11 +82,6 @@ static void test_refused(void)
         "dcipher-config 1\n" ETAG HOTSPOT "tailnet 66747000 74736b\nend 0\n",  /* zero byte in the url */
         "dcipher-config 1\n" ETAG HOTSPOT "tailnet 68747470733a2f2f782e7a 74736b\nend 0\n", /* https: not served */
         "dcipher-config 1\n" ETAG HOTSPOT "tailnet 687474703a2f2f782e7a\nend 0\n",         /* key missing */
-        "dcipher-config 1\n" ETAG "medianav a4cb8f00cf4c\nend 0\n",                        /* secret missing */
-        "dcipher-config 1\n" ETAG "medianav a4cb8f00cf " SECRET "\nend 0\n",              /* MAC of 5 bytes */
-        "dcipher-config 1\n" ETAG "medianav a4cb8f00cf4g " SECRET "\nend 0\n",            /* MAC not hexadecimal */
-        "dcipher-config 1\n" ETAG "medianav a4cb8f00cf4c " SECRET "0\nend 0\n",           /* secret too long */
-        "dcipher-config 1\n" ETAG "medianav a4cb8f00cf4c x" SECRET "\nend 0\n",           /* odd length */
     };
     for (size_t i = 0; i < sizeof(BAD) / sizeof(BAD[0]); i++) {
         bool ok = parse(BAD[i], &c);

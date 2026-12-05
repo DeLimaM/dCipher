@@ -26,16 +26,13 @@ typedef struct {
     char ts_url[96];        /* the NAS on the tailnet, e.g. http://100.99.89.56:30131 */
     bool poll;      /* false (default): listen-only, nothing is transmitted on the bus */
     char config_etag[TCFG_ETAG_SIZE]; /* NAS settings applied at this boot, empty if none */
-    bool has_medianav;                /* the MediaNav key the raw bus goes to (medianav_link.h), NAS settings only */
-    uint8_t medianav_mac[TCFG_MAC_SIZE];
-    uint8_t medianav_secret[TCFG_SECRET_SIZE]; /* ESP-NOW primary master key, then the key's local master key */
 } auto_config_t;
 
 void auto_config_load(auto_config_t *cfg);
-/* A computer plugged in along the way (tn_host_switch_due) closes the capture and restarts the board, which then picks
- * the slcan bridge. host_armed: false if this boot already follows a switch the bridge missed. */
-void auto_mode_start(const auto_config_t *cfg, bool host_armed);
+/* The recorder and the MediaNav key (medianav_key.h). The laptop's request for the bridge (tripusb.h) closes the
+ * capture and restarts the board into the slcan bridge. */
+void auto_mode_start(const auto_config_t *cfg);
 /* Before sleep (sleep_mode.c): capture closed and written, CAN closed, LED off, Wi-Fi off, tasks stopped. */
 void auto_mode_park(void);
-/* Once at boot: true if the board just restarted for a computer. The mark is cleared. */
-bool auto_host_restart_marked(void);
+/* Once at boot, before any USB driver: the RTC word the restart for the bridge leaves (tu_boot_mode), then cleared. */
+uint32_t auto_bridge_mark_take(void);

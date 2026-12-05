@@ -19,6 +19,6 @@ void app_main(void)
     }
     if (err != ESP_OK)
         ESP_LOGE(TAG, "NVS: %s, sessions not kept", esp_err_to_name(err));
-    if (key_usb_start())
+    if (key_usb_start(NULL))
         link_start(); /* after the USB: the unit sees the key as early as before */
 }

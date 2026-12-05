@@ -10,9 +10,12 @@
  * bridge: tasks stopped, CAN closed). Called once, from the sleep task. */
 typedef void (*sleep_prepare_t)(void);
 
+/* Whether a host uses the USB now (ts_step's `host`): the head unit on the key, the computer on the bridge. */
+typedef bool (*sleep_host_t)(void);
+
 /* Bus activity and voltage monitoring, and sleep. */
-void sleep_mode_start(sleep_prepare_t prepare);
-/* XS: sleep requested right away, computer plugged in or not (tests). With the bus talking, it wakes the board at
+void sleep_mode_start(sleep_prepare_t prepare, sleep_host_t host);
+/* XS: sleep requested right away, host on the USB or not (tests). With the bus talking, it wakes the board at
  * once. */
 void sleep_mode_force(void);
 /* Session with the NAS still busy (archive sectors to send, image to install: tn_hold_sleep), over a link that holds:

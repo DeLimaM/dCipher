@@ -67,7 +67,8 @@ void board_can_tx_recessive(void)
 #define OBD_NRST_LEVEL 0  /* held in reset */
 #define OBD_SLEEP_LEVEL 1 /* wican-fw's running level */
 /* SEL of the PI3USB102E USB switch (51 kΩ pull-down R85): on reset, USB-C goes to the CH342F (UART0, flashing with
- * auto-reset); USB_SEL_ESP gives it to the ESP32's USB-Serial-JTAG, which the slcan bridge uses. */
+ * auto-reset); USB_SEL_ESP gives it to the ESP32's native USB: the MediaNav key on the OTG controller, or the slcan
+ * bridge on the USB-Serial-JTAG (tripusb.h). */
 #define USB_SEL_GPIO GPIO_NUM_11
 #define USB_SEL_ESP 1
 /* D+ and D− pulled to ground during the switch: otherwise the native USB keeps D+ high, the host sees no
@@ -76,6 +77,9 @@ void board_can_tx_recessive(void)
 /* Cold boot: USB-C stays on the CH342F for this delay, so that esptool can always regain control
  * (tools/wican_rescue.py), whatever the rest of the firmware does. */
 #define USB_RESCUE_WINDOW_MS 3000
+/* USB_OTG_PWR_EN of wican-fw (left as an input there): would give 5 V to the USB-C. Held low: the board never powers
+ * the head unit's port, nor a computer's. */
+#define USB_OTG_PWR_GPIO GPIO_NUM_10
 #define I2C_SDA_GPIO GPIO_NUM_5
 #define I2C_SCL_GPIO GPIO_NUM_6
 #define I2C_HZ 200000
@@ -105,6 +109,7 @@ void board_early_init(void)
     gpio_pullup_dis(OBD_READY_GPIO); /* gpio_reset_pin enables it: only wican-fw's pull-down is kept */
     gpio_pulldown_en(OBD_READY_GPIO);
     output(OBD_LED_EN_GPIO, GPIO_MODE_OUTPUT, 0);
+    output(USB_OTG_PWR_GPIO, GPIO_MODE_OUTPUT, 0);
     /* After a software reset or a reset through USB-Serial-JTAG, gpio_hold keeps USB-C on the ESP32: no window. */
     esp_reset_reason_t why = esp_reset_reason();
     if (why == ESP_RST_POWERON || why == ESP_RST_EXT || why == ESP_RST_BROWNOUT || why == ESP_RST_UNKNOWN) {
@@ -117,10 +122,21 @@ void board_early_init(void)
      * same port. A power cut (or EN) gives USB-C back to the CH342F. */
     gpio_hold_en(USB_SEL_GPIO);
     vTaskDelay(pdMS_TO_TICKS(USB_SWITCH_DISCONNECT_MS));
+}
+
+void board_usb_bridge(void)
+{
     /* D+ pulled up to 3V3 and forcing left active: the host sees a new device. Releasing only the forcing would leave
      * D+ without a pull-up: the native USB would not appear. */
     usb_serial_jtag_pull_override_vals_t attached = {.dp_pu = true};
     usb_serial_jtag_ll_phy_enable_pull_override(&attached);
+}
+
+void board_usb_key(void)
+{
+    /* The OTG controller holds the PHY (the key's usb_new_phy): the USB-Serial-JTAG's forcing is released, its pulls
+     * left to the OTG controller and TinyUSB. */
+    usb_serial_jtag_ll_phy_disable_pull_override();
 }
 
 void board_transceiver(bool active)

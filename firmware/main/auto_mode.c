@@ -2,9 +2,9 @@
  * Standalone recorder: the board, alone on the OBD port, is only a buffer towards the NAS. The whole bus, unfiltered,
  * goes into the archive (archive.h: the microSD, or the internal flash as a fallback), then to the NAS, from the oldest
  * sector to the newest, as soon as a link exists: the strongest visible network, phone hotspot included. Power can
- * be cut at any time. The same frames, as received, go to the MediaNav key over ESP-NOW (medianav_link.h). Trips and
- * signals belong to the NAS, the live view to the key, never to the board: changing that logic does not require
- * flashing it.
+ * be cut at any time. The same frames, as received, go to the MediaNav key the board serves on its USB
+ * (medianav_key.h), which decodes them for the dashboard. Trips and signals belong to the NAS, never to the board:
+ * changing them does not require updating it; the dashboard's values do (an update over the air).
  *
  * Safety, on top of the bridge guard (slcan_tx_allowed, applied to each frame by can_transmit):
  * - listen-only by default: the TWAI is opened without a TX pin; polling requires poll=1 in NVS;
@@ -25,7 +25,6 @@
 #include "auto_mode_internal.h"
 #include "board.h"
 #include "can_node.h"
-#include "driver/usb_serial_jtag.h"
 #include "esp_attr.h"
 #include "esp_random.h"
 #include "esp_system.h"
@@ -33,13 +32,14 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "medianav_link.h"
+#include "medianav_key.h"
 #include "poll_plan.h"
 #include "psa/crypto.h"
 #include "reset_info.h"
 #include "status_led.h"
 #include "tcarchive.h"
 #include "tripcore.h"
+#include "tripusb.h"
 
 /* Above all MicroLink tasks (7 at most), two of which run on the same core: their cryptography would freeze the
  * recorder. */
@@ -48,11 +48,8 @@
 #define PARK_ARCHIVE_TIMEOUT_MS 5000u
 
 auto_config_t am_cfg;
-static bool s_host_armed;
-/* Restart for a computer: RTC memory survives a software reset, not a power cut (arbitrary content on a cold boot,
- * hence the magic value). */
-#define HOST_RESTART_MAGIC 0x484F5354u /* "HOST" */
-static RTC_NOINIT_ATTR uint32_t s_host_restart;
+/* Restart for the bridge (TU_BRIDGE_MARK): RTC memory survives a software reset, not a power cut. */
+static RTC_NOINIT_ATTR uint32_t s_bridge_mark;
 atomic_bool am_park, am_net_parked;
 static atomic_bool s_logger_parked;
 atomic_bool am_settings_restart;
@@ -188,16 +185,16 @@ static void capture_end(logger_t *l)
     atomic_store(&am_capture_closed, true);
 }
 
-/* Computer plugged in: the last sector goes into the archive, the bus is released, then the board restarts. app_main
- * then sees the computer and picks the bridge; if it does not see it, the mark forbids a second attempt. */
-static void restart_for_host(logger_t *l)
+/* The laptop asked for the bridge: the last sector goes into the archive, the bus is released, then the board restarts
+ * into the bridge for one boot. */
+static void restart_for_bridge(logger_t *l)
 {
     if (am_capturing) {
         capture_end(l);
     }
     archive_park(PARK_ARCHIVE_TIMEOUT_MS);
     can_close();
-    s_host_restart = HOST_RESTART_MAGIC;
+    s_bridge_mark = TU_BRIDGE_MARK;
     esp_restart();
 }
 
@@ -215,11 +212,11 @@ static void restart_for_nas(void)
     esp_restart();
 }
 
-bool auto_host_restart_marked(void)
+uint32_t auto_bridge_mark_take(void)
 {
-    bool marked = s_host_restart == HOST_RESTART_MAGIC;
-    s_host_restart = 0;
-    return marked;
+    uint32_t mark = s_bridge_mark;
+    s_bridge_mark = 0;
+    return mark;
 }
 
 /* New list dropped by the network task: taken between two requests, never with a response pending. */
@@ -237,7 +234,7 @@ static void take_new_plan(logger_t *l, uint64_t t)
 static void handle_frame(logger_t *l, const tc_frame_t *f, uint64_t t)
 {
     am_stats.frames++;
-    medianav_link_frame(f, t); /* the whole bus, as received: before anything else touches the frame's timing */
+    medianav_key_frame(f, t); /* the whole bus, as received: before anything else touches the frame's timing */
     if (tc_capture_frame(&l->capture, f, t) == TC_CAPTURE_STARTED) {
         capture_begin(l, t);
     }
@@ -317,8 +314,6 @@ static void logger_task(void *arg)
 {
     (void)arg;
     static logger_t l;
-    static tn_host_t host;
-    tn_host_init(&host, s_host_armed);
     tc_capture_init(&l.capture);
     tc_capture_set_engine(&l.capture, &am_poll.plan.engine);
     l.arc_on = archive_stream_init(&l.arc);
@@ -340,11 +335,11 @@ static void logger_task(void *arg)
             }
         }
         t = am_now_ms();
-        medianav_link_tick(t);
+        medianav_key_tick(t);
         poll_step(&l, t);
         housekeeping(&l, t);
-        if (tn_host_switch_due(&host, usb_serial_jtag_is_connected(), t)) {
-            restart_for_host(&l);
+        if (medianav_key_bridge_requested()) {
+            restart_for_bridge(&l);
         }
         if (tn_restart_now(atomic_load(&am_settings_restart) || atomic_load(&am_update_restart), atomic_load(&am_park),
                            am_capturing)) {
@@ -376,13 +371,14 @@ void auto_mode_park(void)
     status_led_park();
     wait_parked(&am_net_parked, PARK_NET_TIMEOUT_MS);
     esp_wifi_stop(); /* even if the upload did not finish: it resumes on the next wake-up */
+    medianav_key_park();
 }
 
-void auto_mode_start(const auto_config_t *cfg, bool host_armed)
+void auto_mode_start(const auto_config_t *cfg)
 {
     am_cfg = *cfg;
-    s_host_armed = host_armed;
     am_boot_id = esp_random();
+    medianav_key_start(); /* first: the head unit sees the key as early as possible */
     psa_crypto_init();
     status_led_start(false);
     tc_poll_plan_t plan;

@@ -6,6 +6,7 @@ WL := ../../components/slcan/include/slcan_whitelist.h
 TRIP := ../../components/tripcore/tripcore.c
 NET := ../../components/tripcore/tripnet.c
 SLEEP := ../../components/tripcore/tripsleep.c
+USB := ../../components/tripcore/tripusb.c
 ARCHIVE := ../../components/tripcore/tcarchive.c
 CONF := ../../components/tripcore/tripconf.c
 OTA := ../../components/tripcore/tripota.c
@@ -35,6 +36,7 @@ test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive $(BUILD
 	$(call cover,test_tripcore-tripcore.gcda,tripcore.c)
 	$(call cover,test_tripcore-tripnet.gcda,tripnet.c)
 	$(call cover,test_tripcore-tripsleep.gcda,tripsleep.c)
+	$(call cover,test_tripcore-tripusb.gcda,tripusb.c)
 	cd $(BUILD) && ./test_tcarchive
 	$(call cover,test_tcarchive-tcarchive.gcda,tcarchive.c)
 	cd $(BUILD) && ./test_tripconf
@@ -96,13 +98,14 @@ $(BUILD)/test_tcarchive: test_tcarchive.c $(ARCHIVE) ../../components/tripcore/i
 	rm -f $(BUILD)/test_tcarchive-*.gcda
 	cd $(BUILD) && $(CC) $(CFLAGS) $(abspath $(ARCHIVE)) $(abspath test_tcarchive.c) -o test_tcarchive
 
-$(BUILD)/test_tripcore: test_tripcore.c $(TRIP) $(NET) $(SLEEP) $(SRC) ../../components/tripcore/include/tripcore.h \
+$(BUILD)/test_tripcore: test_tripcore.c $(TRIP) $(NET) $(SLEEP) $(USB) $(SRC) ../../components/tripcore/include/tripcore.h \
                         ../../components/tripcore/include/tripsleep.h \
                         ../../components/tripcore/include/tripnet.h \
+                        ../../components/tripcore/include/tripusb.h \
                         ../../components/tripcore/include/poll_table.h
 	mkdir -p $(BUILD)
 	rm -f $(BUILD)/test_tripcore-*.gcda
-	cd $(BUILD) && $(CC) $(CFLAGS) $(abspath $(TRIP)) $(abspath $(NET)) $(abspath $(SLEEP)) $(abspath $(SRC)) $(abspath test_tripcore.c) -o test_tripcore
+	cd $(BUILD) && $(CC) $(CFLAGS) $(abspath $(TRIP)) $(abspath $(NET)) $(abspath $(SLEEP)) $(abspath $(USB)) $(abspath $(SRC)) $(abspath test_tripcore.c) -o test_tripcore
 
 $(BUILD)/test_slcan: test_slcan.c whitelist_corpus.h $(SRC) $(WL) ../../components/slcan/include/slcan.h
 	mkdir -p $(BUILD)

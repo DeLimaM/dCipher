@@ -14,14 +14,14 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 | File | Role |
 |---|---|
 | `components/slcan/` | slcan protocol + read-only guard, plain C without ESP-IDF |
-| `components/tripcore/` | Captures and polling list (`tripcore`), network and LED decisions (`tripnet`), sleep (`tripsleep`), ring archive (`tcarchive`), settings from the NAS (`tripconf`), updates over the air (`tripota`), internal RAM report (`tripheap`), plain C |
-| `components/livecore/` | Live decoding for the MediaNav dashboard: table drawn from `definitions.yaml` and the catalogue (`core/livetable.py`, served by `GET /api/decode`, fallback `live_table.h`), frames decoded with the NAS decoder's meaning, shown values as the catalogue gives them and the packet that carries them (sized for ESP-NOW v2); plain C, tested against the NAS decoder by `tests/core/test_livetable.py`; built into the MediaNav key's image (`medianav/waveshare/`), not the WiCAN's |
-| `components/buslink/` | The raw bus over ESP-NOW to the MediaNav key: packet format, the board's sender (present key, probes), the key's receiver and channel search; plain C, also built into the key's image (`../medianav/waveshare/`) |
-| `main/main.c` | Boot choice (bridge or recorder), USB, the two bridge tasks |
+| `components/tripcore/` | Captures and polling list (`tripcore`), network and LED decisions (`tripnet`), sleep (`tripsleep`), ring archive (`tcarchive`), settings from the NAS (`tripconf`), updates over the air (`tripota`), internal RAM report (`tripheap`), the native USB's use: key or bridge (`tripusb`), plain C |
+| `components/livecore/` | Live decoding for the MediaNav dashboard: table drawn from `definitions.yaml` and the catalogue (`core/livetable.py`, served by `GET /api/decode`, fallback `live_table.h`), frames decoded with the NAS decoder's meaning, shown values as the catalogue gives them and the packet that carries them (sized for ESP-NOW v2); plain C, tested against the NAS decoder by `tests/core/test_livetable.py`; run by the MediaNav key (`../medianav/key/`), in this firmware and in the Waveshare board's |
+| `components/buslink/` | The raw bus to the MediaNav key: packet format, the board's sender, the key's receiver, and the channel search of the Waveshare board's radio; plain C, also built into the Waveshare board's image (`../medianav/waveshare/`) |
+| `main/main.c` | Boot choice (bridge or recorder and key, from the RTC mark: `tripusb.h`), USB-Serial-JTAG, the two bridge tasks |
 | `main/can_node.{h,c}` | TWAI controller: open and close, transmission pool, interrupts, error state |
 | `main/board.{h,c}` | Pins, transceiver standby, LED, OBD chip, battery voltage, USB switch |
 | `main/auto_mode.c`, `auto_net.c`, `auto_config.c` | Standalone recorder (recording task), its network task, its settings (NVS and NAS); shared state in `auto_mode_internal.h`: `standalone.md` |
-| `main/medianav_link.{h,c}` | Every frame received, to the MediaNav key over ESP-NOW (NAS setting `medianav`): fed by the recording task, sent by a task of its own, no Wi-Fi scan while the key acknowledges ([`../docs/protocols.md`](../docs/protocols.md#13-http-reception)) |
+| `main/medianav_key.{h,c}` | The MediaNav key served on the native USB (component `key`, `../medianav/key/`): every frame received, from the recording task straight to the key's queue; the laptop's request for the bridge; whether the head unit uses the key (no network, no sleep then); its status field ([`../docs/protocols.md`](../docs/protocols.md#13-http-reception)) |
 | `main/status_led.c`, `tn_led_rgb` in `tripnet.c` | Status LED, colours and patterns: `led.md` |
 | `main/sleep_mode.c`, `components/tripcore/tripsleep.c` | Sleep, based on wican-fw (GPL-3.0): `sleep.md` |
 | `main/archive.c`, `components/tripcore/tcarchive.c` | Whole-bus archive: microSD, otherwise internal memory (`microsd.md`) |
@@ -87,8 +87,8 @@ the next flash over USB with a new key; keep a copy.
 
 **Rollback.** A new image boots once in "pending verify" state and confirms itself on the first authenticated answer of
 the NAS. Any restart before that, wake-up from sleep included, makes the bootloader run the previous image again, and
-that version is never installed again. The bridge mode never talks to the NAS: an image booted with a computer on USB
-(or restarted into the bridge because one was plugged in) stays unconfirmed and is rolled back at the next restart.
+that version is never installed again. The bridge mode never talks to the NAS: an image restarted into the bridge before its confirmation
+stays unconfirmed and is rolled back at the next restart.
 A crash while an image is being written puts that version aside until the board loses power.
 
 **Rollback test image.** `DCIPHER_ROLLBACK_TEST=1 ./publish.sh` builds, in a build directory of its own, the same code

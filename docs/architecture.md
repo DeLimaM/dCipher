@@ -510,10 +510,11 @@ Every 3 s, the trip list is reread if the page is visible. After a finished trip
 
 ```mermaid
 flowchart TB
-    BOOT["app_main"] --> NVS["Reads the NVS settings"]
-    NVS --> USB{"USB SOF frames<br/>within 1.5 s?"}
-    USB -->|"yes: a computer"| BRIDGE["slcan bridge"]
-    USB -->|"no: terminal block, charger"| AUTO["Standalone recorder"]
+    BOOT["app_main"] --> MARK{"Bridge mark<br/>in RTC memory?"}
+    MARK -->|"yes: the laptop asked<br/>(vendor request on the key)"| BRIDGE["slcan bridge<br/>USB-Serial-JTAG"]
+    MARK -->|"no: every other boot"| AUTO["Standalone recorder<br/>and MediaNav key on the OTG USB"]
+    BRIDGE -->|"computer gone 3 s: restart"| BOOT
+    AUTO -->|"request acknowledged:<br/>capture closed, mark, restart"| BOOT
 ```
 
 ### Bridge mode

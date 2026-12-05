@@ -151,3 +151,8 @@ def test_a_build_with_an_unlisted_component_stops_the_comparison(tmp_path, monke
     monkeypatch.setattr(function_diff, "unlisted", lambda build: ["medianav_key"])
     with pytest.raises(SystemExit, match="medianav_key"):
         function_diff.sections(tmp_path)
+
+
+def test_a_listed_component_the_build_lacks_has_no_section(tmp_path):
+    (tmp_path / "project_description.json").write_text(json.dumps({"build_component_info": {}}))
+    assert function_diff.sections(tmp_path) == {}

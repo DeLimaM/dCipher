@@ -70,22 +70,6 @@ static bool unhex(const char *w, char *out, size_t min, size_t max)
     return true;
 }
 
-/* Hexadecimal word to exactly `size` bytes, zeros allowed. */
-static bool unhex_bytes(const char *w, uint8_t *out, size_t size)
-{
-    if (strlen(w) != 2u * size) {
-        return false;
-    }
-    for (size_t i = 0; i < size; i++) {
-        int hi = nibble(w[2 * i]), lo = nibble(w[2 * i + 1]);
-        if (hi < 0 || lo < 0) {
-            return false;
-        }
-        out[i] = (uint8_t)(hi << 4 | lo);
-    }
-    return true;
-}
-
 /* SSID 1 to 32 bytes; WPA passphrase 8 to 63 characters, or a 64-digit key. */
 static bool network(const cfg_line_t *l, tcfg_network_t *net)
 {
@@ -133,11 +117,6 @@ static bool directive(const cfg_line_t *l, tcfg_t *c, unsigned *seen)
     if (strcmp(key, "tailnet") == 0) {
         *seen |= SEEN_TAILNET;
         return tailnet(l, c);
-    }
-    if (strcmp(key, "medianav") == 0) {
-        c->has_medianav = l->count == 3 && unhex_bytes(l->word[1], c->medianav_mac, TCFG_MAC_SIZE) &&
-                          unhex_bytes(l->word[2], c->medianav_secret, TCFG_SECRET_SIZE);
-        return c->has_medianav;
     }
     if (strcmp(key, "poll") == 0) {
         if (l->count != 2 || (strcmp(l->word[1], "0") != 0 && strcmp(l->word[1], "1") != 0)) {

@@ -26,8 +26,13 @@
 #define BOARD_SD_D3 GPIO_NUM_48
 #define BOARD_SD_DETECT GPIO_NUM_40
 
-/* Very first call in app_main: TX recessive, transceiver in standby, OBD chip in reset, USB to the ESP32. */
+/* Very first call in app_main: TX recessive, transceiver in standby, OBD chip in reset, no 5 V on the USB-C, USB-C to
+ * the ESP32 (after the rescue window of a cold boot) with D+ and D- held low: no device seen yet. */
 void board_early_init(void);
+/* The native USB to the slcan bridge (USB-Serial-JTAG): the computer sees it. */
+void board_usb_bridge(void);
+/* After the MediaNav key took the native USB (OTG controller): the USB-Serial-JTAG's hold on the pulls released. */
+void board_usb_key(void);
 /* TWAI TX GPIO taken back as a plain GPIO driven high (recessive): boot, listen-only, after closing. */
 void board_can_tx_recessive(void);
 /* Transceiver active (true) or in standby, with no effect on the line (false). Without a standby pin: nothing to do. */
