@@ -161,6 +161,8 @@ static bool download(ota_client_fn client_for, ota_continue_fn go_on, const tota
     ok = ok && psa_hash_finish(&hash, digest, sizeof(digest), &digest_len) == PSA_SUCCESS &&
          memcmp(digest, m->sha256, sizeof(digest)) == 0;
     psa_hash_abort(&hash);
+    /* A request that failed once the network was no longer allowed is not held against the image. */
+    *stopped = *stopped || (!ok && !go_on());
     if (!ok) {
         s_last = *stopped ? "download stopped (network not allowed)" : "download failed";
         if (ota != 0) {

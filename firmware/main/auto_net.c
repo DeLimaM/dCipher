@@ -167,11 +167,14 @@ static bool net_allowed_now(void)
     return tn_net_allowed(&in);
 }
 
-/* Every request to the NAS goes through here: none once a capture has started (tn_net_allowed), NULL as for a
- * client that could not be made. */
+static bool s_gate_refused; /* client_for refused a request since the flag was last cleared; network task only */
+
+/* Every HTTP request to the NAS goes through here: none once a capture has started (tn_net_allowed). NULL as for a
+ * client that could not be made, with s_gate_refused set so that the caller does not count it as a failure. */
 static esp_http_client_handle_t client_for(const char *path, esp_http_client_method_t method)
 {
     if (!net_allowed_now()) {
+        s_gate_refused = true;
         return NULL;
     }
     char url[256];
@@ -512,6 +515,7 @@ static bool drain(bool image_waiting)
             if (!net_allowed_now()) {
                 break; /* a capture started during the status */
             }
+            s_gate_refused = false;
             ok = archive_send(&sent);
             done += sent;
         } else {
@@ -526,8 +530,8 @@ static bool drain(bool image_waiting)
             }
             return true;
         }
-        if (!ok && !net_allowed_now()) {
-            break; /* refused by client_for: a capture started, not a link failure */
+        if (!ok && s_gate_refused) {
+            break; /* a capture started: not a link failure */
         }
         fails = ok ? 0 : fails + 1;
         if (!ok) {
@@ -561,8 +565,9 @@ static bool link_session(const auto_network_t *net)
     if (ok && net_allowed_now() && !(ok = tailnet_start(am_cfg.ts_key, am_cfg.ts_url, TAILNET_TIMEOUT_MS))) {
         am_note_error(tailnet_error());
     }
+    s_gate_refused = false;
     if (ok && net_allowed_now() && !sync_time()) {
-        ok = !net_allowed_now(); /* refused by client_for: a capture started, not a failure */
+        ok = s_gate_refused; /* a capture started: not a failure */
         if (!ok) {
             am_note_error("NAS unreachable");
         }
