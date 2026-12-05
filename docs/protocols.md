@@ -426,7 +426,7 @@ source address (`--allow-from`, 403), method (405 with `Allow`), route (404), to
 |---|---|---|---|
 | `GET /api/health` | no | | `ok`, `build`, `now_ms`, `clock_offset_s` |
 | `PUT /api/archive` | board | whole-bus archive: `card`, `first`, `count`, `sha256`, `boot` and `uptime_ms` (optional, for dating), `count` raw 4 KiB sectors, 1 MiB at most | `sha256`, `next` (next expected sector), `stored`, `duplicate`, `gaps`; 422: sector refused |
-| `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash; `sleep`: report of the sleep the board woke from; `config`: etags of the settings `applied` and `stored`; `heap`: internal RAM, see below; `ssid`: name of the network of the connection, known Wi-Fi and hotspot alike; `medianav`: the raw bus link, see below); new `boot`: line appended to `status/boots.jsonl`; `heap`: line appended to `status/heap.jsonl` | `ok` |
+| `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash; `sleep`: report of the sleep the board woke from; `config`: etags of the settings `applied` and `stored`; `heap`: internal RAM, see below; `cpu`: CPU load, see below; `ssid`: name of the network of the connection, known Wi-Fi and hotspot alike; `medianav`: the raw bus link, see below); new `boot`: line appended to `status/boots.jsonl`; `heap`: line appended to `status/heap.jsonl` | `ok` |
 | `GET /api/sessions` | laptop | | `files`: name, size, date |
 | `GET /api/poll` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the list held | polling list, `ETag` header; 304: unchanged; 400: unknown format; 503: list refused by the NAS |
 | `GET /api/decode` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the table held | decoding table of the MediaNav dashboard, `ETag` header; 304: unchanged; 400: unknown format; 503: table refused by the NAS |
@@ -654,6 +654,13 @@ connection, whole; `refused`, allocations the allocator could not satisfy since 
 `refused_caps` (`MALLOC_CAP_*` flags) and `refused_in` (allocator function) for the last one. Each minimum adds up
 the lowest point of every heap region, possibly reached at different moments: a floor. When internal RAM runs out,
 ordinary `malloc` calls fall back to PSRAM, so a minimum near zero does not mean an allocation failed; `refused` does.
+
+**CPU load report** (status field `cpu`, `firmware/components/tripcore/include/tripcpu.h`), since boot, read once a
+second: `capture`, recording with no network activity (the MediaNav dashboard runs in this phase), and `link`, Wi-Fi
+scan then connection to a network; a phase with no second counted is absent. Each gives `seconds` counted; for cores 0
+and 1, `load_permille` (mean) and `peak_permille` (busiest second), in thousandths, and `over_500`, `over_800`, the
+seconds above those loads; the CAN frames received, `frames_per_s` (mean) and `peak_frames_per_s`. The load is the time not spent in the core's idle task;
+interrupts taken while it ran count as idle, so the figure is a floor. Every status of a boot repeats the figures.
 
 ## 14. Dating a trip
 

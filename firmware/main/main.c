@@ -20,6 +20,7 @@
 #include "board.h"
 #include "board_service.h"
 #include "can_node.h"
+#include "cpu_load.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -214,6 +215,7 @@ void app_main(void)
     if (!host) {
         /* Computer plugged in later: switch to bridge by restarting, except on the bench (it forces the recorder, that
          * would be a loop). After a failed switch, it must be unplugged first (TN_HOST_REARM_MS). */
+        cpu_load_start();
         auto_mode_start(&cfg, !cfg.bench, !host_retried);
         sleep_mode_start(auto_mode_park);
         return;

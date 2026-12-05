@@ -29,9 +29,10 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 | `main/nas_config.c` | Settings received from the NAS (networks, hotspot, Tailscale, polling off), kept in NVS (`standalone.md`) |
 | `main/board_service.c` | USB service commands `X…` (`standalone.md`) |
 | `main/ota.c`, `components/tripcore/tripota.c` | Firmware update over the air from the NAS: manifest, decision, download, rollback |
+| `main/cpu_load.c`, `components/tripcore/tripcpu.c` | CPU load of each core, read once a second, sent with the status ([`../docs/protocols.md`](../docs/protocols.md)) |
 | `partitions.csv` | Two application slots (`ota_0`, `ota_1`), `otadata`, NVS, `trips` archive |
 | `sdkconfig.defaults` | The only versioned config (console on UART0, USB reserved for slcan) |
-| `idf.sh` | `idf.py` wrapper: build and sdkconfig in `~/.cache/voiture-ecu/`, signing key, sdkconfig rebuilt when the defaults change |
+| `idf.sh` | `idf.py` wrapper: build and sdkconfig in `~/.cache/voiture-ecu/`, signing key, sdkconfig rebuilt when the defaults change; `DCIPHER_ROLLBACK_TEST=1`: rollback test image |
 | `publish.sh` | Build, signature check, image copied to the NAS for the update over the air |
 | `tools/gen_tables.py` | Generated headers: fallback polling list, whitelist rules, whitelist test corpus |
 | `test/host/` | Host tests of the plain C components (`make`), gcc + gcov + ASan/UBSan |
@@ -91,6 +92,13 @@ the NAS. Any restart before that, wake-up from sleep included, makes the bootloa
 that version is never installed again. The bridge mode never talks to the NAS: an image booted with a computer on USB
 (or restarted into the bridge because one was plugged in) stays unconfirmed and is rolled back at the next restart.
 A crash while an image is being written puts that version aside until the board loses power.
+
+**Rollback test image.** `DCIPHER_ROLLBACK_TEST=1 ./publish.sh` builds, in a build directory of its own, the same code
+as `PROJECT_VER` with `-rbtest` added to the version, except that it never confirms itself. Offered once the normal
+image runs confirmed, it is installed at the end of an upload, reports `ota.pending` true, and the next restart (a
+wake-up) must bring the normal image back, with the test version in `ota.rejected` and in `status/boots.jsonl`. Then
+republish the normal image: a board flashed over USB has forgotten the rejected version and would install the test
+image again.
 
 **Flash over USB after a partition change**: `flash.sh` writes bootloader, partition table, `otadata` and the
 application. NVS keeps its place (settings and tokens stay); an archive partition that moved is reformatted on the first

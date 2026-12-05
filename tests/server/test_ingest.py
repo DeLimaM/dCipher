@@ -289,6 +289,7 @@ def test_chaque_releve_de_memoire_garde_dans_l_historique(serveur, tmp_path):
         "ssid": "Martin’s iPhone",
         "relay": 8,
         "heap": heap,
+        "cpu": {"capture": {"seconds": 300, "load_permille": [123, 31]}},
         "frames": 12,
     }
     for etat in (envoi, {**envoi, "uptime_ms": 90000, "upload_done": 128}, {"boot": 7}, {"boot": 7, "heap": "x"}):
@@ -297,6 +298,7 @@ def test_chaque_releve_de_memoire_garde_dans_l_historique(serveur, tmp_path):
     assert [(x["uptime_ms"], x["upload_done"]) for x in lignes] == [(60000, 64), (90000, 128)]
     assert lignes[0]["heap"] == heap and lignes[0]["relay"] == 8 and lignes[0]["state"] == "uploading"
     assert lignes[0]["ssid"] == "Martin’s iPhone"
+    assert lignes[0]["cpu"] == envoi["cpu"]
     assert "frames" not in lignes[0] and lignes[0]["received"]
 
 
