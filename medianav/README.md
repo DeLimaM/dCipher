@@ -66,6 +66,7 @@ Requirements: `clang-20`, `lld-20` (for `lld-link-20` and `llvm-dlltool-20`), `q
 | `vm/mali_memory.h` | The GPU's view of memory that both job models use |
 | `vm/build.sh` | Patches a QEMU 8.2 source tree, adds the machine to it and builds `qemu-system-mipsel` |
 | `vm/qemu-mips-delay-slot-exit.patch` | QEMU fix that `vm/build.sh` applies: an interrupt enabled in a delay slot is taken at once (below) |
+| `vm/qemu-usb-storage-log-control.patch` | QEMU change that `vm/build.sh` applies: `usb-storage` logs the control requests it stalls (below) |
 | `vm/make_emmc.py` | Raw eMMC image for the machine: MBR, four FAT32 volumes filled from a folder |
 | `vm/micom.py` | MICOM frames: encoding, decoding of a UART1 capture, tables for the machine's responder |
 | `vm/mali_dump.py` | Mali-200 job snapshots: command lists, render states, shaders as MBS1 files for Lima's disassembler |
@@ -412,6 +413,10 @@ buses are `ehci.0` and `ohci.0`. A FAT key image with `ULC2_recovery.exe` at its
 
 or, plugged in while the unit runs, `drive_add 0 if=none,id=key,format=raw,file=key.img` then
 `device_add usb-storage,bus=ehci.0,drive=key` on the monitor. The launcher starts the program as it does on the unit.
+`device_del` on the key's device pulls it out: the dashboard sees its own file gone and quits, and the next
+`drive_add` and `device_add` start it again. With `vm/qemu-usb-storage-log-control.patch`, `usb-storage` logs under
+`-d unimp` each control request it stalls, any request other than the standard ones and the two mass storage class
+requests, vendor requests included.
 The device stack (`USBware2.dll`, Synopsys OTG controller at `0x14022000`) is not modelled and fails at start; the
 host stack does not depend on it.
 

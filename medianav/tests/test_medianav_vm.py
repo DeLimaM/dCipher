@@ -904,6 +904,97 @@ def test_dashboard_on_the_key_opens_from_its_tile_and_follows_the_values_file(da
     assert is_system_settings(settings) and not near(pixel(settings, *TILE_ICON), AMBER)
 
 
+@pytest.fixture(scope="module")
+def dash_key_replug(tmp_path_factory):
+    """Boots the unit's own files with the dashboard key, opens the dashboard from its tile, then pulls the key out
+    from the monitor and puts it back after ten seconds, as a board that restarts while the unit runs would. Returns
+    the dashboard's log lines written after the key came back, the LCD frames (dashboard opened, key away, key back
+    with the tile shown) and QEMU's unimplemented-feature log."""
+    if not (DASH.is_file() and EMMC_TOOLS and UNIT_EMMC.is_file()):
+        pytest.skip("dash.exe MIPS build, FAT image tools or eMMC image of the unit's files missing")
+    work = tmp_path_factory.mktemp("medianav-dash-replug")
+    image, start, feed = dash_key_image(work)
+    screen, table = work / "screen.ppm", work / "micom.txt"
+    load_tool("micom").write_table(table, {}, boot_flags=0x4)
+    port = free_port()
+    command = qemu_command(
+        work,
+        "-drive",
+        f"if=none,id=emmc,format=raw,file={UNIT_EMMC},snapshot=on",
+        "-drive",
+        f"if=none,id=key0,format=raw,file={image}",
+        "-device",
+        "usb-storage,bus=ehci.0,drive=key0,id=keydev0",
+        "-qmp",
+        f"tcp:127.0.0.1:{port},server=on,wait=off",
+        machine=f"medianav,micom=on,micom-table={table}",
+    )
+
+    def frame():
+        monitor(qemu, f"screendump {screen}")
+        time.sleep(1)
+        return read_ppm(screen)
+
+    def lines():
+        return [line.split(" ", 1)[-1] for line in key_log(image, start).replace("\r", "").splitlines()]
+
+    def logged(line, after=0):
+        return line in lines()[after:]
+
+    def tile_up(after=0):
+        if is_nav_error_box(frame()):
+            qmp.tap(400, 358)
+        return logged("tile shown", after)
+
+    frames = []
+    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    qmp = None
+    try:
+        qmp = Qmp(port)
+        wait_for(qemu, lambda: logged("seq 1"), BOOT_TIMEOUT + PROGRAM_TIMEOUT)
+        wait_for(qemu, tile_up, PROGRAM_TIMEOUT)
+        mark = len(lines())
+        qmp.tap(180, 180)
+        wait_for(qemu, lambda: logged("open", mark), PROGRAM_TIMEOUT)
+        feed(qemu, 3)
+        frames.append(frame())
+        mark = len(lines())
+        assert qmp.execute("device_del", id="keydev0") == {"return": {}}
+        time.sleep(10)
+        frames.append(frame())
+        monitor(qemu, f"drive_add 0 if=none,id=key1,format=raw,file={image}")
+        time.sleep(0.5)
+        answer = qmp.execute("device_add", driver="usb-storage", bus="ehci.0", drive="key1", id="keydev1")
+        assert answer == {"return": {}}, answer
+        wait_for(qemu, lambda: logged("start", mark), PROGRAM_TIMEOUT)
+        wait_for(qemu, lambda: tile_up(mark), PROGRAM_TIMEOUT)
+        feed(qemu, 3)
+        frames.append(frame())
+    finally:
+        if qmp:
+            qmp.close()
+        stderr = stop(qemu)
+    unimp = (work / "unimp.log").read_text(errors="replace") if (work / "unimp.log").exists() else ""
+    return lines()[mark:], frames, unimp, stderr
+
+
+def test_dashboard_key_pulled_out_and_back_starts_one_dashboard_again(dash_key_replug):
+    """Pulled out while the dashboard shows, the key takes the dashboard and its tile away (the unit's own Radio tile
+    is back); put back, the launcher starts the dashboard once more, hidden, with its tile over the Radio tile. CE
+    sends the key no control request outside the standard and mass storage ones, so a vendor request can be kept
+    for the laptop."""
+    after, frames, unimp, stderr = dash_key_replug
+    assert after.count("start") == 1, f"dash log after the key came back: {after}; qemu: {stderr}"
+    assert "tile shown" in after and "open" not in after, after
+    assert all(f and f[:2] == (800, 480) for f in frames)
+    opened, away, back = frames
+    assert not is_home_screen(home_tile_colours(opened))
+    assert is_home_screen(home_tile_colours(away)) and not near(pixel(away, *TILE_ICON), AMBER)
+    assert is_home_screen(home_tile_colours(back)) and near(pixel(back, *TILE_ICON), AMBER)
+    assert b"usb-storage: control request" in QEMU.read_bytes(), "QEMU built without vm/qemu-usb-storage-log-control"
+    assert "usb-storage: control request" not in unimp, unimp
+
+
 WAVESHARE = VM.parent / "waveshare"
 
 
