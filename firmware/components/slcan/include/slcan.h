@@ -8,8 +8,6 @@
  * Deliberate departures from Lawicel:
  *  - only S6 (500 kbit/s) is accepted: the car bus runs at exactly
  *    500 kbit/s, any other speed would be a dangerous mistake;
- *  - non-standard "Y" command: opens the TWAI in self-test (transmit without
- *    ACK + receive its own frames), for the bench without a car;
  *  - read-only guard: only the whitelisted diagnostic requests can be
  *    transmitted (see slcan_tx_allowed).
  */
@@ -52,7 +50,6 @@ typedef enum {
     SLCAN_MODE_CLOSED = 0,
     SLCAN_MODE_NORMAL,
     SLCAN_MODE_LISTEN_ONLY,
-    SLCAN_MODE_SELF_TEST,
 } slcan_mode_t;
 
 typedef struct {

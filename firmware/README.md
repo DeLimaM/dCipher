@@ -42,8 +42,6 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 Standard Lawicel (`S6 O L C t T r R V N F Z M m`), with these differences:
 
 - **only `S6` (500 kbit/s)** is accepted, other speeds → BELL;
-- **`Y`** (non-standard): open in TWAI self-test (transmit without ACK + read back its own frames), for the bench
-  only;
 - `C` is idempotent (the kernel sends it on open);
 - transmission accepted → `z\r` / `Z\r`, refused → BELL (`\a`);
 - **`X…`** (non-standard): service commands, channel closed only (`standalone.md`, `sleep.md`, `microsd.md`).

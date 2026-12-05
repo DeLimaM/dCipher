@@ -61,7 +61,6 @@ void auto_config_load(auto_config_t *cfg)
             cfg->net_count++;
         }
     }
-    read_str(h, "url", cfg->url, sizeof(cfg->url));
     read_str(h, "token", cfg->token, sizeof(cfg->token));
     read_str(h, "hs_ssid", cfg->hotspot.ssid, sizeof(cfg->hotspot.ssid));
     read_str(h, "hs_pass", cfg->hotspot.pass, sizeof(cfg->hotspot.pass));
@@ -69,8 +68,6 @@ void auto_config_load(auto_config_t *cfg)
     read_str(h, "ts_url", cfg->ts_url, sizeof(cfg->ts_url));
     uint8_t v = 0;
     cfg->poll = nvs_get_u8(h, "poll", &v) == ESP_OK && v == 1;
-    v = 0;
-    cfg->bench = nvs_get_u8(h, "bench", &v) == ESP_OK && v == 1;
     nvs_close(h);
     apply_nas_config(cfg);
 }

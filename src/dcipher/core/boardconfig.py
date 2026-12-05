@@ -10,7 +10,8 @@ new ones as soon as it gets them, over any network:
 - `MEDIANAV_MAC`, `MEDIANAV_SECRET`: the MediaNav key the board sends the raw bus to over ESP-NOW, both or none: the
   key's station MAC (`aa:bb:cc:dd:ee:ff`) and 32 bytes in hexadecimal, ESP-NOW's primary master key then the key's
   local master key (the same secret is built into the key, `medianav/waveshare/key.sh`).
-`INGEST_URL`, `INGEST_TOKEN` and `BENCH` (provisioning only), `SYNC_URL` and `SYNC_TOKEN` (laptop only) are ignored, so
+`INGEST_TOKEN` (provisioning only), `INGEST_URL` and `BENCH` (no longer read by anything, still in older files),
+`SYNC_URL` and `SYNC_TOKEN` (laptop only) are ignored, so
 `board.env` can be copied as is. Any other key is refused: a typo does not go unnoticed. The limits match the
 firmware's (`tripconf.h`): a text the board would refuse is never served.
 

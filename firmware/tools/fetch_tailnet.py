@@ -2,8 +2,8 @@
 """Downloads the firmware's Tailscale components (pinned versions, verified hashes), outside Nextcloud.
 
 idf.sh disables the component manager (no synchronised managed_components/): these components are placed in
-~/.cache/voiture-ecu/third_party/, where firmware/CMakeLists.txt finds them. Without them, the firmware builds
-without live view over the phone hotspot.
+~/.cache/voiture-ecu/third_party/, where firmware/CMakeLists.txt finds them. The firmware does not build without
+them: Tailscale is the board's only way to the NAS.
 """
 
 from __future__ import annotations

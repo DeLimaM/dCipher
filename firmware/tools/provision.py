@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
-"""Board settings (Wi-Fi, NAS address, token, mode) written to its NVS partition.
+"""Board settings (Wi-Fi, Tailscale and the NAS on the tailnet, token, mode) written to its NVS partition.
 
 Secrets stay outside Nextcloud: ~/.config/voiture-ecu/board.env (mode 600), for example
     WIFI_SSID=...
     WIFI_PASS=...
     WIFI_SSID_1=...             (extra networks, optional: _1 to _3, with their WIFI_PASS_n)
     WIFI_PASS_1=...
-    INGEST_URL=http://192.168.1.161:30131
     INGEST_TOKEN=...            (the same as /mnt/apps/dCipher/config/ingest-token)
-    HOTSPOT_SSID=...            (phone hotspot for live view, optional: the three settings go together)
-    HOTSPOT_PASS=...
-    TS_AUTHKEY=tskey-auth-...
+    TS_AUTHKEY=tskey-auth-...   (the board reaches the NAS through Tailscale only)
     TS_URL=http://100.99.89.56:30131   (the NAS on the tailnet)
+    HOTSPOT_SSID=...            (phone hotspot: with Tailscale, as the NAS settings have them)
+    HOTSPOT_PASS=...
     POLL=0                      (0: listen-only; 1: polls the ECU with the engine running)
-    BENCH=0                     (1: simulated trip on the bench, CAN never opened)
 
 This is the bootstrap: the NAS never replaces it. Extra networks, hotspot, Tailscale and turning polling off can also
 come from the NAS (`GET /api/config`, `docs/protocols.md`), without provisioning again; POLL=1 can only be set here.
@@ -36,10 +34,17 @@ ENV = Path.home() / ".config" / "voiture-ecu" / "board.env"
 NVS_OFFSET = "0x9000"
 NVS_SIZE = "0x6000"  # partitions.csv
 IDF = Path(os.environ.get("IDF_PATH", Path.home() / "softs" / "esp-idf-v6.0.3"))
-LIMITS = {"WIFI_SSID": 32, "WIFI_PASS": 64, "INGEST_URL": 95, "INGEST_TOKEN": 79}
+LIMITS = {
+    "WIFI_SSID": 32,
+    "WIFI_PASS": 64,
+    "INGEST_TOKEN": 79,
+    "HOTSPOT_SSID": 32,
+    "HOTSPOT_PASS": 64,
+    "TS_AUTHKEY": 127,
+    "TS_URL": 95,
+}
 EXTRA_NETWORKS = (1, 2, 3)
-HOTSPOT_LIMITS = {"HOTSPOT_SSID": 32, "HOTSPOT_PASS": 64, "TS_AUTHKEY": 127, "TS_URL": 95}
-HOTSPOT_NVS = {"HOTSPOT_SSID": "hs_ssid", "HOTSPOT_PASS": "hs_pass", "TS_AUTHKEY": "ts_key", "TS_URL": "ts_url"}
+TUNNEL_NVS = {"HOTSPOT_SSID": "hs_ssid", "HOTSPOT_PASS": "hs_pass", "TS_AUTHKEY": "ts_key", "TS_URL": "ts_url"}
 
 
 def read_env(path: Path) -> dict[str, str]:
@@ -64,24 +69,15 @@ def check(values: dict[str, str]) -> None:
     for n in EXTRA_NETWORKS:
         ssid, password = values.get(f"WIFI_SSID_{n}", ""), values.get(f"WIFI_PASS_{n}", "")
         if bool(ssid) != bool(password):
-            raise SystemExit(f"WIFI_SSID_{n} et WIFI_PASS_{n} vont ensemble")
+            raise SystemExit(f"WIFI_SSID_{n} and WIFI_PASS_{n} go together")
         if len(ssid) > LIMITS["WIFI_SSID"] or len(password) > LIMITS["WIFI_PASS"]:
             raise SystemExit(f"network {n}: name or password too long")
     if len(values["INGEST_TOKEN"]) < 32:
         raise SystemExit("INGEST_TOKEN too short: 32 characters at least")
-    if not values["INGEST_URL"].startswith("http://"):
-        raise SystemExit("INGEST_URL: http://<NAS address>:30131")
-    given = [key for key in HOTSPOT_LIMITS if values.get(key)]
-    if given and len(given) != len(HOTSPOT_LIMITS):
-        raise SystemExit("HOTSPOT_SSID, HOTSPOT_PASS, TS_AUTHKEY et TS_URL vont ensemble")
-    for key in given:
-        if len(values[key]) > HOTSPOT_LIMITS[key]:
-            raise SystemExit(f"{key} too long ({HOTSPOT_LIMITS[key]} characters at most)")
-    if given and not values["TS_URL"].startswith("http://"):
+    if not values["TS_URL"].startswith("http://"):
         raise SystemExit("TS_URL: http://<NAS Tailscale address>:30131")
-    for key in ("POLL", "BENCH"):
-        if values.get(key, "0") not in ("0", "1"):
-            raise SystemExit(f"{key} is 0 or 1")
+    if values.get("POLL", "0") not in ("0", "1"):
+        raise SystemExit("POLL is 0 or 1")
 
 
 def nvs_rows(values: dict[str, str]) -> list[tuple[str, str, str, str]]:
@@ -90,16 +86,14 @@ def nvs_rows(values: dict[str, str]) -> list[tuple[str, str, str, str]]:
         ("voiture", "namespace", "", ""),
         ("ssid", "data", "string", values["WIFI_SSID"]),
         ("pass", "data", "string", values["WIFI_PASS"]),
-        ("url", "data", "string", values["INGEST_URL"]),
         ("token", "data", "string", values["INGEST_TOKEN"]),
         ("poll", "data", "u8", values.get("POLL", "0")),
-        ("bench", "data", "u8", values.get("BENCH", "0")),
     ]
     for n in EXTRA_NETWORKS:
         if values.get(f"WIFI_SSID_{n}"):
             rows.append((f"ssid{n}", "data", "string", values[f"WIFI_SSID_{n}"]))
             rows.append((f"pass{n}", "data", "string", values[f"WIFI_PASS_{n}"]))
-    rows += [(nvs, "data", "string", values[key]) for key, nvs in HOTSPOT_NVS.items() if values.get(key)]
+    rows += [(nvs, "data", "string", values[key]) for key, nvs in TUNNEL_NVS.items()]
     return rows
 
 
@@ -147,7 +141,7 @@ def main() -> int:
         str(out),
     ]
     mode = "polling" if values.get("POLL") == "1" else "listen-only"
-    print(f"image NVS: {out} ({mode}{', bench' if values.get('BENCH') == '1' else ''})")
+    print(f"image NVS: {out} ({mode})")
     if not args.flash:
         print("to write, board on USB and off the bus:", " ".join(command))
         return 0

@@ -223,18 +223,14 @@ tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms, bool rgb)
     return rgb ? color : white;
 }
 
-void tn_host_init(tn_host_t *h, bool enabled, bool armed)
+void tn_host_init(tn_host_t *h, bool armed)
 {
     memset(h, 0, sizeof(*h));
-    h->enabled = enabled;
     h->armed = armed;
 }
 
 bool tn_host_switch_due(tn_host_t *h, bool connected, uint64_t now_ms)
 {
-    if (!h->enabled) {
-        return false;
-    }
     if (!connected) {
         h->present = false; /* a single absence and the delay starts over */
         if (!h->armed) {

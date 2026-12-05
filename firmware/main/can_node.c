@@ -134,7 +134,6 @@ static IRAM_ATTR bool on_error(twai_node_handle_t node, const twai_error_event_d
 static bool node_open(slcan_mode_t mode, uint32_t bitrate)
 {
     bool listen = (mode == SLCAN_MODE_LISTEN_ONLY);
-    bool self_test = (mode == SLCAN_MODE_SELF_TEST);
     twai_onchip_node_config_t cfg = {
         .io_cfg =
             {
@@ -151,8 +150,6 @@ static bool node_open(slcan_mode_t mode, uint32_t bitrate)
         .flags =
             {
                 .enable_listen_only = listen,
-                .enable_self_test = self_test,
-                .enable_loopback = self_test,
             },
     };
     if (twai_new_node_onchip(&cfg, &s_node) != ESP_OK) {

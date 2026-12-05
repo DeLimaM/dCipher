@@ -41,7 +41,6 @@
 #include "tcarchive.h"
 #include "tripcore.h"
 
-#define BENCH_TRIP_MS 90000u
 /* Above all MicroLink tasks (7 at most), two of which run on the same core: their cryptography would freeze the
  * recorder. */
 #define LOGGER_PRIORITY 8
@@ -49,7 +48,6 @@
 #define PARK_ARCHIVE_TIMEOUT_MS 5000u
 
 auto_config_t am_cfg;
-static bool s_watch_host;
 static bool s_host_armed;
 /* Restart for a computer: RTC memory survives a software reset, not a power cut (arbitrary content on a cold boot,
  * hence the magic value). */
@@ -214,9 +212,7 @@ static void restart_for_nas(logger_t *l)
         capture_end(l);
     }
     archive_park(PARK_ARCHIVE_TIMEOUT_MS);
-    if (!am_cfg.bench) {
-        can_close();
-    }
+    can_close();
     if (atomic_load(&am_update_restart)) {
         reset_info_mark_update();
     } else {
@@ -267,7 +263,7 @@ static void handle_frame(logger_t *l, const tc_frame_t *f, uint64_t t)
 static void poll_step(logger_t *l, uint64_t t)
 {
     take_new_plan(l, t);
-    if (!am_cfg.poll || am_cfg.bench || !l->capture.capturing || !l->capture.running) {
+    if (!am_cfg.poll || !l->capture.capturing || !l->capture.running) {
         return;
     }
     if (can_bus_off()) {
@@ -323,59 +319,25 @@ static void housekeeping(logger_t *l, uint64_t t)
     }
 }
 
-/* Bench: 90 s of bus made up here, without ever opening the CAN. */
-static bool bench_frame(uint64_t start, uint64_t t, tc_frame_t *f)
-{
-    static uint64_t next;
-    if (t < start || t > start + BENCH_TRIP_MS || t < next) {
-        return false;
-    }
-    next = t + 10;
-    uint32_t phase = (uint32_t)((t - start) / 10) % 5;
-    uint32_t rpm = 800 + (uint32_t)((t - start) % 20000) / 10;
-    memset(f, 0, sizeof(*f));
-    if (phase == 0) {
-        *f = (tc_frame_t){.id = 0x186, .dlc = 8, .data = {(uint8_t)((rpm * 8) >> 8), (uint8_t)(rpm * 8)}};
-    } else if (phase == 1) {
-        uint32_t kmh = (uint32_t)((t - start) / 1000) * 100;
-        *f = (tc_frame_t){.id = 0x354, .dlc = 2, .data = {(uint8_t)(kmh >> 8), (uint8_t)kmh}};
-    } else if (phase == 2) {
-        *f = (tc_frame_t){.id = 0x66A, .dlc = 8, .data = {5, 0xFE, 0, (uint8_t)((t - start) / 200)}};
-    } else if (phase == 3) { /* vehicle minute counter: fixed value, known to the test */
-        *f = (tc_frame_t){.id = 0x350, .dlc = 8, .data = {0xC7, 0x53, 0xAF, (uint8_t)((t - start) / 60000)}};
-    } else { /* odometer: 122,173.20 km */
-        *f = (tc_frame_t){.id = 0x5D7, .dlc = 8, .data = {0, 0, 0x0B, 0xA6, 0xBE, 0x80}};
-    }
-    return true;
-}
-
 static void logger_task(void *arg)
 {
     (void)arg;
     static logger_t l;
     static tn_host_t host;
-    tn_host_init(&host, s_watch_host, s_host_armed);
+    tn_host_init(&host, s_host_armed);
     tc_capture_init(&l.capture);
     tc_capture_set_engine(&l.capture, &am_poll.plan.engine);
     l.arc_on = archive_stream_init(&l.arc);
     if (!l.arc_on) {
         am_note_error("archive unavailable");
     }
-    uint64_t bench_start = am_now_ms() + 1000; /* before Wi-Fi, like an engine already running */
-    if (!am_cfg.bench && !can_open(am_cfg.poll ? SLCAN_MODE_NORMAL : SLCAN_MODE_LISTEN_ONLY)) {
+    if (!can_open(am_cfg.poll ? SLCAN_MODE_NORMAL : SLCAN_MODE_LISTEN_ONLY)) {
         am_note_error("cannot open the CAN");
     }
     rx_item_t item;
     for (;;) {
         uint64_t t;
-        if (am_cfg.bench) {
-            tc_frame_t f;
-            vTaskDelay(1);
-            t = am_now_ms();
-            if (bench_frame(bench_start, t, &f)) {
-                handle_frame(&l, &f, t);
-            }
-        } else if (xQueueReceive(can_rx_queue(), &item, pdMS_TO_TICKS(5)) == pdTRUE) {
+        if (xQueueReceive(can_rx_queue(), &item, pdMS_TO_TICKS(5)) == pdTRUE) {
             t = am_now_ms();
             if (!item.frame.ext && !item.frame.rtr) {
                 tc_frame_t f = {.id = item.frame.id, .dlc = item.frame.dlc};
@@ -397,9 +359,7 @@ static void logger_task(void *arg)
             if (am_capturing) {
                 capture_end(&l); /* last sector handed back: nothing lost */
             }
-            if (!am_cfg.bench) {
-                can_close();
-            }
+            can_close();
             atomic_store(&s_logger_parked, true);
             vTaskSuspend(NULL);
         }
@@ -423,10 +383,9 @@ void auto_mode_park(void)
     esp_wifi_stop(); /* even if the upload did not finish: it resumes on the next wake-up */
 }
 
-void auto_mode_start(const auto_config_t *cfg, bool watch_host, bool host_armed)
+void auto_mode_start(const auto_config_t *cfg, bool host_armed)
 {
     am_cfg = *cfg;
-    s_watch_host = watch_host;
     s_host_armed = host_armed;
     am_boot_id = esp_random();
     psa_crypto_init();

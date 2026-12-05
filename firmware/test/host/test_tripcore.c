@@ -486,14 +486,14 @@ static void test_sleep_chip(void)
 static void test_host_switch(void)
 {
     tn_host_t h;
-    tn_host_init(&h, true, true);
+    tn_host_init(&h, true);
     CHECK(!tn_host_switch_due(&h, false, 0) && !tn_host_switch_due(&h, false, 5000)); /* charger, nothing plugged in */
     CHECK(!tn_host_switch_due(&h, true, 10000));                                       /* computer arriving */
     CHECK(!tn_host_switch_due(&h, true, 10999));
     CHECK(tn_host_switch_due(&h, true, 11000)); /* present without interruption for TN_HOST_CONFIRM_MS */
     CHECK(tn_host_switch_due(&h, true, 11005));
 
-    tn_host_init(&h, true, true); /* an absence restarts the delay: no switch on isolated SOFs */
+    tn_host_init(&h, true); /* an absence restarts the delay: no switch on isolated SOFs */
     CHECK(!tn_host_switch_due(&h, true, 0));
     CHECK(!tn_host_switch_due(&h, true, 900));
     CHECK(!tn_host_switch_due(&h, false, 905));
@@ -501,14 +501,9 @@ static void test_host_switch(void)
     CHECK(!tn_host_switch_due(&h, true, 1909));
     CHECK(tn_host_switch_due(&h, true, 1910));
 
-    tn_host_init(&h, false, true); /* bench: never switches */
-    CHECK(!tn_host_switch_due(&h, true, 0) && !tn_host_switch_due(&h, true, 60000));
-    CHECK(!tn_host_switch_due(&h, false, 70000) && !tn_host_switch_due(&h, true, 80000));
-    CHECK(!h.present);
-
     /* Switch failed on the previous boot: the computer still plugged in does not count (no restart loop);
      * unplugged for TN_HOST_REARM_MS, a new plug-in switches. */
-    tn_host_init(&h, true, false);
+    tn_host_init(&h, false);
     CHECK(!tn_host_switch_due(&h, true, 0) && !tn_host_switch_due(&h, true, 60000));
     CHECK(!tn_host_switch_due(&h, false, 61000));                  /* absence too short */
     CHECK(!tn_host_switch_due(&h, false, 61000 + TN_HOST_REARM_MS - 1));

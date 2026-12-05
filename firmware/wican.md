@@ -43,8 +43,8 @@ firmware stops responding.
 
 ## Behaviours to know
 
-- **OBD chip**: held in reset by default (`CONFIG_DCIPHER_WICAN_OBD_CHIP_RESET`), it cannot acknowledge anything; CAN
-  reception is the same with the chip in reset or running. Sleep: `sleep.md`.
+- **OBD chip**: held in reset, it cannot acknowledge anything; CAN reception is the same with the chip in reset or
+  running. Sleep: `sleep.md`.
 - **`F` status in listen-only**: `0x24` is normal, the HAL sets REC to 128 in listen-only (S3 erratum
   `TWAI_LL_HAS_LOM_DOM_ISSUE`, `twai_hal_v1.c`); `0x80` signals bus errors (bit timing: `README.md`). CRC errors raise
   no bit in `F`. In `on_error`, the capture register is not reliable (already the next capture in a burst): rely on the
