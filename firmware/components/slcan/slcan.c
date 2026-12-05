@@ -134,7 +134,7 @@ static void handle_transmit(slcan_t *s, const char *line, size_t len)
         reply(s, ERR_REPLY);
         return;
     }
-    if (s->mode != SLCAN_MODE_NORMAL && s->mode != SLCAN_MODE_SELF_TEST) {
+    if (s->mode != SLCAN_MODE_NORMAL) {
         reply(s, ERR_REPLY); /* closed or listen-only: no transmission */
         return;
     }
@@ -173,9 +173,6 @@ void slcan_handle_line(slcan_t *s, const char *line, size_t len)
         break;
     case 'L':
         handle_open(s, SLCAN_MODE_LISTEN_ONLY, len);
-        break;
-    case 'Y':
-        handle_open(s, SLCAN_MODE_SELF_TEST, len);
         break;
     case 'C':
         /* Idempotent: the kernel driver sends "C" on open. */

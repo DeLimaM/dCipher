@@ -124,9 +124,8 @@ static void test_open_modes(void)
     CHECK(strcmp(send("L\r"), "\r") == 0);
     CHECK(fake.last_mode == SLCAN_MODE_LISTEN_ONLY);
     send("C\r");
-    CHECK(strcmp(send("Y\r"), "\r") == 0);
-    CHECK(fake.last_mode == SLCAN_MODE_SELF_TEST);
-    send("C\r");
+    CHECK(strcmp(send("Y\r"), "\a") == 0); /* not a command: BELL, the channel stays closed */
+    CHECK(s.mode == SLCAN_MODE_CLOSED);
     CHECK(strcmp(send("Ox\r"), "\a") == 0);
 
     fake.open_ok = false;
@@ -172,11 +171,6 @@ static void test_transmit_paths(void)
     fake.transmit_ok = false;
     CHECK(strcmp(send("t7E0802010C0000000000\r"), "\a") == 0);
     fake.transmit_ok = true;
-
-    /* self-test: transmission allowed */
-    send("C\r");
-    send("Y\r");
-    CHECK(strcmp(send("t7DF80201000000000000\r"), "z\r") == 0);
 }
 
 static void test_frame_parsing_errors(void)

@@ -57,7 +57,7 @@ state of the cable (3 s absent, then 1 s present): no restart loop.
 - A PID silent 5 times in a row is removed (`TC_POLL_MAX_MISSES`), a DID out of range after 3 refusals;
   `signal_dropped` event. Stops on bus-off, an error state or the service being refused (NRC 0x11) until the next
   engine start; after a stop of more than 2 min, polling starts over.
-- The 7E0 requests sent by the board do not appear in captures (no self-reception outside self-test); the 7E8
+- The 7E0 requests sent by the board do not appear in captures (no self-reception); the 7E8
   responses do.
 
 ## Upload

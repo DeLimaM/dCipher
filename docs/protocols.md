@@ -257,7 +257,6 @@ Lawicel text protocol, every command ends with `\r`, over the board's USB or the
 | `S6` | 500 kbit/s, **the only speed accepted** | `\r` |
 | `O` | opens for transmit and receive | `\r` |
 | `L` | opens listen-only | `\r` |
-| `Y` | self-test, bench only (non-standard) | `\r` |
 | `C` | closes, idempotent | `\r` |
 | `tIIILDD…` | sends an 11-bit frame | `z\r`, or BELL if refused |
 | `TIIIIIIIILDD…` | sends a 29-bit frame: always refused by the guard | BELL |
