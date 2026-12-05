@@ -513,7 +513,9 @@ static bool drain(bool image_waiting)
             if (ota_check(client_for, net_allowed_now)) {
                 atomic_store(&am_update_restart, true);
             }
-            post_status(""); /* the outcome of that check, without waiting for the next connection */
+            if (net_allowed_now()) {
+                post_status(""); /* the outcome of that check, without waiting for the next connection */
+            }
             return true;
         }
         fails = ok ? 0 : fails + 1;
@@ -540,17 +542,18 @@ static bool link_session(const auto_network_t *net)
     heap_caps_monitor_local_minimum_free_size_start();
     s_ssid = net->ssid;
     cpu_load_set_link(true);
+    /* Each step only if no capture started during the one before: a capture stops the session, not as a failure. */
     bool ok = wifi_connect(net);
     if (!ok) {
         am_note_error("Wi-Fi unreachable");
     }
-    if (ok && !(ok = tailnet_start(am_cfg.ts_key, am_cfg.ts_url, TAILNET_TIMEOUT_MS))) {
+    if (ok && net_allowed_now() && !(ok = tailnet_start(am_cfg.ts_key, am_cfg.ts_url, TAILNET_TIMEOUT_MS))) {
         am_note_error(tailnet_error());
     }
-    if (ok && !(ok = sync_time())) {
+    if (ok && net_allowed_now() && !(ok = sync_time())) {
         am_note_error("NAS unreachable");
     }
-    if (ok && net_allowed_now()) { /* a capture may have started while the link was being set up */
+    if (ok && net_allowed_now()) {
         fetch_plan();
         fetch_config();
         /* An image to install holds sleep back while this link lasts, as do sectors left to send (tn_hold_sleep). */

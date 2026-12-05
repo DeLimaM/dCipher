@@ -53,7 +53,8 @@ void tn_init(tn_t *n);
 bool tn_wants_connection(const tn_inputs_t *in);
 /* Is the network allowed at all? Never during a capture: the upload drains the internal RAM and must not overlap
  * the MediaNav dashboard; never while the MediaNav key is present either (a scan leaves the radio's channel for
- * seconds). A link open when a capture starts is closed once the exchange in progress ends. */
+ * seconds). A link open when a capture starts is closed once the step in progress ends (association, tunnel setup,
+ * one request). */
 bool tn_net_allowed(const tn_inputs_t *in);
 /* A reason to connect, the network allowed, and TN_SCAN_INTERVAL_MS since the last scan (or a scan requested). */
 bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms);

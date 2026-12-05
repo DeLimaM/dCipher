@@ -73,14 +73,14 @@ state of the cable (3 s absent, then 1 s present): no restart loop.
   takes over meanwhile, instead of the same network being joined again at every scan, and the network comes back
   before sleep (5 min of silent bus), for a second attempt in the same stop.
 - **No network during a capture** (`tn_net_allowed`): no scan, and a link open when a capture starts is closed once
-  the exchange in progress ends (a firmware download stops between two reads and is asked again at the next
-  connection). The upload drains the internal RAM and must not overlap the MediaNav dashboard. The same holds while the MediaNav key
+  the step in progress ends: Wi-Fi association, tunnel setup (up to 45 s), one request, or one read of a firmware
+  download (asked again at the next connection). The upload drains the internal RAM and must not overlap the MediaNav dashboard. The same holds while the MediaNav key
   acknowledges the raw bus (`medianav_link.h`, NAS setting `medianav`): a scan leaves the radio's channel for
   seconds. A trip is therefore sent once its capture has closed; it is dated by the NAS from the board's time anchor
   (written in a capture only if the board got the time earlier in the same boot), its uptime (same boot) or the
   vehicle clock. The whole trip has to fit in the archive until then: on the microSD it does; on the internal memory
-  (12.5 MB, without a usable microSD), the oldest unsent sectors of a trip longer than about 13 min (0.9 MB per
-  minute of driving) are overwritten.
+  (12.5 MB, without a usable microSD), the oldest unsent sectors of a trip longer than about 15 min (45 to 55 MB
+  per hour of driving, `microsd.md`) are overwritten.
 - Outside a capture, scan when there is a reason to connect (sectors to send, status to report, time to get): every
   30 s, and immediately when a capture closes. A scan that sees no network of the list is followed by one probe
   naming a network not seen, each in turn (`tn_probe_next`): an iPhone may only answer a probe that names it. A link
