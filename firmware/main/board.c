@@ -38,8 +38,8 @@ void board_can_tx_recessive(void)
 #define CAN_STB_GPIO GPIO_NUM_38
 #define CAN_STANDBY_SETTLE_MS 10 /* TJA1044 normal → standby: tens of µs; margin for RXD to settle high */
 /* OBD chip reset (OBD_NRST in the schematic), active low, open drain as in wican-fw. The chip shares CAN-H/CAN-L with
- * the TWAI; its transceiver is on pages 1-2 of the schematic, not published. State chosen by Kconfig
- * (DCIPHER_WICAN_OBD_CHIP, default: reset, it then cannot acknowledge anything; reception does not depend on it). */
+ * the TWAI; its transceiver is on pages 1-2 of the schematic, not published. Held in reset: it then cannot acknowledge
+ * anything on the bus. */
 #define OBD_NRST_GPIO GPIO_NUM_41
 /* "POWER DOWN" in the schematic, OBD_SLEEP_PIN in wican-fw: 1 when running, 0 before its sleep. Exact role unknown:
  * kept at wican-fw's running level, and set to 0 on sleep like it does (board_obd_chip_sleep). */
@@ -64,16 +64,8 @@ void board_can_tx_recessive(void)
 #define BATTERY_ADC_ATTEN ADC_ATTEN_DB_6
 #define BATTERY_SAMPLES 8
 #define OBD_LED_EN_GPIO GPIO_NUM_42 /* 0, as in wican-fw */
-#if CONFIG_DCIPHER_WICAN_OBD_CHIP_RESET
-#define OBD_NRST_LEVEL 0
-#else
-#define OBD_NRST_LEVEL 1
-#endif
-#if CONFIG_DCIPHER_WICAN_OBD_CHIP_SLEEP
-#define OBD_SLEEP_LEVEL 0
-#else
-#define OBD_SLEEP_LEVEL 1
-#endif
+#define OBD_NRST_LEVEL 0  /* held in reset */
+#define OBD_SLEEP_LEVEL 1 /* wican-fw's running level */
 /* SEL of the PI3USB102E USB switch (51 kΩ pull-down R85): on reset, USB-C goes to the CH342F (UART0, flashing with
  * auto-reset); USB_SEL_ESP gives it to the ESP32's USB-Serial-JTAG, which the slcan bridge uses. */
 #define USB_SEL_GPIO GPIO_NUM_11
