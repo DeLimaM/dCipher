@@ -52,7 +52,7 @@ card), into internal memory, only ~20 min of bus (`standalone.md`).
   nothing is kept any more (fault LED, `led.md`).
 - Upload by the network task, over the strongest network of its list, the **phone hotspot** included (mobile data,
   ~45 MB per hour of driving), from the oldest sector to the newest. Chunks of 16 sectors (64 KB) through the
-  Tailscale tunnel, 64 (256 KB) on a board without it, reread and checked on the board, SHA-256 hash. If the NAS refuses or does not answer as
+  Tailscale tunnel, reread and checked on the board, SHA-256 hash. If the NAS refuses or does not answer as
   expected: nothing is marked, new attempt in 10 min. An unreadable sector at the head is skipped (`skipped`): the NAS
   sees a gap.
 - Sleep and switch to bridge mode: capture closed, buffers written, checkpoint set, then the `archive` task stops (the

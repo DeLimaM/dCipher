@@ -1,7 +1,6 @@
 /*
  * Network task of the standalone recorder: joins the strongest visible network of its list (the known Wi-Fi networks
- * and the phone hotspot, treated alike) and reaches the NAS through Tailscale (directly, at the provisioned address,
- * only when Tailscale is not set up; the hotspot is then left out of the list).
+ * and the phone hotspot, treated alike) and reaches the NAS through Tailscale.
  * Then sends the archive sector by sector, takes the poll list and the settings, and posts the board status. Never
  * touches the CAN: it only reads the archive, under lock.
  */
@@ -48,7 +47,6 @@
  * ARCHIVE_HTTP_TIMEOUT_MS. */
 #define ARCHIVE_CHUNK_TAILNET 16u
 
-static const char *s_base_url; /* NAS: its tailnet address while the tunnel is up, the provisioned one otherwise */
 static EventGroupHandle_t s_wifi_events;
 #define WIFI_GOT_IP BIT0
 #define WIFI_FAILED BIT1
@@ -107,7 +105,6 @@ static const char *s_ssids[TN_MAX_LINKS];
 static size_t s_link_count;
 static uint64_t s_retry_at[TN_MAX_LINKS]; /* each network set aside until then after a failed session (TN_RETRY_MS) */
 static size_t s_probe_cursor;
-static bool s_tunnel_ready; /* Tailscale built in and configured: every session goes through it */
 
 /* Index in s_links of the strongest visible network not set aside, -1 if none. */
 static int scan_best(const bool *aside)
@@ -164,7 +161,7 @@ static bool wifi_connect(const auto_network_t *net)
 static esp_http_client_handle_t client_for(const char *path, esp_http_client_method_t method)
 {
     char url[256];
-    snprintf(url, sizeof(url), "%s%s", s_base_url, path);
+    snprintf(url, sizeof(url), "%s%s", am_cfg.ts_url, path);
     esp_http_client_config_t hc = {.url = url, .method = method, .timeout_ms = 15000};
     esp_http_client_handle_t c = esp_http_client_init(&hc);
     if (c != NULL) {
@@ -272,9 +269,9 @@ static tn_ack_t archive_step(uint32_t max_sectors, uint32_t *sent)
 }
 
 /* True if the link held. A refusal from the NAS postpones the archive without counting as a link failure. */
-static bool archive_send(bool tunnel, uint32_t *sent)
+static bool archive_send(uint32_t *sent)
 {
-    tn_ack_t ack = archive_step(tunnel ? ARCHIVE_CHUNK_TAILNET : ARCHIVE_CHUNK_SECTORS, sent);
+    tn_ack_t ack = archive_step(ARCHIVE_CHUNK_TAILNET, sent);
     if (ack == TN_ACK_REFUSED) {
         s_arc_retry_at = am_now_ms() + ARCHIVE_RETRY_MS;
     }
@@ -473,7 +470,7 @@ static void post_status(const char *progress)
 
 /* While the link holds: the archive, from the oldest sector to the newest, then following the current capture.
  * True if the link did not fail. */
-static bool drain(bool tunnel, bool image_waiting)
+static bool drain(bool image_waiting)
 {
     uint32_t fails = 0, done = 0, total = 0;
     uint64_t status_at = 0;
@@ -495,7 +492,7 @@ static bool drain(bool tunnel, bool image_waiting)
                 status_at = t;
                 post_status(progress);
             }
-            ok = archive_send(tunnel, &sent);
+            ok = archive_send(&sent);
             done += sent;
         } else if (am_capturing) {
             status_led_net(TN_LED_SYNCED);
@@ -514,7 +511,7 @@ static bool drain(bool tunnel, bool image_waiting)
             return true;
         }
         fails = ok ? 0 : fails + 1;
-        if (!ok && tunnel) {
+        if (!ok) {
             tailnet_wake(am_cfg.ts_url); /* tunnel dropped: a plain connect() would return EHOSTUNREACH */
         }
         if (sent == 0 || archive_waiting(am_now_ms()) < ARCHIVE_CHUNK_TAILNET) {
@@ -528,8 +525,8 @@ static bool drain(bool tunnel, bool image_waiting)
     return true; /* link lost: normal when driving away, the archive waits for the next one */
 }
 
-/* One connection, to a network of the list, then through Tailscale if it is set up. False if the network, the tunnel
- * or the NAS failed. */
+/* One connection, to a network of the list, then through Tailscale. False if the network, the tunnel or the NAS
+ * failed. */
 static bool link_session(const auto_network_t *net)
 {
     /* Internal RAM watched over the whole connection, from the Wi-Fi association to the disconnection. */
@@ -537,18 +534,12 @@ static bool link_session(const auto_network_t *net)
     heap_caps_monitor_local_minimum_free_size_start();
     s_ssid = net->ssid;
     cpu_load_set_link(true);
-    bool tunnel = s_tunnel_ready;
     bool ok = wifi_connect(net);
     if (!ok) {
         am_note_error("Wi-Fi unreachable");
     }
-    if (ok && tunnel) {
-        ok = tailnet_start(am_cfg.ts_key, am_cfg.ts_url, TAILNET_TIMEOUT_MS);
-        if (ok) {
-            s_base_url = am_cfg.ts_url;
-        } else {
-            am_note_error(tailnet_error());
-        }
+    if (ok && !(ok = tailnet_start(am_cfg.ts_key, am_cfg.ts_url, TAILNET_TIMEOUT_MS))) {
+        am_note_error(tailnet_error());
     }
     if (ok && !(ok = sync_time())) {
         am_note_error("NAS unreachable");
@@ -559,14 +550,11 @@ static bool link_session(const auto_network_t *net)
         /* An image to install holds sleep back while this link lasts, as do sectors left to send (tn_hold_sleep). */
         bool image_waiting = ota_peek(client_for);
         if (!settings_restart_due()) {
-            ok = drain(tunnel, image_waiting);
+            ok = drain(image_waiting);
         }
         sleep_mode_hold(false);
     }
-    if (tunnel) {
-        tailnet_stop();
-        s_base_url = am_cfg.url;
-    }
+    tailnet_stop();
     esp_wifi_disconnect();
     th_link_end(&s_heap, (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
     heap_caps_monitor_local_minimum_free_size_stop();
@@ -582,14 +570,11 @@ static void net_task(void *arg)
     tn_t net;
     tn_init(&net);
     bool status_due = true; /* one status after each boot, even without a capture */
-    bool configured = am_cfg.net_count > 0 && am_cfg.url[0] != '\0';
-    s_tunnel_ready = configured && tailnet_available() && am_cfg.ts_key[0] != '\0' && am_cfg.ts_url[0] != '\0';
-    /* The hotspot is only reachable through the tunnel: without it, the NAS address is a local one. */
-    s_link_count = tcfg_link_list(am_cfg.net, am_cfg.net_count, s_tunnel_ready ? &am_cfg.hotspot : NULL, s_links);
+    bool configured = am_cfg.net_count > 0 && am_cfg.ts_key[0] != '\0' && am_cfg.ts_url[0] != '\0';
+    s_link_count = tcfg_link_list(am_cfg.net, am_cfg.net_count, &am_cfg.hotspot, s_links);
     for (size_t i = 0; i < s_link_count; i++) {
         s_ssids[i] = s_links[i]->ssid;
     }
-    s_base_url = am_cfg.url;
     s_arc_chunk = heap_caps_malloc((size_t)ARCHIVE_CHUNK_SECTORS * TA_SECTOR_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (s_arc_chunk == NULL) {
         am_note_error("no memory for the upload");

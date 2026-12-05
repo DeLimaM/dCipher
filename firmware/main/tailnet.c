@@ -1,7 +1,5 @@
 #include "tailnet.h"
 
-#ifdef DCIPHER_TAILNET
-
 #include <stdio.h>
 #include <string.h>
 
@@ -57,11 +55,6 @@ static bool parse_url(const char *url, uint32_t *ip, uint16_t *port)
     *ip = microlink_parse_ip(host);
     *port = (uint16_t)p;
     return *ip != 0;
-}
-
-bool tailnet_available(void)
-{
-    return true;
 }
 
 /* The NAS as MicroLink knows it: false if it has not (yet) received this peer from the Tailscale server. */
@@ -190,40 +183,3 @@ void tailnet_stop(void)
         s_ml = NULL;
     }
 }
-
-#else
-
-bool tailnet_available(void)
-{
-    return false;
-}
-
-bool tailnet_start(const char *auth_key, const char *url, uint32_t timeout_ms)
-{
-    (void)auth_key;
-    (void)url;
-    (void)timeout_ms;
-    return false;
-}
-
-bool tailnet_wake(const char *url)
-{
-    (void)url;
-    return false;
-}
-
-const char *tailnet_error(void)
-{
-    return "firmware without Tailscale";
-}
-
-uint16_t tailnet_relay(void)
-{
-    return 0;
-}
-
-void tailnet_stop(void)
-{
-}
-
-#endif

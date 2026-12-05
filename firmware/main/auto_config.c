@@ -61,7 +61,6 @@ void auto_config_load(auto_config_t *cfg)
             cfg->net_count++;
         }
     }
-    read_str(h, "url", cfg->url, sizeof(cfg->url));
     read_str(h, "token", cfg->token, sizeof(cfg->token));
     read_str(h, "hs_ssid", cfg->hotspot.ssid, sizeof(cfg->hotspot.ssid));
     read_str(h, "hs_pass", cfg->hotspot.pass, sizeof(cfg->hotspot.pass));

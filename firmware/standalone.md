@@ -65,11 +65,10 @@ state of the cable (3 s absent, then 1 s present): no restart loop.
 - Networks: up to 4 known Wi-Fi networks and a **phone hotspot** (`HOTSPOT_SSID`), in **one list**
   (`tcfg_link_list`): apart from its name, the hotspot is a network like the others. The strongest visible one is
   joined, and every network sends the same thing: everything waiting in the archive, whatever its age, the firmware
-  image and the settings included. The hotspot enters the list only with Tailscale set up.
+  image and the settings included.
 - **Always through Tailscale** (MicroLink, `main/tailnet.c`): on a known Wi-Fi as on the hotspot, the board reaches
-  the NAS at its tailnet address (`TS_URL`), so a known network need not share the NAS's LAN. The provisioned
-  `INGEST_URL` is only used, directly, by a board without Tailscale settings or built without MicroLink; a tunnel that
-  fails never falls back to it.
+  the NAS at its tailnet address (`TS_URL`), so a known network need not share the NAS's LAN. Without Tailscale
+  settings the board records but never connects.
 - A session that fails (Wi-Fi, tunnel or NAS) sets that network alone aside for 2 min (`TN_RETRY_MS`): another one
   takes over meanwhile, instead of the same network being joined again at every scan, and the network comes back
   before sleep (5 min of silent bus), for a second attempt in the same stop.
@@ -151,8 +150,8 @@ RGB LED, the colour also says where the data stands: `led.md`.
 
 ## Provisioning (`tools/provision.py`)
 
-The bootstrap (previous section). From `~/.config/voiture-ecu/board.env`: Wi-Fi (`WIFI_SSID`, extra networks `WIFI_SSID_1` to `_3`), NAS (`INGEST_URL`,
-`INGEST_TOKEN`), hotspot (`HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL`), `POLL`. `--flash` writes the
+The bootstrap (previous section). From `~/.config/voiture-ecu/board.env`: Wi-Fi (`WIFI_SSID`, extra networks `WIFI_SSID_1` to `_3`), NAS token
+(`INGEST_TOKEN`), Tailscale (`TS_AUTHKEY`, `TS_URL`) with the hotspot (`HOTSPOT_SSID`, `HOTSPOT_PASS`), `POLL`. `--flash` writes the
 image to the NVS partition (0x9000) only: archive kept, NAS polling list and settings erased (fetched again on the next
 connection, then applied by a restart),
 MicroLink identity erased (the board registers again, hence a reusable, pre-approved Tailscale key). Without
@@ -165,8 +164,8 @@ PATH=$HOME/.espressif/python_env/idf6.0_py3.12_env/bin:$PATH python firmware/too
 `python` must be the ESP-IDF environment's (`esptool` is there). The WiCAN, which is not powered through USB-C, is
 provisioned on the OBD port, ignition off.
 
-Hotspot components: `.venv/bin/python firmware/tools/fetch_tailnet.py` (pinned versions, hashes checked, in
-`~/.cache/voiture-ecu/third_party/`). Without them, the firmware still builds, uploading directly to `INGEST_URL` over known Wi-Fi only (the hotspot is left out). After
+Tailscale components: `.venv/bin/python firmware/tools/fetch_tailnet.py` (pinned versions, hashes checked, in
+`~/.cache/voiture-ecu/third_party/`); the build stops without them. After
 changing `sdkconfig.defaults`: `rm ~/.cache/voiture-ecu/firmware-build-wican/sdkconfig`, otherwise it is ignored. Flashing
 only writes 0x0, 0x8000 and 0x10000: neither NVS nor archive.
 

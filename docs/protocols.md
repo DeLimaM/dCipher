@@ -581,7 +581,7 @@ end 1
 ```
 
 A board connection (`link_session`, `firmware/main/auto_net.c`), over known Wi-Fi as over the phone hotspot, both
-through Tailscale (the NAS at its tailnet address; directly only on a board without Tailscale settings):
+through Tailscale (the NAS at its tailnet address):
 
 ```mermaid
 sequenceDiagram
