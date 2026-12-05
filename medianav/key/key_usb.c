@@ -381,7 +381,10 @@ bool key_usb_start(const key_usb_config *with)
         return false;
     }
     key_bus_values_start();
-    xTaskCreatePinnedToCore(usb_task, "usb", 8192, NULL, 5, NULL, 0);
+    if (xTaskCreatePinnedToCore(usb_task, "usb", 8192, NULL, 5, NULL, 0) != pdPASS) {
+        ESP_LOGE(TAG, "no memory for the USB task");
+        return false;
+    }
     started = true;
     return true;
 }

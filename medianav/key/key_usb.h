@@ -21,7 +21,7 @@ typedef struct {
 
 /* Once, NVS initialised: the probe's sessions, the disk, the decoding's first record (key_bus_values_start), the native
  * USB given to the OTG controller and the TinyUSB task. config: copied; NULL (or NULL members): sessions kept in NVS,
- * every vendor request stalled. False when the disk or the USB cannot start: no key, the PHY left as it was. */
+ * every vendor request stalled. False when the disk, the PHY or the TinyUSB task cannot start: no key on the USB. */
 bool key_usb_start(const key_usb_config *config);
 
 /* TinyUSB's state: configured by a host, and suspended (bus idle). False and false before key_usb_start. */

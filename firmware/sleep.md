@@ -30,7 +30,7 @@ alternator and can hold the battery at about 12 V for minutes with the engine ru
 - The OBD chip is checked at every nap, as in wican-fw: found awake, it is put back to sleep, six times in a row at
   most.
 - Differences from wican-fw: the bus decides instead of the voltage; no sleep while a host uses the USB (the head unit
-  reading the MediaNav key: configured and not suspended, `tu_key_in_use`; the computer on the bridge);
+  reading the MediaNav key: configured and not suspended, `tu_key_in_use`; the computer on the bridge), the battery guard aside;
   after six attempts without effect, the chip is put in reset and the board keeps sleeping (wican-fw restarts).
 - **Session with the NAS still busy** (`tn_hold_sleep`): while a link to the NAS holds and archive sectors remain to
   be sent, or a firmware image waits to be installed (`ota_peek` when a session opens, docs/protocols.md), whatever

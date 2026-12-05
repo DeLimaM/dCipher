@@ -41,7 +41,7 @@ bool medianav_key_start(void)
     static const key_usb_config config = {.session_only = true, .vendor = vendor, .vendor_done = vendor_done};
     if (!key_usb_start(&config)) {
         am_note_error("MediaNav key unavailable");
-        return false; /* the PHY stays with the USB-Serial-JTAG, its pulls held low: nothing appears on the USB */
+        return false; /* the USB-Serial-JTAG's pulls stay held low: nothing appears on the USB */
     }
     board_usb_key();
     s_key = true;

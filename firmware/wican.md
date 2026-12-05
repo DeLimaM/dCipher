@@ -55,7 +55,7 @@ firmware stops responding.
   driver flags.
 - **WiCAN asleep (LED off)**: plugging in the laptop does not wake it, no key and no `/dev/ttyACM0`. Unplug it and
   plug it back into the OBD port with the laptop already connected: cold boot, the key appears; the laptop asks for
-  the bridge, no sleep while it uses it.
+  the bridge, no sleep while it uses it (the battery guard aside).
 - **Laptop unplugged**: the bridge restarts into the recorder within 3 s (`standalone.md`, "Bridge or recorder"); no
   need to unplug the WiCAN from the OBD port.
 - ModemManager probes every new `ttyACM` for several seconds: transient `EBUSY`.
