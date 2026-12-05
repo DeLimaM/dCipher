@@ -1,7 +1,10 @@
 """firmware/tools/function_diff.py: what only moves or changes encoding is unchanged, an instruction is a change."""
 
 import importlib.util
+import json
 from pathlib import Path
+
+import pytest
 
 TOOL = Path(__file__).resolve().parents[2] / "firmware" / "tools" / "function_diff.py"
 spec = importlib.util.spec_from_file_location("function_diff", TOOL)
@@ -131,3 +134,20 @@ def test_iram_functions_named_by_what_they_hold():
 
 def test_local_statics_without_their_file_order_number():
     assert function_diff.LOCAL_STATIC.sub(r"\g<name>$", ".bss.host$2 and .bss.l$1") == ".bss.host$ and .bss.l$"
+
+
+def test_a_component_of_the_repository_left_out_is_named(tmp_path):
+    repository = tmp_path / "dcipher"
+    info = {
+        "main": {"dir": str(repository / "firmware" / "main")},
+        "medianav_key": {"dir": str(repository / "medianav" / "key")},
+        "esp_wifi": {"dir": str(tmp_path / "esp-idf" / "components" / "esp_wifi")},
+    }
+    (tmp_path / "project_description.json").write_text(json.dumps({"build_component_info": info}))
+    assert function_diff.unlisted(tmp_path, repository) == ["medianav_key"]
+
+
+def test_a_build_with_an_unlisted_component_stops_the_comparison(tmp_path, monkeypatch):
+    monkeypatch.setattr(function_diff, "unlisted", lambda build: ["medianav_key"])
+    with pytest.raises(SystemExit, match="medianav_key"):
+        function_diff.sections(tmp_path)
