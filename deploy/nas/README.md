@@ -24,7 +24,7 @@ trips or trips derived from the board's archive): ~230 to 320 MB (mostly the `.l
     ├── bus/           splitting of the archive into trips (`docs/sync.md`)
     ├── firmware/      dcipher.bin: signed image offered to the board over the air (`firmware/publish.sh`), optional
     └── status/        device.json (last status sent by the board), boots.jsonl (one line per board boot, reason
-                       included), heap.jsonl (internal RAM of each status), clock.json (minute counter calibration)
+                       included), heap.jsonl (internal RAM and CPU load of each status), clock.json (minute counter calibration)
 ```
 
 Permissions: owner `apps` (568) 770, named ACL entry `truenas_admin` rwx, inherited. The dashboard mounts

@@ -3,13 +3,13 @@
 # (<data>/firmware/dcipher.bin, served by GET /api/firmware). The board installs it on its next connection, over any
 # network, if its version differs from the running one (firmware/main/ota.c).
 # Usage: firmware/publish.sh   (PROJECT_VER of firmware/CMakeLists.txt raised first)
-# Environment: DCIPHER_SSH (ssh host, default nas), DCIPHER_SIGNING_KEY (as idf.sh).
+# Environment: DCIPHER_SSH (ssh host, default nas), DCIPHER_SIGNING_KEY, DCIPHER_ROLLBACK_TEST (as idf.sh).
 # Withdraw: ssh nas rm /mnt/apps/dCipher/data/firmware/dcipher.bin
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 ssh_host="${DCIPHER_SSH:-nas}"
 key="${DCIPHER_SIGNING_KEY:-$HOME/.config/voiture-ecu/firmware-signing.pem}"
-build="${DCIPHER_FW_BUILD:-$HOME/.cache/voiture-ecu/firmware-build-wican}"
+build="${DCIPHER_FW_BUILD:-$HOME/.cache/voiture-ecu/firmware-build-wican${DCIPHER_ROLLBACK_TEST:+-rbtest}}"
 target=/mnt/apps/dCipher/data/firmware
 
 "$here/idf.sh" build

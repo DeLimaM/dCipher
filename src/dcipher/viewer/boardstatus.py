@@ -7,7 +7,8 @@ during a capture followed live, `state` set to "live". `plan` says where the pol
 settings (`/api/config`) are `applied` at this boot and which are `stored` for the next one (etags, never the values).
 `reset` says why the current boot happened, `crash` the cause and call stack of the crash that caused it.
 `heap` gives the internal RAM free now and its lowest point since boot, in bytes (`internal_free`, `internal_min`),
-and the allocations refused since boot (`refused`, docs/protocols.md).
+and the allocations refused since boot (`refused`, docs/protocols.md). `cpu` gives the load of each core since boot,
+by phase (`capture`, `link`), mean and busiest second, in thousandths.
 The content comes from the network: any field can be missing or wrong.
 """
 
@@ -185,6 +186,30 @@ def _heap_fact(status: dict[str, Any]) -> dict[str, Any] | None:
     return {"label": "Internal RAM free", "value": value, "alert": refused > 0}
 
 
+def _percent_pair(value: Any) -> str:
+    """`[core 0, core 1]` in thousandths → "12 / 3 %"."""
+    if not (isinstance(value, list) and len(value) == 2 and all(type(v) is int for v in value)):
+        return "–"
+    return f"{value[0] / 10:.0f} / {value[1] / 10:.0f} %"
+
+
+def _cpu_fact(status: dict[str, Any]) -> dict[str, Any] | None:
+    """CPU load of each core since boot, by phase: mean and busiest second. None for a firmware that does not send
+    it."""
+    cpu = status.get("cpu")
+    if not isinstance(cpu, dict):
+        return None
+    parts = []
+    for phase in ("capture", "link"):
+        block = _block(cpu, phase)
+        if block:
+            parts.append(
+                f"{phase} {_percent_pair(block.get('load_permille'))} mean, "
+                f"{_percent_pair(block.get('peak_permille'))} busiest second"
+            )
+    return {"label": "CPU load, core 0 / 1", "value": "; ".join(parts) or "–"}
+
+
 def _update_fact(status: dict[str, Any]) -> dict[str, Any] | None:
     """Firmware update over the air (firmware/main/ota.c): a rolled-back image is an alert."""
     ota = _block(status, "ota")
@@ -218,6 +243,7 @@ def _facts(status: dict[str, Any], age: float | None) -> list[dict[str, Any]]:
         {"label": "Frames received", "value": str(_count(status, "frames"))},
         {"label": "Wi-Fi signal", "value": f"{status['rssi']} dBm" if _count(status, "rssi") else "–"},
         *([fact] if (fact := _heap_fact(status)) else []),
+        *([fact] if (fact := _cpu_fact(status)) else []),
         {"label": "Mode", "value": str(status.get("mode", "–"))},
         _plan_fact(status),
         *([fact] if (fact := _config_fact(status)) else []),

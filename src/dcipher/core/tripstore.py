@@ -73,8 +73,8 @@ CLOCK_SEED_OFFSET_S = 1465097376.7
 # Kept from each board boot in `status/boots.jsonl` (save_status).
 BOOT_FIELDS = ("received", "boot", "uptime_ms", "reset", "crash", "sleep", "firmware")
 # Kept from each status that reports the internal RAM, in `status/heap.jsonl` (save_status): the board sends one every
-# 30 s during a connection, each low point is dated to within that.
-HEAP_FIELDS = ("received", "boot", "uptime_ms", "state", "upload_done", "rssi", "ssid", "relay", "heap")
+# 30 s during a connection, each low point is dated to within that. The CPU load since boot goes with it.
+HEAP_FIELDS = ("received", "boot", "uptime_ms", "state", "upload_done", "rssi", "ssid", "relay", "heap", "cpu")
 
 
 def _atomic_bytes(path: Path, data: bytes) -> None:

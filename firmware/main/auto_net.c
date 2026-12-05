@@ -12,6 +12,7 @@
 
 #include "archive.h"
 #include "auto_mode_internal.h"
+#include "cpu_load.h"
 #include "esp_attr.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
@@ -414,8 +415,8 @@ static bool settings_restart_due(void)
 static void post_status(const char *progress)
 {
     /* In PSRAM: only this task touches them, never with the flash cache off. */
-    static EXT_RAM_BSS_ATTR char body[2944], archive[640], reset[256], ota[160], medianav[128], sleep[192], heap[256],
-        ssid[TN_SSID_JSON_SIZE];
+    static EXT_RAM_BSS_ATTR char body[3456], archive[640], reset[256], ota[160], medianav[128], sleep[192], heap[256],
+        cpu[512], ssid[TN_SSID_JSON_SIZE];
     archive_status_json(archive, sizeof(archive));
     if (reset_info_json(reset, sizeof(reset)) == 0) {
         reset[0] = '\0';
@@ -435,6 +436,7 @@ static void post_status(const char *progress)
         .refused_in = s_refused_in,
     };
     th_json(heap, sizeof(heap), &s_heap, &mem);
+    cpu_load_status_json(cpu, sizeof(cpu));
     tn_ssid_json(ssid, sizeof(ssid), s_ssid);
     int rssi = 0;
     esp_wifi_sta_get_rssi(&rssi);
@@ -446,14 +448,14 @@ static void post_status(const char *progress)
                      ",\"answers\":%" PRIu32 ",\"timeouts\":%" PRIu32 ",\"refused\":%" PRIu32
                      "},\"archive_lost\":%" PRIu32 ",\"archive_uploads_ok\":%" PRIu32
                      ",\"archive_uploads_failed\":%" PRIu32
-                     "%s%s%s%s%s%s"
+                     "%s%s%s%s%s%s%s"
                      ",\"rssi\":%d,\"ssid\":%s,\"relay\":%u,\"time_known\":%s,\"last_error\":\"%s\"%s}",
                      FW_VERSION, s_plan_version, s_plan_etag, s_plan_from_nas ? "nas" : "firmware", am_cfg.config_etag,
                      s_config_stored, am_boot_id,
                      am_now_ms(), am_cfg.bench ? "bench" : am_cfg.poll ? "poll" : "listen", am_stats.frames,
                      am_stats.captures, am_stats.rx_dropped, am_stats.bus_off, am_poll.requests, am_poll.answers,
                      am_poll.timeouts, am_poll.refused, am_stats.archive_lost, am_stats.archive_ok, am_stats.archive_fail,
-                     archive, reset, ota, medianav, sleep, heap, rssi, ssid, (unsigned)tailnet_relay(),
+                     archive, reset, ota, medianav, sleep, heap, cpu, rssi, ssid, (unsigned)tailnet_relay(),
                      atomic_load(&am_time_known) ? "true" : "false", am_stats.last_error, progress);
     esp_http_client_handle_t c = client_for("/api/device", HTTP_METHOD_POST);
     if (c == NULL) {
@@ -534,6 +536,7 @@ static bool link_session(const auto_network_t *net)
     th_link_start(&s_heap, (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
     heap_caps_monitor_local_minimum_free_size_start();
     s_ssid = net->ssid;
+    cpu_load_set_link(true);
     bool tunnel = s_tunnel_ready;
     bool ok = wifi_connect(net);
     if (!ok) {
@@ -567,6 +570,7 @@ static bool link_session(const auto_network_t *net)
     esp_wifi_disconnect();
     th_link_end(&s_heap, (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
     heap_caps_monitor_local_minimum_free_size_stop();
+    cpu_load_set_link(false);
     return ok;
 }
 
@@ -622,9 +626,11 @@ static void net_task(void *arg)
         for (size_t i = 0; i < s_link_count; i++) {
             aside[i] = t < s_retry_at[i];
         }
+        cpu_load_set_link(true); /* the scan is network activity too; link_session clears it */
         int best = scan_best(aside);
         tn_scan_done(&net, am_now_ms());
         if (best < 0) {
+            cpu_load_set_link(false);
             continue;
         }
         if (link_session(s_links[best])) {

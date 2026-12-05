@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # idf.py wrapper for the WiCAN Pro: build/ and sdkconfig generated outside Nextcloud.
 # Usage: ./idf.sh build | ./idf.sh -p /dev/ttyACM0 flash | ./idf.sh fullclean
+# DCIPHER_ROLLBACK_TEST=1: the rollback test image (CMakeLists.txt), in a build directory of its own.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/voiture-ecu"
-build="$cache/firmware-build-wican"
+build="${DCIPHER_FW_BUILD:-$cache/firmware-build-wican${DCIPHER_ROLLBACK_TEST:+-rbtest}}"
 : "${IDF_PATH:=$HOME/softs/esp-idf-v6.0.3}"
 export IDF_PATH
 export IDF_COMPONENT_MANAGER=0 # no managed dependency: no managed_components/

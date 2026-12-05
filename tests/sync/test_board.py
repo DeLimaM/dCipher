@@ -59,6 +59,22 @@ def test_memoire_interne():
     assert "Internal RAM free" not in faits(summarize(etat(heap="x"), NOW))
 
 
+def test_charge_du_processeur():
+    cpu = {
+        "capture": {"seconds": 300, "load_permille": [123, 31], "peak_permille": [456, 88], "frames_per_s": 1180},
+        "link": {"seconds": 60, "load_permille": [400, 50], "peak_permille": [905, 120]},
+    }
+    assert faits(summarize(etat(cpu=cpu), NOW))["CPU load, core 0 / 1"] == {
+        "label": "CPU load, core 0 / 1",
+        "value": "capture 12 / 3 % mean, 46 / 9 % busiest second; link 40 / 5 % mean, 90 / 12 % busiest second",
+    }
+    seul = summarize(etat(cpu={"link": {"load_permille": [1000, "x"], "peak_permille": [True, 0]}}), NOW)
+    assert faits(seul)["CPU load, core 0 / 1"]["value"] == "link – mean, – busiest second"
+    assert faits(summarize(etat(cpu={}), NOW))["CPU load, core 0 / 1"]["value"] == "–"
+    assert "CPU load, core 0 / 1" not in faits(summarize(etat(), NOW))
+    assert "CPU load, core 0 / 1" not in faits(summarize(etat(cpu="x"), NOW))
+
+
 def test_jamais_de_contact():
     assert summarize(None, NOW) == {"state": "never", "label": "Board: no contact yet", "age": "", "facts": []}
 

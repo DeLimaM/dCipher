@@ -10,6 +10,11 @@ CONFIG_LOG_DEFAULT_LEVEL_WARN=y
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 
 CONFIG_FREERTOS_HZ=1000
+# Run time of each task (cpu_load.c reads the idle tasks'), on the esp_timer clock in microseconds; 64 bits: a 32-bit
+# counter wraps after 71 minutes.
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64=y
+CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
 
 # Standalone recorder (auto_mode.c): partitions, including the archive in internal memory.
 CONFIG_PARTITION_TABLE_CUSTOM=y

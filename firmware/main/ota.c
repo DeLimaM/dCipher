@@ -62,9 +62,11 @@ void ota_start(void)
 
 void ota_confirm(void)
 {
+#ifndef DCIPHER_ROLLBACK_TEST /* rollback test image (CMakeLists.txt): never confirmed */
     if (s_pending && esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
         s_pending = false;
     }
+#endif
 }
 
 /* The NAS manifest; false if absent (404: nothing published) or unreadable. */
