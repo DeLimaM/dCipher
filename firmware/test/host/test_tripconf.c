@@ -21,7 +21,7 @@ static int checks;
 #define HOTSPOT "hotspot 6950686f6e652064652d4d 686f7473706f742d70617373\n"
 #define TAILNET "tailnet 687474703a2f2f3130302e312e322e333a3330313331 74736b65792d616263\n"
 #define ETAG "etag 0123456789ABCdef\n"
-/* Served by the NAS for the Waveshare key's radio, which this firmware no longer has: ignored, as any unknown line. */
+/* Served by the NAS for the Waveshare key's radio: ignored, as any unknown line. */
 #define MEDIANAV "medianav a4cb8f00cf4c 00112233445566778899aabbccddeeff000102030405060708090a0b0c0d0e0f\n"
 
 static bool parse(const char *text, tcfg_t *out)

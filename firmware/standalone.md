@@ -9,8 +9,9 @@ board: changing that logic does not require flashing. Code: `main/auto_mode.c` (
 ## Bridge or recorder
 
 The native USB has two uses, one per boot (`components/tripcore/include/tripusb.h`). By default the board runs the
-recorder and serves the MediaNav key on the USB (`main/medianav_key.c`, `../medianav/key/`): the head unit, a laptop
-or a charger, plugged in or not, change nothing. The slcan bridge only comes after the laptop asks for it: a vendor
+recorder and serves the MediaNav key on the USB (`main/medianav_key.c`, `../medianav/key/`). A host that configures
+the key (the head unit, or a laptop) holds the network and the sleep for the silent bus while it uses it, not the mode;
+a charger never configures it. The slcan bridge only comes after the laptop asks for it: a vendor
 request on the key's control endpoint (`bmRequestType` 0x40, `bRequest` 0x42, `wValue` 0xDC1F, `wIndex` 0, no data
 stage). Once its status stage is acknowledged, the recorder closes the capture (RAM sector written), closes CAN, writes
 the bridge mark in RTC memory and restarts; `app_main` reads the mark before any USB driver, clears it and starts the

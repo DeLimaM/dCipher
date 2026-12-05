@@ -40,18 +40,17 @@ ts_action_t ts_step(ts_t *s, uint32_t battery_mv, bool bus, bool host, uint64_t 
         if (forced) {
             return enter_sleep(s, battery_mv, false);
         }
-        if (host) {
-            s->state = TS_NORMAL; /* computer plugged in: the delays will start over */
-            s->low = false;
-            return TS_NONE;
-        }
         if (battery_mv >= TS_GUARD_MV) {
             s->low = false;
         } else if (!s->low) {
             s->low = true;
             s->low_since_ms = now_ms;
         } else if (now_ms - s->low_since_ms >= TS_SLEEP_DELAY_MS) {
-            return enter_sleep(s, battery_mv, true);
+            return enter_sleep(s, battery_mv, true); /* host or not: the battery first */
+        }
+        if (host) {
+            s->state = TS_NORMAL; /* a host on the USB: the bus delay starts over when it leaves */
+            return TS_NONE;
         }
         if (bus) {
             s->state = TS_NORMAL;

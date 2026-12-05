@@ -14,8 +14,9 @@
 
 #include "tripcore.h"
 
-/* Once at boot, key mode, NVS initialised: the key, its decoding and its USB. False without the key (no memory, no
- * USB): the recorder runs without it. */
+/* Once at boot, key mode, NVS initialised: the key, its decoding and its USB (the USB-Serial-JTAG's pulls released
+ * once the OTG controller holds the PHY: board_usb_key). False without the key (no memory, no USB): the recorder runs
+ * without it. */
 bool medianav_key_start(void);
 /* Recorder task. Ignored without the key. */
 void medianav_key_frame(const tc_frame_t *f, uint64_t now_ms);
@@ -26,6 +27,7 @@ bool medianav_key_in_use(void);
 bool medianav_key_bridge_requested(void);
 /* Before a light sleep: the key leaves the bus. */
 void medianav_key_park(void);
-/* `,"key":{…}` for the board status: the head unit's use, the reads of the record, the decoding's counters and the
- * PSRAM left (the key takes about 2.6 MB of it); empty without the key. Returns the length. */
+/* `,"key":{…}` for the board status (sent only while no host uses the key): this boot's USB events, the reads of the
+ * record, the decoding's counters and the PSRAM left (the key takes about 2.6 MB of it); empty without the key.
+ * Returns the length. */
 size_t medianav_key_status_json(char *out, size_t size);

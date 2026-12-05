@@ -197,7 +197,6 @@ void app_main(void)
     if (!bridge) {
         cpu_load_start();
         auto_mode_start(&cfg);
-        board_usb_key();
         sleep_mode_start(auto_mode_park, medianav_key_in_use);
         return;
     }

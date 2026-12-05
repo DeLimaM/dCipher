@@ -391,11 +391,15 @@ static void test_sleep_states(void)
     CHECK(ts_step(&s, 12600, false, false, 250000 + TS_SLEEP_DELAY_MS - 1) == TS_NONE);
     CHECK(ts_step(&s, 12600, false, false, 250000 + TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP);
 
-    ts_init(&s); /* computer plugged in: never sleep, and the delay starts over when it leaves */
+    ts_init(&s); /* a host on the USB: no sleep for the silent bus, and the delay starts over when it leaves */
     CHECK(ts_step(&s, 12600, false, true, 0) == TS_NONE && s.state == TS_NORMAL);
-    CHECK(ts_step(&s, 11000, false, true, 10 * TS_SLEEP_DELAY_MS) == TS_NONE && s.state == TS_NORMAL && !s.low);
+    CHECK(ts_step(&s, 12600, false, true, 10 * TS_SLEEP_DELAY_MS) == TS_NONE && s.state == TS_NORMAL);
     CHECK(ts_step(&s, 12600, false, false, 11 * TS_SLEEP_DELAY_MS) == TS_NONE && s.state == TS_QUIET);
     CHECK(ts_step(&s, 12600, false, true, 11 * TS_SLEEP_DELAY_MS + 1000) == TS_NONE && s.state == TS_NORMAL);
+    /* The battery guard holds even with a host (the head unit left on with the ignition off). */
+    CHECK(ts_step(&s, 11000, false, true, 20 * TS_SLEEP_DELAY_MS) == TS_NONE && s.low);
+    CHECK(ts_step(&s, 11000, false, true, 21 * TS_SLEEP_DELAY_MS - 1) == TS_NONE);
+    CHECK(ts_step(&s, 11000, false, true, 21 * TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && s.guard);
 
     ts_init(&s); /* battery guard: below TS_GUARD_MV for TS_SLEEP_DELAY_MS, asleep with the bus talking */
     CHECK(ts_step(&s, 11400, true, false, 0) == TS_NONE && s.low && s.state == TS_NORMAL);

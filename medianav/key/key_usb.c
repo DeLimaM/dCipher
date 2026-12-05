@@ -9,7 +9,8 @@
  * never get one while the overlay has room to spare.
  *
  * The probe (core/probe.c) follows the unit's reads and the dashboard's log; each power on is a session, saved in
- * NVS (SESSIONS kept, the oldest dropped, namespace "probe") and shown with the stored ones in report.txt on the key.
+ * NVS (SESSIONS kept, the oldest dropped, namespace "probe"; none with session_only) and shown with the stored ones in
+ * report.txt on the key.
  * Everything that touches the disk or the probe runs in the TinyUSB task: the callbacks, the log read and the saves.
  */
 #include <string.h>
@@ -54,7 +55,7 @@ extern const uint8_t dash_end[] asm("_binary_dash_exe_end");
 EXT_RAM_BSS_ATTR static keydisk disk;
 static bool writable;
 static bool started;
-static key_usb_hooks hooks;
+static key_usb_config hooks;
 
 EXT_RAM_BSS_ATTR static probe_stats current;
 EXT_RAM_BSS_ATTR static probe_stats stored[SESSIONS - 1]; /* most recent first */
@@ -159,9 +160,9 @@ static void save(void)
         slot_key(current.session, key);
         if (nvs_set_blob(store, key, &current, sizeof current) != ESP_OK || nvs_commit(store) != ESP_OK)
             ESP_LOGE(TAG, "session not saved");
+        key_bus_saved(); /* a flash write: the bus counts the packets lost during it apart */
     }
     probe_saved(&current, start, now_ms());
-    key_bus_saved();
 }
 
 static bool save_wanted;
@@ -345,11 +346,14 @@ static void usb_task(void *argument)
     }
 }
 
-bool key_usb_start(const key_usb_hooks *with)
+bool key_usb_start(const key_usb_config *with)
 {
     if (with)
         hooks = *with;
-    open_store();
+    if (hooks.session_only)
+        probe_start(&current, 1);
+    else
+        open_store();
     uint8_t *overlay = NULL;
     uint32_t *overlay_lba = NULL;
     uint32_t slots = allocate_overlay(&overlay, &overlay_lba);

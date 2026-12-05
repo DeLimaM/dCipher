@@ -2,8 +2,8 @@
 
 Firmware that turns the Waveshare ESP32-S3-RS485-CAN board into the MediaNav's USB key (the key itself, its disk, its
 values and its probe: `../key/README.md`) on its native USB (USB-C, GPIO19/20). The CAN side of the board is not used:
-the bus comes over ESP-NOW from a WiCAN firmware that sends it (an earlier one: the current one serves the key itself),
-and the board decodes it with the NAS decoder's meaning.
+the bus comes over ESP-NOW as buslink packets, from a WiCAN with the `medianav` setting (the firmware of this
+repository serves the key itself and sends none), and the board decodes it with the NAS decoder's meaning.
 
 ## Firmware (`main/`)
 

@@ -17,7 +17,7 @@ alternator and can hold the battery at about 12 V for minutes with the engine ru
   it unplugged; bridge: tasks stopped, CAN closed), transceiver in standby, OBD chip put to sleep, then a 2 s *light
   sleep* in a loop. The bus stays awake 3.5 to 5 min after the engine
   stops, so the board sleeps about 10 min after it.
-- **Battery guard**: below 11.5 V for 5 min, asleep even with the bus talking (lower than the 11.7 V the engine
+- **Battery guard**: below 11.5 V for 5 min, asleep even with the bus talking or a host on the USB (lower than the 11.7 V the engine
   computer holds with the engine running). That sleep wakes on the voltage only.
 - **Wake-up on the bus**: in standby, the TJA1044 watches the bus and drives RXD low on a wake-up pattern (dominant,
   recessive, dominant: any CAN traffic). The TWAI RX pin (GPIO1) is taken back as a GPIO and wakes the light sleep on a

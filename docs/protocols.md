@@ -555,7 +555,7 @@ content keyed with the ingest token (it shows on the dashboard):
 | `WIFI_SSID` / `WIFI_PASS`, `WIFI_SSID_1` to `_3` / `WIFI_PASS_n` | known networks added after the provisioned ones, four in all; a provisioned name is never replaced |
 | `HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL` (all four or none) | replace the provisioned hotspot and Tailscale settings |
 | `POLL` | `0` turns polling off; `1` keeps it only if the provisioning allowed it: the NAS never turns transmission on |
-| `MEDIANAV_MAC`, `MEDIANAV_SECRET` (both or none) | for the WiCAN firmware that sent the raw bus to the Waveshare key over ESP-NOW (the current one serves the key itself and ignores the line): the key's station MAC (`aa:bb:cc:dd:ee:ff`) and 32 bytes in hexadecimal, ESP-NOW's primary master key then the key's local master key, the same secret as the key's image (`medianav/waveshare/key.sh`) |
+| `MEDIANAV_MAC`, `MEDIANAV_SECRET` (both or none) | the Waveshare key, for a sender of the raw bus over ESP-NOW (ignored by this firmware, which serves the key itself): the key's station MAC (`aa:bb:cc:dd:ee:ff`) and 32 bytes in hexadecimal, ESP-NOW's primary master key then the key's local master key, the same secret as the key's image (`medianav/waveshare/key.sh`) |
 | `INGEST_URL`, `INGEST_TOKEN`, `BENCH`; `SYNC_URL`, `SYNC_TOKEN` | ignored: provisioning only, so a mistake on the NAS cannot cut the board off from it; laptop only |
 
 Unknown keys, a key given twice, a lone SSID or password, an SSID over 32 bytes, a password outside 8 to 64 bytes, a
@@ -639,15 +639,16 @@ packets sent, the number of its first frame among the frames received since boot
 their offset in milliseconds; it leaves when full or 100 ms after its first frame. The recorder never waits for the
 key: a packet its queue (8 packets) cannot take is lost for the key alone. While the head unit uses the key
 (configured by a host and not suspended: `tu_key_in_use`, `firmware/components/tripcore/include/tripusb.h`) the board
-neither scans for a network nor uploads: the upload's internal RAM low must not overlap the dashboard. Status field:
-`key`, with `in_use`; `mounts` and `suspends` (USB events of this boot); `reads` of the record, `late` (intervals over
+neither scans for a network nor uploads: the upload's internal RAM low must not overlap the dashboard. Status field
+`key` (sent only while no host uses the key, like any request to the NAS): `mounts` and `suspends` (USB events of this
+boot); `reads` of the record, `late` (intervals over
 500 ms between two reads) and `interval_max_ms`; `saves` of the probe to NVS and `save_max_ms`; `packets` received,
 `lost_packets`, `queue_full`; `frames` decoded, `records` written, `formula_errors`, `selftest_bad` (formatting and
 reading cases that differ from the laptop's), `stack_free` (bytes of the decoding task's stack never used);
 `psram_free` and `psram_min` (PSRAM left now and at its lowest since boot, the key taking about 2.6 MB of it).
 
-The Waveshare board can serve the same key from the bus sent by an earlier WiCAN firmware over ESP-NOW
-(`medianav/waveshare/README.md`); the `medianav` setting below is for that firmware, the current one ignores it.
+The Waveshare board can serve the same key from buslink packets received over ESP-NOW
+(`medianav/waveshare/README.md`); the `medianav` setting below names it for a sender, this firmware ignores it.
 
 **Internal RAM report** (status field `heap`, `firmware/components/tripcore/include/tripheap.h`), in bytes:
 `internal_free` now; `internal_min`, lowest since boot; `largest`, largest free internal block now; `link_min`, lowest

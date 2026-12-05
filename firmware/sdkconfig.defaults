@@ -46,8 +46,7 @@ CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 # ESP-IDF's PSRAM mode for the network: lwIP and the Wi-Fi driver allocate in PSRAM first; the Wi-Fi TX buffers, which
 # must be DMA-capable internal RAM, become a fixed pool (the Kconfig of esp_wifi asks for static TX buffers with PSRAM).
 # 16 buffers of about 1.6 KB: the ESP-IDF default, above the 6 of Espressif's "memory saving" rank (37 Mbit/s TCP on an
-# ESP32-S3 with octal PSRAM) because the raw bus to the MediaNav key also goes through them. Packets beyond them wait in
-# a queue in PSRAM.
+# ESP32-S3 with octal PSRAM). Packets beyond them wait in a queue in PSRAM.
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER=y
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=16

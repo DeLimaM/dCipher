@@ -10,6 +10,7 @@
 #include "esp_heap_caps.h"
 #include "key_bus.h"
 #include "key_usb.h"
+#include "board.h"
 #include "tripusb.h"
 
 static bl_tx_t *s_tx;  /* in PSRAM, as the packet: kept out of the scarce internal RAM; recorder task only */
@@ -36,11 +37,13 @@ bool medianav_key_start(void)
         am_note_error("no memory for the MediaNav key");
         return false;
     }
-    static const key_usb_hooks hooks = {.vendor = vendor, .vendor_done = vendor_done};
-    if (!key_usb_start(&hooks)) {
+    /* Sessions of the probe not kept: the NVS holds the board's settings, and the status carries the counters. */
+    static const key_usb_config config = {.session_only = true, .vendor = vendor, .vendor_done = vendor_done};
+    if (!key_usb_start(&config)) {
         am_note_error("MediaNav key unavailable");
-        return false;
+        return false; /* the PHY stays with the USB-Serial-JTAG, its pulls held low: nothing appears on the USB */
     }
+    board_usb_key();
     s_key = true;
     if (!key_bus_open()) {
         am_note_error("no values for the MediaNav key");
@@ -112,13 +115,13 @@ size_t medianav_key_status_json(char *out, size_t size)
     probe_values values;
     key_bus_values(&values);
     int n = snprintf(out, size,
-                     ",\"key\":{\"in_use\":%s,\"mounts\":%" PRIu32 ",\"suspends\":%" PRIu32 ",\"reads\":%" PRIu32
+                     ",\"key\":{\"mounts\":%" PRIu32 ",\"suspends\":%" PRIu32 ",\"reads\":%" PRIu32
                      ",\"late\":%" PRIu32 ",\"interval_max_ms\":%" PRIu32 ",\"saves\":%" PRIu32
                      ",\"save_max_ms\":%" PRIu32 ",\"packets\":%" PRIu32 ",\"lost_packets\":%" PRIu32
                      ",\"queue_full\":%" PRIu32 ",\"frames\":%" PRIu32 ",\"records\":%" PRIu32
                      ",\"formula_errors\":%" PRIu32 ",\"selftest_bad\":%" PRIu32 ",\"stack_free\":%" PRIu32
                      ",\"psram_free\":%u,\"psram_min\":%u}",
-                     medianav_key_in_use() ? "true" : "false", st.mounts, st.suspends, st.reads, st.late,
+                     st.mounts, st.suspends, st.reads, st.late,
                      st.interval_max_ms, st.saves, st.save_max_ms, link.packets, link.lost_packets, link.queue_full,
                      values.frames, values.records, values.formula_errors, values.formats_bad + values.numbers_bad,
                      values.stack_free, (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
