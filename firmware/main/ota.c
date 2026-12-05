@@ -41,6 +41,24 @@ static uint8_t s_buf[OTA_READ_SIZE];         /* network task only */
 static RTC_NOINIT_ATTR uint32_t s_attempt_magic;
 static RTC_NOINIT_ATTR char s_attempt[TOTA_VERSION_SIZE];
 
+/* The slot whose image the bootloader rolled back (otadata state aborted or invalid), or NULL. Read from otadata only:
+ * esp_ota_get_last_invalid_partition would check the image's signature, an RSA computation too deep for the main
+ * task's stack (CONFIG_ESP_MAIN_TASK_STACK_SIZE) that ota_start runs on. */
+static const esp_partition_t *rejected_partition(void)
+{
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    for (uint8_t i = 0; i < esp_ota_get_app_partition_count(); i++) {
+        esp_partition_subtype_t slot = (esp_partition_subtype_t)(ESP_PARTITION_SUBTYPE_APP_OTA_MIN + i);
+        const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, slot, NULL);
+        esp_ota_img_states_t state;
+        if (p != NULL && p != running && esp_ota_get_state_partition(p, &state) == ESP_OK &&
+            (state == ESP_OTA_IMG_ABORTED || state == ESP_OTA_IMG_INVALID)) {
+            return p;
+        }
+    }
+    return NULL;
+}
+
 void ota_start(void)
 {
     if (s_attempt_magic == ATTEMPT_MAGIC || s_attempt_magic == CRASHED_MAGIC) {
@@ -53,7 +71,7 @@ void ota_start(void)
     esp_ota_img_states_t state;
     s_pending = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
                 state == ESP_OTA_IMG_PENDING_VERIFY;
-    const esp_partition_t *bad = esp_ota_get_last_invalid_partition();
+    const esp_partition_t *bad = rejected_partition();
     esp_app_desc_t desc;
     if (bad != NULL && esp_ota_get_partition_description(bad, &desc) == ESP_OK) {
         snprintf(s_rejected, sizeof(s_rejected), "%s", desc.version);
