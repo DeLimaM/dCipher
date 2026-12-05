@@ -526,6 +526,9 @@ static bool drain(bool image_waiting)
             }
             return true;
         }
+        if (!ok && !net_allowed_now()) {
+            break; /* refused by client_for: a capture started, not a link failure */
+        }
         fails = ok ? 0 : fails + 1;
         if (!ok) {
             tailnet_wake(am_cfg.ts_url); /* tunnel dropped: a plain connect() would return EHOSTUNREACH */
@@ -558,8 +561,11 @@ static bool link_session(const auto_network_t *net)
     if (ok && net_allowed_now() && !(ok = tailnet_start(am_cfg.ts_key, am_cfg.ts_url, TAILNET_TIMEOUT_MS))) {
         am_note_error(tailnet_error());
     }
-    if (ok && net_allowed_now() && !(ok = sync_time())) {
-        am_note_error("NAS unreachable");
+    if (ok && net_allowed_now() && !sync_time()) {
+        ok = !net_allowed_now(); /* refused by client_for: a capture started, not a failure */
+        if (!ok) {
+            am_note_error("NAS unreachable");
+        }
     }
     if (ok && net_allowed_now()) {
         fetch_plan();

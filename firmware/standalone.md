@@ -74,8 +74,8 @@ state of the cable (3 s absent, then 1 s present): no restart loop.
   before sleep (5 min of silent bus), for a second attempt in the same stop.
 - **No network during a capture** (`tn_net_allowed`): no scan, and a link open when a capture starts is closed once
   the step in progress ends: Wi-Fi association, tunnel setup (up to 45 s), one request, or one read of a firmware
-  download (asked again at the next connection). Every request to the NAS goes through `client_for`, which refuses
-  it during a capture. The upload drains the internal RAM and must not overlap the MediaNav dashboard. The same holds while the MediaNav key
+  download (asked again at the next connection). Requests to the NAS are made through `client_for`, which refuses
+  them during a capture; a refusal ends the session without counting as a failure. The upload drains the internal RAM and must not overlap the MediaNav dashboard. The same holds while the MediaNav key
   acknowledges the raw bus (`medianav_link.h`, NAS setting `medianav`): a scan leaves the radio's channel for
   seconds. A trip is therefore sent once its capture has closed; it is dated by the NAS from the board's time anchor
   (written in a capture once the board has the time from the NAS in the same boot), its uptime (same boot) or the
