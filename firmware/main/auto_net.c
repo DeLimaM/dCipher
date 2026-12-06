@@ -106,7 +106,10 @@ static const auto_network_t *s_links[TN_MAX_LINKS];
 static const char *s_ssids[TN_MAX_LINKS];
 static size_t s_link_count;
 static uint64_t s_retry_at[TN_MAX_LINKS]; /* each network set aside until then after a failed session (TN_RETRY_MS) */
-static bool s_seen; /* the last scan found a known network, set aside or not (tn_hold_between) */
+/* The last scan that worked: when, and whether it found a known network, set aside or not (tn_hold_between). A
+ * failed scan changes neither: it says nothing about the networks in reach. */
+static bool s_seen;
+static uint64_t s_seen_scan_ms;
 static size_t s_probe_cursor;
 
 /* Index in s_links of the strongest visible network not set aside, -1 if none. */
@@ -116,10 +119,10 @@ static int scan_best(const bool *aside)
     static tn_ap_t aps[SCAN_MAX_AP];
     wifi_scan_config_t scan = {.show_hidden = false};
     uint16_t count = SCAN_MAX_AP;
-    s_seen = false;
     if (esp_wifi_scan_start(&scan, true) != ESP_OK || esp_wifi_scan_get_ap_records(&count, records) != ESP_OK) {
         return -1;
     }
+    s_seen_scan_ms = am_now_ms();
     for (uint16_t i = 0; i < count; i++) {
         memcpy(aps[i].ssid, records[i].ssid, TN_SSID_SIZE);
         aps[i].ssid[TN_SSID_SIZE - 1] = '\0';
@@ -634,7 +637,7 @@ static void net_task(void *arg)
         }
         status_led_fault(!archive_accepting());
         uint32_t unsent = archive_waiting(t);
-        sleep_mode_hold(tn_hold_between(unsent, s_seen, s_retry_at, s_link_count, t));
+        sleep_mode_hold(tn_hold_between(unsent, s_seen, s_retry_at, s_link_count, s_seen_scan_ms));
         tn_inputs_t in = {
             .unsent = unsent,
             .capturing = am_capturing,
@@ -658,6 +661,10 @@ static void net_task(void *arg)
             cpu_load_set_link(false);
             continue;
         }
+        /* Held from the start of the session, as during the upload (drain): association and tunnel setup take up to
+         * a minute, and the hold between sessions may already have been released for a network that a scan only
+         * finds when probed. */
+        sleep_mode_hold(tn_hold_sleep(false, archive_waiting(am_now_ms())));
         if (link_session(s_links[best])) {
             status_due = tn_status_still_due(status_due, s_status_posted);
         } else {
