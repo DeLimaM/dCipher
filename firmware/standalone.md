@@ -71,10 +71,11 @@ so there is no restart loop, and the laptop asks again.
   settings the board records but never connects.
 - A session that fails (Wi-Fi, tunnel or NAS) sets that network alone aside for 2 min (`TN_RETRY_MS`): another one
   takes over meanwhile, instead of the same network being joined again at every scan. Sleep waits for the next
-  attempt while sectors are left and a known network is within reach (`tn_hold_between`, `firmware/sleep.md`), so a
-  failure late in the stop is still followed by a second attempt.
+  attempt while sectors are left and a known network was found since the capture closed (`tn_hold_between`,
+  `firmware/sleep.md`), so a failure late in the stop is still followed by a second attempt.
 - A failed archive request names its step in `last_error`: `archive: NAS not reached` (no connection),
-  `archive: upload cut` (body not fully sent), `archive: no answer from the NAS` (body sent, no answer within 20 s).
+  `archive: upload cut` (body not fully queued), `archive: no answer after upload` (body queued, no answer within
+  20 s: the link or the NAS).
 - **No network during a capture** (`tn_net_allowed`): no scan, and a link open when a capture starts is closed once
   the step in progress ends: Wi-Fi association, tunnel setup (up to 45 s), one request, or one read of a firmware
   download (asked again at the next connection). Every HTTP request to the NAS is made through `client_for`, which

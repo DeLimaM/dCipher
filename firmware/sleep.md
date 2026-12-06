@@ -34,11 +34,11 @@ alternator and can hold the battery at about 12 V for minutes with the engine ru
   after six attempts without effect, the chip is put in reset and the board keeps sleeping (wican-fw restarts).
 - **Work left for the NAS**: during a session (`tn_hold_sleep`), while archive sectors remain to be sent or a
   firmware image waits to be installed (`ota_peek` when a session opens, docs/protocols.md), whatever the network,
-  phone hotspot included; between two sessions (`tn_hold_between`), while archive sectors remain and a known network
-  is within reach: seen by the last scan, or set aside after a failed session (2 min, `TN_RETRY_MS`; a scan never
-  probes it, and a phone hotspot may only answer a probe). Sleep then waits up to 10 more minutes
+  phone hotspot included; between two sessions (`tn_hold_between`), while archive sectors remain and a scan found a
+  known network since the capture closed (a network set aside after a failed session is not probed, and a phone
+  hotspot may only answer a probe: once found, it counts until the limit). Sleep then waits up to 10 more minutes
   (`TS_HOLD_MAX_MS`), counted from the start of the silence, so 15 min of silent bus at most. Once everything is
-  sent, or no known network is within reach any more, sleep comes at the next reading. The image only installs once the capture is over and the archive sent; installed, the
+  sent, sleep comes at the next reading; without any known network found, after the usual delay. The image only installs once the capture is over and the archive sent; installed, the
   board restarts (`update`) and the 5 min start over. No hold
   for an image once it installed, refused or failed. What the limit leaves unsent goes at the next
   wake-up.

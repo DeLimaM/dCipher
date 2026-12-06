@@ -67,13 +67,12 @@ void tn_scan_done(tn_t *n, uint64_t now_ms);
 /* Sleep held back while a session with the NAS lasts (ts_hold, tripsleep.h): archive sectors left to send, or a
  * firmware image waiting to be installed. */
 bool tn_hold_sleep(bool image_waiting, uint32_t unsent);
-/* Sleep held back between two sessions: archive sectors left to send and a known network within reach, so that the
- * next attempt (TN_RETRY_MS after a failure) comes before sleep. Within reach: one seen by the last scan (`seen`, set
- * aside or not), or one that was set aside after a failed session at that scan (`retry_at[k]` later than
- * `scanned_ms`, the time of the last scan): a scan never probes a network set aside, and a phone hotspot may only
- * answer a probe, so only the first scan after its retry tells whether it is still there. Nothing within reach: the
- * board sleeps as usual. */
-bool tn_hold_between(uint32_t unsent, bool seen, const uint64_t *retry_at, size_t count, uint64_t scanned_ms);
+/* Sleep held back between two sessions: archive sectors left to send, and a known network found by a scan since the
+ * capture closed (`reached`), so that the next attempt (TN_RETRY_MS after a failure) comes before sleep. A network
+ * set aside is not probed, and a phone hotspot may only answer a probe: once found, a network counts until the limit
+ * of the hold (TS_HOLD_MAX_MS) rather than until a scan misses it. No known network found: the board sleeps as
+ * usual. */
+bool tn_hold_between(uint32_t unsent, bool reached);
 /* A capture just closed: scan right away, the ignition can be turned off any moment. */
 void tn_scan_request(tn_t *n);
 
