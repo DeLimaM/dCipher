@@ -5,8 +5,8 @@
  * The CAN bus decides, not the battery voltage: the engine computer drives the alternator and can hold the battery at
  * about 12 V for minutes with the engine running, so a voltage threshold says nothing about a trip.
  * - Awake: asleep once the bus has been silent for TS_SLEEP_DELAY_MS. A host using the USB prevents that sleep
- *   (laptop session on the bridge, head unit reading the key); a session with the NAS that still has archive sectors
- *   to send or a firmware image to install delays it, up to TS_HOLD_MAX_MS. Battery guard: below TS_GUARD_MV for
+ *   (laptop session on the bridge, head unit reading the key); archive sectors left to send with a known network
+ *   within reach, or a firmware image to install, delay it, up to TS_HOLD_MAX_MS. Battery guard: below TS_GUARD_MV for
  *   TS_SLEEP_DELAY_MS, asleep even with the bus talking or a host on the USB.
  * - Asleep: the transceiver in standby signals bus activity on RXD (the caller wakes on it, ts_bus_wake); the voltage
  *   is the fallback, above TS_WAKE_MV for TS_WAKE_CONFIRM_MS, once it has been seen below it during this sleep (a
@@ -64,9 +64,9 @@ ts_action_t ts_step(ts_t *s, uint32_t battery_mv, bool bus, bool host, uint64_t 
 /* Forces sleep (XS command, tests): TS_ENTER_SLEEP on the next ts_step, computer plugged in or not. With the bus
  * talking, the bus wakes the board right away. */
 void ts_force_sleep(ts_t *s);
-/* Session with the NAS still busy (tn_hold_sleep, tripnet.h), over a link that holds: once the sleep delay is over,
- * sleep waits while `hold` is true, TS_HOLD_MAX_MS at most, counted from the start of the silence (not from the hold,
- * which cannot extend it). No effect on a forced sleep nor on the battery guard. */
+/* Work left for the NAS (tn_hold_sleep during a session, tn_hold_between between two, tripnet.h): once the sleep
+ * delay is over, sleep waits while `hold` is true, TS_HOLD_MAX_MS at most, counted from the start of the silence (not
+ * from the hold, which cannot extend it). No effect on a forced sleep nor on the battery guard. */
 void ts_hold(ts_t *s, bool hold);
 /* Wake on bus activity during the sleep just entered: not after the battery guard (the bus may still be talking),
  * nor after TS_IDLE_BUS_WAKES_MAX bus wake-ups in a row without a frame (RXD stuck low). An RXD already low in standby

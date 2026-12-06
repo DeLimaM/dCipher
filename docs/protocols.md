@@ -541,7 +541,8 @@ talks to the NAS). A status follows each check, so `ota.last` gives its outcome.
 The same decision runs, without downloading, when a session opens (`ota.offered`: an image waits to
 be installed, `ota.last`: `install`): sleep then waits for it while the link holds, 10 min at most beyond the usual
 delay (`firmware/sleep.md`). Archive sectors left to send hold sleep back the same way, within the same limit, over
-any link, the phone hotspot included.
+any link, the phone hotspot included, and between two sessions while a known network is within reach, so that a
+failed session is followed by a second attempt.
 
 **Board settings** (`GET /api/config`, `core/boardconfig.py`): what may change without flashing, beyond the polling
 list. Source: the file given by `dcipher ingest --board-config` (on the NAS, `config/board.env`), in the format of the

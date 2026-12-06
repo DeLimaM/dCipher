@@ -68,6 +68,18 @@ bool tn_hold_sleep(bool image_waiting, uint32_t unsent)
     return unsent > 0 || image_waiting;
 }
 
+bool tn_hold_between(uint32_t unsent, bool seen, const uint64_t *retry_at, size_t count, uint64_t now_ms)
+{
+    if (unsent == 0) {
+        return false;
+    }
+    bool reach = seen;
+    for (size_t k = 0; !reach && k < count; k++) {
+        reach = retry_at[k] > now_ms;
+    }
+    return reach;
+}
+
 bool tn_status_still_due(bool due, bool status_posted)
 {
     return due && !status_posted;

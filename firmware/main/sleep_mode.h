@@ -18,8 +18,8 @@ void sleep_mode_start(sleep_prepare_t prepare, sleep_host_t host);
 /* XS: sleep requested right away, host on the USB or not (tests). With the bus talking, it wakes the board at
  * once. */
 void sleep_mode_force(void);
-/* Session with the NAS still busy (archive sectors to send, image to install: tn_hold_sleep), over a link that holds:
- * sleep delayed while true, within the limit of ts_hold (tripsleep.h). Set by the network task. */
+/* Work left for the NAS (archive sectors to send, image to install: tn_hold_sleep during a session, tn_hold_between
+ * between two): sleep delayed while true, within the limit of ts_hold (tripsleep.h). Set by the network task. */
 void sleep_mode_hold(bool hold);
 /* XV: "XV <mV> <state>" then the report of the previous sleep, kept in RTC memory across the restart. */
 size_t sleep_mode_report(char *out, size_t size);

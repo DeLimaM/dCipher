@@ -15,8 +15,8 @@
 #define TN_SSID_SIZE 33u
 #define TN_SCAN_INTERVAL_MS 30000u
 /* A session over a network failed (Wi-Fi, tunnel or NAS): that network alone is set aside for this long, so that
- * another one can take over instead of the same one being joined again at every scan. Shorter than the delay before
- * sleep once the bus is silent (TS_SLEEP_DELAY_MS, tripsleep.h), so that a second attempt fits in the same stop. */
+ * another one can take over instead of the same one being joined again at every scan. Sleep waits for the next
+ * attempt while that network is within reach (tn_hold_between), so that it fits in the same stop. */
 #define TN_RETRY_MS 120000u
 #define TN_MIN_TIME_MS 1577836800000ull /* 2020: below that, the time received makes no sense */
 
@@ -67,6 +67,11 @@ void tn_scan_done(tn_t *n, uint64_t now_ms);
 /* Sleep held back while a session with the NAS lasts (ts_hold, tripsleep.h): archive sectors left to send, or a
  * firmware image waiting to be installed. */
 bool tn_hold_sleep(bool image_waiting, uint32_t unsent);
+/* Sleep held back between two sessions: archive sectors left to send and a known network within reach, so that the
+ * next attempt (TN_RETRY_MS after a failure) comes before sleep. Within reach: one seen by the last scan (`seen`, set
+ * aside or not), or one set aside after a failed session (`retry_at[k]` later than `now_ms`): a scan never probes a
+ * network set aside, and a phone hotspot may only answer a probe. Nothing within reach: the board sleeps as usual. */
+bool tn_hold_between(uint32_t unsent, bool seen, const uint64_t *retry_at, size_t count, uint64_t now_ms);
 /* A capture just closed: scan right away, the ignition can be turned off any moment. */
 void tn_scan_request(tn_t *n);
 

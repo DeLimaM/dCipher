@@ -70,8 +70,11 @@ so there is no restart loop, and the laptop asks again.
   the NAS at its tailnet address (`TS_URL`), so a known network need not share the NAS's LAN. Without Tailscale
   settings the board records but never connects.
 - A session that fails (Wi-Fi, tunnel or NAS) sets that network alone aside for 2 min (`TN_RETRY_MS`): another one
-  takes over meanwhile, instead of the same network being joined again at every scan, and the network comes back
-  before sleep (5 min of silent bus), for a second attempt in the same stop.
+  takes over meanwhile, instead of the same network being joined again at every scan. Sleep waits for the next
+  attempt while sectors are left and a known network is within reach (`tn_hold_between`, `firmware/sleep.md`), so a
+  failure late in the stop is still followed by a second attempt.
+- A failed archive request names its step in `last_error`: `archive: NAS not reached` (no connection),
+  `archive: upload cut` (body not fully sent), `archive: no answer from the NAS` (body sent, no answer within 20 s).
 - **No network during a capture** (`tn_net_allowed`): no scan, and a link open when a capture starts is closed once
   the step in progress ends: Wi-Fi association, tunnel setup (up to 45 s), one request, or one read of a firmware
   download (asked again at the next connection). Every HTTP request to the NAS is made through `client_for`, which
