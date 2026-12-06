@@ -149,7 +149,7 @@ def main() -> int:
 
 def esptool_command(port: str, image: Path) -> list[str]:
     """Writes the NVS image to the board behind `port`."""
-    return ["python", "-m", "esptool", "--chip", "esp32s3", "-p", port, "write-flash", NVS_OFFSET, str(image)]
+    return [sys.executable, "-m", "esptool", "--chip", "esp32s3", "-p", port, "write-flash", NVS_OFFSET, str(image)]
 
 
 if __name__ == "__main__":

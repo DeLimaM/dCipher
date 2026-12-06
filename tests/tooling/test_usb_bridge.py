@@ -3,6 +3,7 @@
 import ctypes
 import errno
 import importlib.util
+import os
 from pathlib import Path
 
 import pytest
@@ -41,9 +42,12 @@ def test_request_matches_the_firmware():
 
 
 def test_ioctl_number_is_the_kernels():
-    # _IOWR('U', 0, struct usbdevfs_ctrltransfer), 24 bytes on a 64-bit kernel.
-    assert ctypes.sizeof(usb_bridge.usbdevfs_ctrltransfer) == 24
-    assert usb_bridge.USBDEVFS_CONTROL == 0xC0185500
+    # _IOWR('U', 0, struct usbdevfs_ctrltransfer): 12 bytes of fields, then the pointer at its alignment.
+    pointer = ctypes.sizeof(ctypes.c_void_p)
+    size = (12 + pointer - 1) // pointer * pointer + pointer
+    assert ctypes.sizeof(usb_bridge.usbdevfs_ctrltransfer) == size
+    expected = 0xC0005500 | size << 16
+    assert expected == usb_bridge.USBDEVFS_CONTROL
 
 
 def test_find_key_keeps_only_the_keys_identity(tmp_path):
@@ -57,17 +61,20 @@ def test_find_key_keeps_only_the_keys_identity(tmp_path):
     assert usb_bridge.find_key(sys_usb, Path("/dev/bus/usb")) == [Path("/dev/bus/usb/003/012")]
 
 
-def test_find_bridge_reads_the_usb_device_behind_the_tty(tmp_path):
+def test_find_bridges_reads_the_usb_device_behind_the_tty(tmp_path):
     sys_usb, sys_tty = tmp_path / "usb", tmp_path / "tty"
     _tty(sys_tty, "ttyACM0", _usb_device(sys_usb, "1-1", "1a86", "55d2"))  # the CH342F
     _tty(sys_tty, "ttyACM1", _usb_device(sys_usb, "1-2", "303a", "1001"))
-    assert usb_bridge.find_bridge(sys_tty, Path("/dev")) == "/dev/ttyACM1"
+    _tty(sys_tty, "ttyACM2", _usb_device(sys_usb, "1-3", "303a", "4002"))
+    _tty(sys_tty, "ttyACM3", _usb_device(sys_usb, "1-4", "303a", "1001"))
+    assert usb_bridge.find_bridges(sys_tty, Path("/dev")) == ["/dev/ttyACM1", "/dev/ttyACM3"]
 
 
-def test_find_bridge_without_the_bridge(tmp_path):
-    sys_usb, sys_tty = tmp_path / "usb", tmp_path / "tty"
-    _tty(sys_tty, "ttyACM0", _usb_device(sys_usb, "1-2", "303a", "4002"))
-    assert usb_bridge.find_bridge(sys_tty, Path("/dev")) is None
+def test_usable_needs_read_and_write(tmp_path):
+    port = tmp_path / "ttyACM0"
+    assert not usb_bridge.usable(str(port))
+    port.touch()
+    assert usb_bridge.usable(str(port))
 
 
 def test_send_request_sends_the_bridge_request(tmp_path):
@@ -106,6 +113,13 @@ def test_send_request_stalled_names_the_waveshare(tmp_path):
         usb_bridge.send_request(node, _failing(errno.EPIPE))
 
 
+def test_send_request_timeout_is_a_failure(tmp_path):
+    node = tmp_path / "007"
+    node.touch()
+    with pytest.raises(usb_bridge.BridgeError, match="bridge request"):
+        usb_bridge.send_request(node, _failing(errno.ETIMEDOUT))
+
+
 @pytest.mark.parametrize("code", sorted(usb_bridge.GONE))
 def test_send_request_disconnection_is_not_a_failure(tmp_path, code):
     node = tmp_path / "007"
@@ -120,6 +134,7 @@ def test_send_request_other_error(tmp_path):
         usb_bridge.send_request(node, _failing(errno.EINVAL))
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a read-only file for writing")
 def test_send_request_without_access_points_to_udev(tmp_path):
     node = tmp_path / "007"
     node.touch()
@@ -133,22 +148,30 @@ def test_send_request_missing_node(tmp_path):
         usb_bridge.send_request(tmp_path / "gone", _failing(errno.EINVAL))
 
 
-class Board:
-    """The key, then the bridge some polls after the request."""
+KEY = Path("/dev/bus/usb/001/007")
 
-    def __init__(self, keys, bridge_after=None):
+
+class Board:
+    """The key, then the bridge some polls after the request, usable some polls later."""
+
+    def __init__(self, keys, bridge_after=None, usable_after=0.0, bridges=()):
         self.keys = keys
         self.bridge_after = bridge_after
+        self.usable_after = usable_after
+        self.bridges = list(bridges)
         self.sent = []
         self.now = 0.0
 
     def find_key(self):
-        return self.keys
+        return [] if self.sent else self.keys
 
-    def find_bridge(self):
+    def find_bridges(self):
         if self.bridge_after is not None and self.sent and self.now >= self.bridge_after:
-            return "/dev/ttyACM3"
-        return None
+            return [*self.bridges, "/dev/ttyACM3"]
+        return list(self.bridges)
+
+    def ready(self, port):
+        return self.now >= self.usable_after
 
     def sleep(self, seconds):
         self.now += seconds
@@ -156,24 +179,30 @@ class Board:
     def get(self, timeout=5.0):
         return usb_bridge.get_bridge(
             timeout,
-            finders=(self.find_key, self.find_bridge),
+            finders=(self.find_key, self.find_bridges),
             send=self.sent.append,
+            ready=self.ready,
             clock=lambda: self.now,
             sleep=self.sleep,
         )
 
 
 def test_bridge_already_there_sends_nothing():
-    board = Board([Path("/dev/bus/usb/001/007")])
-    board.find_bridge = lambda: "/dev/ttyACM0"
+    board = Board([], bridges=["/dev/ttyACM0"])
     assert board.get() == "/dev/ttyACM0"
     assert board.sent == []
 
 
 def test_request_then_bridge():
-    board = Board([Path("/dev/bus/usb/001/007")], bridge_after=1.0)
+    board = Board([KEY], bridge_after=1.0)
     assert board.get() == "/dev/ttyACM3"
-    assert board.sent == [Path("/dev/bus/usb/001/007")]
+    assert board.sent == [KEY]
+
+
+def test_port_returned_only_once_usable():
+    board = Board([KEY], bridge_after=1.0, usable_after=2.0)
+    assert board.get() == "/dev/ttyACM3"
+    assert board.now >= 2.0
 
 
 def test_no_board():
@@ -181,17 +210,41 @@ def test_no_board():
         Board([]).get()
 
 
-def test_two_keys_refused():
-    board = Board([Path("/dev/bus/usb/001/007"), Path("/dev/bus/usb/001/008")])
+@pytest.mark.parametrize(
+    ("keys", "bridges"),
+    [([KEY, Path("/dev/bus/usb/001/008")], []), ([KEY], ["/dev/ttyACM0"]), ([], ["/dev/ttyACM0", "/dev/ttyACM1"])],
+)
+def test_more_than_one_board_refused(keys, bridges):
+    board = Board(keys, bridges=bridges)
     with pytest.raises(usb_bridge.BridgeError, match="leave only the WiCAN"):
         board.get()
     assert board.sent == []
 
 
-def test_bridge_never_comes():
-    board = Board([Path("/dev/bus/usb/001/007")])
-    with pytest.raises(usb_bridge.BridgeError, match="did not appear within 5 s"):
+def test_second_bridge_appearing_refused():
+    board = Board([KEY], bridge_after=1.0)
+    board.find_bridges = lambda: ["/dev/ttyACM3", "/dev/ttyACM4"] if board.sent else []
+    with pytest.raises(usb_bridge.BridgeError, match="2 USB-Serial-JTAG ports appeared"):
         board.get()
+
+
+def test_bridge_never_comes():
+    board = Board([KEY])
+    with pytest.raises(usb_bridge.BridgeError, match="not usable within 5 s"):
+        board.get()
+
+
+def test_bridge_never_usable():
+    board = Board([KEY], bridge_after=0.0, usable_after=99.0)
+    with pytest.raises(usb_bridge.BridgeError, match="no access"):
+        board.get(0.5)
+
+
+@pytest.mark.parametrize("timeout", ["0", "-1"])
+def test_main_refuses_a_timeout_that_is_not_positive(monkeypatch, timeout):
+    monkeypatch.setattr(usb_bridge, "get_bridge", lambda timeout: pytest.fail("the board must not be asked"))
+    with pytest.raises(SystemExit):
+        usb_bridge.main(["--timeout", timeout])
 
 
 def test_main_prints_the_port(monkeypatch, capsys):

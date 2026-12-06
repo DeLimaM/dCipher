@@ -41,8 +41,9 @@ SYS_USB = Path("/sys/bus/usb/devices")
 SYS_TTY = Path("/sys/class/tty")
 DEV_USB = Path("/dev/bus/usb")
 DEV = Path("/dev")
-# The board drops off the bus right after acknowledging: the request may end on a disconnection.
-GONE = frozenset({errno.ENODEV, errno.ESHUTDOWN, errno.EPROTO, errno.ETIMEDOUT})
+# The board drops off the bus right after acknowledging: the request may end on a disconnection. A timeout is not
+# one: the request was never acknowledged.
+GONE = frozenset({errno.ENODEV, errno.ESHUTDOWN, errno.EPROTO})
 
 
 class usbdevfs_ctrltransfer(ctypes.Structure):  # the kernel's name, linux/usbdevice_fs.h
@@ -89,13 +90,19 @@ def find_key(sys_usb: Path = SYS_USB, dev_usb: Path = DEV_USB) -> list[Path]:
     return nodes
 
 
-def find_bridge(sys_tty: Path = SYS_TTY, dev: Path = DEV) -> str | None:
-    """The bridge's serial port (Espressif USB-Serial-JTAG), or None."""
+def find_bridges(sys_tty: Path = SYS_TTY, dev: Path = DEV) -> list[str]:
+    """Serial ports of the Espressif USB-Serial-JTAGs plugged in (the WiCAN's bridge, or another ESP32 board)."""
+    ports = []
     for tty in sorted(sys_tty.glob("ttyACM*")):
         usb_device = tty / "device" / ".."
         if _hex_attr(usb_device / "idVendor") == VID and _hex_attr(usb_device / "idProduct") == BRIDGE_PID:
-            return str(dev / tty.name)
-    return None
+            ports.append(str(dev / tty.name))
+    return ports
+
+
+def usable(port: str) -> bool:
+    """The port's device node exists with the user's access: udev may set it up after sysfs shows the tty."""
+    return os.access(port, os.R_OK | os.W_OK)
 
 
 def send_request(node: Path, ioctl: Callable[[int, int, object], object] = fcntl.ioctl) -> None:
@@ -112,7 +119,7 @@ def send_request(node: Path, ioctl: Callable[[int, int, object], object] = fcntl
     except OSError as exc:
         if exc.errno == errno.EPIPE:
             raise BridgeError(
-                "the key refused the bridge request: a Waveshare, or a WiCAN firmware older than auto-40"
+                "the key refused the bridge request: a Waveshare, or a firmware without the bridge request"
             ) from exc
         if exc.errno not in GONE:
             raise BridgeError(f"bridge request: {exc.strerror}") from exc
@@ -123,29 +130,37 @@ def send_request(node: Path, ioctl: Callable[[int, int, object], object] = fcntl
 def get_bridge(
     timeout_s: float = DEFAULT_TIMEOUT_S,
     *,
-    finders: tuple[Callable[[], list[Path]], Callable[[], str | None]] = (find_key, find_bridge),
+    finders: tuple[Callable[[], list[Path]], Callable[[], list[str]]] = (find_key, find_bridges),
     send: Callable[[Path], None] = send_request,
+    ready: Callable[[str], bool] = usable,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> str:
-    """The bridge's port, asked of the key if needed. Raises BridgeError, or LookupError without a board."""
-    keys, bridge = finders
-    port = bridge()
-    if port is not None:
-        return port
-    nodes = keys()
-    if not nodes:
+    """The bridge's port, asked of the key if needed. Raises BridgeError, or LookupError without a board.
+
+    Refuses to guess: one board only, key or bridge, so that nothing is flashed to another ESP32 plugged in.
+    """
+    keys, bridges = finders
+    nodes, ports = keys(), bridges()
+    if len(nodes) + len(ports) > 1:
+        raise BridgeError(
+            f"{len(nodes)} key(s) and {len(ports)} USB-Serial-JTAG port(s) plugged in: leave only the WiCAN"
+        )
+    if not nodes and not ports:
         raise LookupError("no WiCAN on the USB (neither the key 303a:4002 nor the bridge 303a:1001)")
-    if len(nodes) > 1:
-        raise BridgeError(f"{len(nodes)} devices show the key's identity: leave only the WiCAN plugged in")
-    send(nodes[0])
+    if nodes:
+        send(nodes[0])
     deadline = clock() + timeout_s
-    while clock() < deadline:
-        port = bridge()
-        if port is not None:
-            return port
+    while True:
+        ports = bridges()
+        if len(ports) > 1:
+            raise BridgeError(f"{len(ports)} USB-Serial-JTAG ports appeared: leave only the WiCAN")
+        if ports and ready(ports[0]):
+            return ports[0]
+        if clock() >= deadline:
+            break
         sleep(POLL_S)
-    raise BridgeError(f"the bridge did not appear within {timeout_s:.0f} s after the request")
+    raise BridgeError(f"the bridge was not usable within {timeout_s:g} s (no port, or no access to it)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -153,6 +168,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="seconds to wait for the bridge")
     args = parser.parse_args(argv)
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
     try:
         print(get_bridge(args.timeout))
     except LookupError as exc:

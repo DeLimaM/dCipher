@@ -13,9 +13,10 @@ tools/usb_bridge.py             # asks the key for the bridge, prints its port (
 The WiCAN is **not** powered through USB-C: 12 V on pin 16 is required. The board first shows the MediaNav key
 (`303a:4002`); `tools/usb_bridge.py` sends it the bridge request (`standalone.md`, "Bridge or recorder") and waits
 for the bridge, the ESP32's USB-Serial-JTAG (`303a:1001`, a `/dev/ttyACMn`). Without root: a udev rule gives the
-key's device node to the `plugdev` group (rule in the script's help). A key that stalls the request is a Waveshare or
-a firmware older than `auto-40`. `flash.sh` without a port asks for the bridge after the build, then flashes at once:
-the bridge gives the board back to the key 3 s after the laptop stops talking to it. Provisioning with
+key's device node to the `plugdev` group (rule in the script's help). A key that stalls the request does not serve the bridge (a
+Waveshare, or a firmware without the request). The script refuses to choose when more than one key or USB-Serial-JTAG
+is plugged in. `flash.sh` without a port asks for the bridge after the build, then runs esptool at once: the bridge
+gives the board back to the key after 3 s without SOF, which an autosuspended port also causes. Provisioning with
 `tools/provision.py --flash` asks for the bridge the same way, on the OBD port, ignition off; it only writes the NVS
 (0x9000, same partition table): the archive stays and goes out on the first connection. Either way, the restart after
 esptool boots the key again (the bridge mark counts for one boot).
