@@ -45,10 +45,15 @@ def bench(tmp_path):
         "DCIPHER_FW_BUILD": str(build),
     }
 
-    def run(*args, bridge_body='print("/dev/ttyACM5")'):
+    def run(*args, bridge_body='print("/dev/ttyACM5")', extra=None):
         bridge.write_text(f'import sys\nprint("usb_bridge", file=open("{log}", "a"))\n{bridge_body}\n')
         result = subprocess.run(
-            [BASH, str(firmware / "flash.sh"), *args], check=False, env=env, capture_output=True, text=True, timeout=20
+            [BASH, str(firmware / "flash.sh"), *args],
+            check=False,
+            env={**env, **(extra or {})},
+            capture_output=True,
+            text=True,
+            timeout=20,
         )
         return result, log.read_text().splitlines()
 
@@ -77,3 +82,14 @@ def test_no_bridge_no_esptool(bench):
     result, calls = run(bridge_body="sys.exit(2)")
     assert result.returncode != 0
     assert not any(call.startswith("python ") for call in calls)
+
+
+def test_rollback_test_image_flashed_from_its_own_build(bench, tmp_path):
+    run, _ = bench
+    cache = tmp_path / "cache"
+    result, calls = run(extra={"DCIPHER_FW_BUILD": "", "XDG_CACHE_HOME": str(cache), "DCIPHER_ROLLBACK_TEST": "1"})
+    assert result.returncode != 0  # the stub build made no directory: cd fails before esptool
+    (cache / "voiture-ecu" / "firmware-build-wican-rbtest").mkdir(parents=True)
+    result, calls = run(extra={"DCIPHER_FW_BUILD": "", "XDG_CACHE_HOME": str(cache), "DCIPHER_ROLLBACK_TEST": "1"})
+    assert result.returncode == 0, result.stderr
+    assert calls[-1].endswith(f"in {cache}/voiture-ecu/firmware-build-wican-rbtest")

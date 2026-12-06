@@ -230,17 +230,39 @@ def test_second_bridge_appearing_refused():
 
 def test_bridge_never_comes():
     board = Board([KEY])
-    with pytest.raises(usb_bridge.BridgeError, match="not usable within 5 s"):
+    with pytest.raises(usb_bridge.BridgeError, match="did not appear within 5 s"):
         board.get()
 
 
-def test_bridge_never_usable():
+def test_bridge_never_usable_names_the_port():
     board = Board([KEY], bridge_after=0.0, usable_after=99.0)
-    with pytest.raises(usb_bridge.BridgeError, match="no access"):
+    with pytest.raises(usb_bridge.BridgeError, match=r"no read and write access to /dev/ttyACM3"):
         board.get(0.5)
 
 
-@pytest.mark.parametrize("timeout", ["0", "-1"])
+def test_bridge_already_there_but_not_usable_fails_soon():
+    board = Board([], bridges=["/dev/ttyACM0"], usable_after=99.0)
+    with pytest.raises(usb_bridge.BridgeError, match="dialout"):
+        board.get(20.0)
+    assert board.now <= usb_bridge.SETUP_GRACE_S + usb_bridge.POLL_S
+
+
+def test_board_restarting_is_waited_for():
+    board = Board([KEY], bridge_after=0.0)
+    keys = board.find_key
+    board.find_key = lambda: keys() if board.now >= 1.0 else []
+    assert board.get() == "/dev/ttyACM3"
+    assert board.sent == [KEY]
+
+
+def test_no_board_after_the_grace():
+    board = Board([])
+    with pytest.raises(LookupError):
+        board.get()
+    assert board.now >= usb_bridge.FIND_GRACE_S
+
+
+@pytest.mark.parametrize("timeout", ["0", "-1", "nan", "inf"])
 def test_main_refuses_a_timeout_that_is_not_positive(monkeypatch, timeout):
     monkeypatch.setattr(usb_bridge, "get_bridge", lambda timeout: pytest.fail("the board must not be asked"))
     with pytest.raises(SystemExit):

@@ -21,6 +21,7 @@ import argparse
 import ctypes
 import errno
 import fcntl
+import math
 import os
 import sys
 import time
@@ -37,6 +38,8 @@ BRIDGE_VALUE = 0xDC1F
 REQUEST_TIMEOUT_MS = 1000
 POLL_S = 0.2
 DEFAULT_TIMEOUT_S = 20.0  # the board closes its capture, then restarts and starts the bridge
+FIND_GRACE_S = 3.0  # a board restarting (after esptool, or leaving the bridge) shows nothing for about a second
+SETUP_GRACE_S = 2.0  # a bridge already there: only udev's setup of its node to wait for
 SYS_USB = Path("/sys/bus/usb/devices")
 SYS_TTY = Path("/sys/class/tty")
 DEV_USB = Path("/dev/bus/usb")
@@ -141,7 +144,12 @@ def get_bridge(
     Refuses to guess: one board only, key or bridge, so that nothing is flashed to another ESP32 plugged in.
     """
     keys, bridges = finders
-    nodes, ports = keys(), bridges()
+    found_by = clock() + FIND_GRACE_S
+    while True:
+        nodes, ports = keys(), bridges()
+        if nodes or ports or clock() >= found_by:
+            break
+        sleep(POLL_S)
     if len(nodes) + len(ports) > 1:
         raise BridgeError(
             f"{len(nodes)} key(s) and {len(ports)} USB-Serial-JTAG port(s) plugged in: leave only the WiCAN"
@@ -150,17 +158,22 @@ def get_bridge(
         raise LookupError("no WiCAN on the USB (neither the key 303a:4002 nor the bridge 303a:1001)")
     if nodes:
         send(nodes[0])
-    deadline = clock() + timeout_s
+    deadline = clock() + (timeout_s if nodes else min(timeout_s, SETUP_GRACE_S))
+    seen = ""
     while True:
         ports = bridges()
         if len(ports) > 1:
             raise BridgeError(f"{len(ports)} USB-Serial-JTAG ports appeared: leave only the WiCAN")
-        if ports and ready(ports[0]):
-            return ports[0]
+        if ports:
+            seen = ports[0]
+            if ready(seen):
+                return seen
         if clock() >= deadline:
             break
         sleep(POLL_S)
-    raise BridgeError(f"the bridge was not usable within {timeout_s:g} s (no port, or no access to it)")
+    if seen:
+        raise BridgeError(f"no read and write access to {seen} (the dialout group?)")
+    raise BridgeError(f"the bridge did not appear within {timeout_s:g} s after the request")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -168,8 +181,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="seconds to wait for the bridge")
     args = parser.parse_args(argv)
-    if args.timeout <= 0:
-        parser.error("--timeout must be positive")
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error("--timeout must be a positive number of seconds")
     try:
         print(get_bridge(args.timeout))
     except LookupError as exc:

@@ -5,7 +5,7 @@
 # After a flash, the board reports its firmware to the NAS: `dcipher board status` or device.json show it.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-build="${DCIPHER_FW_BUILD:-${XDG_CACHE_HOME:-$HOME/.cache}/voiture-ecu/firmware-build-wican}" # as idf.sh
+build="${DCIPHER_FW_BUILD:-${XDG_CACHE_HOME:-$HOME/.cache}/voiture-ecu/firmware-build-wican${DCIPHER_ROLLBACK_TEST:+-rbtest}}" # as idf.sh
 : "${IDF_PATH:=$HOME/softs/esp-idf-v6.0.3}"
 
 port="${1:-}"
