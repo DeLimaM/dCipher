@@ -68,6 +68,11 @@ bool tn_hold_sleep(bool image_waiting, uint32_t unsent)
     return unsent > 0 || image_waiting;
 }
 
+bool tn_hold_between(uint32_t unsent, bool reached)
+{
+    return unsent > 0 && reached;
+}
+
 bool tn_status_still_due(bool due, bool status_posted)
 {
     return due && !status_posted;

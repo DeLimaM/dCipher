@@ -233,6 +233,140 @@ static void test_sleep_hold(void)
     CHECK(tn_hold_sleep(true, 1));
 }
 
+static void test_hold_between(void)
+{
+    CHECK(!tn_hold_between(0, true));  /* nothing left: sleep as usual */
+    CHECK(tn_hold_between(1, true));   /* sectors left, a known network found during this stop */
+    CHECK(!tn_hold_between(1, false)); /* none found: sleep as usual */
+    CHECK(!tn_hold_between(0, false));
+}
+
+/* One stop simulated second by second, with the sleep and network decisions of the board (sleep_mode.c,
+ * auto_net.c): bus silent from 0, 249 sectors left, one known network. Sessions follow `sessions` (the last one
+ * repeats). `no_hold_between`: the hold released at the end of every session and never set between two. */
+typedef struct {
+    uint32_t seconds; /* length of the session */
+    bool ok;          /* everything sent; otherwise failed, the network set aside */
+} sim_session_t;
+
+typedef struct {
+    const sim_session_t *sessions;
+    size_t count;
+    uint64_t visible_until_ms; /* the network is visible before that */
+    bool hotspot;              /* a scan only finds it when not set aside (probed by name) */
+    bool no_hold_between;
+    uint32_t scan_ms; /* length of a scan: the scans drift away from the retries */
+} sim_stop_t;
+
+typedef struct {
+    uint64_t sleep_ms; /* UINT64_MAX: still awake after 20 min */
+    uint32_t sessions;
+    uint32_t unsent;
+} sim_result_t;
+
+static const sim_session_t *sim_next(const sim_stop_t *sim, uint32_t done)
+{
+    return &sim->sessions[done < sim->count ? done : sim->count - 1];
+}
+
+static sim_result_t sim_stop(const sim_stop_t *sim)
+{
+    ts_t s;
+    ts_init(&s);
+    tn_t n;
+    tn_init(&n);
+    uint64_t retry_at = 0, session_end = 0, busy_until = 0;
+    bool reached = false, hold = false, in_session = false, joining = false;
+    sim_result_t r = {.sleep_ms = UINT64_MAX, .unsent = 249};
+    for (uint64_t t = 0; t <= 1200000; t += 1000) {
+        if (in_session && t >= session_end) {
+            in_session = false;
+            if (sim_next(sim, r.sessions)->ok) {
+                r.unsent = 0;
+            } else {
+                retry_at = t + TN_RETRY_MS;
+            }
+            r.sessions++;
+            if (sim->no_hold_between) {
+                hold = false;
+            }
+        }
+        /* A scan blocks the network task (the hold stays as it was), then a session may start. */
+        if (!in_session && t >= busy_until) {
+            if (!joining && !sim->no_hold_between) {
+                hold = tn_hold_between(r.unsent, reached);
+            }
+            tn_inputs_t in = {.unsent = r.unsent, .configured = true, .time_known = true};
+            if (!joining && t >= 10000 && tn_scan_due(&n, &in, t)) { /* the capture closes 10 s after the silence */
+                bool aside = t < retry_at, visible = t < sim->visible_until_ms;
+                reached = reached || (visible && !(sim->hotspot && aside));
+                busy_until = t + sim->scan_ms;
+                tn_scan_done(&n, busy_until);
+                joining = visible && !aside;
+            }
+            if (joining && t >= busy_until) { /* held from the start of the session, before association and tunnel */
+                joining = false;
+                in_session = true;
+                session_end = t + 1000u * sim_next(sim, r.sessions)->seconds;
+            }
+        }
+        if (in_session) {
+            hold = tn_hold_sleep(false, r.unsent);
+        }
+        if (t % TS_READ_PERIOD_MS == 0) {
+            ts_hold(&s, hold);
+            if (ts_step(&s, 12600, false, false, t) == TS_ENTER_SLEEP) {
+                r.sleep_ms = t;
+                return r;
+            }
+        }
+    }
+    return r;
+}
+
+static void test_stop_scenarios(void)
+{
+    /* First session from 10 s, cut after the usual delay (five failed requests), sectors left. */
+    static const sim_session_t late_failure[] = {{320, false}, {20, true}};
+    sim_stop_t sim = {late_failure, 2, UINT64_MAX, false, true, 0};
+    sim_result_t r = sim_stop(&sim);
+    CHECK(r.sleep_ms == 330000 && r.sessions == 1 && r.unsent == 249); /* no hold between: asleep at once */
+    sim.no_hold_between = false;
+    r = sim_stop(&sim);
+    CHECK(r.sessions == 2 && r.unsent == 0); /* second attempt once the network is back from aside (450 s) */
+    CHECK(r.sleep_ms > 470000 && r.sleep_ms <= 470000 + TS_READ_PERIOD_MS);
+    sim.hotspot = true; /* unseen while set aside: held, then probed at its retry */
+    r = sim_stop(&sim);
+    CHECK(r.sessions == 2 && r.unsent == 0 && r.sleep_ms > 470000 && r.sleep_ms <= 470000 + TS_READ_PERIOD_MS);
+    for (uint32_t ms = 500; ms <= 9000; ms += 500) { /* retries due during a scan, or between two */
+        sim.scan_ms = ms;
+        r = sim_stop(&sim);
+        CHECK(r.sessions == 2 && r.unsent == 0 && r.sleep_ms < TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS);
+    }
+    sim.scan_ms = 0;
+    sim.hotspot = false;
+    sim.visible_until_ms = 330000; /* the network gone after the failure: held to the limit */
+    r = sim_stop(&sim);
+    CHECK(r.sessions == 1 && r.unsent == 249 && r.sleep_ms == TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS);
+
+    /* Away from any known network: asleep after the usual delay. */
+    sim.visible_until_ms = 0;
+    r = sim_stop(&sim);
+    CHECK(r.sessions == 0 && r.unsent == 249 && r.sleep_ms == TS_SLEEP_DELAY_MS);
+
+    /* NAS down for good: an attempt every 2 min, asleep at the limit, 15 min after the silence. */
+    static const sim_session_t nas_down[] = {{105, false}};
+    sim_stop_t down = {nas_down, 1, UINT64_MAX, false, false, 0};
+    r = sim_stop(&down);
+    CHECK(r.sessions == 4 && r.unsent == 249 && r.sleep_ms == TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS);
+
+    /* Everything sent at the first session: asleep after the usual delay, nothing held. */
+    static const sim_session_t at_once[] = {{60, true}};
+    sim_stop_t once = {at_once, 1, UINT64_MAX, false, false, 0};
+    r = sim_stop(&once);
+    CHECK(r.sessions == 1 && r.unsent == 0 && r.sleep_ms == TS_SLEEP_DELAY_MS);
+}
+
 static void test_scan_decisions(void)
 {
     tn_t n;
@@ -888,6 +1022,8 @@ int main(void)
     test_relay_follow();
     test_ssid_json();
     test_sleep_hold();
+    test_hold_between();
+    test_stop_scenarios();
     test_reset_reason();
     test_archive_ack();
     test_led_rgb();

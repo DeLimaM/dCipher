@@ -106,6 +106,8 @@ static const auto_network_t *s_links[TN_MAX_LINKS];
 static const char *s_ssids[TN_MAX_LINKS];
 static size_t s_link_count;
 static uint64_t s_retry_at[TN_MAX_LINKS]; /* each network set aside until then after a failed session (TN_RETRY_MS) */
+/* A scan found a known network, set aside or not, since the last capture closed or since boot (tn_hold_between). */
+static bool s_reached;
 static size_t s_probe_cursor;
 
 /* Index in s_links of the strongest visible network not set aside, -1 if none. */
@@ -124,6 +126,7 @@ static int scan_best(const bool *aside)
         aps[i].rssi = records[i].rssi;
     }
     int best = tn_pick_network(s_ssids, s_link_count, aps, count, aside);
+    s_reached = s_reached || best >= 0 || tn_pick_network(s_ssids, s_link_count, aps, count, NULL) >= 0;
     int probe = -1;
     if (best < 0) {
         probe = tn_probe_next(s_ssids, s_link_count, aps, count, aside, &s_probe_cursor);
@@ -135,6 +138,7 @@ static int scan_best(const bool *aside)
         if (esp_wifi_scan_start(&directed, true) == ESP_OK && esp_wifi_scan_get_ap_num(&found) == ESP_OK &&
             found > 0) {
             best = probe;
+            s_reached = true;
         }
         esp_wifi_clear_ap_list();
     }
@@ -257,18 +261,25 @@ static tn_ack_t archive_step(uint32_t max_sectors, uint32_t *sent)
     /* The body in one write: within one send(), lwIP refills the TCP send buffer at every acknowledgement, while
      * before each write esp_transport waits on select(), which reports the socket writable only once half the buffer
      * is free. A send() cut by the socket timeout returns what it queued, and esp_http_client_write carries on. */
-    bool ok = esp_http_client_open(c, (int)bytes) == ESP_OK &&
-              esp_http_client_write(c, (const char *)s_arc_chunk, (int)bytes) == (int)bytes;
+    /* Which step failed: no connection, a body cut while queued, or no answer once the body was queued (the link or
+     * the NAS). */
+    const char *failed = NULL;
     int status = -1;
-    if (ok && esp_http_client_fetch_headers(c) >= 0) {
+    if (esp_http_client_open(c, (int)bytes) != ESP_OK) {
+        failed = "archive: NAS not reached";
+    } else if (esp_http_client_write(c, (const char *)s_arc_chunk, (int)bytes) != (int)bytes) {
+        failed = "archive: upload cut";
+    } else if (esp_http_client_fetch_headers(c) < 0) {
+        failed = "archive: no answer after upload";
+    } else {
         status = esp_http_client_get_status_code(c);
         esp_http_client_read(c, reply, sizeof(reply) - 1);
     }
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
-    if (status < 0) {
+    if (failed != NULL) {
         am_stats.archive_fail++;
-        am_note_error("archive: upload cut");
+        am_note_error(failed);
         return TN_ACK_ERROR;
     }
     if (!tn_parse_archive_ack(status, reply, hex, first + n)) {
@@ -580,8 +591,9 @@ static bool link_session(const auto_network_t *net)
         if (!settings_restart_due()) {
             ok = drain(image_waiting);
         }
-        sleep_mode_hold(false);
     }
+    /* The hold is not released here: the network task sets it again at its next tick (tn_hold_between), and a
+     * release in between would let the board sleep before a second attempt. */
     tailnet_stop();
     esp_wifi_disconnect();
     th_link_end(&s_heap, (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
@@ -614,15 +626,18 @@ static void net_task(void *arg)
             vTaskSuspend(NULL);
         }
         if (atomic_load(&am_settings_restart) || atomic_load(&am_update_restart)) {
-            continue; /* the recorder restarts the board */
+            continue; /* the recorder restarts the board; the hold left by the last session lasts until then */
         }
         uint64_t t = am_now_ms();
         if (atomic_exchange(&am_capture_closed, false)) {
             tn_scan_request(&net);
+            s_reached = false; /* a new stop: networks found before it say nothing about this one */
         }
         status_led_fault(!archive_accepting());
+        uint32_t unsent = archive_waiting(t);
+        sleep_mode_hold(tn_hold_between(unsent, s_reached));
         tn_inputs_t in = {
-            .unsent = archive_waiting(t),
+            .unsent = unsent,
             .capturing = am_capturing,
             .time_known = atomic_load(&am_time_known),
             .status_due = status_due,
@@ -644,6 +659,9 @@ static void net_task(void *arg)
             cpu_load_set_link(false);
             continue;
         }
+        /* Held from the start of the session, as during the upload (drain): association and tunnel setup take up to
+         * a minute. */
+        sleep_mode_hold(tn_hold_sleep(false, archive_waiting(am_now_ms())));
         if (link_session(s_links[best])) {
             status_due = tn_status_still_due(status_due, s_status_posted);
         } else {
