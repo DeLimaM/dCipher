@@ -35,13 +35,15 @@ alternator and can hold the battery at about 12 V for minutes with the engine ru
 - **Work left for the NAS**: during a session (`tn_hold_sleep`), while archive sectors remain to be sent or a
   firmware image waits to be installed (`ota_peek` when a session opens, docs/protocols.md), whatever the network,
   phone hotspot included; between two sessions (`tn_hold_between`), while archive sectors remain and a scan found a
-  known network since the capture closed (a network set aside after a failed session is not probed, and a phone
-  hotspot may only answer a probe: once found, it counts until the limit). Sleep then waits up to 10 more minutes
-  (`TS_HOLD_MAX_MS`), counted from the start of the silence, so 15 min of silent bus at most. Once everything is
-  sent, sleep comes at the next reading; without any known network found, after the usual delay. The image only installs once the capture is over and the archive sent; installed, the
-  board restarts (`update`) and the 5 min start over. No hold
-  for an image once it installed, refused or failed. What the limit leaves unsent goes at the next
-  wake-up.
+  known network since the last capture closed, or since boot without a capture (a network set aside after a failed
+  session is not probed, and a phone hotspot may only answer a probe: once found, it counts until the limit). Sleep
+  then waits up to 10 more minutes (`TS_HOLD_MAX_MS`), counted from the start of the silence, so 15 min of silent
+  bus at most. Once everything is sent, sleep comes at the next reading; without any known network found, after the
+  usual delay. The price: with sectors left, a network found then lost (the phone hotspot leaving with the driver)
+  or a NAS out of reach keeps the board awake to the limit at every such stop, with an attempt every 2 min. The
+  image only installs once the capture is over and the archive sent; installed, the board restarts (`update`) and the
+  5 min start over. No hold for an image once it installed, refused or failed. What the limit leaves unsent goes at
+  the next wake-up.
 - Same ESP32 side as wican-fw: CPU power-down in light sleep, flash and PSRAM leakage fixes, internal RTC clock, no
   automatic light sleep (`PM_ENABLE`). AW2023 LED left active, PWM at 0.
 - Rule in plain C tested on the host: `tripsleep.{h,c}` (state machine, bus wake-up arming, voltage conversion, chip

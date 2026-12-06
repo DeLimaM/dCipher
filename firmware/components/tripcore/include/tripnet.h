@@ -16,7 +16,7 @@
 #define TN_SCAN_INTERVAL_MS 30000u
 /* A session over a network failed (Wi-Fi, tunnel or NAS): that network alone is set aside for this long, so that
  * another one can take over instead of the same one being joined again at every scan. Sleep waits for the next
- * attempt while that network is within reach (tn_hold_between), so that it fits in the same stop. */
+ * attempt (tn_hold_between), so that it fits in the same stop, within the limit of the hold. */
 #define TN_RETRY_MS 120000u
 #define TN_MIN_TIME_MS 1577836800000ull /* 2020: below that, the time received makes no sense */
 
@@ -68,10 +68,10 @@ void tn_scan_done(tn_t *n, uint64_t now_ms);
  * firmware image waiting to be installed. */
 bool tn_hold_sleep(bool image_waiting, uint32_t unsent);
 /* Sleep held back between two sessions: archive sectors left to send, and a known network found by a scan since the
- * capture closed (`reached`), so that the next attempt (TN_RETRY_MS after a failure) comes before sleep. A network
- * set aside is not probed, and a phone hotspot may only answer a probe: once found, a network counts until the limit
- * of the hold (TS_HOLD_MAX_MS) rather than until a scan misses it. No known network found: the board sleeps as
- * usual. */
+ * last capture closed, or since boot without a capture (`reached`), so that the next attempt (TN_RETRY_MS after a
+ * failure) comes before sleep. A network set aside is not probed, and a phone hotspot may only answer a probe: once
+ * found, a network counts until the limit of the hold (TS_HOLD_MAX_MS) rather than until a scan misses it. No known
+ * network found: the board sleeps as usual. */
 bool tn_hold_between(uint32_t unsent, bool reached);
 /* A capture just closed: scan right away, the ignition can be turned off any moment. */
 void tn_scan_request(tn_t *n);

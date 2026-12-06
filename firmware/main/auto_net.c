@@ -106,7 +106,8 @@ static const auto_network_t *s_links[TN_MAX_LINKS];
 static const char *s_ssids[TN_MAX_LINKS];
 static size_t s_link_count;
 static uint64_t s_retry_at[TN_MAX_LINKS]; /* each network set aside until then after a failed session (TN_RETRY_MS) */
-static bool s_reached; /* a scan found a known network, set aside or not, since the capture closed (tn_hold_between) */
+/* A scan found a known network, set aside or not, since the last capture closed or since boot (tn_hold_between). */
+static bool s_reached;
 static size_t s_probe_cursor;
 
 /* Index in s_links of the strongest visible network not set aside, -1 if none. */
@@ -625,7 +626,7 @@ static void net_task(void *arg)
             vTaskSuspend(NULL);
         }
         if (atomic_load(&am_settings_restart) || atomic_load(&am_update_restart)) {
-            continue; /* the recorder restarts the board */
+            continue; /* the recorder restarts the board; the hold left by the last session lasts until then */
         }
         uint64_t t = am_now_ms();
         if (atomic_exchange(&am_capture_closed, false)) {

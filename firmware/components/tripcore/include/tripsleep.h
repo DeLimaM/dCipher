@@ -5,9 +5,9 @@
  * The CAN bus decides, not the battery voltage: the engine computer drives the alternator and can hold the battery at
  * about 12 V for minutes with the engine running, so a voltage threshold says nothing about a trip.
  * - Awake: asleep once the bus has been silent for TS_SLEEP_DELAY_MS. A host using the USB prevents that sleep
- *   (laptop session on the bridge, head unit reading the key); archive sectors left to send with a known network
- *   within reach, or a firmware image to install, delay it, up to TS_HOLD_MAX_MS. Battery guard: below TS_GUARD_MV for
- *   TS_SLEEP_DELAY_MS, asleep even with the bus talking or a host on the USB.
+ *   (laptop session on the bridge, head unit reading the key); archive sectors left to send once a known network was
+ *   found (tn_hold_between), or a firmware image to install, delay it, up to TS_HOLD_MAX_MS. Battery guard: below
+ *   TS_GUARD_MV for TS_SLEEP_DELAY_MS, asleep even with the bus talking or a host on the USB.
  * - Asleep: the transceiver in standby signals bus activity on RXD (the caller wakes on it, ts_bus_wake); the voltage
  *   is the fallback, above TS_WAKE_MV for TS_WAKE_CONFIRM_MS, once it has been seen below it during this sleep (a
  *   charger on the battery would otherwise restart the board at every nap).
