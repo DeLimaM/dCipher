@@ -16,7 +16,8 @@ Secrets stay outside Nextcloud: ~/.config/voiture-ecu/board.env (mode 600), for 
 This is the bootstrap: the NAS never replaces it. Extra networks, hotspot, Tailscale and turning polling off can also
 come from the NAS (`GET /api/config`, `docs/protocols.md`), without provisioning again; POLL=1 can only be set here.
 
-Without --flash: builds the image and prints the command. With --flash: writes it (board on USB, WITHOUT a CAN bus).
+Without --flash: builds the image and prints the command. With --flash: writes it (board on USB, WITHOUT a CAN bus),
+through the board's bridge, asked of the MediaNav key if needed (usb_bridge.py), unless --port names it.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from pathlib import Path
 ENV = Path.home() / ".config" / "voiture-ecu" / "board.env"
 NVS_OFFSET = "0x9000"
 NVS_SIZE = "0x6000"  # partitions.csv
+BRIDGE_TOOL = Path(__file__).resolve().with_name("usb_bridge.py")
 IDF = Path(os.environ.get("IDF_PATH", Path.home() / "softs" / "esp-idf-v6.0.3"))
 LIMITS = {
     "WIFI_SSID": 32,
@@ -118,34 +120,36 @@ def build_image(values: dict[str, str], out: Path) -> None:
     out.chmod(0o600)
 
 
+def bridge_port() -> str | None:
+    """The bridge's port from usb_bridge.py (it prints why on stderr when there is none)."""
+    result = subprocess.run([sys.executable, "-I", str(BRIDGE_TOOL)], stdout=subprocess.PIPE, text=True, check=False)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--env", type=Path, default=ENV)
-    parser.add_argument("--port", default="/dev/ttyACM0")
+    parser.add_argument("--port", help="the bridge's serial port (default: asked of the board)")
     parser.add_argument("--flash", action="store_true", help="write the NVS partition to the board")
     args = parser.parse_args()
     values = read_env(args.env)
     check(values)
     out = args.env.with_name("board-nvs.bin")
     build_image(values, out)
-    command = [
-        "python",
-        "-m",
-        "esptool",
-        "--chip",
-        "esp32s3",
-        "-p",
-        args.port,
-        "write-flash",
-        NVS_OFFSET,
-        str(out),
-    ]
     mode = "polling" if values.get("POLL") == "1" else "listen-only"
     print(f"image NVS: {out} ({mode})")
     if not args.flash:
-        print("to write, board on USB and off the bus:", " ".join(command))
+        print("to write, board on USB and off the bus:", " ".join(esptool_command(args.port or "<port>", out)))
         return 0
-    return subprocess.run(command, check=False).returncode
+    port = args.port or bridge_port()
+    if port is None:
+        return 1
+    return subprocess.run(esptool_command(port, out), check=False).returncode
+
+
+def esptool_command(port: str, image: Path) -> list[str]:
+    """Writes the NVS image to the board behind `port`."""
+    return [sys.executable, "-m", "esptool", "--chip", "esp32s3", "-p", port, "write-flash", NVS_OFFSET, str(image)]
 
 
 if __name__ == "__main__":

@@ -6,13 +6,20 @@ Building, flashing, regaining control, and what is specific to the board.
 
 ```sh
 ./idf.sh build                  # build in ~/.cache/voiture-ecu/firmware-build-wican/
-./flash.sh [/dev/ttyACM0]       # build then flash; WiCAN on 12 V (OBD port), USB-C to the laptop
+./flash.sh [port]               # build then flash; WiCAN on 12 V (OBD port), USB-C to the laptop
+tools/usb_bridge.py             # asks the key for the bridge, prints its port (/dev/ttyACMn)
 ```
 
-The WiCAN is **not** powered through USB-C: 12 V on pin 16 is required. `/dev/ttyACM0` is the ESP32's native USB
-(`303a:1001`): `slcand`, `dcipher board` and the rest do not change. Provisioning with
-`tools/provision.py --flash` is done the same way on the OBD port, ignition off; it only writes the NVS (0x9000, same
-partition table): the archive stays and goes out on the first connection.
+The WiCAN is **not** powered through USB-C: 12 V on pin 16 is required. The board first shows the MediaNav key
+(`303a:4002`); `tools/usb_bridge.py` sends it the bridge request (`standalone.md`, "Bridge or recorder") and waits
+for the bridge, the ESP32's USB-Serial-JTAG (`303a:1001`, a `/dev/ttyACMn`). Without root: a udev rule gives the
+key's device node to the `plugdev` group (rule in the script's help). A key that stalls the request does not serve the bridge (a
+Waveshare, or a firmware without the request). The script refuses to choose when more than one key or USB-Serial-JTAG
+is plugged in. `flash.sh` without a port asks for the bridge after the build, then runs esptool at once: the bridge
+gives the board back to the key after 3 s without SOF, which an autosuspended port also causes. Provisioning with
+`tools/provision.py --flash` asks for the bridge the same way, on the OBD port, ignition off; it only writes the NVS
+(0x9000, same partition table): the archive stays and goes out on the first connection. Either way, the restart after
+esptool boots the key again (the bridge mark counts for one boot).
 
 ## USB switch (`main/board.c`)
 
@@ -36,8 +43,7 @@ firmware stops responding.
 
 ## Regaining control
 
-- **Firmware responding**: normal flash above, once the laptop asked for the bridge (the board serves the MediaNav
-  key otherwise).
+- **Firmware responding**: `flash.sh` above, which asks for the bridge (the board serves the MediaNav key otherwise).
 - **Native USB missing**: `tools/wican_rescue.py`. WiCAN unplugged from the OBD port, USB-C to the laptop, run the
   script, plug into the OBD port. It grabs Serial-A before ModemManager (TIOCEXCL), holds the ESP32 in reset through
   RTS, puts it in download mode and flashes the WiCAN build during the 3 s window.
@@ -53,7 +59,7 @@ firmware stops responding.
   `TWAI_LL_HAS_LOM_DOM_ISSUE`, `twai_hal_v1.c`); `0x80` signals bus errors (bit timing: `README.md`). CRC errors raise
   no bit in `F`. In `on_error`, the capture register is not reliable (already the next capture in a burst): rely on the
   driver flags.
-- **WiCAN asleep (LED off)**: plugging in the laptop does not wake it, no key and no `/dev/ttyACM0`. Unplug it and
+- **WiCAN asleep (LED off)**: plugging in the laptop does not wake it, no key and no bridge. Unplug it and
   plug it back into the OBD port with the laptop already connected: cold boot, the key appears; the laptop asks for
   the bridge, no sleep while it uses it (the battery guard aside).
 - **Laptop unplugged**: the bridge restarts into the recorder within 3 s (`standalone.md`, "Bridge or recorder"); no

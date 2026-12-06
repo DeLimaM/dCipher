@@ -91,3 +91,55 @@ def test_partage_et_tailscale_ecrivent_leurs_quatre_cles():
 def test_partage_mal_regle_refuse(ajout, message):
     with pytest.raises(SystemExit, match=message):
         provision.check({**BASE, **ajout})
+
+
+class _Run:
+    """subprocess.run replaced: records the commands, answers like the bridge tool then esptool."""
+
+    def __init__(self, bridge_code=0, bridge_out="/dev/ttyACM4\n"):
+        self.commands = []
+        self.bridge = (bridge_code, bridge_out)
+
+    def __call__(self, command, **kwargs):
+        self.commands.append(command)
+        code, out = self.bridge if str(provision.BRIDGE_TOOL) in command else (0, "")
+        return provision.subprocess.CompletedProcess(command, code, stdout=out)
+
+
+@pytest.fixture
+def flash(monkeypatch, tmp_path):
+    monkeypatch.setattr(provision, "read_env", lambda path: BASE)
+    monkeypatch.setattr(provision, "build_image", lambda values, out: None)
+
+    def run(argv, runner):
+        monkeypatch.setattr(provision.subprocess, "run", runner)
+        monkeypatch.setattr(provision.sys, "argv", ["provision.py", "--env", str(tmp_path / "board.env"), *argv])
+        return provision.main()
+
+    return run
+
+
+def test_flash_asks_the_board_for_its_bridge(flash):
+    runner = _Run()
+    assert flash(["--flash"], runner) == 0
+    assert runner.commands[0][-1] == str(provision.BRIDGE_TOOL)
+    assert runner.commands[1][runner.commands[1].index("-p") + 1] == "/dev/ttyACM4"
+
+
+def test_flash_without_bridge_writes_nothing(flash):
+    runner = _Run(bridge_code=1, bridge_out="")
+    assert flash(["--flash"], runner) == 1
+    assert len(runner.commands) == 1
+
+
+def test_flash_on_a_given_port(flash):
+    runner = _Run()
+    assert flash(["--flash", "--port", "/dev/ttyACM7"], runner) == 0
+    assert len(runner.commands) == 1 and "/dev/ttyACM7" in runner.commands[0]
+
+
+def test_without_flash_only_prints(flash, capsys):
+    runner = _Run()
+    assert flash([], runner) == 0
+    assert runner.commands == []
+    assert "-p <port> write-flash" in capsys.readouterr().out
