@@ -3,8 +3,8 @@
 Built for the MeatPi WiCAN Pro only (`main/board.h`), build folder `~/.cache/voiture-ecu/firmware-build-wican/`;
 pinout, flashing and what is specific to the board: `wican.md`.
 
-ESP-IDF **v6.0.3**, new TWAI driver (`esp_twai_onchip.h`), native USB-Serial-JTAG. On the Linux side: `/dev/ttyACM0`,
-then `slcand` → `can0`.
+ESP-IDF **v6.0.3**, new TWAI driver (`esp_twai_onchip.h`), native USB-Serial-JTAG. On the Linux side: the bridge's
+`/dev/ttyACMn` (`tools/usb_bridge.py` asks for it), then `slcand` → `can0`.
 
 Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#12-firmware),
 [`../docs/protocols.md`](../docs/protocols.md#8-slcan).
@@ -35,6 +35,7 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 | `idf.sh` | `idf.py` wrapper: build and sdkconfig in `~/.cache/voiture-ecu/`, signing key, sdkconfig rebuilt when the defaults change; `DCIPHER_ROLLBACK_TEST=1`: rollback test image |
 | `publish.sh` | Build, signature check, image copied to the NAS for the update over the air |
 | `tools/gen_tables.py` | Generated headers: fallback polling list, whitelist rules, whitelist test corpus |
+| `tools/usb_bridge.py` | Laptop side: asks the MediaNav key for the slcan bridge (vendor request through usbfs, no root), prints the bridge's port; used by `flash.sh` and `tools/provision.py` |
 | `test/host/` | Host tests of the plain C components (`make`), gcc + gcov + ASan/UBSan |
 
 ## Protocol
