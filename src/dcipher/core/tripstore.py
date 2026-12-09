@@ -73,8 +73,26 @@ CLOCK_SEED_OFFSET_S = 1465097376.7
 # Kept from each board boot in `status/boots.jsonl` (save_status).
 BOOT_FIELDS = ("received", "boot", "uptime_ms", "reset", "crash", "sleep", "firmware")
 # Kept from each status that reports the internal RAM, in `status/heap.jsonl` (save_status): the board sends one every
-# 30 s during a connection, each low point is dated to within that. The CPU load since boot goes with it.
-HEAP_FIELDS = ("received", "boot", "uptime_ms", "state", "upload_done", "rssi", "ssid", "relay", "heap", "cpu")
+# 30 s during a connection, each low point is dated to within that. The CPU load since boot goes with it, and so do
+# the upload outcome (last error, upload and loss counters, sectors left to send as `unsent`) and the OTA state: the
+# next status would otherwise overwrite a failed upload that a second attempt recovered.
+HEAP_FIELDS = (
+    "received",
+    "boot",
+    "uptime_ms",
+    "state",
+    "upload_done",
+    "rssi",
+    "ssid",
+    "relay",
+    "heap",
+    "cpu",
+    "last_error",
+    "archive_uploads_ok",
+    "archive_uploads_failed",
+    "archive_lost",
+    "ota",
+)
 
 
 def _atomic_bytes(path: Path, data: bytes) -> None:
@@ -328,7 +346,8 @@ class TripStore:
         `heap`, one more line in `heap.jsonl`.
 
         The status only describes the current boot and its last moment: without these histories, the reason for a
-        restart on the road and the internal RAM low points of a connection would be overwritten by the next status.
+        restart on the road, the internal RAM low points of a connection and a failed upload would be overwritten by
+        the next status.
         """
         stamped = {**status, "received": utc_iso(time.time() if now is None else now)}
         path = self.status / "device.json"
@@ -343,6 +362,9 @@ class TripStore:
                 fh.write(json.dumps(line, ensure_ascii=False) + "\n")
         if isinstance(status.get("heap"), dict):
             line = {key: stamped[key] for key in HEAP_FIELDS if key in stamped}
+            archive = status.get("archive")
+            if isinstance(archive, dict) and "unsent" in archive:
+                line["unsent"] = archive["unsent"]
             with (self.status / "heap.jsonl").open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(line, ensure_ascii=False) + "\n")
         _atomic_bytes(path, json.dumps(stamped, ensure_ascii=False, indent=1).encode())
