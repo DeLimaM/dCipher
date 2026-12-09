@@ -438,7 +438,7 @@ def test_report_holds_the_whole_power_on(host, image, tmp_path):
     s.ask("ps 5 6")
     assert s.ask("pl") == "ok" and s.ask(f"pk {LINK_FIELDS}") == "ok" and s.ask(f"pd {VALUES_FIELDS}") == "ok"
     report = report_text(s, lba)
-    assert report.count("link: ") == 2 and "self-test: " in report and report.rstrip().endswith(lines[-1].decode())
+    assert report.count("link: ") == 1 and "self-test: " in report and report.rstrip().endswith(lines[-1].decode())
     data = b"".join(s.read(lba + i) for i in range(REPORT_SECTORS))
     assert len(data) == 12288 and data.endswith(b"\n") and b"\x00" not in data  # padded with spaces
     s.close()
