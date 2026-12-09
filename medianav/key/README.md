@@ -45,10 +45,10 @@ drive, the same as `values_file.demo`.
 
 The frames of each packet the receiver accepts go through the live decoding core
 (`../../firmware/components/livecore/`) with the decoding table built in (`live_table.h`, the one the NAS serves at
-`GET /api/decode`), timed by the WiCAN's clock carried in the packet; a new boot of the WiCAN forgets every value.
+`GET /api/decode`), timed by the board's clock carried in the packet.
 Every 100 ms, when frames came since the last record, the board writes the next record: the values of the table that
 have one, in table order, then `link_fps` (frames received in the last second), `link_age_ms` (since the last frames
-reached the key) and `link_drops` (packets lost on the way). On a silent bus the record stays as it is and the
+reached the key) and `link_drops` (packets lost: the key's queue was full). On a silent bus the record stays as it is and the
 dashboard turns stale after 2 s by itself. A change of formula means building and flashing the key again.
 
 At power on the bus task runs a self-test: 5,000 made-up frames for the table's signals, timed, and the C library's
@@ -75,11 +75,9 @@ What the board sees of the unit since its power on, so that a drive is judged fr
   shown), `state` changes, `read:` failures, and its last 160 characters;
 - the board's own saves (the dashboard's log read into the probe): their count and longest length. A save stalls the
   key, so an interval over 500 ms that spans one is counted apart and does not end the run;
-- the link with the WiCAN: the key's MAC, its channel and whether it is locked, channels the radio refused, packets, probes and frames received,
-  packets and frames lost (those across a save to flash apart), restarts of the WiCAN, the longest gap between two
-  packets, packets refused (malformed, out of date, queue full);
-- the values: where they come from (the bus, or none), frames decoded, records written, restarts of the
-  WiCAN, formula errors; and the self-test: time to decode its frames, formatting and reading cases that disagree
+- the raw bus from the recorder: packets and frames received, the last one's time, packets and frames lost, packets
+  refused (malformed, queue full);
+- the values: where they come from (the bus, or none), frames decoded, records written, formula errors; and the self-test: time to decode its frames, formatting and reading cases that disagree
   with Python's, and the link task's stack never used.
 
 The report states the P3 criterion: 600 s of reads with no interval over 500 ms and no `read:`
@@ -93,7 +91,7 @@ unmount. Nothing is kept across a power off: the board's status sent to the NAS 
 | File | Role |
 |---|---|
 | `key_usb.{h,c}` | TinyUSB mass storage callbacks on the key disk; overlay in PSRAM (4096 sectors, 2 MiB), key shown write protected without it; the last record decoded from the bus; the probe of this power on, USB event callbacks; vendor requests on the control endpoint handed to the board's hooks (stalled without them); TinyUSB's state (configured, suspended) and leaving the bus before a light sleep; the disk, the probe and the saves all in the TinyUSB task (core 0, 8 KiB stack in internal RAM) |
-| `key_bus.{h,c}` | The raw bus received and decoded: `key_bus_deliver` copies each packet into a queue (PSRAM, 8 packets, a full queue drops and counts), a task on core 1 counts it (`buslink.h`: `bl_rx_t`), decodes its frames and writes a record every 100 ms (`keylive.h`; table, state and record in PSRAM, the first record written before the USB starts); its stack in PSRAM when the board asks; a transport's hooks run in that task (a radio's channel search); the TinyUSB task takes a copy of the last record and of the counters |
+| `key_bus.{h,c}` | The raw bus received and decoded: `key_bus_deliver` copies each packet into a queue (PSRAM, 8 packets, a full queue drops and counts), a task on core 1 counts it (`buslink.h`: `bl_rx_t`), decodes its frames and writes a record every 100 ms (`keylive.h`; table, state and record in PSRAM, the first record written before the USB starts); its stack in PSRAM; the TinyUSB task takes a copy of the last record and of the counters |
 | `usb_descriptors.c` | Device, configuration (one bulk-only mass storage interface, full speed) and string descriptors |
 | `tusb_config.h` | TinyUSB configuration: device mode, mass storage only, 4096-byte transfer buffer |
 

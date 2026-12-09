@@ -2,26 +2,21 @@
  * The raw bus from the WiCAN's recorder to the MediaNav key it serves, in plain C (also built on the host): the packet
  * format, the sender's state (recorder) and the receiver's (key).
  *
- * The sender packs every frame the board receives, unfiltered and undecoded. Its caller tells whether each packet
- * reached the key (bl_tx_result; the WiCAN hands them over in the same chip, always reached). While the key took a
- * packet less than BL_PRESENT_MS ago (bl_tx_present), every packet goes, with a probe when nothing else left for
- * BL_PROBE_MS (a silent bus); otherwise only a probe every BL_PROBE_MS.
+ * The sender packs every frame the board receives, unfiltered and undecoded, and hands each packet over once it is full
+ * or BL_FLUSH_MS after its first frame: the key never waits longer for a frame. The recorder takes every packet as
+ * soon as it is ready and the key queues it; a packet the key could not queue shows as a gap in the numbers.
  *
  * Packet, little endian, at most BL_PACKET_MAX bytes:
- *   "DCB1"                 magic
- *   boot      u32          the WiCAN's boot id: a new value is a restart, not a loss
- *   seq       u32          number among the packets sent since that boot, probes included: a gap is a lost packet
- *   first     u32          number of the first frame, counted since that boot over every frame the WiCAN received:
- *                          a gap is a loss between the two (packet not taken in time); in a probe, the
- *                          number of the next frame the key will get
- *   base_ms   u32          the WiCAN's uptime at the first frame (at the packet's start when it has none)
- *   count     u8           frames that follow; 0: a probe
- *   channel   u8           the sender's radio channel; 0 from the WiCAN, which has no radio link to the key
+ *   "DCB2"                 magic
+ *   seq       u32          number among the packets since the board's boot: a gap is a lost packet
+ *   first     u32          number of the first frame, counted since that boot over every frame the board received: a
+ *                          gap is a loss
+ *   base_ms   u32          the board's uptime at the first frame
+ *   count     u8           frames that follow
  *   then per frame:
  *   offset_ms u16          since base_ms
  *   id_dlc    u16          standard identifier (11 bits) << 4 | data length (0 to 8)
  *   data      dlc bytes
- * A packet is sent when full, or BL_FLUSH_MS after its first frame: the key never waits longer for a frame.
  *
  * Times are milliseconds given by the caller, compared modulo 2^32. No allocation, no I/O, no lock: callers that share
  * a state between tasks hold their own lock around each call.
@@ -32,16 +27,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define BL_PACKET_MAX 1470u /* ESP_NOW_MAX_DATA_LEN_V2 */
-#define BL_HEADER_SIZE 22u
+#define BL_PACKET_MAX 1470u /* about 120 frames of 8 bytes */
+#define BL_HEADER_SIZE 17u
 #define BL_FRAME_MAX 12u
 #define BL_MAX_FRAMES 255u
 #define BL_FLUSH_MS 100u
-/* Sender: the key is present while it acknowledged a packet less than BL_PRESENT_MS ago. */
-#define BL_PRESENT_MS 5000u
-#define BL_PROBE_MS 250u
-#define BL_CHANNEL_FIRST 1u
-#define BL_CHANNEL_LAST 13u
 
 typedef struct {
     uint16_t id; /* 11 bits */
@@ -58,7 +48,7 @@ typedef struct {
     uint32_t base_ms;
 } bl_packet_t;
 
-void bl_packet_begin(bl_packet_t *p, uint32_t boot, uint32_t seq, uint32_t first, uint32_t now_ms);
+void bl_packet_begin(bl_packet_t *p, uint32_t seq, uint32_t first, uint32_t now_ms);
 /* False, packet unchanged, if the frame does not fit (room, count, or more than 65 535 ms after the first frame) or
  * is not a standard frame of 0 to 8 bytes. */
 bool bl_packet_add(bl_packet_t *p, const bl_frame_t *f, uint32_t t_ms);
@@ -66,9 +56,8 @@ bool bl_packet_add(bl_packet_t *p, const bl_frame_t *f, uint32_t t_ms);
 bool bl_packet_due(const bl_packet_t *p, uint32_t now_ms);
 
 typedef struct {
-    uint32_t boot, seq, first, base_ms;
+    uint32_t seq, first, base_ms;
     uint8_t count;
-    uint8_t channel;
     const uint8_t *frames; /* count frames, already checked */
 } bl_header_t;
 
@@ -85,59 +74,35 @@ void bl_iter_init(bl_iter_t *it, const bl_header_t *h);
 /* The next frame and the WiCAN's uptime when it arrived; false after the last one. */
 bool bl_iter_next(bl_iter_t *it, bl_frame_t *f, uint32_t *t_ms);
 
-/* ----------------------------------------------------------------------------------- sender (WiCAN) ---- */
+/* ---------------------------------------------------------------------------------- sender (recorder) ---- */
 
 typedef struct {
-    uint32_t boot;
-    uint32_t seq;    /* number of the next packet sent */
+    uint32_t seq;    /* number of the next packet handed over */
     uint32_t frames; /* frames received since boot: number of the next one */
     bl_packet_t fill;
-    bl_packet_t ready; /* full or due, waiting to be taken (bl_tx_take) */
+    bl_packet_t ready; /* full or due, waiting to be taken */
     bool has_ready;
-    bool heard;    /* the key acknowledged at least once */
-    uint32_t heard_ms;
-    bool took; /* bl_tx_take gave a packet at least once */
-    uint32_t took_ms;
-    /* Counters of the sender. */
-    uint32_t sent;    /* packets acknowledged by the key, probes included */
-    uint32_t failed;  /* packets the key did not acknowledge */
-    uint32_t dropped; /* frames lost while the key was present: the packet before was not taken yet */
 } bl_tx_t;
 
-void bl_tx_init(bl_tx_t *tx, uint32_t boot, uint32_t now_ms);
+void bl_tx_init(bl_tx_t *tx, uint32_t now_ms);
 /* A frame received from the bus. */
 void bl_tx_frame(bl_tx_t *tx, const bl_frame_t *f, uint32_t now_ms);
 /* Regularly, between frames: hands over a packet that waited BL_FLUSH_MS. */
 void bl_tx_tick(bl_tx_t *tx, uint32_t now_ms);
-/* What to send now, copied into `out` and stamped with the sender's `channel`: while the key is present, the waiting
- * packet, or a probe when nothing left for BL_PROBE_MS; otherwise a probe every BL_PROBE_MS (the waiting packet is then
- * discarded: nobody listens). 0: nothing to send. One packet in flight at a time: call bl_tx_result before the next
- * bl_tx_take. */
-size_t bl_tx_take(bl_tx_t *tx, uint32_t now_ms, uint8_t channel, uint8_t out[BL_PACKET_MAX]);
-/* Outcome of the packet bl_tx_take gave: acknowledged by the key or not. */
-void bl_tx_result(bl_tx_t *tx, bool acked, uint32_t now_ms);
-/* The key acknowledged a packet less than BL_PRESENT_MS ago: stream, and do not look for a Wi-Fi network. */
-bool bl_tx_present(const bl_tx_t *tx, uint32_t now_ms);
+/* The packet handed over, copied into `out`; 0: none. A packet not taken before the next one is handed over is lost. */
+size_t bl_tx_take(bl_tx_t *tx, uint8_t out[BL_PACKET_MAX]);
 
 /* --------------------------------------------------------------------------------------- receiver (key) ---- */
 
 typedef struct {
-    bool synced;
-    uint32_t boot, next_seq, next_frame;
     bool any;
+    uint32_t next_seq, next_frame;
     uint32_t last_ms;
-    uint32_t packets, probes, frames;
+    uint32_t packets, frames;
     uint32_t lost_packets, lost_frames;
-    uint32_t lost_frames_saving; /* lost while the key was saving to flash: not counted in lost_frames */
-    uint32_t restarts;           /* new boot id from the WiCAN */
-    uint32_t stale;              /* packets older than one already received: ignored */
-    uint32_t bad;                /* malformed packets */
-    uint32_t gap_max_ms;         /* longest time between two packets while synced */
+    uint32_t bad; /* malformed packets */
 } bl_rx_t;
 
 void bl_rx_init(bl_rx_t *rx);
-/* A packet from the WiCAN, received at `now_ms` (the key's clock). `saved`: the key saved to flash since the packet
- * before. False if the packet is to be ignored (malformed, or older than one already received). */
-bool bl_rx_packet(bl_rx_t *rx, const uint8_t *buf, size_t len, uint32_t now_ms, bool saved, bl_header_t *h);
-/* The link was lost (channel search started again): the next packet resynchronises without counting a loss. */
-void bl_rx_unsync(bl_rx_t *rx);
+/* A packet from the recorder, received at `now_ms`. False if it is malformed, and then ignored. */
+bool bl_rx_packet(bl_rx_t *rx, const uint8_t *buf, size_t len, uint32_t now_ms, bl_header_t *h);

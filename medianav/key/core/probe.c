@@ -191,26 +191,20 @@ static void put(writer *w, const char *format, ...)
 
 static void link_lines(writer *w, const probe_link *l)
 {
-    put(w, "link: key %02x:%02x:%02x:%02x:%02x:%02x, channel %u%s, searches %u, sweeps %u, channel errors %u\n",
-        l->mac[0], l->mac[1], l->mac[2], l->mac[3], l->mac[4], l->mac[5], (unsigned)l->channel,
-        l->locked ? " locked" : " searching", (unsigned)l->searches, (unsigned)l->sweeps, (unsigned)l->channel_errors);
     if (l->packets == 0) {
         put(w, "link: nothing received (bad %u)\n", (unsigned)l->bad);
         return;
     }
-    put(w, "link: %u packets (%u probes), %u frames, last at %u.%u s, longest gap %u ms; lost %u packets, %u frames "
-           "(plus %u during a save); WiCAN restarts %u, stale %u, bad %u, queue full %u\n",
-        (unsigned)l->packets, (unsigned)l->probes, (unsigned)l->frames, SEC(l->last_packet_ms),
-        (unsigned)l->gap_max_ms, (unsigned)l->lost_packets, (unsigned)l->lost_frames,
-        (unsigned)l->lost_frames_saving, (unsigned)l->restarts, (unsigned)l->stale, (unsigned)l->bad,
-        (unsigned)l->queue_full);
+    put(w, "link: %u packets, %u frames, last at %u.%u s; lost %u packets, %u frames; bad %u, queue full %u\n",
+        (unsigned)l->packets, (unsigned)l->frames, SEC(l->last_packet_ms), (unsigned)l->lost_packets,
+        (unsigned)l->lost_frames, (unsigned)l->bad, (unsigned)l->queue_full);
 }
 
 static void values_lines(writer *w, const probe_values *v)
 {
     if (v->source == PROBE_VALUES_BUS)
-        put(w, "values: decoded from the bus, %u frames, %u records written, WiCAN restarts %u, formula errors %u\n",
-            (unsigned)v->frames, (unsigned)v->records, (unsigned)v->resets, (unsigned)v->formula_errors);
+        put(w, "values: decoded from the bus, %u frames, %u records written, formula errors %u\n", (unsigned)v->frames,
+            (unsigned)v->records, (unsigned)v->formula_errors);
     else
         put(w, "values: none (no decoding table, or no memory for it)\n");
     if (v->test_frames == 0 && v->formats == 0) {

@@ -394,24 +394,19 @@ def test_probe_reads_the_dashboard_log_from_the_overlay(host, image, tmp_path):
     s.close()
 
 
-LINK_FIELDS = "6 1 7200 3 860000 2 120 4 1 0 0 0 180 600123 1 40 2"
+LINK_FIELDS = "7200 860000 2 120 0 0 600123"
 VALUES_FIELDS = "1 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 "
-VALUES_FIELDS += "4294967295 4294967295"  # the longest lines
+VALUES_FIELDS += "4294967295"  # the longest lines
 
 
-def test_probe_reports_the_link_with_the_wican(host, script):
+def test_probe_reports_the_link_from_the_recorder(host, script):
     lba = record_lba(host[1].stat().st_size) + 2
-    text = report_text(script, lba)
-    assert "link: key 00:00:00:00:00:00, channel 0 searching, searches 0, sweeps 0, channel errors 0" in text
-    assert "link: nothing received (bad 0)" in text
+    assert "link: nothing received (bad 0)" in report_text(script, lba)
     assert script.ask("pk 1 2 3") == "bad command"
     assert script.ask(f"pk {LINK_FIELDS}") == "ok"
-    text = report_text(script, lba)
-    assert "link: key 02:00:00:00:00:01, channel 6 locked, searches 1, sweeps 40, channel errors 2" in text
     assert (
-        "link: 7200 packets (3 probes), 860000 frames, last at 600.1 s, longest gap 180 ms; lost 2 packets, "
-        "120 frames (plus 4 during a save); WiCAN restarts 1, stale 0, bad 0, queue full 0"
-    ) in text
+        "link: 7200 packets, 860000 frames, last at 600.1 s; lost 2 packets, 120 frames; bad 0, queue full 0"
+    ) in report_text(script, lba)
 
 
 def test_probe_reports_the_values_and_the_self_test(host, script):
@@ -419,16 +414,14 @@ def test_probe_reports_the_values_and_the_self_test(host, script):
     text = report_text(script, lba)
     assert "values: none (no decoding table, or no memory for it)\nself-test: not run\n" in text
     assert script.ask("pd 1 2 3") == "bad command"
-    assert script.ask("pd 1 860000 6000 1 0 5000 812345 1660 0 230 1 3100") == "ok"
+    assert script.ask("pd 1 860000 6000 0 5000 812345 1660 0 230 1 3100") == "ok"
     text = report_text(script, lba)
-    assert "values: decoded from the bus, 860000 frames, 6000 records written, WiCAN restarts 1, formula errors 0" in (
-        text
-    )
+    assert "values: decoded from the bus, 860000 frames, 6000 records written, formula errors 0" in text
     assert (
         "self-test: 5000 frames decoded in 812 ms (162 us a frame); number formatting 1660 cases, 0 wrong; number "
         "reading 230 cases, 1 wrong; link task stack never used 3100 bytes"
     ) in text
-    assert script.ask("pd 1 0 0 0 0 0 0 1660 0 230 0 3100") == "ok"  # formatting checked, no table to time
+    assert script.ask("pd 1 0 0 0 0 0 1660 0 230 0 3100") == "ok"  # formatting checked, no table to time
     assert "self-test: 0 frames decoded in 0 ms (0 us a frame)" in report_text(script, lba)
 
 

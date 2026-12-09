@@ -27,15 +27,12 @@ static const char *TAG = "link";
 
 typedef struct {
     uint16_t len;
-    uint8_t channel;
     uint32_t at_ms;
     uint8_t data[BL_PACKET_MAX];
 } packet;
 
 static QueueHandle_t queue;
-static atomic_uint saves, queue_full, oversize;
-
-static key_bus_transport hooks;
+static atomic_uint queue_full, oversize;
 
 /* Bus task only. */
 static bl_rx_t rx;
@@ -59,9 +56,9 @@ static uint32_t now_ms(void)
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
-void key_bus_deliver(const uint8_t *data, size_t len, uint8_t channel)
+void key_bus_deliver(const uint8_t *data, size_t len)
 {
-    EXT_RAM_BSS_ATTR static packet p; /* the transport's single caller; PSRAM as below */
+    EXT_RAM_BSS_ATTR static packet p; /* the recorder's task alone; PSRAM as below */
     if (queue == NULL || len == 0)
         return;
     if (len > BL_PACKET_MAX) {
@@ -69,7 +66,6 @@ void key_bus_deliver(const uint8_t *data, size_t len, uint8_t channel)
         return;
     }
     p.len = (uint16_t)len;
-    p.channel = channel;
     p.at_ms = now_ms();
     memcpy(p.data, data, len);
     if (xQueueSend(queue, &p, 0) != pdTRUE)
@@ -122,26 +118,18 @@ static void publish(void)
 {
     probe_link l = {
         .packets = rx.packets,
-        .probes = rx.probes,
         .frames = rx.frames,
         .lost_packets = rx.lost_packets,
         .lost_frames = rx.lost_frames,
-        .lost_frames_saving = rx.lost_frames_saving,
-        .restarts = rx.restarts,
-        .stale = rx.stale,
         .bad = rx.bad + atomic_load(&oversize),
         .queue_full = atomic_load(&queue_full),
-        .gap_max_ms = rx.gap_max_ms,
         .last_packet_ms = rx.last_ms,
     };
-    if (hooks.counters)
-        hooks.counters(&l);
     uint32_t stack_free = (uint32_t)uxTaskGetStackHighWaterMark(NULL);
     taskENTER_CRITICAL(&shared_lock);
     shared = l;
     values.frames = live.frames;
     values.records = live.records;
-    values.resets = live.resets;
     values.formula_errors = state->formula_errors;
     values.stack_free = stack_free;
     taskEXIT_CRITICAL(&shared_lock);
@@ -152,22 +140,13 @@ static void bus_task(void *argument)
     (void)argument;
     /* In PSRAM when the build allows it (CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY): tasks only touch it. */
     EXT_RAM_BSS_ATTR static packet p;
-    unsigned seen_saves = 0;
     self_test();
     uint32_t next_record = now_ms();
     for (;;) {
-        if (hooks.turn && hooks.turn(now_ms()))
-            bl_rx_unsync(&rx);
         if (xQueueReceive(queue, &p, pdMS_TO_TICKS(TICK_MS)) == pdTRUE) {
-            unsigned s = atomic_load(&saves);
             bl_header_t h;
-            if (bl_rx_packet(&rx, p.data, p.len, p.at_ms, s != seen_saves, &h)) {
-                bool sent_on = h.channel >= BL_CHANNEL_FIRST && h.channel <= BL_CHANNEL_LAST;
-                if (hooks.heard)
-                    hooks.heard(sent_on ? h.channel : p.channel, p.at_ms);
+            if (bl_rx_packet(&rx, p.data, p.len, p.at_ms, &h))
                 keylive_packet(&live, &h, p.at_ms);
-            }
-            seen_saves = s;
         }
         uint32_t now = now_ms();
         if ((int32_t)(now - next_record) >= 0) {
@@ -218,16 +197,13 @@ bool key_bus_open(void)
     return true;
 }
 
-void key_bus_run(const key_bus_transport *transport, bool psram_stack)
+void key_bus_run(void)
 {
     if (queue == NULL)
         return;
-    if (transport)
-        hooks = *transport;
     publish();
-    BaseType_t made = psram_stack ? xTaskCreatePinnedToCoreWithCaps(bus_task, "link", BUS_STACK, NULL, BUS_PRIORITY, NULL,
-                                                                     BUS_CORE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
-                                  : xTaskCreatePinnedToCore(bus_task, "link", BUS_STACK, NULL, BUS_PRIORITY, NULL, BUS_CORE);
+    BaseType_t made = xTaskCreatePinnedToCoreWithCaps(bus_task, "link", BUS_STACK, NULL, BUS_PRIORITY, NULL, BUS_CORE,
+                                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (made != pdPASS)
         ESP_LOGE(TAG, "no memory for the task: no link");
 }
@@ -256,9 +232,4 @@ void key_bus_values(probe_values *out)
     taskENTER_CRITICAL(&shared_lock);
     *out = values;
     taskEXIT_CRITICAL(&shared_lock);
-}
-
-void key_bus_saved(void)
-{
-    atomic_fetch_add(&saves, 1);
 }

@@ -16,11 +16,9 @@
  * `s STEP` (demo step of the next records, then ok), `e SEQ COUNT LENGTH` (outcome of record_encode for COUNT
  * values of LENGTH characters), `c` (counters). The probe (../core/probe.c), whose report is report.txt:
  * `pr MS SEQ` (a read of the record), `pu EVENT MS` (a USB event), `ps START END` (a save), `pl` (the dashboard's
- * log taken from the overlay), `pm` (1 when P3 is met), `pk CHANNEL LOCKED PACKETS PROBES
- * FRAMES LOST_PACKETS LOST_FRAMES LOST_SAVING RESTARTS STALE BAD QUEUE_FULL GAP_MAX LAST SEARCHES SWEEPS
- * CHANNEL_ERRORS` (the
- * link's counters, key MAC 02:00:00:00:00:01), `pd SOURCE FRAMES RECORDS RESETS FORMULA_ERRORS TEST_FRAMES TEST_US
- * FORMATS FORMATS_BAD NUMBERS NUMBERS_BAD STACK_FREE` (the values' counters); each answers ok but pm.
+ * log taken from the overlay), `pm` (1 when P3 is met), `pk PACKETS FRAMES LOST_PACKETS LOST_FRAMES BAD QUEUE_FULL
+ * LAST` (the link's counters), `pd SOURCE FRAMES RECORDS FORMULA_ERRORS TEST_FRAMES TEST_US FORMATS FORMATS_BAD
+ * NUMBERS NUMBERS_BAD STACK_FREE` (the values' counters); each answers ok but pm.
  *
  * The server speaks the fixed newstyle handshake with NBD_OPT_GO or NBD_OPT_EXPORT_NAME and simple replies only;
  * it serves one connection, then prints its counters and leaves.
@@ -235,38 +233,34 @@ static int script(int argc, char **argv)
             probe_log(&probe, file, size < sizeof file ? size : sizeof file);
             printf("ok\n");
         } else if (strncmp(line, "pk", 2) == 0) {
-            unsigned long v[17];
-            int got = sscanf(line + 2, "%lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu", &v[0],
-                             &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8], &v[9], &v[10], &v[11], &v[12],
-                             &v[13], &v[14], &v[15], &v[16]);
-            if (got != 17) {
+            unsigned long v[7];
+            int got = sscanf(line + 2, "%lu %lu %lu %lu %lu %lu %lu", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]);
+            if (got != 7) {
                 printf("bad command\n");
                 fflush(stdout);
                 continue;
             }
-            probe_link l = {.mac = {2, 0, 0, 0, 0, 1}, .channel = (uint8_t)v[0], .locked = (uint8_t)v[1]};
-            uint32_t *fields[] = {&l.packets,    &l.probes,         &l.frames,     &l.lost_packets,
-                                  &l.lost_frames, &l.lost_frames_saving, &l.restarts, &l.stale,
-                                  &l.bad,        &l.queue_full,     &l.gap_max_ms, &l.last_packet_ms,
-                                  &l.searches,   &l.sweeps,         &l.channel_errors};
-            for (unsigned i = 0; i < 15; i++)
-                *fields[i] = (uint32_t)v[i + 2];
+            probe_link l;
+            uint32_t *fields[] = {&l.packets, &l.frames,      &l.lost_packets,  &l.lost_frames,
+                                  &l.bad,     &l.queue_full, &l.last_packet_ms};
+            for (unsigned i = 0; i < 7; i++)
+                *fields[i] = (uint32_t)v[i];
             probe_set_link(&probe, &l);
             printf("ok\n");
         } else if (strncmp(line, "pd", 2) == 0) {
             probe_values pv;
-            uint32_t *fields[] = {&pv.source,      &pv.frames,  &pv.records,     &pv.resets,
-                                  &pv.formula_errors, &pv.test_frames, &pv.test_us, &pv.formats,
-                                  &pv.formats_bad, &pv.numbers, &pv.numbers_bad, &pv.stack_free};
-            unsigned long v[12];
-            int got = sscanf(line + 2, "%lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu", &v[0], &v[1], &v[2], &v[3],
-                             &v[4], &v[5], &v[6], &v[7], &v[8], &v[9], &v[10], &v[11]);
-            if (got != 12) {
+            uint32_t *fields[] = {&pv.source,      &pv.frames,      &pv.records, &pv.formula_errors,
+                                  &pv.test_frames, &pv.test_us,     &pv.formats, &pv.formats_bad,
+                                  &pv.numbers,     &pv.numbers_bad, &pv.stack_free};
+            unsigned long v[11];
+            int got = sscanf(line + 2, "%lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu", &v[0], &v[1], &v[2], &v[3],
+                             &v[4], &v[5], &v[6], &v[7], &v[8], &v[9], &v[10]);
+            if (got != 11) {
                 printf("bad command\n");
                 fflush(stdout);
                 continue;
             }
-            for (unsigned i = 0; i < 12; i++)
+            for (unsigned i = 0; i < 11; i++)
                 *fields[i] = (uint32_t)v[i];
             probe_set_values(&probe, &pv);
             printf("ok\n");

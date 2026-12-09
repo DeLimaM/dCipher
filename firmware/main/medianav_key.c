@@ -48,19 +48,18 @@ bool medianav_key_start(void)
         am_note_error("no values for the MediaNav key");
         return true; /* the key is there, its values stay empty: dash.exe shows the link lost */
     }
-    key_bus_run(NULL, true);
-    bl_tx_init(s_tx, am_boot_id, (uint32_t)am_now_ms());
+    key_bus_run();
+    bl_tx_init(s_tx, (uint32_t)am_now_ms());
     atomic_store(&s_running, true);
     return true;
 }
 
-/* Every packet ready, straight to the key: acknowledged at once, nothing in flight. */
-static void deliver(uint32_t now_ms)
+/* The packet handed over, if any, straight to the key's queue. */
+static void deliver(void)
 {
-    size_t n;
-    while ((n = bl_tx_take(s_tx, now_ms, 0, s_out)) > 0) {
-        key_bus_deliver(s_out, n, 0);
-        bl_tx_result(s_tx, true, now_ms);
+    size_t n = bl_tx_take(s_tx, s_out);
+    if (n > 0) {
+        key_bus_deliver(s_out, n);
     }
 }
 
@@ -72,7 +71,7 @@ void medianav_key_frame(const tc_frame_t *f, uint64_t now_ms)
     bl_frame_t b = {.id = (uint16_t)f->id, .dlc = f->dlc};
     memcpy(b.data, f->data, sizeof(b.data));
     bl_tx_frame(s_tx, &b, (uint32_t)now_ms);
-    deliver((uint32_t)now_ms);
+    deliver();
 }
 
 void medianav_key_tick(uint64_t now_ms)
@@ -81,7 +80,7 @@ void medianav_key_tick(uint64_t now_ms)
         return;
     }
     bl_tx_tick(s_tx, (uint32_t)now_ms);
-    deliver((uint32_t)now_ms);
+    deliver();
 }
 
 bool medianav_key_in_use(void)

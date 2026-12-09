@@ -29,17 +29,12 @@
 /* Intervals between reads: up to 150, 250, 500, 1000 ms, and longer. */
 #define PROBE_BUCKETS 5
 
-/* The link with the WiCAN, as the board's receiver counts it (buslink.h: bl_rx_t). */
+/* The raw bus from the recorder, as the key's receiver counts it (buslink.h: bl_rx_t). */
 typedef struct {
-    uint8_t mac[6]; /* the key's station MAC: the WiCAN sends to it */
-    uint8_t channel;
-    uint8_t locked;
-    uint32_t packets, probes, frames;
-    uint32_t lost_packets, lost_frames, lost_frames_saving;
-    uint32_t restarts, stale, bad, queue_full;
-    uint32_t channel_errors; /* the radio refused a channel */
-    uint32_t gap_max_ms, last_packet_ms;
-    uint32_t searches, sweeps;
+    uint32_t packets, frames;
+    uint32_t lost_packets, lost_frames;
+    uint32_t bad, queue_full;
+    uint32_t last_packet_ms;
 } probe_link;
 
 /* Where values.txt comes from. */
@@ -48,7 +43,7 @@ enum { PROBE_VALUES_NONE, PROBE_VALUES_BUS };
 /* The values served, and the self-test of the decoding (keylive.h: keylive_t, keylive_selftest_result). */
 typedef struct {
     uint32_t source; /* PROBE_VALUES_* */
-    uint32_t frames, records, resets, formula_errors;
+    uint32_t frames, records, formula_errors;
     uint32_t test_frames, test_us;
     uint32_t formats, formats_bad, numbers, numbers_bad;
     uint32_t stack_free; /* bytes the link task never used */

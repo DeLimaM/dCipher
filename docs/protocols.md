@@ -634,16 +634,15 @@ lost acknowledgement causes at worst a resend, which the NAS recognises (`duplic
 **Raw bus to the MediaNav key.** The WiCAN serves the MediaNav's USB key itself, on its native USB
 (`firmware/main/medianav_key.c`, the key's code in `medianav/key/`): every frame the recorder receives, unfiltered,
 goes into packets of the buslink format (`firmware/components/buslink/include/buslink.h`), handed straight to the
-key's queue; the key checks them (lost and stale packets, a new boot) and decodes their frames for the dashboard. A
-packet (`DCB1`, at most 1,470 bytes, about 120 frames of 8 bytes) carries the board's boot id, its number among the
-packets sent, the number of its first frame among the frames received since boot, a time base and the frames with
+key's queue; the key counts them (lost packets and frames) and decodes their frames for the dashboard. A packet
+(`DCB2`, at most 1,470 bytes, about 120 frames of 8 bytes) carries its number among the packets handed over, the number of its first frame among the frames received since boot, a time base and the frames with
 their offset in milliseconds; it leaves when full or 100 ms after its first frame. The recorder never waits for the
 key: a packet its queue (8 packets) cannot take is lost for the key alone. While the head unit uses the key
 (configured by a host and not suspended: `tu_key_in_use`, `firmware/components/tripcore/include/tripusb.h`) the board
 neither scans for a network nor uploads: the upload's internal RAM low must not overlap the dashboard. Status field
 `key` (sent only while no host uses the key, like any request to the NAS): `mounts` and `suspends` (USB events of this
 boot); `reads` of the record, `late` (intervals over
-500 ms between two reads) and `interval_max_ms`; `saves` of the probe to NVS and `save_max_ms`; `packets` received,
+500 ms between two reads) and `interval_max_ms`; `saves` of the probe (the dashboard's log read again) and `save_max_ms`; `packets` received,
 `lost_packets`, `queue_full`; `frames` decoded, `records` written, `formula_errors`, `selftest_bad` (formatting and
 reading cases that differ from the laptop's), `stack_free` (bytes of the decoding task's stack never used);
 `psram_free` and `psram_min` (PSRAM left now and at its lowest since boot, the key taking about 2.6 MB of it).

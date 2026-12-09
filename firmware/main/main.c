@@ -193,7 +193,7 @@ void app_main(void)
 
     can_init();
     auto_config_t cfg;
-    auto_config_load(&cfg); /* NVS ready for the key's probe and for the bridge's service commands */
+    auto_config_load(&cfg); /* NVS ready for the bridge's service commands */
     if (!bridge) {
         cpu_load_start();
         auto_mode_start(&cfg);
