@@ -138,8 +138,7 @@ typedef enum {
  *   magenta   data is waiting for the NAS
  *   red       archive unavailable (neither microSD nor internal flash): nothing is recorded; always solid
  * Rhythm: solid = capture in progress; flash every 2 s = awake without capture; fast blink (5 Hz) = sending the
- * backlog. Off: sleep, or boot. On a single-colour LED (rgb = false): the rhythm only, never in bridge
- * mode. */
+ * backlog. Off: sleep, or boot. */
 typedef struct {
     uint8_t r, g, b;
 } tn_rgb_t;
@@ -152,7 +151,7 @@ typedef struct {
 } tn_status_t;
 
 /* Colour to show now; now_ms paces the flash and the blinking. */
-tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms, bool rgb);
+tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms);
 
 /* slcan bridge: computer absent (no USB SOF) without interruption for TN_HOST_GONE_MS, the board closes CAN and
  * restarts into the key and the recorder (tripusb.h). Covers an unplugged cable, a computer that never came after its

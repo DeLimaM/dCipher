@@ -106,10 +106,10 @@ def _failing(code):
     return ioctl
 
 
-def test_send_request_stalled_names_the_waveshare(tmp_path):
+def test_send_request_stalled_names_the_firmware(tmp_path):
     node = tmp_path / "007"
     node.touch()
-    with pytest.raises(usb_bridge.BridgeError, match="Waveshare"):
+    with pytest.raises(usb_bridge.BridgeError, match="firmware without the bridge request"):
         usb_bridge.send_request(node, _failing(errno.EPIPE))
 
 

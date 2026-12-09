@@ -1,16 +1,14 @@
 /*
  * The MediaNav's USB key on the native USB of an ESP32-S3: a mass storage device whose sectors come from the key disk
  * (core/keydisk.c). The program on the key is dash.exe, embedded at build time; the record holds the values decoded
- * from the bus (key_bus.h), or the demo drive (core/record.c, ten steps a second from power on) when built with
- * KEY_DEMO=1.
+ * from the bus (key_bus.h).
  *
  * Writes from the unit go to an overlay in PSRAM (4096 sectors). The key is shown write protected when there is no
- * overlay (no PSRAM, or KEY_READ_ONLY=1 at build time): a failed write stops dash.exe for good, so the unit must
- * never get one while the overlay has room to spare.
+ * overlay (no memory for it): a failed write stops dash.exe for good, so the unit must never get one while the
+ * overlay has room to spare.
  *
- * The probe (core/probe.c) follows the unit's reads and the dashboard's log; each power on is a session, saved in
- * NVS (SESSIONS kept, the oldest dropped, namespace "probe"; none with session_only) and shown with the stored ones in
- * report.txt on the key.
+ * The probe (core/probe.c) follows the unit's reads and the dashboard's log over this power on, shown in report.txt on
+ * the key; nothing is kept in NVS, which holds the board's settings.
  * Everything that touches the disk or the probe runs in the TinyUSB task: the callbacks, the log read and the saves.
  */
 #include <string.h>
@@ -25,22 +23,13 @@
 #include "keydisk.h"
 #include "key_bus.h"
 #include "key_usb.h"
-#include "nvs.h"
 #include "probe.h"
 #include "record.h"
 #include "tusb.h"
 
-#ifndef KEY_READ_ONLY
-#define KEY_READ_ONLY 0
-#endif
-#ifndef KEY_DEMO
-#define KEY_DEMO 0
-#endif
-
-#define RATE 10
 #define PSRAM_SLOTS 4096
-#define SESSIONS 8
-/* A save stalls the key for its length: once a minute when something changed, every ten minutes otherwise. */
+/* A save (the dashboard's log read into the probe) stalls the key for its length: once a minute when something changed,
+ * every ten minutes otherwise. */
 #define SAVE_CHANGED_MS 60000u
 #define SAVE_IDLE_MS 600000u
 #define LOG_MAX (512u * 1024)
@@ -58,25 +47,11 @@ static bool started;
 static key_usb_config hooks;
 
 EXT_RAM_BSS_ATTR static probe_stats current;
-EXT_RAM_BSS_ATTR static probe_stats stored[SESSIONS - 1]; /* most recent first */
-static unsigned stored_count;
-static nvs_handle_t store;
-static bool has_store;
 static uint8_t *log_buffer;
 
 static uint32_t now_ms(void)
 {
     return (uint32_t)(esp_timer_get_time() / 1000);
-}
-
-static void demo_record(void *context, uint8_t *out)
-{
-    (void)context;
-    uint32_t step = (uint32_t)(esp_timer_get_time() / (1000000 / RATE));
-    probe_read(&current, now_ms(), step + 1);
-    record_value values[RECORD_DEMO_VALUES];
-    record_demo(step, RATE, values);
-    record_encode(step + 1, values, RECORD_DEMO_VALUES, out);
 }
 
 /* The last record decoded from the bus; without decoding, a record with no value (dash.exe shows the link lost). */
@@ -99,8 +74,6 @@ static void take_counters(void)
     probe_set_link(&current, &link);
     probe_values values;
     key_bus_values(&values);
-    if (KEY_DEMO)
-        values.source = PROBE_VALUES_DEMO;
     probe_set_values(&current, &values);
 }
 
@@ -109,40 +82,7 @@ static void report(void *context, uint8_t *out)
     (void)context;
     current.uptime_ms = now_ms();
     take_counters();
-    probe_report(&current, stored, stored_count, out, KEYDISK_REPORT);
-}
-
-static void slot_key(uint32_t session, char key[4])
-{
-    key[0] = 's';
-    key[1] = (char)('0' + session % SESSIONS);
-    key[2] = 0;
-}
-
-/* Opens the store (NVS initialised by the caller), takes this power on's session number and loads the stored sessions.
- * Without NVS the probe still runs; report.txt then shows this session alone. */
-static void open_store(void)
-{
-    uint32_t session = 1;
-    esp_err_t err = nvs_open("probe", NVS_READWRITE, &store);
-    if (err == ESP_OK) {
-        has_store = true;
-        nvs_get_u32(store, "next", &session);
-        nvs_set_u32(store, "next", session + 1);
-        nvs_commit(store);
-    } else {
-        ESP_LOGE(TAG, "NVS: %s, sessions not kept", esp_err_to_name(err));
-    }
-    probe_start(&current, session);
-    for (uint32_t back = 1; has_store && back < SESSIONS && back < session; back++) {
-        char key[4];
-        slot_key(session - back, key);
-        size_t size = sizeof stored[stored_count];
-        if (nvs_get_blob(store, key, &stored[stored_count], &size) == ESP_OK && size == sizeof *stored &&
-            stored[stored_count].session == session - back)
-            stored_count++;
-    }
-    ESP_LOGI(TAG, "session %u, %u stored", (unsigned)session, stored_count);
+    probe_report(&current, out, KEYDISK_REPORT);
 }
 
 static void save(void)
@@ -155,13 +95,6 @@ static void save(void)
     uint32_t start = now_ms();
     current.uptime_ms = start;
     take_counters();
-    if (has_store) {
-        char key[4];
-        slot_key(current.session, key);
-        if (nvs_set_blob(store, key, &current, sizeof current) != ESP_OK || nvs_commit(store) != ESP_OK)
-            ESP_LOGE(TAG, "session not saved");
-        key_bus_saved(); /* a flash write: the bus counts the packets lost during it apart */
-    }
     probe_saved(&current, start, now_ms());
 }
 
@@ -194,8 +127,6 @@ void tud_resume_cb(void)
 /* The overlay in PSRAM, or none (0 slots). */
 static uint32_t allocate_overlay(uint8_t **data, uint32_t **lba)
 {
-    if (KEY_READ_ONLY)
-        return 0;
     *data = heap_caps_malloc(PSRAM_SLOTS * KEYDISK_SECTOR, MALLOC_CAP_SPIRAM);
     *lba = heap_caps_malloc(PSRAM_SLOTS * sizeof **lba, MALLOC_CAP_SPIRAM);
     if (*data && *lba)
@@ -350,15 +281,12 @@ bool key_usb_start(const key_usb_config *with)
 {
     if (with)
         hooks = *with;
-    if (hooks.session_only)
-        probe_start(&current, 1);
-    else
-        open_store();
+    probe_start(&current);
     uint8_t *overlay = NULL;
     uint32_t *overlay_lba = NULL;
     uint32_t slots = allocate_overlay(&overlay, &overlay_lba);
     int outcome = keydisk_init(&disk, dash_start, (uint32_t)(dash_end - dash_start),
-                               KEY_DEMO ? demo_record : bus_record, NULL, overlay, overlay_lba, slots);
+                               bus_record, NULL, overlay, overlay_lba, slots);
     if (outcome != KEYDISK_OK) {
         ESP_LOGE(TAG, "key disk: %d", outcome);
         return false;

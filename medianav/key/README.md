@@ -10,8 +10,7 @@ The code is one ESP-IDF component (`key`, this folder) and plain C cores (`core/
 board's firmware gives it the raw bus as packets of the buslink format (`key_bus_deliver`) and starts it
 (`key_usb_start`). The WiCAN serves the key itself (`../../firmware/main/medianav_key.c`): its recorder hands the
 packets straight over, and the laptop asks it for the slcan bridge with a vendor request the key passes on
-(`../../firmware/standalone.md`, "Bridge or recorder"). The Waveshare board can serve it too, the packets coming over
-ESP-NOW (`../waveshare/README.md`).
+(`../../firmware/standalone.md`, "Bridge or recorder").
 
 ## Key disk (`core/`)
 
@@ -46,10 +45,10 @@ drive, the same as `values_file.demo`.
 
 The frames of each packet the receiver accepts go through the live decoding core
 (`../../firmware/components/livecore/`) with the decoding table built in (`live_table.h`, the one the NAS serves at
-`GET /api/decode`), timed by the WiCAN's clock carried in the packet; a new boot of the WiCAN forgets every value.
+`GET /api/decode`), timed by the board's clock carried in the packet.
 Every 100 ms, when frames came since the last record, the board writes the next record: the values of the table that
 have one, in table order, then `link_fps` (frames received in the last second), `link_age_ms` (since the last frames
-reached the key) and `link_drops` (packets lost on the way). On a silent bus the record stays as it is and the
+reached the key) and `link_drops` (packets lost: the key's queue was full). On a silent bus the record stays as it is and the
 dashboard turns stale after 2 s by itself. A change of formula means building and flashing the key again.
 
 At power on the bus task runs a self-test: 5,000 made-up frames for the table's signals, timed, and the C library's
@@ -67,47 +66,42 @@ the one of a frame next to the NAS's.
 
 ## Probe (`core/probe.c`)
 
-What the board sees of the unit, per power-on session, so that a drive is judged from the key afterwards:
+What the board sees of the unit since its power on, so that a drive is judged from the key afterwards:
 
 - each read of the record: intervals between reads (up to 150, 250, 500, 1000 ms, longer), the longest and when,
   those over 500 ms, records skipped or read twice, and the longest run of reads with no interval over 500 ms;
 - USB mount, unmount, suspend and resume, with their times;
 - the dashboard's log (`ULC2_recovery.log`) read back from the overlay: lines, `start`, `seq` (and the last seq
   shown), `state` changes, `read:` failures, and its last 160 characters;
-- the board's own saves to flash: their count and longest length. A save stalls the key, so an interval over
-  500 ms that spans one is counted apart and does not end the run;
-- the link with the WiCAN: the key's MAC, its channel and whether it is locked, channels the radio refused, packets, probes and frames received,
-  packets and frames lost (those across a save to flash apart), restarts of the WiCAN, the longest gap between two
-  packets, packets refused (malformed, out of date, queue full);
-- the values: where they come from (the bus, or the demo drive), frames decoded, records written, restarts of the
-  WiCAN, formula errors; and the self-test: time to decode its frames, formatting and reading cases that disagree
+- the board's own saves (the dashboard's log read into the probe): their count and longest length. A save stalls the
+  key, so an interval over 500 ms that spans one is counted apart and does not end the run;
+- the raw bus from the recorder: packets and frames received, the last one's time, packets and frames lost, packets
+  refused (malformed, queue full);
+- the values: where they come from (the bus, or none), frames decoded, records written, formula errors; and the self-test: time to decode its frames, formatting and reading cases that disagree
   with Python's, and the link task's stack never used.
 
-The report states the P3 criterion for each session: 600 s of reads with no interval over 500 ms and no `read:`
+The report states the P3 criterion: 600 s of reads with no interval over 500 ms and no `read:`
 line in the dashboard's log. Times are counted from the board's power on.
 
-On the board, each power on takes the next session number in NVS (namespace `probe`); the session is saved in a
-ring of 8 slots once a minute when something changed, every ten minutes otherwise, and at once on a USB suspend or
-unmount. `report.txt` shows the current session, then the stored ones, most recent first. To read it, plug the
-board into the laptop and open `report.txt` on the key: that is a new session, the drive is the one after it.
+A save runs once a minute when something changed, every ten minutes otherwise, and at once on a USB suspend or
+unmount. Nothing is kept across a power off: the board's status sent to the NAS carries the counters of each drive.
 
 ## Component (`key`)
 
 | File | Role |
 |---|---|
-| `key_usb.{h,c}` | TinyUSB mass storage callbacks on the key disk; overlay in PSRAM (4096 sectors, 2 MiB), key shown write protected without it; the last record decoded from the bus (`KEY_DEMO=1`: the demo record from the board's clock); probe sessions in NVS (namespace `probe`, NVS initialised by the board's firmware; this session only with `session_only`, as on the WiCAN), USB event callbacks; vendor requests on the control endpoint handed to the board's hooks (stalled without them); TinyUSB's state (configured, suspended) and leaving the bus before a light sleep; the disk, the probe and the saves all in the TinyUSB task (core 0, 8 KiB stack in internal RAM: it writes the sessions to NVS when the board keeps them) |
-| `key_bus.{h,c}` | The raw bus received and decoded: `key_bus_deliver` copies each packet into a queue (PSRAM, 8 packets, a full queue drops and counts), a task on core 1 counts it (`buslink.h`: `bl_rx_t`), decodes its frames and writes a record every 100 ms (`keylive.h`; table, state and record in PSRAM, the first record written before the USB starts); its stack in PSRAM when the board asks; a transport's hooks run in that task (a radio's channel search); the TinyUSB task takes a copy of the last record and of the counters |
+| `key_usb.{h,c}` | TinyUSB mass storage callbacks on the key disk; overlay in PSRAM (4096 sectors, 2 MiB), key shown write protected without it; the last record decoded from the bus; the probe of this power on, USB event callbacks; vendor requests on the control endpoint handed to the board's hooks (stalled without them); TinyUSB's state (configured, suspended) and leaving the bus before a light sleep; the disk, the probe and the saves all in the TinyUSB task (core 0, 8 KiB stack in internal RAM) |
+| `key_bus.{h,c}` | The raw bus received and decoded: `key_bus_deliver` copies each packet into a queue (PSRAM, 8 packets, a full queue drops and counts), a task on core 1 counts it (`buslink.h`: `bl_rx_t`), decodes its frames and writes a record every 100 ms (`keylive.h`; table, state and record in PSRAM, the first record written before the USB starts); its stack in PSRAM; the TinyUSB task takes a copy of the last record and of the counters |
 | `usb_descriptors.c` | Device, configuration (one bulk-only mass storage interface, full speed) and string descriptors |
 | `tusb_config.h` | TinyUSB configuration: device mode, mass storage only, 4096-byte transfer buffer |
 
-The disk, the probe's sessions and the packet buffers are marked `EXT_RAM_BSS_ATTR`: in PSRAM on a board whose build
+The disk, the probe and the packet buffers are marked `EXT_RAM_BSS_ATTR`: in PSRAM on a board whose build
 allows it (`CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY`, the WiCAN), in internal RAM otherwise.
 
 TinyUSB comes from `~/.cache/voiture-ecu/components/tinyusb` (version 0.21.0~2 of the Espressif registry, the
 component manager is off). esp_tinyusb is not used: with its mass storage module enabled it defines the same
 callbacks. The program on the key is embedded at build time: `DASH_EXE`, by default the MIPS build of `../` (`make`
-there first; the build stops without it). `KEY_READ_ONLY=1` shows the key write protected; `KEY_DEMO=1` puts the
-demo drive in `values.txt` instead of the bus.
+there first; the build stops without it).
 
 Commands the unit sends, all answered by TinyUSB's built-in handlers: INQUIRY, TEST UNIT READY, REQUEST SENSE,
 MODE SENSE(6), READ CAPACITY(10), READ(10), WRITE(10). `tud_msc_scsi_cb` accepts SYNCHRONIZE CACHE and refuses the

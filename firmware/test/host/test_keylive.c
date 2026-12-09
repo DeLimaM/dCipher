@@ -26,11 +26,10 @@ static int checks;
 static live_table_t table;
 static live_state_t state;
 
-/* One packet of the WiCAN's boot `boot` holding `n` frames, parsed as the key receives it. */
-static bl_header_t packet(bl_packet_t *p, uint32_t boot, uint32_t first, uint32_t t_ms, const bl_frame_t *f,
-                          unsigned n)
+/* One packet holding `n` frames, parsed as the key receives it. */
+static bl_header_t packet(bl_packet_t *p, uint32_t first, uint32_t t_ms, const bl_frame_t *f, unsigned n)
 {
-    bl_packet_begin(p, boot, 1, first, t_ms);
+    bl_packet_begin(p, 1, first, t_ms);
     for (unsigned i = 0; i < n; i++)
         bl_packet_add(p, &f[i], t_ms + i);
     bl_header_t h;
@@ -62,7 +61,7 @@ static void test_records(void)
 
     bl_packet_t p;
     bl_frame_t intake = {.id = 0x7E8, .dlc = 8, .data = {0x03, 0x41, 0x0F, 0x50, 0x55, 0x55, 0x55, 0x55}};
-    bl_header_t h = packet(&p, 77, 0, 1000, &intake, 1);
+    bl_header_t h = packet(&p, 0, 1000, &intake, 1);
     keylive_packet(&k, &h, 5150);
     CHECK(k.frames == 1 && k.any_frame && k.frame_at_ms == 5150);
     CHECK(keylive_record(&k, 5200, 3, out) == 2);
@@ -70,23 +69,13 @@ static void test_records(void)
     const char *end = strstr((const char *)out, "END 2 ");
     CHECK(end != NULL && out[RECORD_SIZE - 1] == '\n');
 
-    /* a probe changes nothing; frames per second over the last second */
-    bl_header_t probe = packet(&p, 77, 1, 1100, NULL, 0);
-    keylive_packet(&k, &probe, 5300);
-    CHECK(k.frame_at_ms == 5150 && keylive_record(&k, 6000, 3, out) == 0 && k.fps == 1);
+    /* frames per second over the last second */
+    CHECK(keylive_record(&k, 6000, 3, out) == 0 && k.fps == 1);
     bl_frame_t many[4] = {intake, intake, intake, intake};
-    h = packet(&p, 77, 1, 1200, many, 4);
+    h = packet(&p, 1, 1200, many, 4);
     keylive_packet(&k, &h, 6100);
     CHECK(keylive_record(&k, 6500, 3, out) == 3 && k.fps == 1); /* the window is not over */
     CHECK(keylive_record(&k, 7000, 3, out) == 0 && k.fps == 4);
-
-    /* a new boot of the WiCAN: its values and clock start over */
-    bl_frame_t other = {.id = 0x7E8, .dlc = 8, .data = {0x03, 0x41, 0x0B, 0x05}};
-    h = packet(&p, 78, 0, 20, &other, 1);
-    keylive_packet(&k, &h, 7100);
-    CHECK(k.resets == 1 && k.boot == 78);
-    CHECK(keylive_record(&k, 7200, 3, out) == 4);
-    CHECK(strstr(text(out), "intake_temp") == NULL);
 
     /* the number goes on from 1 after the last one, never 0 */
     k.seq = UINT32_MAX;

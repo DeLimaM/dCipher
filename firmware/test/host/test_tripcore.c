@@ -697,41 +697,35 @@ static bool rgb_is(tn_rgb_t c, unsigned r, unsigned g, unsigned b)
 static void test_led_rgb(void)
 {
     const unsigned L = 200;
-    /* Bridge: solid blue, whatever the rest says; single-colour LED: off. */
+    /* Bridge: solid blue, whatever the rest says. */
     tn_status_t bridge = {.bridge = true, .fault = true, .net = TN_LED_SENDING};
-    CHECK(rgb_is(tn_led_rgb(&bridge, 0, true), 0, 0, L) && rgb_is(tn_led_rgb(&bridge, 150, true), 0, 0, L));
-    CHECK(rgb_is(tn_led_rgb(&bridge, 1000, true), 0, 0, L) && rgb_is(tn_led_rgb(&bridge, 0, false), 0, 0, 0));
+    CHECK(rgb_is(tn_led_rgb(&bridge, 0), 0, 0, L) && rgb_is(tn_led_rgb(&bridge, 150), 0, 0, L));
+    CHECK(rgb_is(tn_led_rgb(&bridge, 1000), 0, 0, L));
 
     /* Everything is on the NAS: green, 100 ms flash every 2 s when idle, solid during a capture. */
     tn_status_t logger = {.net = TN_LED_SYNCED};
-    CHECK(rgb_is(tn_led_rgb(&logger, 0, true), 0, L, 0) && rgb_is(tn_led_rgb(&logger, 99, true), 0, L, 0));
-    CHECK(rgb_is(tn_led_rgb(&logger, 100, true), 0, 0, 0) && rgb_is(tn_led_rgb(&logger, 1999, true), 0, 0, 0));
-    CHECK(rgb_is(tn_led_rgb(&logger, 2050, true), 0, L, 0));
+    CHECK(rgb_is(tn_led_rgb(&logger, 0), 0, L, 0) && rgb_is(tn_led_rgb(&logger, 99), 0, L, 0));
+    CHECK(rgb_is(tn_led_rgb(&logger, 100), 0, 0, 0) && rgb_is(tn_led_rgb(&logger, 1999), 0, 0, 0));
+    CHECK(rgb_is(tn_led_rgb(&logger, 2050), 0, L, 0));
     logger.capturing = true;
-    CHECK(rgb_is(tn_led_rgb(&logger, 500, true), 0, L, 0) && rgb_is(tn_led_rgb(&logger, 1999, true), 0, L, 0));
+    CHECK(rgb_is(tn_led_rgb(&logger, 500), 0, L, 0) && rgb_is(tn_led_rgb(&logger, 1999), 0, L, 0));
 
     /* Data is waiting: magenta, same rhythm. */
     logger.net = TN_LED_WAITING;
-    CHECK(rgb_is(tn_led_rgb(&logger, 500, true), L, 0, L));
+    CHECK(rgb_is(tn_led_rgb(&logger, 500), L, 0, L));
     logger.capturing = false;
-    CHECK(rgb_is(tn_led_rgb(&logger, 50, true), L, 0, L) && rgb_is(tn_led_rgb(&logger, 500, true), 0, 0, 0));
+    CHECK(rgb_is(tn_led_rgb(&logger, 50), L, 0, L) && rgb_is(tn_led_rgb(&logger, 500), 0, 0, 0));
 
     /* Sending the backlog: magenta at 5 Hz, capture or not. */
     logger.net = TN_LED_SENDING;
-    CHECK(rgb_is(tn_led_rgb(&logger, 0, true), L, 0, L) && rgb_is(tn_led_rgb(&logger, 99, true), L, 0, L));
-    CHECK(rgb_is(tn_led_rgb(&logger, 100, true), 0, 0, 0) && rgb_is(tn_led_rgb(&logger, 200, true), L, 0, L));
+    CHECK(rgb_is(tn_led_rgb(&logger, 0), L, 0, L) && rgb_is(tn_led_rgb(&logger, 99), L, 0, L));
+    CHECK(rgb_is(tn_led_rgb(&logger, 100), 0, 0, 0) && rgb_is(tn_led_rgb(&logger, 200), L, 0, L));
     logger.capturing = true;
-    CHECK(rgb_is(tn_led_rgb(&logger, 100, true), 0, 0, 0));
-
-    /* Single colour: the same rhythm, in white. */
-    CHECK(rgb_is(tn_led_rgb(&logger, 0, false), L, L, L) && rgb_is(tn_led_rgb(&logger, 100, false), 0, 0, 0));
-    logger.net = TN_LED_SYNCED;
-    CHECK(rgb_is(tn_led_rgb(&logger, 1000, false), L, L, L));
+    CHECK(rgb_is(tn_led_rgb(&logger, 100), 0, 0, 0));
 
     /* Archive unavailable: solid red, the network does not hide it. */
     tn_status_t fault = {.fault = true, .net = TN_LED_SENDING};
-    CHECK(rgb_is(tn_led_rgb(&fault, 100, true), L, 0, 0) && rgb_is(tn_led_rgb(&fault, 1000, true), L, 0, 0));
-    CHECK(rgb_is(tn_led_rgb(&fault, 1000, false), L, L, L));
+    CHECK(rgb_is(tn_led_rgb(&fault, 100), L, 0, 0) && rgb_is(tn_led_rgb(&fault, 1000), L, 0, 0));
 }
 
 /* ---- poll list in text format ---- */

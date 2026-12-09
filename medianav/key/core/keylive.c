@@ -24,12 +24,6 @@ void keylive_init(keylive_t *k, const live_table_t *table, live_state_t *state, 
 
 void keylive_packet(keylive_t *k, const bl_header_t *h, uint32_t now_ms)
 {
-    if (k->has_boot && h->boot != k->boot) {
-        live_reset(k->state, k->table); /* the WiCAN restarted: its clock too */
-        k->resets++;
-    }
-    k->has_boot = true;
-    k->boot = h->boot;
     bl_iter_t it;
     bl_iter_init(&it, h);
     bl_frame_t f;
@@ -39,10 +33,8 @@ void keylive_packet(keylive_t *k, const bl_header_t *h, uint32_t now_ms)
         k->frames++;
         k->window_frames++;
     }
-    if (h->count > 0) {
-        k->any_frame = true;
-        k->frame_at_ms = now_ms;
-    }
+    k->any_frame = true; /* never empty: the sender hands over a packet once it holds a frame */
+    k->frame_at_ms = now_ms;
 }
 
 static void number(record_value *v, const char *key, uint32_t n)

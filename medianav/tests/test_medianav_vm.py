@@ -1000,7 +1000,7 @@ KEY = VM.parent / "key"
 
 @pytest.fixture(scope="module", params=["writable", "read-only", "full"])
 def keydisk_dash(request, tmp_path_factory):
-    """Boots with the key disk of the Waveshare board (key/core) served over NBD by keydisk_host, dash.exe
+    """Boots with the key disk of the board (key/core) served over NBD by keydisk_host, dash.exe
     as its program and the board's demo record changing ten times a second. Writable: the dashboard's log is copied
     out of the overlay after each write, runs until the log has three `seq` lines (a line every 50 records). Read
     only: the export is write protected, runs 30 s. Full: an overlay of one sector, so CE's writes fail from the
@@ -1092,7 +1092,7 @@ def test_board_probe_follows_the_dashboard_reads_and_log(keydisk_dash):
     mode, log, _, _, _, _, report = keydisk_dash
     if mode != "writable":
         pytest.skip("the report is taken in the writable run")
-    assert "-- session 1 (this power on) --" in report, report
+    assert report.startswith("dCipher MediaNav key: what the board saw"), report
     reads = int(re.search(r"record: (\d+) reads", report).group(1))
     seq_lines = [line for line in log if line.startswith("seq ")]
     assert reads > 100 and "dashboard read failures 0" in report and "over 500 ms" in report, report

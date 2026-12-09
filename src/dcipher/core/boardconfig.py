@@ -7,9 +7,9 @@ new ones as soon as it gets them, over any network:
   provisioned name is never replaced, four networks in all);
 - `HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL`: phone hotspot and Tailscale, all four or none;
 - `POLL`: 0 turns polling off; 1 only keeps it on if the provisioning allowed it (the NAS never turns transmission on);
-- `MEDIANAV_MAC`, `MEDIANAV_SECRET`: the MediaNav key the board sends the raw bus to over ESP-NOW, both or none: the
-  key's station MAC (`aa:bb:cc:dd:ee:ff`) and 32 bytes in hexadecimal, ESP-NOW's primary master key then the key's
-  local master key (the same secret is built into the key, `medianav/waveshare/key.sh`).
+- `MEDIANAV_MAC`, `MEDIANAV_SECRET`: a MediaNav key reached over ESP-NOW, both or none, ignored by the firmware (it
+  serves the key itself): the key's station MAC (`aa:bb:cc:dd:ee:ff`) and 32 bytes in hexadecimal, ESP-NOW's primary
+  master key then the key's local master key.
 `INGEST_TOKEN` (provisioning only), `INGEST_URL` and `BENCH` (no longer read by anything, still in older files),
 `SYNC_URL` and `SYNC_TOKEN` (laptop only) are ignored, so
 `board.env` can be copied as is. Any other key is refused: a typo does not go unnoticed. The limits match the

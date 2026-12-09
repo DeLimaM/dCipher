@@ -6,11 +6,9 @@
 
 static const uint32_t bucket_limits[PROBE_BUCKETS - 1] = {150, 250, 500, 1000};
 
-void probe_start(probe_stats *p, uint32_t session)
+void probe_start(probe_stats *p)
 {
     memset(p, 0, sizeof *p);
-    p->version = PROBE_VERSION;
-    p->session = session;
 }
 
 static void touch(probe_stats *p, uint32_t now_ms)
@@ -193,28 +191,20 @@ static void put(writer *w, const char *format, ...)
 
 static void link_lines(writer *w, const probe_link *l)
 {
-    put(w, "link: key %02x:%02x:%02x:%02x:%02x:%02x, channel %u%s, searches %u, sweeps %u, channel errors %u\n",
-        l->mac[0], l->mac[1], l->mac[2], l->mac[3], l->mac[4], l->mac[5], (unsigned)l->channel,
-        l->locked ? " locked" : " searching", (unsigned)l->searches, (unsigned)l->sweeps, (unsigned)l->channel_errors);
     if (l->packets == 0) {
         put(w, "link: nothing received (bad %u)\n", (unsigned)l->bad);
         return;
     }
-    put(w, "link: %u packets (%u probes), %u frames, last at %u.%u s, longest gap %u ms; lost %u packets, %u frames "
-           "(plus %u during a save); WiCAN restarts %u, stale %u, bad %u, queue full %u\n",
-        (unsigned)l->packets, (unsigned)l->probes, (unsigned)l->frames, SEC(l->last_packet_ms),
-        (unsigned)l->gap_max_ms, (unsigned)l->lost_packets, (unsigned)l->lost_frames,
-        (unsigned)l->lost_frames_saving, (unsigned)l->restarts, (unsigned)l->stale, (unsigned)l->bad,
-        (unsigned)l->queue_full);
+    put(w, "link: %u packets, %u frames, last at %u.%u s; lost %u packets, %u frames; bad %u, queue full %u\n",
+        (unsigned)l->packets, (unsigned)l->frames, SEC(l->last_packet_ms), (unsigned)l->lost_packets,
+        (unsigned)l->lost_frames, (unsigned)l->bad, (unsigned)l->queue_full);
 }
 
 static void values_lines(writer *w, const probe_values *v)
 {
-    if (v->source == PROBE_VALUES_DEMO)
-        put(w, "values: the demo drive (built with KEY_DEMO=1)\n");
-    else if (v->source == PROBE_VALUES_BUS)
-        put(w, "values: decoded from the bus, %u frames, %u records written, WiCAN restarts %u, formula errors %u\n",
-            (unsigned)v->frames, (unsigned)v->records, (unsigned)v->resets, (unsigned)v->formula_errors);
+    if (v->source == PROBE_VALUES_BUS)
+        put(w, "values: decoded from the bus, %u frames, %u records written, formula errors %u\n", (unsigned)v->frames,
+            (unsigned)v->records, (unsigned)v->formula_errors);
     else
         put(w, "values: none (no decoding table, or no memory for it)\n");
     if (v->test_frames == 0 && v->formats == 0) {
@@ -228,18 +218,13 @@ static void values_lines(writer *w, const probe_values *v)
         (unsigned)v->numbers, (unsigned)v->numbers_bad, (unsigned)v->stack_free);
 }
 
-static void session(writer *w, const probe_stats *p, int current)
+static void session(writer *w, const probe_stats *p)
 {
-    if (p->version != PROBE_VERSION) {
-        put(w, "\n-- stored session of another format (version %u) --\n", (unsigned)p->version);
-        return;
-    }
-    put(w, "\n-- session %u%s --\n", (unsigned)p->session, current ? " (this power on)" : "");
     put(w, "P3 %s: longest run %u.%u s (needs %u s), dashboard read failures %u\n",
         probe_met(p) ? "MET" : "not met", SEC(p->run_max_ms), (unsigned)(PROBE_RUN_MS / 1000),
         (unsigned)p->log_read_failures);
-    put(w, "powered %u.%u s%s; saves %u, longest %u ms\n", SEC(p->uptime_ms), current ? " so far" : " (last save)",
-        (unsigned)p->saves, (unsigned)p->save_max_ms);
+    put(w, "powered %u.%u s so far; saves %u, longest %u ms\n", SEC(p->uptime_ms), (unsigned)p->saves,
+        (unsigned)p->save_max_ms);
     put(w, "usb: mounts %u (first at %u.%u s), unmounts %u, suspends %u (last at %u.%u s), resumes %u (last at %u.%u "
            "s)\n",
         (unsigned)p->mounts, SEC(p->first_mount_ms), (unsigned)p->unmounts, (unsigned)p->suspends,
@@ -270,7 +255,7 @@ static void session(writer *w, const probe_stats *p, int current)
     put(w, "log tail:\n%s%s", p->log_tail, p->log_tail_len && p->log_tail[p->log_tail_len - 1] != '\n' ? "\n" : "");
 }
 
-void probe_report(const probe_stats *current, const probe_stats *stored, unsigned count, uint8_t *out, uint32_t size)
+void probe_report(const probe_stats *p, uint8_t *out, uint32_t size)
 {
     if (size == 0)
         return;
@@ -278,9 +263,8 @@ void probe_report(const probe_stats *current, const probe_stats *stored, unsigne
     put(&w, "dCipher MediaNav key: what the board saw (times since its power on)\n");
     put(&w, "P3: %u s of reads with no interval over %u ms, no read failure in the dashboard's log\n",
         (unsigned)(PROBE_RUN_MS / 1000), (unsigned)PROBE_LIMIT_MS);
-    session(&w, current, 1);
-    for (unsigned i = 0; i < count; i++)
-        session(&w, &stored[i], 0);
+    put(&w, "\n");
+    session(&w, p);
     if (w.used > size - 1)
         w.used = size - 1;
     memset(out + w.used, ' ', size - 1 - w.used);

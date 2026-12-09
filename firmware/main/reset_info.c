@@ -22,15 +22,12 @@
 #include "esp_attr.h"
 #include "esp_private/panic_internal.h"
 #include "esp_system.h"
-#include "sdkconfig.h"
 #include "sleep_mode.h"
 #include "tripconf.h"
 #include "tripnet.h"
-#if CONFIG_IDF_TARGET_ARCH_XTENSA
 #include "esp_cpu_utils.h"
 #include "esp_debug_helpers.h"
 #include "xtensa_context.h"
-#endif
 
 #define CRASH_MAGIC 0x43525348u    /* "CRSH"; arbitrary content on a cold boot */
 #define SETTINGS_MAGIC 0x53455453u /* "SETS" */
@@ -72,7 +69,6 @@ void IRAM_ATTR __wrap_esp_panic_handler(panic_info_t *info)
     }
     r->crash.reason[i] = '\0';
     r->crash.depth = 0;
-#if CONFIG_IDF_TARGET_ARCH_XTENSA
     if (info->frame != NULL) {
         const XtExcFrame *xt = info->frame;
         esp_backtrace_frame_t f = {.pc = xt->pc, .sp = xt->a1, .next_pc = xt->a0, .exc_frame = xt};
@@ -81,7 +77,6 @@ void IRAM_ATTR __wrap_esp_panic_handler(panic_info_t *info)
             r->crash.pcs[r->crash.depth++] = esp_cpu_process_stack_pc(f.pc);
         }
     }
-#endif
     r->magic = CRASH_MAGIC;
     __real_esp_panic_handler(info);
 }

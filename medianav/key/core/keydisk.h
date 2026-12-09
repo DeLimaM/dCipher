@@ -1,5 +1,5 @@
 /*
- * Key disk: the USB key that the Waveshare board shows to the MediaNav, built sector by sector on each read.
+ * Key disk: the USB key that the board shows to the MediaNav, built sector by sector on each read.
  *
  * The disk has the layout of `make key` (an MBR, one FAT32 volume of 33 MiB from sector 2048, one sector per
  * cluster) and two files in its root folder: ULC2_recovery.exe, the program the unit's launcher starts, and

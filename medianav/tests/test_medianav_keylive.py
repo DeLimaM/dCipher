@@ -1,5 +1,5 @@
 """medianav/key/core/keylive.c: the MediaNav key decodes the raw bus it receives from the WiCAN into the records
-dash.exe reads. Frames go through the WiCAN's sender, the radio and the key's receiver (host/keylive_replay.c); the
+dash.exe reads. Frames go through the recorder's sender, the key's queue and receiver (host/keylive_replay.c); the
 frames the key got, decoded by the NAS decoder (LiveReference, with the same millisecond times), give the same values
 in every record, written the same way."""
 
@@ -63,48 +63,44 @@ def run(replay, commands):
 
 
 def drive(defs, seed, count):
-    """Commands for random frames of the dashboard's signals, the WiCAN's tick and the key's record every 100 ms, a
-    lost packet now and then, and one restart of the WiCAN; with the frames of each boot, by number."""
+    """Commands for random frames of the dashboard's signals, the board's tick and the key's record every 100 ms, and
+    a packet the key's queue could not take now and then; with the frames, by number."""
     rnd = random.Random(seed)
     outputs = dashboard_outputs()
     needed = {s["name"] for s in live_table(defs, outputs)["signals"]}
     frames = livetable_tests().random_frames(defs, needed, seed=seed, count=count)
-    commands, by_boot = [], {1: []}
-    boot, start = 1, round(frames[0][0] * 1000)
+    commands, sent = [], []
+    start = round(frames[0][0] * 1000)
     tick = 1000
-    for i, (ts, can_id, data) in enumerate(frames):
-        ms = round(ts * 1000) - start + 1000  # the WiCAN's uptime
+    for ts, can_id, data in frames:
+        ms = round(ts * 1000) - start + 1000  # the board's uptime
         while tick + 100 <= ms:
             tick += 100
             commands.append(f"t {tick}\n")
-        if i == count // 2:
-            boot += 1
-            by_boot[boot] = []
-            commands.append(f"b {boot} {ms}\n")
         if rnd.random() < 0.002:
             commands.append("x\n")
         commands.append(f"f {ms} {can_id:X} {data.hex()}\n")
-        by_boot[boot].append((ms, can_id, data))
+        sent.append((ms, can_id, data))
     commands += [f"t {tick + 100 * k}\n" for k in range(1, 4)]
-    return commands, by_boot
+    return commands, sent
 
 
 def test_records_are_the_nas_values(replay):
     _, _, defs = replay
-    commands, by_boot = drive(defs, seed=11, count=12000)
-    outputs = dashboard_outputs()
-    ref, boot, decoded, records, last_seq, last = None, None, 0, 0, 0, []
+    commands, sent = drive(defs, seed=11, count=12000)
+    ref = LiveReference(defs, dashboard_outputs())
+    decoded, lost, next_first, records, last_seq, last, arrived = 0, 0, 0, 0, 0, [], None
     for command, lines in zip(commands, run(replay, commands), strict=True):
         words = command.split()
-        now = int(words[2 if words[0] == "b" else 1]) if words[0] in "ftb" else None
+        now = int(words[1]) if words[0] in "ft" else None
         record = []
         for line in lines:
             kind, rest = line.split(" ", 1)
             if kind == "d":
-                b, first, n = map(int, rest.split())
-                if b != boot:  # the key forgets everything at a new boot of the WiCAN
-                    ref, boot = LiveReference(defs, outputs), b
-                for ms, can_id, data in by_boot[b][first : first + n]:
+                first, n = map(int, rest.split())
+                lost += first - next_first
+                next_first = first + n
+                for ms, can_id, data in sent[first : first + n]:
                     ref.frame(ms / 1000, can_id, data)
                 decoded += n
                 arrived = now
@@ -117,15 +113,14 @@ def test_records_are_the_nas_values(replay):
         last_seq = seq
         values = [line for line in record[1:] if not line.startswith("link_")]
         link = [line.split()[0] for line in record[1:] if line.startswith("link_")]
-        assert values == ([f"{k} {v}" for k, v in ref.shown()] if ref else [])
+        assert values == ([f"{k} {v}" for k, v in ref.shown()] if arrived is not None else [])
         assert link in (["link_fps", "link_drops"], ["link_fps", "link_age_ms", "link_drops"])
         if "link_age_ms" in link:
             assert record[-2] == f"link_age_ms {now - arrived}"  # since the last frames reached the key
         records += 1
         last = record
-    sent = sum(len(f) for f in by_boot.values())
-    # frames before the key's first acknowledgement are not sent, nor those of a lost packet
-    assert decoded > 0.9 * sent and records > 2000
+    # every frame is decoded but those of a packet the queue could not take, counted as lost
+    assert lost > 0 and decoded + lost == len(sent) and records > 2000
     assert last[-1].startswith("link_drops ") and int(last[-1].split()[1]) > 0  # lost packets are counted
 
 
@@ -134,7 +129,7 @@ def test_a_silent_bus_leaves_the_record_as_it_is(replay):
     commands += [f"t {ms}\n" for ms in range(400, 3000, 100)]
     blocks = run(replay, commands)
     records = [[line[2:] for line in block if line.startswith("r ")] for block in blocks]
-    # the first record, then the probe gets the key's acknowledgement: from then on, each packet arrives
+    # the first record, then the packet of both frames, handed over 100 ms after the first
     assert records[0] == ["DCV1 1", "link_fps 0", "link_drops 0"]
     written = [r for r in records if r]
     assert [r[0] for r in written] == ["DCV1 1", "DCV1 2"]

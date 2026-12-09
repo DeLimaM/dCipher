@@ -79,7 +79,7 @@ def _hex_attr(path: Path) -> int | None:
 
 
 def find_key(sys_usb: Path = SYS_USB, dev_usb: Path = DEV_USB) -> list[Path]:
-    """Device nodes of the USB devices showing the key's identity (the WiCAN, or a Waveshare)."""
+    """Device nodes of the USB devices showing the key's identity."""
     nodes = []
     for device in sorted(sys_usb.glob("*")):
         if _hex_attr(device / "idVendor") != VID or _hex_attr(device / "idProduct") != KEY_PID:
@@ -121,9 +121,7 @@ def send_request(node: Path, ioctl: Callable[[int, int, object], object] = fcntl
         ioctl(fd, USBDEVFS_CONTROL, transfer)
     except OSError as exc:
         if exc.errno == errno.EPIPE:
-            raise BridgeError(
-                "the key refused the bridge request: a Waveshare, or a firmware without the bridge request"
-            ) from exc
+            raise BridgeError("the key refused the bridge request: a firmware without the bridge request") from exc
         if exc.errno not in GONE:
             raise BridgeError(f"bridge request: {exc.strerror}") from exc
     finally:

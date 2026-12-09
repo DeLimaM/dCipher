@@ -16,7 +16,7 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 | `components/slcan/` | slcan protocol + read-only guard, plain C without ESP-IDF |
 | `components/tripcore/` | Captures and polling list (`tripcore`), network and LED decisions (`tripnet`), sleep (`tripsleep`), ring archive (`tcarchive`), settings from the NAS (`tripconf`), updates over the air (`tripota`), internal RAM report (`tripheap`), the native USB's use: key or bridge (`tripusb`), plain C |
 | `components/livecore/` | Live decoding for the MediaNav dashboard: table drawn from `definitions.yaml` and the catalogue (`core/livetable.py`, served by `GET /api/decode`, fallback `live_table.h`), frames decoded with the NAS decoder's meaning, shown values as the catalogue gives them and the packet that carries them (sized for ESP-NOW v2); plain C, tested against the NAS decoder by `tests/core/test_livetable.py`; run by the MediaNav key (`../medianav/key/`), in this firmware and in the Waveshare board's |
-| `components/buslink/` | The raw bus to the MediaNav key: packet format, the board's sender, the key's receiver, and the channel search of the Waveshare board's radio; plain C, also built into the Waveshare board's image (`../medianav/waveshare/`) |
+| `components/buslink/` | The raw bus to the MediaNav key: packet format, the board's sender, the key's receiver; plain C |
 | `main/main.c` | Boot choice (bridge or recorder and key, from the RTC mark: `tripusb.h`), USB-Serial-JTAG, the two bridge tasks |
 | `main/can_node.{h,c}` | TWAI controller: open and close, transmission pool, interrupts, error state |
 | `main/board.{h,c}` | Pins, transceiver standby, LED, OBD chip, battery voltage, USB switch |

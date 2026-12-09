@@ -326,13 +326,6 @@ def report_text(script, lba):
     return b"".join(script.read(lba + i) for i in range(REPORT_SECTORS)).decode().rstrip(" \n") + "\n"
 
 
-def section(report, session):
-    """The lines of one session in the report."""
-    start = report.index(f"-- session {session}")
-    end = report.find("\n-- ", start + 1)
-    return report[start : end if end >= 0 else len(report)]
-
-
 def test_probe_counts_intervals_skips_and_late_reads(host, script):
     lba = record_lba(host[1].stat().st_size) + 2
     reads = [(1000, 11), (1100, 12), (1300, 14), (1300, 14), (1700, 18), (2700, 28), (3500, 36), (5000, 51)]
@@ -341,8 +334,7 @@ def test_probe_counts_intervals_skips_and_late_reads(host, script):
     for event, ms in [(0, 500), (0, 900), (1, 950), (2, 3600), (3, 3700)]:
         assert script.ask(f"pu {event} {ms}") == "ok"
     assert script.ask("pu 9 3800") == "ok"  # unknown event: only the clock moves
-    text = section(report_text(script, lba), 1)
-    assert "-- session 1 (this power on) --" in text
+    text = report_text(script, lba)
     assert "record: 8 reads from 1.0 s to 5.0 s, seq 11 to 51, skipped 34, read twice 1" in text
     assert "intervals: <=150 ms 2, <=250 1, <=500 1, <=1000 2, longer 1" in text
     assert "longest interval 1500 ms at 5.0 s; over 500 ms: 3 (plus 0 during a save)" in text
@@ -359,7 +351,7 @@ def test_probe_meets_p3_after_ten_minutes_and_spares_a_save(host, script):
     for command in commands:
         assert script.ask(command) == "ok"
     assert script.ask("pm") == "1"
-    text = section(report_text(script, lba), 1)
+    text = report_text(script, lba)
     assert "P3 MET: longest run 601.4 s" in text
     assert "over 500 ms: 0 (plus 1 during a save)" in text and "saves 1, longest 800 ms" in text
 
@@ -391,7 +383,7 @@ def test_probe_reads_the_dashboard_log_from_the_overlay(host, image, tmp_path):
     assert s.ask("pl") == "ok"
     for ms in range(0, 700_000, 500):
         s.ask(f"pr {ms} {ms // 100 + 1}")
-    text = section(report_text(s, lba), 1)
+    text = report_text(s, lba)
     size = len(b"\r\n".join(lines)) + 2
     assert f"dashboard log: {size} bytes, 38 lines, starts 1, seq lines 31 (last seq 1507)" in text
     assert "state changes 2, read failures 1" in text
@@ -402,83 +394,59 @@ def test_probe_reads_the_dashboard_log_from_the_overlay(host, image, tmp_path):
     s.close()
 
 
-LINK_FIELDS = "6 1 7200 3 860000 2 120 4 1 0 0 0 180 600123 1 40 2"
-VALUES_FIELDS = "2 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 "
-VALUES_FIELDS += "4294967295 4294967295"  # the longest lines
+LINK_FIELDS = "7200 860000 2 120 0 0 600123"
+VALUES_FIELDS = "1 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 "
+VALUES_FIELDS += "4294967295"  # the longest lines
 
 
-def test_probe_reports_the_link_with_the_wican(host, script):
+def test_probe_reports_the_link_from_the_recorder(host, script):
     lba = record_lba(host[1].stat().st_size) + 2
-    text = section(report_text(script, lba), 1)
-    assert "link: key 00:00:00:00:00:00, channel 0 searching, searches 0, sweeps 0, channel errors 0" in text
-    assert "link: nothing received (bad 0)" in text
+    assert "link: nothing received (bad 0)" in report_text(script, lba)
     assert script.ask("pk 1 2 3") == "bad command"
     assert script.ask(f"pk {LINK_FIELDS}") == "ok"
-    text = section(report_text(script, lba), 1)
-    assert "link: key 02:00:00:00:00:01, channel 6 locked, searches 1, sweeps 40, channel errors 2" in text
     assert (
-        "link: 7200 packets (3 probes), 860000 frames, last at 600.1 s, longest gap 180 ms; lost 2 packets, "
-        "120 frames (plus 4 during a save); WiCAN restarts 1, stale 0, bad 0, queue full 0"
-    ) in text
-    assert script.ask("pn") == "ok"  # kept with the session
-    assert "link: 7200 packets" in section(report_text(script, lba), 1)
+        "link: 7200 packets, 860000 frames, last at 600.1 s; lost 2 packets, 120 frames; bad 0, queue full 0"
+    ) in report_text(script, lba)
 
 
 def test_probe_reports_the_values_and_the_self_test(host, script):
     lba = record_lba(host[1].stat().st_size) + 2
-    text = section(report_text(script, lba), 1)
+    text = report_text(script, lba)
     assert "values: none (no decoding table, or no memory for it)\nself-test: not run\n" in text
     assert script.ask("pd 1 2 3") == "bad command"
-    assert script.ask("pd 1 0 0 0 0 0 0 0 0 0 0 0") == "ok"
-    assert "values: the demo drive (built with KEY_DEMO=1)\n" in section(report_text(script, lba), 1)
-    assert script.ask("pd 2 860000 6000 1 0 5000 812345 1660 0 230 1 3100") == "ok"
-    text = section(report_text(script, lba), 1)
-    assert "values: decoded from the bus, 860000 frames, 6000 records written, WiCAN restarts 1, formula errors 0" in (
-        text
-    )
+    assert script.ask("pd 1 860000 6000 0 5000 812345 1660 0 230 1 3100") == "ok"
+    text = report_text(script, lba)
+    assert "values: decoded from the bus, 860000 frames, 6000 records written, formula errors 0" in text
     assert (
         "self-test: 5000 frames decoded in 812 ms (162 us a frame); number formatting 1660 cases, 0 wrong; number "
         "reading 230 cases, 1 wrong; link task stack never used 3100 bytes"
     ) in text
-    assert script.ask("pd 2 0 0 0 0 0 0 1660 0 230 0 3100") == "ok"  # formatting checked, no table to time
-    assert "self-test: 0 frames decoded in 0 ms (0 us a frame)" in section(report_text(script, lba), 1)
+    assert script.ask("pd 1 0 0 0 0 0 1660 0 230 0 3100") == "ok"  # formatting checked, no table to time
+    assert "self-test: 0 frames decoded in 0 ms (0 us a frame)" in report_text(script, lba)
 
 
-def test_report_holds_eight_full_sessions(host, image, tmp_path):
-    """Every session with its reads, USB events, link and a full log tail: none is cut, the oldest included."""
+def test_report_holds_the_whole_power_on(host, image, tmp_path):
+    """Reads, USB events, link, values and a full log tail, with the longest numbers: nothing is cut."""
     s = Script(host, slots=64)
     lba = record_lba(host[1].stat().st_size) + 2
     lines = [b"%d seq %d" % (100000 + i, 1000000 + i) for i in range(40)]
     write_log(host, image, tmp_path, s, b"\r\n".join(lines) + b"\r\n")
-    for _ in range(8):
-        for ms in range(0, 2000, 100):
-            s.ask(f"pr {ms} {ms // 100 + 1}")
-        for event, ms in [(0, 1), (1, 2), (2, 3), (3, 4)]:
-            s.ask(f"pu {event} {ms}")
-        s.ask("ps 5 6")
-        assert s.ask("pl") == "ok" and s.ask(f"pk {LINK_FIELDS}") == "ok" and s.ask(f"pd {VALUES_FIELDS}") == "ok"
-        s.ask("pn")
+    for ms in range(0, 2000, 100):
+        s.ask(f"pr {ms} {ms // 100 + 1}")
+    for event, ms in [(0, 1), (1, 2), (2, 3), (3, 4)]:
+        s.ask(f"pu {event} {ms}")
+    s.ask("ps 5 6")
+    assert s.ask("pl") == "ok" and s.ask(f"pk {LINK_FIELDS}") == "ok" and s.ask(f"pd {VALUES_FIELDS}") == "ok"
     report = report_text(s, lba)
-    assert report.count("-- session") == 9
-    oldest = section(report, 1)
-    assert oldest.count("link: ") == 2 and "self-test: " in oldest and oldest.rstrip().endswith(lines[-1].decode())
+    assert report.count("link: ") == 1 and "self-test: " in report and report.rstrip().endswith(lines[-1].decode())
+    data = b"".join(s.read(lba + i) for i in range(REPORT_SECTORS))
+    assert len(data) == 12288 and data.endswith(b"\n") and b"\x00" not in data  # padded with spaces
     s.close()
 
 
-def test_report_keeps_sessions_and_its_first_sector_freezes_it(host, script):
+def test_report_first_sector_freezes_it(host, script):
     lba = record_lba(host[1].stat().st_size) + 2
     script.ask("pr 100 2")
-    script.ask("pv 7")  # a session saved by another firmware
-    for _ in range(9):
-        assert script.ask("pn") == "ok"
-        script.ask("pr 100 2")
-    report = report_text(script, lba)
-    assert "-- session 10 (this power on) --" in report
-    assert [n for n in range(1, 11) if f"-- session {n} " in report] == list(range(2, 11))  # 8 stored at most
-    assert report.count("-- session") == 9 and "another format" not in report
-    script.ask("pv 7")
-    script.ask("pn")
-    assert "stored session of another format (version 7)" in report_text(script, lba)
     frozen = b"".join(script.read(lba + i) for i in range(REPORT_SECTORS))
     script.ask("pr 5000 50")
     assert script.read(lba + 1) == frozen[SECTOR : 2 * SECTOR]  # still the report of the last first-sector read
@@ -486,19 +454,6 @@ def test_report_keeps_sessions_and_its_first_sector_freezes_it(host, script):
     assert script.ask(f"w {lba + 3} 65") == "0"  # dropped: the report stays the probe's
     assert script.read(lba + 3) != b"A" * SECTOR
     assert "dropped_writes 1" in script.ask("c")
-
-
-def test_report_is_cut_to_its_size(host, script):
-    lba = record_lba(host[1].stat().st_size) + 2
-    for _ in range(9):
-        for ms in range(0, 2000, 100):
-            script.ask(f"pr {ms} {ms // 100 + 1}")
-        for event, ms in [(0, 1), (1, 2), (2, 3), (3, 4)]:
-            script.ask(f"pu {event} {ms}")
-        script.ask("ps 5 6")
-        script.ask("pn")
-    data = b"".join(script.read(lba + i) for i in range(REPORT_SECTORS))
-    assert len(data) == 12288 and data.endswith(b"\n") and b"\x00" not in data
 
 
 class Nbd:

@@ -408,7 +408,7 @@ USB.
 | Command | Response |
 |---|---|
 | `XI` | `XI firmware list storage waiting sectors overwritten errors`; storage `sd`, `flash` or `none` (nothing is kept); `list`: polling list version |
-| `XD` | WiCAN microSD (`firmware/microsd.md`): `XD ready detect MB card sectors next first_unsent overwritten reread new`, or `XD absent detect`, `XD failed detect`, `XD none` (no reader) |
+| `XD` | WiCAN microSD (`firmware/microsd.md`): `XD ready detect MB card sectors next first_unsent overwritten reread new`, or `XD absent detect`, `XD failed detect` |
 | `XT erase` | microSD capacity check, **erases the archive**: `XT ok positions 0 MB`, `XT bad positions fake MB` (-1: write refused) |
 | `XV`, `XS`, `XO` | WiCAN sleep (`firmware/sleep.md`) |
 | other | `XE unknown`; error: `XE reason` |
@@ -556,7 +556,7 @@ content keyed with the ingest token (it shows on the dashboard):
 | `WIFI_SSID` / `WIFI_PASS`, `WIFI_SSID_1` to `_3` / `WIFI_PASS_n` | known networks added after the provisioned ones, four in all; a provisioned name is never replaced |
 | `HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL` (all four or none) | replace the provisioned hotspot and Tailscale settings |
 | `POLL` | `0` turns polling off; `1` keeps it only if the provisioning allowed it: the NAS never turns transmission on |
-| `MEDIANAV_MAC`, `MEDIANAV_SECRET` (both or none) | the Waveshare key, for a sender of the raw bus over ESP-NOW (ignored by this firmware, which serves the key itself): the key's station MAC (`aa:bb:cc:dd:ee:ff`) and 32 bytes in hexadecimal, ESP-NOW's primary master key then the key's local master key, the same secret as the key's image (`medianav/waveshare/key.sh`) |
+| `MEDIANAV_MAC`, `MEDIANAV_SECRET` (both or none) | a MediaNav key reached over ESP-NOW, used by no image of this repository (the firmware serves the key itself and ignores it): the key's station MAC (`aa:bb:cc:dd:ee:ff`) and 32 bytes in hexadecimal, ESP-NOW's primary master key then the key's local master key |
 | `INGEST_URL`, `INGEST_TOKEN`, `BENCH`; `SYNC_URL`, `SYNC_TOKEN` | ignored: provisioning only, so a mistake on the NAS cannot cut the board off from it; laptop only |
 
 Unknown keys, a key given twice, a lone SSID or password, an SSID over 32 bytes, a password outside 8 to 64 bytes, a
@@ -564,12 +564,12 @@ Unknown keys, a key given twice, a lone SSID or password, an SSID over 32 bytes,
 The whitelist, the bit rate and the polling bounds stay compiled into the firmware: no setting reaches them. The
 response holds the Wi-Fi passwords, the Tailscale key and the MediaNav secret: served only behind the token, no JSON
 form, never logged.
-It travels inside the WireGuard tunnel, over a known Wi-Fi as over the hotspot; in plain HTTP only on a board without
-Tailscale settings, which reaches the NAS directly at its provisioned address.
+It travels inside the WireGuard tunnel, over a known Wi-Fi as over the hotspot: a board without Tailscale settings
+never connects.
 
 Text form, read by `tcfg_parse` (`firmware/components/tripcore/include/tripconf.h`); strings in hexadecimal (an SSID
-or a password may hold spaces or any byte), the Waveshare key's radio as `medianav <MAC> <secret>` in hexadecimal
-(ignored by the current firmware, as any unknown line), `end` gives
+or a password may hold spaces or any byte), `MEDIANAV_MAC` and `MEDIANAV_SECRET` as `medianav <MAC> <secret>` in
+hexadecimal (ignored by the firmware, as any unknown line), `end` gives
 the number of `wifi` lines:
 
 ```
@@ -634,22 +634,18 @@ lost acknowledgement causes at worst a resend, which the NAS recognises (`duplic
 **Raw bus to the MediaNav key.** The WiCAN serves the MediaNav's USB key itself, on its native USB
 (`firmware/main/medianav_key.c`, the key's code in `medianav/key/`): every frame the recorder receives, unfiltered,
 goes into packets of the buslink format (`firmware/components/buslink/include/buslink.h`), handed straight to the
-key's queue; the key checks them (lost and stale packets, a new boot) and decodes their frames for the dashboard. A
-packet (`DCB1`, at most 1,470 bytes, about 120 frames of 8 bytes) carries the board's boot id, its number among the
-packets sent, the number of its first frame among the frames received since boot, a time base and the frames with
+key's queue; the key counts them (lost packets and frames) and decodes their frames for the dashboard. A packet
+(`DCB2`, at most 1,470 bytes, about 120 frames of 8 bytes) carries its number among the packets handed over, the number of its first frame among the frames received since boot, a time base and the frames with
 their offset in milliseconds; it leaves when full or 100 ms after its first frame. The recorder never waits for the
 key: a packet its queue (8 packets) cannot take is lost for the key alone. While the head unit uses the key
 (configured by a host and not suspended: `tu_key_in_use`, `firmware/components/tripcore/include/tripusb.h`) the board
 neither scans for a network nor uploads: the upload's internal RAM low must not overlap the dashboard. Status field
 `key` (sent only while no host uses the key, like any request to the NAS): `mounts` and `suspends` (USB events of this
 boot); `reads` of the record, `late` (intervals over
-500 ms between two reads) and `interval_max_ms`; `saves` of the probe to NVS and `save_max_ms`; `packets` received,
+500 ms between two reads) and `interval_max_ms`; `saves` of the probe (the dashboard's log read again) and `save_max_ms`; `packets` received,
 `lost_packets`, `queue_full`; `frames` decoded, `records` written, `formula_errors`, `selftest_bad` (formatting and
 reading cases that differ from the laptop's), `stack_free` (bytes of the decoding task's stack never used);
 `psram_free` and `psram_min` (PSRAM left now and at its lowest since boot, the key taking about 2.6 MB of it).
-
-The Waveshare board can serve the same key from buslink packets received over ESP-NOW
-(`medianav/waveshare/README.md`); the `medianav` setting below names it for a sender, this firmware ignores it.
 
 **Internal RAM report** (status field `heap`, `firmware/components/tripcore/include/tripheap.h`), in bytes:
 `internal_free` now; `internal_min`, lowest since boot; `largest`, largest free internal block now; `link_min`, lowest

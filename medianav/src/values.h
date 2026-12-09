@@ -62,7 +62,7 @@
     X(STEERING, "steering_angle", L"Steering", L"°", STATUS_OK)                                                        \
     X(LINK_FPS, "link_fps", L"CAN frames", L"/s", STATUS_OK)                                                           \
     X(LINK_AGE, "link_age_ms", L"Producer data age", L"ms", STATUS_OK)                                                 \
-    X(LINK_DROPS, "link_drops", L"Radio packets lost", L"", STATUS_OK)
+    X(LINK_DROPS, "link_drops", L"Packets lost", L"", STATUS_OK)
 
 #define VALUE_ID(id, key, label, unit, status) V_##id,
 enum { VALUE_LIST(VALUE_ID) VALUE_COUNT };

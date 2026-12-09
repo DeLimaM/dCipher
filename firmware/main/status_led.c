@@ -35,7 +35,7 @@ static void led_task(void *arg)
             .fault = atomic_load(&s_fault),
             .net = (tn_led_t)atomic_load(&s_net),
         };
-        tn_rgb_t c = tn_led_rgb(&status, t, BOARD_LED_RGB);
+        tn_rgb_t c = tn_led_rgb(&status, t);
         board_led_rgb(c.r, c.g, c.b);
         vTaskDelay(pdMS_TO_TICKS(LED_TICK_MS));
     }

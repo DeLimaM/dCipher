@@ -44,9 +44,6 @@
 #define SEND_PAUSE_MS 1000u /* nothing went out: pause before the next attempt */
 #define ARCHIVE_HTTP_TIMEOUT_MS 20000
 #define ARCHIVE_RETRY_MS 600000u /* archive refused by the NAS: no connection for it alone before this delay */
-/* Through the tunnel: 64 KB per upload, so that a slow mobile link (3.2 KB/s at least) fits in
- * ARCHIVE_HTTP_TIMEOUT_MS. */
-#define ARCHIVE_CHUNK_TAILNET 16u
 
 static EventGroupHandle_t s_wifi_events;
 #define WIFI_GOT_IP BIT0
@@ -231,11 +228,11 @@ static uint32_t archive_waiting(uint64_t t)
  * it received and the number of the next expected sector: the board marks them sent only after seeing them.
  * TN_ACK_REFUSED: the NAS answered without accepting, the link is not at fault. *sent: confirmed sectors.
  */
-static tn_ack_t archive_step(uint32_t max_sectors, uint32_t *sent)
+static tn_ack_t archive_step(uint32_t *sent)
 {
     *sent = 0;
     uint32_t card = 0, first = 0;
-    uint32_t n = archive_read_chunk(s_arc_chunk, max_sectors, &card, &first);
+    uint32_t n = archive_read_chunk(s_arc_chunk, ARCHIVE_CHUNK_SECTORS, &card, &first);
     if (n == 0) {
         return TN_ACK_OK;
     }
@@ -299,7 +296,7 @@ static tn_ack_t archive_step(uint32_t max_sectors, uint32_t *sent)
 /* True if the link held. A refusal from the NAS postpones the archive without counting as a link failure. */
 static bool archive_send(uint32_t *sent)
 {
-    tn_ack_t ack = archive_step(ARCHIVE_CHUNK_TAILNET, sent);
+    tn_ack_t ack = archive_step(sent);
     if (ack == TN_ACK_REFUSED) {
         s_arc_retry_at = am_now_ms() + ARCHIVE_RETRY_MS;
     }
