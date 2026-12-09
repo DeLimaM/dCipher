@@ -27,12 +27,12 @@
 #define FLASH_SUBTYPE 0x40
 
 typedef enum { ST_IDLE, ST_STARTING, ST_READY, ST_FAILED } state_t;
-/* microSD: not tried yet, mounted, no card answers, unreadable archive or failed card, no reader */
+/* microSD: not tried yet, mounted, no card answers, unreadable archive or failed card */
 typedef enum { SD_IDLE, SD_READY, SD_ABSENT, SD_FAILED } sd_state_t;
 typedef enum { STORE_NONE, STORE_SD, STORE_FLASH } store_t;
 
 static const char *const STATE_NAMES[] = {"idle", "starting", "ready", "failed"};
-static const char *const SD_NAMES[] = {"idle", "ready", "absent", "failed", "none"};
+static const char *const SD_NAMES[] = {"idle", "ready", "absent", "failed"};
 static const char *const STORE_NAMES[] = {"none", "sd", "flash"};
 
 typedef struct {

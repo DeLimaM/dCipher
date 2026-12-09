@@ -15,7 +15,8 @@
 
 #include "tcarchive.h"
 
-#define ARCHIVE_CHUNK_SECTORS 64u /* one upload: 256 KB */
+/* One upload: 64 KB, so that a slow mobile link (3.2 KB/s at least) fits in the upload's HTTP timeout (auto_net.c). */
+#define ARCHIVE_CHUNK_SECTORS 16u
 
 /* Standalone recorder: buffer pool and writer task. The storage is mounted by that task. */
 void archive_start(void);

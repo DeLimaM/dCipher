@@ -213,12 +213,12 @@ bool tn_parse_archive_ack(int http_status, const char *json, const char *sha256,
            parse_number(json, "\"next\":", &next) && next >= upto && next <= UINT32_MAX;
 }
 
-tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms, bool rgb)
+tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms)
 {
     static const tn_rgb_t off = {0, 0, 0}, red = {LED_LEVEL, 0, 0}, green = {0, LED_LEVEL, 0}, blue = {0, 0, LED_LEVEL},
-                          magenta = {LED_LEVEL, 0, LED_LEVEL}, white = {LED_LEVEL, LED_LEVEL, LED_LEVEL};
+                          magenta = {LED_LEVEL, 0, LED_LEVEL};
     if (s->bridge) {
-        return rgb ? blue : off;
+        return blue;
     }
     tn_rgb_t color = s->fault ? red : s->net == TN_LED_SYNCED ? green : magenta;
     bool on;
@@ -229,10 +229,7 @@ tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms, bool rgb)
     } else {
         on = s->capturing || now_ms % LED_IDLE_PERIOD_MS < LED_IDLE_ON_MS;
     }
-    if (!on) {
-        return off;
-    }
-    return rgb ? color : white;
+    return on ? color : off;
 }
 
 void tn_gone_init(tn_gone_t *g)

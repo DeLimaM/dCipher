@@ -408,7 +408,7 @@ USB.
 | Command | Response |
 |---|---|
 | `XI` | `XI firmware list storage waiting sectors overwritten errors`; storage `sd`, `flash` or `none` (nothing is kept); `list`: polling list version |
-| `XD` | WiCAN microSD (`firmware/microsd.md`): `XD ready detect MB card sectors next first_unsent overwritten reread new`, or `XD absent detect`, `XD failed detect`, `XD none` (no reader) |
+| `XD` | WiCAN microSD (`firmware/microsd.md`): `XD ready detect MB card sectors next first_unsent overwritten reread new`, or `XD absent detect`, `XD failed detect` |
 | `XT erase` | microSD capacity check, **erases the archive**: `XT ok positions 0 MB`, `XT bad positions fake MB` (-1: write refused) |
 | `XV`, `XS`, `XO` | WiCAN sleep (`firmware/sleep.md`) |
 | other | `XE unknown`; error: `XE reason` |
