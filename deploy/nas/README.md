@@ -24,7 +24,8 @@ trips or trips derived from the board's archive): ~230 to 320 MB (mostly the `.l
     ├── bus/           splitting of the archive into trips (`docs/sync.md`)
     ├── firmware/      dcipher.bin: signed image offered to the board over the air (`firmware/publish.sh`), optional
     └── status/        device.json (last status sent by the board), boots.jsonl (one line per board boot, reason
-                       included), heap.jsonl (internal RAM and CPU load of each status), clock.json (minute counter calibration)
+                       included), heap.jsonl (internal RAM, CPU load and upload outcome of each status), clock.json
+                       (minute counter calibration)
 ```
 
 Permissions: owner `apps` (568) 770, named ACL entry `truenas_admin` rwx, inherited. The dashboard mounts
@@ -37,7 +38,7 @@ system, `/tmp` in memory). Both run as 568 without any Linux capability (`cap_dr
 | Service | Listens on | Who reaches it |
 |---|---|---|
 | `dash` (dashboard) | `0.0.0.0:30130`; `--allow-from`: tailnet, LAN, the NAS, the reverse proxy's docker network; `--allowed-host`: the addresses and names listed in `compose.yaml` | through the NAS's Tailscale IP (filtered by ACLs), its local IP (LAN, no authentication) and nginx |
-| `ingest` (reception and sync) | `0.0.0.0:30131`; `--allow-from`: tailnet, LAN, the NAS; one token per client | the board, from a known Wi-Fi or over the tailnet; the laptop through the NAS's Tailscale IP (`dcipher sync`) |
+| `ingest` (reception and sync) | `0.0.0.0:30131`; `--allow-from`: tailnet, the NAS; one token per client | the board through its tunnel, from any known Wi-Fi or the hotspot; the laptop through the NAS's Tailscale IP (`dcipher sync`); never the LAN |
 
 Host network, like radarr/sonarr. Listens on every interface: startup does not depend on Tailscale. Served **from the
 NAS, on its Tailscale address** (no dedicated tailnet node or feature). No tailnet name (`*.ts.net`) in
@@ -77,7 +78,7 @@ That network is assigned by docker to the proxy app: recreating the app may chan
    are empty first):
    `rsync -a --chmod=D770,F660 --no-owner --no-group --exclude '*-wal' --exclude '*-shm' ~/.local/share/voiture-ecu/sessions/ nas:/mnt/apps/dCipher/data/sessions/`,
    then the `chown` from step 2.
-6. Checks: `curl http://<NAS local IP>:30131/api/health` from the LAN (200; 401 without a token on the other routes,
+6. Checks: `curl http://<NAS Tailscale IP>:30131/api/health` from the tailnet (200; 403 from the LAN; 401 without a token on the other routes,
    and with the board's token on `/api/sessions`), the dashboard from the tailnet and through nginx.
 7. Backup: cloudsync task of `data/` to the remote storage, encrypted, daily. The tokens (`config/`) are not backed
    up: they can be regenerated, then set on the board and in the laptop's `board.env` again.

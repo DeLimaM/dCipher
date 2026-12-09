@@ -300,6 +300,41 @@ def test_chaque_releve_de_memoire_garde_dans_l_historique(serveur, tmp_path):
     assert lignes[0]["ssid"] == "Martin’s iPhone"
     assert lignes[0]["cpu"] == envoi["cpu"]
     assert "frames" not in lignes[0] and lignes[0]["received"]
+    assert "unsent" not in lignes[0] and "last_error" not in lignes[0]
+
+
+def test_l_historique_garde_l_echec_d_envoi_qu_un_deuxieme_essai_efface(serveur, tmp_path):
+    """The upload outcome of each status is kept: a failure recovered by a second attempt stays readable."""
+    heap = {"internal_free": 90000, "internal_min": 80000}
+    echec = {
+        "boot": 9,
+        "uptime_ms": 300000,
+        "heap": heap,
+        "last_error": "archive: upload cut",
+        "archive_uploads_ok": 40,
+        "archive_uploads_failed": 1,
+        "archive_lost": 0,
+        "archive": {"state": "ready", "unsent": 5120, "next_seq": 9000},
+        "ota": {"pending": False, "offered": True, "rejected": "", "last": "offered"},
+    }
+    repris = {
+        **echec,
+        "uptime_ms": 420000,
+        "last_error": "",
+        "archive_uploads_ok": 80,
+        "archive": {"state": "ready", "unsent": 0},
+    }
+    for etat in (echec, repris, {**repris, "archive": "x"}):
+        assert call(serveur, "POST", "/api/device", json.dumps(etat).encode())[0] == 200
+    lignes = [json.loads(x) for x in (tmp_path / "data" / "status" / "heap.jsonl").read_text().splitlines()]
+    assert [(x["last_error"], x["archive_uploads_failed"], x.get("unsent")) for x in lignes] == [
+        ("archive: upload cut", 1, 5120),
+        ("", 1, 0),
+        ("", 1, None),
+    ]
+    assert lignes[0]["archive_uploads_ok"] == 40 and lignes[0]["archive_lost"] == 0
+    assert lignes[0]["ota"] == echec["ota"]
+    assert "archive" not in lignes[0]
 
 
 def test_historique_des_demarrages_malgre_un_etat_illisible(serveur, tmp_path):

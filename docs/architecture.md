@@ -139,7 +139,7 @@ Only `ingest` writes to `data/`. Procedure: [`deploy/nas/README.md`](../deploy/n
 ```mermaid
 flowchart LR
     subgraph CLIENTS["Clients"]
-        BOARD["ESP32 board<br/>home Wi-Fi or hotspot + tailnet"]
+        BOARD["ESP32 board<br/>known Wi-Fi or hotspot, always through its tunnel"]
         LAPTOP["Laptop<br/>dcipher sync"]
         USER["Browser"]
     end
@@ -167,7 +167,6 @@ flowchart LR
         CHECKT -->|no| R401
     end
 
-    BOARD --> LAN
     BOARD --> TS
     LAPTOP --> TS
     USER --> LAN
@@ -178,7 +177,8 @@ flowchart LR
 
 Both services share `core/web.py`: declarative routes, source address filter, `Host` filter, token scopes, JSON
 errors, ETag and gzip. `GET /api/health` is the only `ingest` route without a token: the board reads the time from it.
-The board's token opens the board's routes only, the laptop's token the sync routes only. The dashboard has no
+`ingest` accepts the tailnet and the NAS itself only: the board always comes through its tunnel. The board's token
+opens the board's routes only, the laptop's token the sync routes only. The dashboard has no
 authentication: the source address filter (tailnet, LAN, the NAS itself, the reverse proxy's docker network), the
 Tailscale ACLs and the host name filter (DNS rebinding) restrict access.
 

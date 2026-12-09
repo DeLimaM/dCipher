@@ -43,13 +43,14 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       PYTHONPATH: /src/src
-    # All interfaces, like dash: LAN and tailnet for the board, tailnet for the laptop sync. One token per
-    # client: ingest-token for the board, laptop-token for the sync.
+    # All interfaces, like dash, but only the tailnet and the NAS itself are accepted: the board always comes through
+    # its tunnel, the laptop sync through the NAS's Tailscale address. One token per client: ingest-token for the
+    # board, laptop-token for the sync.
     command: ["python", "-m", "dcipher.cli", "ingest", "--defs", "/src/definitions.yaml", "--root", "/data",
               "--token-file", "/run/config/ingest-token", "--laptop-token-file", "/run/config/laptop-token",
               "--board-config", "/run/config/board.env",
               "--host", "0.0.0.0", "--port", "30131",
-              "--allow-from", "100.64.0.0/10", "--allow-from", "192.168.1.0/24", "--allow-from", "127.0.0.1"]
+              "--allow-from", "100.64.0.0/10", "--allow-from", "127.0.0.1"]
     volumes:
       - /mnt/apps/dCipher/data:/data
       # The folder rather than each file: board.env may be missing (the board then keeps its own settings).
