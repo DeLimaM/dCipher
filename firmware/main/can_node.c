@@ -3,7 +3,7 @@
  * open and close, transmission pool, interrupts, error state.
  *
  * - at boot and in listen-only mode, the TWAI does not drive its TX pin: it is forced high (recessive) as a plain GPIO;
- * - transceiver in standby when the CAN is closed, if it has a standby pin;
+ * - transceiver in standby when the CAN is closed;
  * - no automatic recovery after bus-off: the host must close then reopen;
  * - every transmission goes through slcan_tx_allowed (read-only).
  */

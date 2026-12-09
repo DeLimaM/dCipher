@@ -5,8 +5,6 @@
 static const uint8_t MAGIC[4] = {'D', 'C', 'B', '1'};
 
 _Static_assert(BL_HEADER_SIZE + BL_MAX_FRAMES * BL_FRAME_MAX > BL_PACKET_MAX, "the count field never limits a packet");
-_Static_assert(BL_DWELL_MS > BL_PROBE_MS, "a channel is listened to for longer than the probe period");
-_Static_assert(BL_SILENCE_MS > BL_PROBE_MS && BL_SILENCE_MS > BL_FLUSH_MS, "silence outlasts the slowest sender");
 
 static void put32(uint8_t *p, uint32_t v)
 {
@@ -133,7 +131,7 @@ static void tx_begin(bl_tx_t *tx, uint32_t now_ms)
     bl_packet_begin(&tx->fill, tx->boot, 0, tx->frames, now_ms); /* numbered when sent */
 }
 
-/* The packet being filled is complete: it replaces the one waiting, which the radio did not take in time. */
+/* The packet being filled is complete: it replaces the one waiting, which was not taken in time. */
 static void tx_hand_over(bl_tx_t *tx, uint32_t now_ms)
 {
     if (tx->has_ready && bl_tx_present(tx, now_ms)) {
@@ -258,42 +256,4 @@ bool bl_rx_packet(bl_rx_t *rx, const uint8_t *buf, size_t len, uint32_t now_ms, 
 void bl_rx_unsync(bl_rx_t *rx)
 {
     rx->synced = false;
-}
-
-/* ---------------------------------------------------------------------------------- channel search (key) ---- */
-
-void bl_scan_init(bl_scan_t *s, uint32_t now_ms)
-{
-    memset(s, 0, sizeof(*s));
-    s->channel = BL_CHANNEL_FIRST;
-    s->since_ms = now_ms;
-}
-
-uint8_t bl_scan_tick(bl_scan_t *s, uint32_t now_ms, bool *lost)
-{
-    *lost = false;
-    if (s->locked) {
-        if (now_ms - s->heard_ms < BL_SILENCE_MS) {
-            return s->channel;
-        }
-        /* The WiCAN may still be there: the search starts with a full dwell on this channel. */
-        s->locked = false;
-        s->since_ms = now_ms;
-        s->searches++;
-        *lost = true;
-        return s->channel;
-    }
-    if (now_ms - s->since_ms >= BL_DWELL_MS) {
-        s->channel = s->channel == BL_CHANNEL_LAST ? (uint8_t)BL_CHANNEL_FIRST : (uint8_t)(s->channel + 1u);
-        s->since_ms = now_ms;
-        s->sweeps++;
-    }
-    return s->channel;
-}
-
-void bl_scan_heard(bl_scan_t *s, uint8_t channel, uint32_t now_ms)
-{
-    s->channel = channel;
-    s->locked = true;
-    s->heard_ms = now_ms;
 }

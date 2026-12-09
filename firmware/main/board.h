@@ -14,7 +14,6 @@
 #include "sdkconfig.h"
 
 #define BOARD_LED_RGB true /* RGB LED: tn_led_rgb colours */
-#define BOARD_NAME "wican-pro"
 #define BOARD_CAN_TX GPIO_NUM_2
 #define BOARD_CAN_RX GPIO_NUM_1
 /* 4-bit SDMMC microSD reader (wican-fw v4.52p hw_config.h): whole-bus archive (archive.c). */
@@ -36,14 +35,14 @@ void board_usb_bridge(void);
 void board_usb_key(void);
 /* TWAI TX GPIO taken back as a plain GPIO driven high (recessive): boot, listen-only, after closing. */
 void board_can_tx_recessive(void);
-/* Transceiver active (true) or in standby, with no effect on the line (false). Without a standby pin: nothing to do. */
+/* Transceiver active (true) or in standby, with no effect on the line (false). */
 void board_transceiver(bool active);
 /* Asleep, transceiver in standby: the TWAI RX pin taken back as a GPIO, which wakes the light sleep when the
  * transceiver flags bus activity (RXD low). Returns whether RXD is high, i.e. no activity flagged yet; armed only
  * then, and only if `enable`. */
 bool board_can_wake_arm(bool enable);
 void board_led_init(void);
-/* Levels from 0 to 255. Single-colour LED: on as soon as one level is not zero. */
+/* Levels from 0 to 255. */
 void board_led_rgb(uint8_t r, uint8_t g, uint8_t b);
 
 /* Sleep, after wican-fw v4.52p. */

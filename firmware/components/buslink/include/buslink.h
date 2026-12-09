@@ -1,23 +1,22 @@
 /*
- * The raw bus over ESP-NOW, from the WiCAN to the MediaNav key, in plain C (also built on the host): the packet format,
- * the sender's state (WiCAN) and the receiver's (key), the key's channel search.
+ * The raw bus from the WiCAN's recorder to the MediaNav key it serves, in plain C (also built on the host): the packet
+ * format, the sender's state (recorder) and the receiver's (key).
  *
- * The WiCAN sends every frame it receives, unfiltered and undecoded, to the key alone (unicast, encrypted with the
- * peer's local master key). The radio acknowledges each packet at the MAC level: an acknowledgement proves the key is
- * listening on this channel, not that it decrypted the packet. While the key acknowledges (bl_tx_present), the WiCAN
- * streams every packet, with a probe when nothing else left for BL_PROBE_MS (a silent bus), and does not look for a
- * Wi-Fi network; otherwise it only sends a probe every BL_PROBE_MS, which leaves the radio to the upload to the NAS.
+ * The sender packs every frame the board receives, unfiltered and undecoded. Its caller tells whether each packet
+ * reached the key (bl_tx_result; the WiCAN hands them over in the same chip, always reached). While the key took a
+ * packet less than BL_PRESENT_MS ago (bl_tx_present), every packet goes, with a probe when nothing else left for
+ * BL_PROBE_MS (a silent bus); otherwise only a probe every BL_PROBE_MS.
  *
  * Packet, little endian, at most BL_PACKET_MAX bytes:
  *   "DCB1"                 magic
  *   boot      u32          the WiCAN's boot id: a new value is a restart, not a loss
- *   seq       u32          number among the packets sent since that boot, probes included: a gap is a radio loss
+ *   seq       u32          number among the packets sent since that boot, probes included: a gap is a lost packet
  *   first     u32          number of the first frame, counted since that boot over every frame the WiCAN received:
- *                          a gap is a loss, on the radio or in the WiCAN (packet not sent in time); in a probe, the
+ *                          a gap is a loss between the two (packet not taken in time); in a probe, the
  *                          number of the next frame the key will get
  *   base_ms   u32          the WiCAN's uptime at the first frame (at the packet's start when it has none)
  *   count     u8           frames that follow; 0: a probe
- *   channel   u8           the WiCAN's channel when sending: a packet may also be heard on a neighbouring channel
+ *   channel   u8           the sender's radio channel; 0 from the WiCAN, which has no radio link to the key
  *   then per frame:
  *   offset_ms u16          since base_ms
  *   id_dlc    u16          standard identifier (11 bits) << 4 | data length (0 to 8)
@@ -41,9 +40,6 @@
 /* Sender: the key is present while it acknowledged a packet less than BL_PRESENT_MS ago. */
 #define BL_PRESENT_MS 5000u
 #define BL_PROBE_MS 250u
-/* Receiver: each channel is listened to longer than the probe period, so that a sweep cannot miss the WiCAN. */
-#define BL_DWELL_MS 400u
-#define BL_SILENCE_MS 1000u /* locked on a channel: search again after this long without a packet */
 #define BL_CHANNEL_FIRST 1u
 #define BL_CHANNEL_LAST 13u
 
@@ -96,16 +92,16 @@ typedef struct {
     uint32_t seq;    /* number of the next packet sent */
     uint32_t frames; /* frames received since boot: number of the next one */
     bl_packet_t fill;
-    bl_packet_t ready; /* full or due, waiting for the radio */
+    bl_packet_t ready; /* full or due, waiting to be taken (bl_tx_take) */
     bool has_ready;
     bool heard;    /* the key acknowledged at least once */
     uint32_t heard_ms;
     bool took; /* bl_tx_take gave a packet at least once */
     uint32_t took_ms;
-    /* Counters sent with the board status. */
+    /* Counters of the sender. */
     uint32_t sent;    /* packets acknowledged by the key, probes included */
     uint32_t failed;  /* packets the key did not acknowledge */
-    uint32_t dropped; /* frames lost while the key was present: the radio was still busy with the packet before */
+    uint32_t dropped; /* frames lost while the key was present: the packet before was not taken yet */
 } bl_tx_t;
 
 void bl_tx_init(bl_tx_t *tx, uint32_t boot, uint32_t now_ms);
@@ -145,20 +141,3 @@ void bl_rx_init(bl_rx_t *rx);
 bool bl_rx_packet(bl_rx_t *rx, const uint8_t *buf, size_t len, uint32_t now_ms, bool saved, bl_header_t *h);
 /* The link was lost (channel search started again): the next packet resynchronises without counting a loss. */
 void bl_rx_unsync(bl_rx_t *rx);
-
-/* ---------------------------------------------------------------------------------- channel search (key) ---- */
-
-typedef struct {
-    uint8_t channel;
-    bool locked;
-    uint32_t since_ms;  /* on this channel since */
-    uint32_t heard_ms;  /* last packet */
-    uint32_t sweeps;    /* channel changes while searching */
-    uint32_t searches;  /* searches started after losing a locked channel */
-} bl_scan_t;
-
-void bl_scan_init(bl_scan_t *s, uint32_t now_ms);
-/* The channel to be on now. `lost` is set when a locked channel just went silent (the receiver must resynchronise). */
-uint8_t bl_scan_tick(bl_scan_t *s, uint32_t now_ms, bool *lost);
-/* A valid packet, sent on `channel` (the WiCAN's, given by the packet: it may be heard on a neighbouring one). */
-void bl_scan_heard(bl_scan_t *s, uint8_t channel, uint32_t now_ms);

@@ -233,36 +233,6 @@ static void test_receiver(void)
     CHECK(rx.lost_frames == 7 && rx.lost_packets == 3 && rx.restarts == 1 && rx.gap_max_ms == 310);
 }
 
-static void test_scan(void)
-{
-    bl_scan_t s;
-    bool lost;
-    bl_scan_init(&s, 0);
-    CHECK(bl_scan_tick(&s, BL_DWELL_MS - 1, &lost) == BL_CHANNEL_FIRST && !lost);
-    CHECK(bl_scan_tick(&s, BL_DWELL_MS, &lost) == 2 && s.sweeps == 1);
-    /* A full sweep comes back to the first channel. */
-    uint32_t t = BL_DWELL_MS;
-    for (unsigned c = 3; c <= BL_CHANNEL_LAST; c++) {
-        t += BL_DWELL_MS;
-        CHECK(bl_scan_tick(&s, t, &lost) == c);
-    }
-    t += BL_DWELL_MS;
-    CHECK(bl_scan_tick(&s, t, &lost) == BL_CHANNEL_FIRST);
-
-    /* A packet heard on channel 13, just before the search moved on: the channel it came in on is locked. */
-    bl_scan_heard(&s, BL_CHANNEL_LAST, t + 10);
-    CHECK(s.locked && s.channel == BL_CHANNEL_LAST);
-    /* A packet locks the channel until a silence of BL_SILENCE_MS. */
-    bl_scan_heard(&s, BL_CHANNEL_FIRST, t + 10);
-    CHECK(bl_scan_tick(&s, t + 10 + BL_SILENCE_MS - 1, &lost) == BL_CHANNEL_FIRST && !lost);
-    CHECK(bl_scan_tick(&s, t + 10 + BL_SILENCE_MS - 1 + BL_DWELL_MS, &lost) == BL_CHANNEL_FIRST && lost);
-    CHECK(s.searches == 1 && !s.locked);
-    /* The search starts with a full dwell on the channel that went silent. */
-    uint32_t from = t + 10 + BL_SILENCE_MS - 1 + BL_DWELL_MS;
-    CHECK(bl_scan_tick(&s, from + BL_DWELL_MS - 1, &lost) == BL_CHANNEL_FIRST && !lost);
-    CHECK(bl_scan_tick(&s, from + BL_DWELL_MS, &lost) == 2);
-}
-
 /* The sender feeding the receiver: probes until the key answers, then ~1 300 frames/s for 10 s, one packet in flight
  * every 5 ms at most. Nothing lost, nothing out of order, every frame received once. */
 static void test_end_to_end(void)
@@ -296,7 +266,7 @@ static void test_end_to_end(void)
     }
     CHECK(rx.stale == 0 && rx.lost_packets == 0 && rx.lost_frames == 0 && tx.dropped == 0 && rx.bad == 0);
     CHECK(received > 0 && rx.next_frame == tx.frames - tx.fill.count - (tx.has_ready ? tx.ready.count : 0u));
-    CHECK(offered == tx.frames && rx.gap_max_ms <= BL_PROBE_MS + 5u && rx.gap_max_ms < BL_SILENCE_MS);
+    CHECK(offered == tx.frames && rx.gap_max_ms <= BL_PROBE_MS + 5u);
     CHECK(bl_tx_present(&tx, 9999) && rx.probes > 10);
 }
 
@@ -307,7 +277,6 @@ int main(void)
     test_malformed();
     test_sender();
     test_receiver();
-    test_scan();
     test_end_to_end();
     printf("test_buslink: %d checks, %d failures\n", checks, failures);
     return failures != 0;

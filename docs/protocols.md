@@ -556,7 +556,7 @@ content keyed with the ingest token (it shows on the dashboard):
 | `WIFI_SSID` / `WIFI_PASS`, `WIFI_SSID_1` to `_3` / `WIFI_PASS_n` | known networks added after the provisioned ones, four in all; a provisioned name is never replaced |
 | `HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL` (all four or none) | replace the provisioned hotspot and Tailscale settings |
 | `POLL` | `0` turns polling off; `1` keeps it only if the provisioning allowed it: the NAS never turns transmission on |
-| `MEDIANAV_MAC`, `MEDIANAV_SECRET` (both or none) | the Waveshare key, for a sender of the raw bus over ESP-NOW (ignored by this firmware, which serves the key itself): the key's station MAC (`aa:bb:cc:dd:ee:ff`) and 32 bytes in hexadecimal, ESP-NOW's primary master key then the key's local master key, the same secret as the key's image (`medianav/waveshare/key.sh`) |
+| `MEDIANAV_MAC`, `MEDIANAV_SECRET` (both or none) | a MediaNav key reached over ESP-NOW, used by no image of this repository (the firmware serves the key itself and ignores it): the key's station MAC (`aa:bb:cc:dd:ee:ff`) and 32 bytes in hexadecimal, ESP-NOW's primary master key then the key's local master key |
 | `INGEST_URL`, `INGEST_TOKEN`, `BENCH`; `SYNC_URL`, `SYNC_TOKEN` | ignored: provisioning only, so a mistake on the NAS cannot cut the board off from it; laptop only |
 
 Unknown keys, a key given twice, a lone SSID or password, an SSID over 32 bytes, a password outside 8 to 64 bytes, a
@@ -564,12 +564,12 @@ Unknown keys, a key given twice, a lone SSID or password, an SSID over 32 bytes,
 The whitelist, the bit rate and the polling bounds stay compiled into the firmware: no setting reaches them. The
 response holds the Wi-Fi passwords, the Tailscale key and the MediaNav secret: served only behind the token, no JSON
 form, never logged.
-It travels inside the WireGuard tunnel, over a known Wi-Fi as over the hotspot; in plain HTTP only on a board without
-Tailscale settings, which reaches the NAS directly at its provisioned address.
+It travels inside the WireGuard tunnel, over a known Wi-Fi as over the hotspot: a board without Tailscale settings
+never connects.
 
 Text form, read by `tcfg_parse` (`firmware/components/tripcore/include/tripconf.h`); strings in hexadecimal (an SSID
-or a password may hold spaces or any byte), the Waveshare key's radio as `medianav <MAC> <secret>` in hexadecimal
-(ignored by the current firmware, as any unknown line), `end` gives
+or a password may hold spaces or any byte), `MEDIANAV_MAC` and `MEDIANAV_SECRET` as `medianav <MAC> <secret>` in
+hexadecimal (ignored by the firmware, as any unknown line), `end` gives
 the number of `wifi` lines:
 
 ```
@@ -647,9 +647,6 @@ boot); `reads` of the record, `late` (intervals over
 `lost_packets`, `queue_full`; `frames` decoded, `records` written, `formula_errors`, `selftest_bad` (formatting and
 reading cases that differ from the laptop's), `stack_free` (bytes of the decoding task's stack never used);
 `psram_free` and `psram_min` (PSRAM left now and at its lowest since boot, the key taking about 2.6 MB of it).
-
-The Waveshare board can serve the same key from buslink packets received over ESP-NOW
-(`medianav/waveshare/README.md`); the `medianav` setting below names it for a sender, this firmware ignores it.
 
 **Internal RAM report** (status field `heap`, `firmware/components/tripcore/include/tripheap.h`), in bytes:
 `internal_free` now; `internal_min`, lowest since boot; `largest`, largest free internal block now; `link_min`, lowest

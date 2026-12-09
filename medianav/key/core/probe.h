@@ -6,7 +6,7 @@
  * - USB events: mount, unmount, suspend, resume.
  * - The dashboard's log (ULC2_recovery.log), as the unit left it in the overlay: its "seq" and "read:" lines.
  * - The board's own saves to flash, which stall the key: an interval that spans one is counted apart.
- * - The raw bus received from the WiCAN over ESP-NOW (firmware/components/buslink): a snapshot of the receiver's
+ * - The raw bus handed over by the board's recorder (firmware/components/buslink): a snapshot of the receiver's
  *   counters, given by the board.
  * - The values served (keylive.h): decoded from that bus or the demo drive, and the self-test of the decoding run at
  *   power on (its speed, and the C library's number formatting checked against Python's).
@@ -29,7 +29,7 @@
 /* Intervals between reads: up to 150, 250, 500, 1000 ms, and longer. */
 #define PROBE_BUCKETS 5
 
-/* The link with the WiCAN, as the board's receiver counts it (buslink.h: bl_rx_t, bl_scan_t). */
+/* The link with the WiCAN, as the board's receiver counts it (buslink.h: bl_rx_t). */
 typedef struct {
     uint8_t mac[6]; /* the key's station MAC: the WiCAN sends to it */
     uint8_t channel;

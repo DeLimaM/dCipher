@@ -10,8 +10,7 @@ The code is one ESP-IDF component (`key`, this folder) and plain C cores (`core/
 board's firmware gives it the raw bus as packets of the buslink format (`key_bus_deliver`) and starts it
 (`key_usb_start`). The WiCAN serves the key itself (`../../firmware/main/medianav_key.c`): its recorder hands the
 packets straight over, and the laptop asks it for the slcan bridge with a vendor request the key passes on
-(`../../firmware/standalone.md`, "Bridge or recorder"). The Waveshare board can serve it too, the packets coming over
-ESP-NOW (`../waveshare/README.md`).
+(`../../firmware/standalone.md`, "Bridge or recorder").
 
 ## Key disk (`core/`)
 

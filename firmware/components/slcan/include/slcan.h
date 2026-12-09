@@ -17,10 +17,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 #define SLCAN_BITRATE 500000u
 /* "T" + 8 id + 1 dlc + 16 data + 4 timestamp = 30, + margin */
 #define SLCAN_MAX_LINE 32
@@ -110,7 +106,3 @@ bool slcan_tx_allowed(const slcan_frame_t *f);
  */
 #define SLCAN_TX_MAX_ATTEMPTS 16u
 bool slcan_tx_retry_allowed(uint8_t attempts);
-
-#ifdef __cplusplus
-}
-#endif

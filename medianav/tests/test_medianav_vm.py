@@ -1000,7 +1000,7 @@ KEY = VM.parent / "key"
 
 @pytest.fixture(scope="module", params=["writable", "read-only", "full"])
 def keydisk_dash(request, tmp_path_factory):
-    """Boots with the key disk of the Waveshare board (key/core) served over NBD by keydisk_host, dash.exe
+    """Boots with the key disk of the board (key/core) served over NBD by keydisk_host, dash.exe
     as its program and the board's demo record changing ten times a second. Writable: the dashboard's log is copied
     out of the overlay after each write, runs until the log has three `seq` lines (a line every 50 records). Read
     only: the export is write protected, runs 30 s. Full: an overlay of one sector, so CE's writes fail from the
