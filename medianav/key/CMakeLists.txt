@@ -14,7 +14,7 @@ idf_component_register(SRCS "key_usb.c" "key_bus.c" "usb_descriptors.c" "core/ke
                             "core/keylive.c"
                        INCLUDE_DIRS "." "core"
                        REQUIRES buslink livecore
-                       PRIV_REQUIRES tinyusb esp_timer esp_hw_support heap freertos log nvs_flash
+                       PRIV_REQUIRES tinyusb esp_timer esp_hw_support heap freertos log
                        EMBED_FILES "${embedded}"
                        # The descriptor and mass storage callbacks are only referenced from TinyUSB, linked after.
                        WHOLE_ARCHIVE)
@@ -22,10 +22,3 @@ idf_component_register(SRCS "key_usb.c" "key_bus.c" "usb_descriptors.c" "core/ke
 # TinyUSB reads tusb_config.h from this folder.
 idf_component_get_property(tusb_lib tinyusb COMPONENT_LIB)
 target_include_directories(${tusb_lib} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-if(NOT DEFINED KEY_READ_ONLY)
-    set(KEY_READ_ONLY 0)
-endif()
-if(NOT DEFINED KEY_DEMO)
-    set(KEY_DEMO 0)
-endif()
-target_compile_definitions(${COMPONENT_LIB} PRIVATE KEY_READ_ONLY=${KEY_READ_ONLY} KEY_DEMO=${KEY_DEMO})

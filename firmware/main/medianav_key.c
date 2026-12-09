@@ -37,8 +37,7 @@ bool medianav_key_start(void)
         am_note_error("no memory for the MediaNav key");
         return false;
     }
-    /* Sessions of the probe not kept: the NVS holds the board's settings, and the status carries the counters. */
-    static const key_usb_config config = {.session_only = true, .vendor = vendor, .vendor_done = vendor_done};
+    static const key_usb_config config = {.vendor = vendor, .vendor_done = vendor_done};
     if (!key_usb_start(&config)) {
         am_note_error("MediaNav key unavailable");
         return false; /* the USB-Serial-JTAG's pulls stay held low: nothing appears on the USB */
