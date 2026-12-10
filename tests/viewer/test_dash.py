@@ -9,6 +9,7 @@ import re
 import sqlite3
 import threading
 import time
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -30,13 +31,15 @@ from dcipher.viewer.distributions import (
     profile_from_bins,
     speed_profile,
 )
-from dcipher.viewer.measures import RATE_SIGNAL
+from dcipher.viewer.measures import COUNTER_L100_SIGNAL, RATE_SIGNAL
 from dcipher.viewer.sessions import SessionStore
 from dcipher.viewer.timeseries import (
     HOLD_CAP_SECONDS,
+    CounterFlow,
     CounterRate,
     bins_quantile,
     cap_for,
+    counter_series,
     counter_total,
     downsample,
     hold_column,
@@ -194,6 +197,72 @@ def test_taux_du_compteur_passe_a_zero_en_coupure_et_ignore_la_remise_a_zero():
     assert remise[-1][1] < 2.0
 
 
+def test_taux_du_compteur_sur_2_s_date_au_milieu_de_la_fenetre():
+    rate = CounterRate()
+    out = []
+    for i in range(51):  # one count every 0.1 s for 5 s: 10 counts/s
+        out += rate.feed(i * 0.1, float(i % 256))
+    assert out[0][0] == pytest.approx(0.25) and out[0][1] == pytest.approx(10.0)  # first half window: 0.5 s
+    assert out[-1][0] == pytest.approx(3.5) and out[-1][1] == pytest.approx(10.0)  # window 2.5 to 4.5 s
+    assert len(out) == 5 and all(a[0] < b[0] for a, b in pairwise(out))  # one point a second, in time order
+
+
+def test_taux_du_compteur_reste_dans_l_ordre_apres_une_coupure():
+    rate = CounterRate()
+    out = []
+    for t, v in ((0.0, 0.0), (0.5, 5.0), (1.0, 10.0), (6.0, 11.0), (6.6, 17.0), (7.6, 27.0)):
+        out += rate.feed(t, v)
+    temps = [t for t, _ in out]
+    assert temps == sorted(temps)
+    assert (2.0, 0.0) in out and (5.9, 0.0) in out
+    assert out[-1] == (pytest.approx(5.9 + 1.7 / 2), pytest.approx(17 / 1.7))  # window restarted at the cut-off
+
+
+def test_conso_du_compteur_rapportee_a_la_vitesse_moyenne_de_la_fenetre():
+    flow = CounterFlow()
+    out = []
+    for i in range(31):
+        t = i * 0.1
+        assert flow.feed(t, "speed_can", 40.0 if t < 1.5 else 60.0) == []
+        assert flow.feed(t, "rpm_can", 900.0) == []
+        out += flow.feed(t, "fuel_counter", float(i))
+    taux = [(t, v) for sig, t, v in out if sig == RATE_SIGNAL]
+    conso = [(t, v) for sig, t, v in out if sig == COUNTER_L100_SIGNAL]
+    assert len(taux) == len(conso) == 3
+    # 10 counts/s = 2.88 L/h; the last point, at 1.5 s, covers 0.5 to 2.5 s: 10 speeds at 40 km/h, 11 at 60.
+    assert conso[-1][0] == pytest.approx(1.5)
+    assert conso[-1][1] == pytest.approx(2.88 * 100 / ((10 * 40 + 11 * 60) / 21))
+
+
+def test_pas_de_conso_du_compteur_a_l_arret_ni_sans_vitesse():
+    a_l_arret = CounterFlow()
+    sans_vitesse = CounterFlow()
+    out_arret, out_sans = [], []
+    for i in range(31):
+        a_l_arret.feed(i * 0.1, "speed_can", 3.0)
+        out_arret += a_l_arret.feed(i * 0.1, "fuel_counter", float(i))
+        out_sans += sans_vitesse.feed(i * 0.1, "fuel_counter", float(i))
+    for out in (out_arret, out_sans):
+        assert {sig for sig, _, _ in out} == {RATE_SIGNAL}
+
+
+def test_la_vitesse_trop_ancienne_est_oubliee():
+    flow = CounterFlow()
+    flow.feed(0.0, "speed_can", 50.0)
+    flow.feed(40.0, "speed_can", 50.0)
+    flow.feed(40.0, "fuel_counter", 0.0)
+    out = flow.feed(41.0, "fuel_counter", 10.0)
+    assert [sig for sig, _, _ in out] == [RATE_SIGNAL, COUNTER_L100_SIGNAL]
+
+
+def test_series_calculees_d_un_trajet():
+    rows = [(i * 0.1, "speed_can", 50.0) for i in range(31)] + [(i * 0.1, "fuel_counter", float(i)) for i in range(31)]
+    series = counter_series(sorted(rows))
+    assert set(series) == {RATE_SIGNAL, COUNTER_L100_SIGNAL}
+    assert series[COUNTER_L100_SIGNAL][1][-1] == pytest.approx(2.88 * 100 / 50)
+    assert counter_series([(0.0, "rpm_can", 800.0)]) == {}
+
+
 def test_total_du_compteur_gere_le_modulo_et_la_remise_a_zero():
     assert counter_total([250.0, 255.0, 3.0]) == 9.0
     assert counter_total([100.0, 0.0, 2.0]) == 2.0
@@ -241,8 +310,9 @@ def test_indicateurs_du_trajet():
     assert k["distance_km"] == pytest.approx(0.5)
     assert k["avg_speed_moving"] == pytest.approx(36.0)
     assert k["cut_s"] == 10
-    assert k["fuel_calc_l"] == pytest.approx(0.06)
-    assert k["l100_calc"] == pytest.approx(12.0)
+    # The 66A counter wins over the injected quantity (0.06 L): 120 counts of 0.080 mL.
+    assert k["fuel_source"] == "counter" and k["fuel_calc_l"] == pytest.approx(0.0096)
+    assert k["l100_calc"] == pytest.approx(1.92)
     assert k["trip_km_delta"] == 0.0  # 1 Hz grid: the measure at t = 60 s falls outside the span
     assert k["eco_share"] == 1.0
     assert k["counter_counts"] == 120.0
@@ -294,13 +364,20 @@ def test_actions_sans_contacteurs():
         assert compute_kpis(series_of(rows), T0, T0 + 10)["stops"] == attendu
 
 
+def test_carburant_de_la_quantite_injectee_sans_le_compteur():
+    sans_compteur = [r for r in TRAJET if r[1] != "fuel_counter"]
+    k = compute_kpis(series_of(sans_compteur), T0, T0 + 60, frozenset({"eco_mode", "pedal_pct"}))
+    assert k["fuel_source"] == "injection" and k["fuel_calc_l"] == pytest.approx(0.06)
+    assert k["l100_calc"] == pytest.approx(12.0) and k["counter_counts"] is None
+
+
 def test_carburant_du_compteur_si_la_quantite_n_est_pas_lue():
     rows = [(float(t), "speed_can", 36.0) for t in range(0, 101)] + [
         (float(t), "fuel_counter", t * 2.0) for t in range(0, 101)
     ]
     k = compute_kpis(series_of(rows), T0, T0 + 100, frozenset({"fuel_counter"}))
-    assert k["fuel_source"] == "counter" and k["fuel_calc_l"] == pytest.approx(200 * 0.081 / 1000)
-    assert k["l100_calc"] == pytest.approx(100 * 0.0162 / 1.0)
+    assert k["fuel_source"] == "counter" and k["fuel_calc_l"] == pytest.approx(200 * 0.080 / 1000)
+    assert k["l100_calc"] == pytest.approx(100 * 0.016 / 1.0)
 
 
 def test_resume_de_trajet_dans_la_liste(tmp_path, defs):
@@ -324,6 +401,31 @@ def test_resume_de_trajet_dans_la_liste(tmp_path, defs):
     assert arret["kind"] == "stopped" and arret["eco"] == "normal" and arret["l100"] is None
     vide = magasin.find("20261107T120000Z")
     assert vide["kind"] == "empty" and vide["eco"] is None and vide["coolant_start"] is None
+
+
+def test_resume_de_trajet_tire_du_compteur_avant_la_quantite_injectee(tmp_path, defs):
+    route = [(float(t), "speed_can", 72.0) for t in range(0, 61)]
+    route += [(float(t), "fuel_inj_lh", 7.2) for t in range(0, 61)]
+    route += [(float(t), "fuel_counter", float(t * 2 % 256)) for t in range(0, 61)]
+    session(tmp_path / "20261107T100000Z.sqlite", defs, route)
+    trajet = SessionStore(tmp_path, defs).find("20261107T100000Z")
+    assert trajet["l100"] == pytest.approx(100 * 120 * 0.080 / 1000 / 1.2)
+
+
+def test_conso_du_compteur_dans_les_series_et_le_catalogue(tmp_path, defs):
+    rows = [(i * 0.1, "speed_can", 50.0) for i in range(31)] + [(i * 0.1, "fuel_counter", float(i)) for i in range(31)]
+    session(tmp_path / "20261107T100000Z.sqlite", defs, rows)
+    magasin = SessionStore(tmp_path, defs)
+    info = magasin.find("20261107T100000Z")
+    series = magasin.load_series(info)
+    assert series[COUNTER_L100_SIGNAL][1][-1] == pytest.approx(2.88 * 100 / 50)
+    catalogue = magasin.session_data(info)["catalog"]
+    assert catalogue[COUNTER_L100_SIGNAL]["unit"] == "L/100km" and catalogue[COUNTER_L100_SIGNAL]["status"] == ""
+
+
+def test_la_conso_instantanee_et_le_debit_viennent_du_compteur_d_abord():
+    assert measures.MEASURE_BY_ID["fuel_l100"]["sources"][0]["s"] == COUNTER_L100_SIGNAL
+    assert measures.MEASURE_BY_ID["fuel_lh"]["sources"][0]["s"] == RATE_SIGNAL
 
 
 def test_indicateurs_sans_donnees():
@@ -379,6 +481,7 @@ DIFFUSE = [
     *[(float(t), "fuel_counter", float(t * 2 % 256)) for t in range(0, 121)],
     (0.0, "eco_mode", 2.0),
 ]
+SANS_COMPTEUR = [r for r in TRAJET if r[1] != "fuel_counter"]
 CHANGES_A = frozenset({"eco_mode", "pedal_pct", "trip_km", "trip_fuel_l", "fuel_counter"})
 CHANGES_B = frozenset({"rpm_can", "speed_can", "torque_can", "fuel_counter", "eco_mode"})
 
@@ -386,7 +489,8 @@ CHANGES_B = frozenset({"rpm_can", "speed_can", "torque_can", "fuel_counter", "ec
 def deux_trajets():
     b = {name: ([t + 1000 for t in ts], vs) for name, (ts, vs) in series_of(DIFFUSE).items()}
     return [
-        ({"id": "A", "t0": T0, "started": "a"}, trip_totals(series_of(TRAJET), CHANGES_A, T0, T0 + 60)),
+        # A without its 66A counter: its fuel comes from the injected quantity.
+        ({"id": "A", "t0": T0, "started": "a"}, trip_totals(series_of(SANS_COMPTEUR), CHANGES_A, T0, T0 + 60)),
         ({"id": "B", "t0": T0 + 1000, "started": "b"}, trip_totals(b, CHANGES_B, T0 + 1000, T0 + 1120)),
     ]
 
@@ -398,7 +502,7 @@ def test_cumul_des_indicateurs_de_deux_trajets():
     assert k["distance_km"] == pytest.approx(0.5 + 2.4)
     assert k["avg_speed_moving"] == pytest.approx(2.9 / (170 / 3600))
     # Fuel: injected quantity for A (0.06 L), 240 counts of 66A for B.
-    assert k["fuel_l"] == pytest.approx(0.06 + 240 * 0.081 / 1000)
+    assert k["fuel_l"] == pytest.approx(0.06 + 240 * 0.080 / 1000)
     assert k["fuel_sources"] == {"injection": 1, "counter": 1} and k["fuel_km"] == pytest.approx(2.9)
     assert k["l100"] == pytest.approx(100 * k["fuel_l"] / 2.9)
     assert k["eco_share"] == pytest.approx(60 / 180)  # time-weighted: 60 s in eco out of 180
@@ -590,7 +694,7 @@ def test_chaque_signal_a_sa_place_dans_l_interface(defs):
     tous = {x.name for x in (*defs.signals, *defs.derived, *defs.broadcast)}
     sources = {src["s"] for m in measures.MEASURES for src in m["sources"]}
     assert tous - sources - measures.DIAGNOSTIC_ONLY == set()
-    assert tous >= measures.DIAGNOSTIC_ONLY and (sources - {RATE_SIGNAL}) <= tous
+    assert tous >= measures.DIAGNOSTIC_ONLY and (sources - measures.COMPUTED_SIGNALS) <= tous
 
 
 def test_chaque_mesure_a_un_type_connu_et_une_echelle_valide():
@@ -709,7 +813,7 @@ def test_22bd_n_est_plus_interroge(defs):
 
 def test_debit_du_compteur_converti_en_litres_par_heure():
     source = next(s for s in measures.MEASURE_BY_ID["fuel_lh"]["sources"] if s["s"] == RATE_SIGNAL)
-    assert source["k"] == pytest.approx(0.2916)
+    assert source["k"] == pytest.approx(0.288)
 
 
 def test_une_mesure_prend_sa_premiere_source_presente():

@@ -33,11 +33,22 @@ from .distributions import (
     speed_profile,
 )
 from .measures import (
+    COUNTER_L100_LABEL,
+    COUNTER_L100_SIGNAL,
+    COUNTER_ML_PER_COUNT,
     RATE_LABEL,
     RATE_SIGNAL,
     VALID_RAW,
 )
-from .timeseries import HOLD_CAP_SECONDS, CounterRate, downsample, measure_column, measure_rows, on_change_names
+from .timeseries import (
+    HOLD_CAP_SECONDS,
+    counter_series,
+    counter_total,
+    downsample,
+    measure_column,
+    measure_rows,
+    on_change_names,
+)
 from .tripcache import TripCache
 
 LIVE_STALE_SECONDS = 20.0  # not written for this long: interrupted session, not live
@@ -105,7 +116,11 @@ def _integral(db: sqlite3.Connection, signal: str) -> tuple[float | None, float 
 def _trip_summary(db: sqlite3.Connection) -> dict[str, Any]:
     """What is needed to recognise a trip in a long list, without loading its measures."""
     distance, top_speed = _integral(db, "speed_can")
-    fuel, _ = _integral(db, "fuel_inj_lh")
+    # The 66A counter first, as in the trip's statistics; the injected quantity for trips without it.
+    counts = counter_total(
+        [v for (v,) in db.execute("SELECT value FROM sample WHERE signal = 'fuel_counter' ORDER BY ts")]
+    )
+    fuel = counts * COUNTER_ML_PER_COUNT / 1000 if counts else _integral(db, "fuel_inj_lh")[0]
     distance = distance or 0.0
     modes = {row[0] for row in db.execute("SELECT DISTINCT value FROM sample WHERE signal = 'eco_mode'")}
     first = db.execute(  # 0x5DA sends 0xFF (215 °C) at key-on: the first real reading
@@ -270,6 +285,7 @@ class SessionStore:
             for name, label, unit, source in db.execute("SELECT name, label, unit, source FROM signal")
         }
         catalog[RATE_SIGNAL] = dict(RATE_LABEL)
+        catalog[COUNTER_L100_SIGNAL] = dict(COUNTER_L100_LABEL)
         statuses = self.statuses() if statuses is None else statuses
         for name, entry in catalog.items():
             entry["status"] = statuses.get(name, "")
@@ -294,6 +310,7 @@ class SessionStore:
 
     def _read_series(self, info: dict[str, Any]) -> dict[str, tuple[list[float], list[float]]]:
         series: dict[str, tuple[list[float], list[float]]] = {}
+        flow_rows: list[tuple[float, str, float]] = []
         with open_readonly(self.path_of(info)) as db:
             for name, ts, value in db.execute("SELECT signal, ts, value FROM sample ORDER BY ts"):
                 entry = series.get(name)
@@ -301,16 +318,9 @@ class SessionStore:
                     entry = series[name] = ([], [])
                 entry[0].append(ts)
                 entry[1].append(value)
-        if "fuel_counter" in series:
-            rate = CounterRate()
-            out_t: list[float] = []
-            out_v: list[float] = []
-            for ts, value in zip(*series["fuel_counter"], strict=True):
-                for t, v in rate.feed(ts, value):
-                    out_t.append(t)
-                    out_v.append(v)
-            if out_t:
-                series[RATE_SIGNAL] = (out_t, out_v)
+                if name in ("fuel_counter", "speed_can"):
+                    flow_rows.append((ts, name, value))
+        series.update(counter_series(flow_rows))
         return series
 
     def session_data(self, info: dict[str, Any], limit: int = MAX_POINTS_PER_SIGNAL) -> dict[str, Any]:

@@ -11,13 +11,28 @@ KW_TO_METRIC_HP = 1.35962
 RATE_SIGNAL = "fuel_rate_cps"
 
 
-COUNTER_ML_PER_COUNT = 0.081  # 66A, calibrated on the trip_fuel_l ticks
+COUNTER_L100_SIGNAL = "fuel_counter_l100"
+
+
+# Computed by the dashboard from the 66A counter: in no definition, and left out of the board's decoding table.
+COMPUTED_SIGNALS = frozenset({RATE_SIGNAL, COUNTER_L100_SIGNAL})
+
+
+COUNTER_ML_PER_COUNT = 0.080  # 66A FuelConsumption: 80 mm³ per count in Renault's CAN list
 
 
 COUNTER_LH_PER_CPS = COUNTER_ML_PER_COUNT * 3.6
 
 
 RATE_LABEL = {"name": RATE_SIGNAL, "label": "Fuel counter rate", "unit": "counts/s", "source": "computed"}
+
+
+COUNTER_L100_LABEL = {
+    "name": COUNTER_L100_SIGNAL,
+    "label": "Consumption from the fuel counter",
+    "unit": "L/100km",
+    "source": "computed",
+}
 
 
 SWITCH_VALUES = (1, 2)  # Renault two-bit switch: 1 = no, 2 = yes
@@ -357,7 +372,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "unit": "L/h",
         "digits": 1,
         "range": (0, 20),
-        "sources": [{"s": "fuel_inj_lh"}, {"s": RATE_SIGNAL, "k": COUNTER_LH_PER_CPS}, {"s": "fuel_rate"}],
+        "sources": [{"s": RATE_SIGNAL, "k": COUNTER_LH_PER_CPS}, {"s": "fuel_inj_lh"}, {"s": "fuel_rate"}],
     },
     {
         "id": "fuel_l100",
@@ -370,7 +385,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "digits": 1,
         "range": (0, 20),
         "clip": True,
-        "sources": [{"s": "fuel_inj_l100"}, {"s": "fuel_l100"}],
+        "sources": [{"s": COUNTER_L100_SIGNAL}, {"s": "fuel_inj_l100"}, {"s": "fuel_l100"}],
     },
     {
         "id": "fuel_qty",

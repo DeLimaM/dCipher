@@ -24,7 +24,7 @@ from dcipher.core.livetable import (
     rpn,
 )
 from dcipher.viewer.livekeys import KEYS, RAW_DIGITS, dashboard_outputs
-from dcipher.viewer.measures import MEASURE_BY_ID, scaled, source_series
+from dcipher.viewer.measures import COMPUTED_SIGNALS, MEASURE_BY_ID, scaled, source_series
 
 ROOT = Path(__file__).resolve().parents[2]
 LIVECORE = ROOT / "firmware" / "components" / "livecore"
@@ -402,3 +402,11 @@ def test_format_value():
     assert format_value(-1.25, 1) == "-1.2"
     assert format_value(123456789012.0, 0) is None
     assert format_value(12345678901.0, 0) == "12345678901"
+
+
+def test_the_board_table_leaves_out_the_dashboard_computed_sources():
+    """The fuel counter's rate and consumption are computed by the NAS dashboard only: the board has no such signal."""
+    outputs = {o.key: o for o in dashboard_outputs()}
+    assert [s.signal for s in outputs["fuel_l100"].sources] == ["fuel_inj_l100", "fuel_l100"]
+    used = {s.signal for o in outputs.values() for s in o.sources}
+    assert not used & COMPUTED_SIGNALS
