@@ -22,7 +22,7 @@ from .distributions import (
     histogram,
     profile_from_bins,
 )
-from .measures import COUNTER_ML_PER_COUNT, MEASURE_BY_ID, MEASURES, scaled, source_series
+from .measures import COUNTER_ML_PER_COUNT, MEASURE_BY_ID, MEASURES, RATE_SIGNAL, scaled, source_series
 from .timeseries import (
     bins_quantile,
     cap_for,
@@ -122,18 +122,21 @@ def _stops(speed: list[float | None], rpm: list[float | None]) -> tuple[int, int
     return stops, longest
 
 
-def _in_cut(r: float | None, q: float | None, lo: float | None) -> bool:
-    """Fuel cut-off: engine driven above idle with nothing injected (or no load when the quantity is not read)."""
+def _in_cut(r: float | None, rate: float | None, q: float | None, lo: float | None) -> bool:
+    """Fuel cut-off: engine driven above idle with nothing injected: the fuel counter still, or else no injected
+    quantity (older trips that polled it), or else no load."""
     if r is None or r < CUT_MIN_RPM:
         return False
+    if rate is not None:
+        return rate <= 0
     if q is not None:
         return q <= 0
     return lo is not None and lo <= 1
 
 
-def _phase(s: float | None, r: float | None, q: float | None, lo: float | None) -> str:
+def _phase(s: float | None, r: float | None, rate: float | None, q: float | None, lo: float | None) -> str:
     """What the car does during one second: the order of the tests is the priority."""
-    if _in_cut(r, q, lo):
+    if _in_cut(r, rate, q, lo):
         return "cut"
     if s is not None and s >= MOVING_KMH:
         return "moving"
@@ -156,10 +159,10 @@ def phase_runs(
 
     speed = col("speed_can")
     rpm = col("rpm_can")
-    qty, load = col("fuel_qty_mg"), col("load")
+    rate, qty, load = col(RATE_SIGNAL), col("fuel_qty_mg"), col("load")
     runs: list[list[Any]] = []
     for k in range(n):
-        phase = _phase(speed[k], rpm[k], qty[k], load[k])
+        phase = _phase(speed[k], rpm[k], rate[k], qty[k], load[k])
         if runs and runs[-1][2] == phase:
             runs[-1][1] += 1
         else:
@@ -193,7 +196,8 @@ def compute_kpis(
     known_inj = [v for v in inj if v is not None]
     fuel_calc = sum(known_inj) / 3600 if known_inj else None
 
-    cut = sum(1 for k in range(n) if _in_cut(rpm[k], qty[k], load[k]))
+    rate = col(RATE_SIGNAL)
+    cut = sum(1 for k in range(n) if _in_cut(rpm[k], rate[k], qty[k], load[k]))
     stops, longest_idle = _stops(speed, rpm)
     if "clutch_full" in series:
         ts, vs = series["clutch_full"]

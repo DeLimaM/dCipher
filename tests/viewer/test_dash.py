@@ -440,6 +440,15 @@ def test_coupure_detectee_par_la_quantite_si_disponible():
     assert compute_kpis(series_of(rows), T0, T0 + 10)["cut_s"] == 5
 
 
+def test_coupure_detectee_par_le_compteur_avant_la_quantite():
+    """The fuel counter's rate first: still counter, cut-off, whatever the polled quantity of an older trip says."""
+    rows = [(float(t), "rpm_can", 1500.0) for t in range(10)] + [(float(t), "fuel_qty_mg", 8.0) for t in range(10)]
+    rows += [(float(t), "fuel_rate_cps", 0.0 if t < 3 else 5.0) for t in range(10)]
+    assert compute_kpis(series_of(rows), T0, T0 + 10)["cut_s"] == 3
+    phases = phase_runs(series_of(rows), T0, T0 + 10)
+    assert phases[0] == [0, 3, "cut"]
+
+
 def test_paires_ponderees_par_le_temps():
     paires, vues = weighted_pairs([0.0, 10.0, 50.0], [1.0, 2.0, 3.0], 5.0, 60.0, cap=30.0)
     # 1 held from 5 to 10; 2 held 30 s at most; 3 from 50 to the end of the span.
@@ -694,7 +703,7 @@ def test_chaque_signal_a_sa_place_dans_l_interface(defs):
     tous = {x.name for x in (*defs.signals, *defs.derived, *defs.broadcast)}
     sources = {src["s"] for m in measures.MEASURES for src in m["sources"]}
     assert tous - sources - measures.DIAGNOSTIC_ONLY == set()
-    assert tous >= measures.DIAGNOSTIC_ONLY and (sources - measures.COMPUTED_SIGNALS) <= tous
+    assert tous >= measures.DIAGNOSTIC_ONLY and (sources - {measures.RATE_SIGNAL, measures.COUNTER_L100_SIGNAL}) <= tous
 
 
 def test_chaque_mesure_a_un_type_connu_et_une_echelle_valide():
