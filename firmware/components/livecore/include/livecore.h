@@ -9,7 +9,10 @@
  *   - derived signals recomputed, in table order, when one of their triggers was just decoded and all their inputs
  *     have a value;
  *   - formulas evaluated with Python's types: integers stay integers until a division or a float constant, `//` and
- *     `%` round towards minus infinity, bit operations refuse a float.
+ *     `%` round towards minus infinity, bit operations refuse a float;
+ *   - one counter flow at most (livetable.py, `LiveFlow`): a counter's steps over a sliding window made into a rate,
+ *     and that rate over the mean speed of the same span; with no change for `gap` seconds the rate drops to 0 on the
+ *     next frame. A quantity per distance with no value (too slow, no speed) is NaN: its source then gives way.
  * Multi-frame answers are not reassembled: none of the polled signals needs one.
  * A shown value follows the NAS catalogue (viewer/measures.py): each source keeps its last raw value that passes its
  * filter (`valid`: the only raw values kept, `skip`: raw values dropped, as if not received); the first source that
@@ -23,6 +26,8 @@
  *   sig <name> <service 01|22> <ident> <bytes> <rpn>
  *   bc <name> <can id> <bytes> <min period s> <rpn>
  *   der <name> <triggers> <index>... <rpn>
+ *   rate <name> <counter index> <modulo> <max step> <window s> <min span s> <emit every s> <gap s> <restart s>
+ *   per <name> <rate index> <speed index> <factor> <scale> <min speed>
  *   out <key> <digits> <cap|-> <sources> (<index> <factor> <offset> <nvalid> <raw>... <nskip> <raw>...)...
  *   end <number of out lines>
  * <rpn>: the formula in postfix form, tokens separated by spaces: A-H (data bytes), #<index> (a signal's value),
@@ -54,8 +59,10 @@
 #define LIVE_VERSION_SIZE 24u
 #define LIVE_VALUE_CHARS 11u /* VALUE_CHARS of the dashboard's values file */
 #define LIVE_PACKET_MAX 1470u /* ESP_NOW_MAX_DATA_LEN_V2 */
+#define LIVE_FLOW_RING 64u  /* counter steps and speed samples a flow keeps (FLOW_RING of livetable.py) */
+#define LIVE_NO_SIGNAL 0xFFFFu
 
-typedef enum { LIVE_SIG, LIVE_BC, LIVE_DER } live_kind_t;
+typedef enum { LIVE_SIG, LIVE_BC, LIVE_DER, LIVE_RATE, LIVE_PER } live_kind_t;
 
 typedef struct {
     uint8_t op;
@@ -109,6 +116,12 @@ typedef struct {
     bool konst_int[LIVE_MAX_CONSTS];
     live_output_t out[LIVE_MAX_OUTPUTS];
     bool watched[LIVE_MAX_SIGNALS]; /* a source of some output */
+    /* the counter flow: its rate and per signals (LIVE_NO_SIGNAL: none), inputs and constants */
+    struct {
+        uint16_t rate, per, counter, speed;
+        double modulo, max_step, window, min_span, emit_every, gap, restart;
+        double factor, scale, min_speed;
+    } flow;
     /* broadcast signals by CAN identifier: sorted (identifier, signal) pairs, table order kept within an identifier */
     uint16_t nbc;
     uint16_t bc_id[LIVE_MAX_SIGNALS];
@@ -123,6 +136,14 @@ typedef struct {
     /* per output source: last raw value that passed its filter */
     double kept[LIVE_MAX_OUTPUTS][LIVE_MAX_SOURCES];
     bool has_kept[LIVE_MAX_OUTPUTS][LIVE_MAX_SOURCES];
+    /* the counter flow: last counter value, start of its span, counter steps and speed samples (oldest first) */
+    struct {
+        bool started, emitted, in_gap;
+        double prev_ts, prev_value, since, last_emit;
+        double step_ts[LIVE_FLOW_RING], step[LIVE_FLOW_RING];
+        double speed_ts[LIVE_FLOW_RING], speed[LIVE_FLOW_RING];
+        uint8_t step_first, nsteps, speed_first, nspeeds;
+    } flow;
     /* signals decoded by the last live_frame call, in the NAS decoder's sample order */
     uint16_t nupdated;
     uint16_t updated[2u * LIVE_MAX_SIGNALS];

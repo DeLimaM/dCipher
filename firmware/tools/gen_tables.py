@@ -74,14 +74,14 @@ def render(defs_path: Path = DEFS) -> str:
 def render_live(defs_path: Path = DEFS) -> str:
     _import_core()
     from dcipher.core.definitions import load  # noqa: PLC0415
-    from dcipher.core.livetable import live_table, live_table_text  # noqa: PLC0415
-    from dcipher.viewer.livekeys import dashboard_outputs  # noqa: PLC0415
+    from dcipher.core.livetable import live_table_text  # noqa: PLC0415
+    from dcipher.viewer.livekeys import dashboard_table  # noqa: PLC0415
 
     comment = (
         "Fallback decoding table, in the format served by the NAS (GET /api/decode?format=text):",
         "the board uses it as long as it has not received one.",
     )
-    text = live_table_text(live_table(load(defs_path), dashboard_outputs()))
+    text = live_table_text(dashboard_table(load(defs_path)))
     return _string_macro("definitions.yaml and viewer/measures.py", comment, "LIVE_TABLE_DEFAULT", text)
 
 
@@ -179,8 +179,8 @@ def format_cases() -> tuple[list[tuple[float, int]], list[str]]:
 
     _import_core()
     from dcipher.core.definitions import load  # noqa: PLC0415
-    from dcipher.core.livetable import live_table, live_table_text  # noqa: PLC0415
-    from dcipher.viewer.livekeys import dashboard_outputs  # noqa: PLC0415
+    from dcipher.core.livetable import live_table_text  # noqa: PLC0415
+    from dcipher.viewer.livekeys import dashboard_table  # noqa: PLC0415
 
     rnd = random.Random(7)
     values: list[tuple[float, int]] = []
@@ -199,7 +199,7 @@ def format_cases() -> tuple[list[tuple[float, int]], list[str]]:
         values += [(value, rnd.randrange(FORMAT_DIGITS + 1)), (float(f"{value:.3g}"), rnd.randrange(FORMAT_DIGITS + 1))]
         value = rnd.randrange(-(10**6), 10**6) / 2 ** rnd.randrange(1, 12)  # exact in binary: ties when cut
         values.append((value, rnd.randrange(FORMAT_DIGITS + 1)))
-    table = live_table_text(live_table(load(DEFS), dashboard_outputs()))
+    table = live_table_text(dashboard_table(load(DEFS)))
     number = re.compile(r"^-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$")
     numbers = sorted({w for line in table.splitlines() for w in line.split()[1:] if number.match(w)})
     numbers += ["0.1", "0.2", "0.3", "1e-7", "1.7976931348623157e308", "2.2250738585072014e-308", "4.9e-324", "-0"]

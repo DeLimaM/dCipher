@@ -3,25 +3,47 @@
 Each key of `dash.exe` is shown as a measure of the catalogue (`measures.py`): its sources in order, their factors,
 offsets, `valid` and `skip` values, its decimals and its cap, so that the board shows what the NAS dashboard shows.
 A few keys have no measure and show a raw signal. The keys stay those of `values.h`; a test checks the two lists.
+A source that needs a signal not polled (`poll: false`) is left out: it would never have a value. The fuel
+counter rate and the consumption it gives are computed by the board as the dashboard computes them (`DASHBOARD_FLOW`).
 """
 
 from __future__ import annotations
 
-from ..core.livetable import Output, Source
-from .measures import COMPUTED_SIGNALS, MEASURE_BY_ID
+from typing import Any
+
+from ..core.definitions import Definitions
+from ..core.livetable import Flow, Output, Source, live_table, needed
+from .measures import COUNTER_L100_SIGNAL, COUNTER_LH_PER_CPS, MEASURE_BY_ID, RATE_SIGNAL
+from .timeseries import COUNTER_MAX_STEP, COUNTER_MODULO, CounterFlow, CounterRate
+
+DASHBOARD_FLOW = Flow(
+    rate=RATE_SIGNAL,
+    per=COUNTER_L100_SIGNAL,
+    counter="fuel_counter",
+    speed="speed_can",
+    modulo=COUNTER_MODULO,
+    max_step=COUNTER_MAX_STEP,
+    window=CounterRate.WINDOW,
+    min_span=CounterRate.MIN_SPAN,
+    emit_every=CounterRate.EMIT_EVERY,
+    gap=CounterRate.GAP,
+    restart=CounterRate.RESTART,
+    factor=COUNTER_LH_PER_CPS,
+    scale=100,
+    min_speed=CounterFlow.MIN_KMH,
+)
 
 # Dashboard key → catalogue measure, in the order of VALUE_LIST; the link_* values come from the sender, not from the
-# table. None: the raw signal of the same name, with the decimals of RAW_DIGITS (none by default), for keys no
+# table. None: the raw signal of the same name, without decimals, for keys no
 # measure carries as the dashboard labels
-# them (`regen_ok` is diagnostic only; the `brake` measure is the pressure brought to %, the page shows it raw; the
-# `fuel_lh` measure starts with a counter rate the table does not compute).
+# them (`regen_ok` is diagnostic only; the `brake` measure is the pressure brought to %, the page shows it raw).
 KEYS: dict[str, str | None] = {
     "fuel_l100": "fuel_l100",
     "boost_rel_bar": "boost",
     "boost_sp_rel_bar": "boost_sp",
     "power_kw": "power",
     "torque_can": "torque",
-    "fuel_inj_lh": None,
+    "fuel_inj_lh": "fuel_lh",
     "coolant_can": "coolant",
     "speed_can": "speed",
     "intake_temp": "intake",
@@ -44,12 +66,15 @@ KEYS: dict[str, str | None] = {
 }
 
 
-# Decimals of a raw signal, when not 0.
-RAW_DIGITS: dict[str, int] = {"fuel_inj_lh": 1}
+def _unpolled(defs: Definitions) -> set[str]:
+    """Signals that would never have a value on the board: those not polled, and what is computed from them."""
+    dead = {sig.name for sig in defs.signals if not sig.poll}
+    return {name for name in {d.name for d in defs.derived} | dead if needed(defs, [name], DASHBOARD_FLOW) & dead}
 
 
-def measure_output(key: str, measure: dict) -> Output:
-    """A catalogue measure as a dashboard value under `key`."""
+def measure_output(key: str, measure: dict, defs: Definitions) -> Output:
+    """A catalogue measure as a dashboard value under `key`, without the sources the board never receives."""
+    dead = _unpolled(defs)
     sources = tuple(
         Source(
             src["s"],
@@ -59,16 +84,19 @@ def measure_output(key: str, measure: dict) -> Output:
             skip=tuple(src.get("skip", ())),
         )
         for src in measure["sources"]
-        if src["s"] not in COMPUTED_SIGNALS  # the dashboard's own, from the 66A counter: the board has no such signal
+        if src["s"] not in dead
     )
     return Output(key, measure["digits"], sources, measure.get("cap"))
 
 
-def dashboard_outputs() -> list[Output]:
+def dashboard_outputs(defs: Definitions) -> list[Output]:
     """The board's outputs, in the order of the dashboard's keys."""
     return [
-        Output(key, RAW_DIGITS.get(key, 0), (Source(key),))
-        if measure is None
-        else measure_output(key, MEASURE_BY_ID[measure])
+        Output(key, 0, (Source(key),)) if measure is None else measure_output(key, MEASURE_BY_ID[measure], defs)
         for key, measure in KEYS.items()
     ]
+
+
+def dashboard_table(defs: Definitions) -> dict[str, Any]:
+    """The board's decoding table for the dashboard (`core/livetable.py`)."""
+    return live_table(defs, dashboard_outputs(defs), DASHBOARD_FLOW)

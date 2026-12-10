@@ -13,6 +13,7 @@ signals:
   - {name: coolant, obd_pid: 0x05, bytes: 1, formula: "A-40", period: 1.0}
   - {name: absent, obd_pid: 0x0A, bytes: 1, formula: "A", period: 1.0}
   - {name: inj, uds_did: 0x2001, bytes: 2, formula: "A", period: 1.0}
+  - {name: retired, obd_pid: 0x0D, bytes: 1, formula: "A", period: 1.0, poll: false}
 """)
 
 
@@ -87,7 +88,8 @@ def test_identify_and_schedule():
     assert client.times[first_poll] - client.times[first_poll - 1] >= 0.1 - 1e-9  # paced transition
     assert [e.detail for e in events if e.kind == "unsupported_signal"] == ["absent (PID 0A)"]
     rpm, coolant, inj = (stats.per_signal[n] for n in ("rpm", "coolant", "inj"))
-    assert "absent" not in stats.per_signal
+    assert "absent" not in stats.per_signal and "retired" not in stats.per_signal  # poll: false, never asked
+    assert b"\x01\x0d" not in client.sent
     # 10 s: 5 + 1 + 1 = 7 req/s requested, below the ceiling of 10 req/s (0.1 s min)
     assert 48 <= rpm.requests <= 51 and 9 <= coolant.requests <= 11 and 9 <= inj.requests <= 11
     assert rpm.misses == 0

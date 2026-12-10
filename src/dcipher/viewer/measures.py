@@ -14,10 +14,6 @@ RATE_SIGNAL = "fuel_rate_cps"
 COUNTER_L100_SIGNAL = "fuel_counter_l100"
 
 
-# Computed by the dashboard from the 66A counter: in no definition, and left out of the board's decoding table.
-COMPUTED_SIGNALS = frozenset({RATE_SIGNAL, COUNTER_L100_SIGNAL})
-
-
 COUNTER_ML_PER_COUNT = 0.080  # 66A FuelConsumption: 80 mm³ per count in Renault's CAN list
 
 

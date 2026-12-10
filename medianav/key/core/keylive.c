@@ -96,7 +96,7 @@ static uint32_t made_up_frame(const live_table_t *t, uint32_t *x, uint8_t data[8
         data[2] = (uint8_t)(sig->ident >> 8);
         data[3] = (uint8_t)sig->ident;
     } else {
-        data[0] = 5; /* 0x41 <PID> A B C D; a derived signal's draw makes an answer to its first byte as PID */
+        data[0] = 5; /* 0x41 <PID> A B C D; a computed signal's draw makes an answer to its first byte as PID */
         data[1] = 0x41;
         data[2] = (uint8_t)sig->ident;
     }

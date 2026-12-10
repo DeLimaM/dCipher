@@ -12,8 +12,11 @@ import pytest
 
 from dcipher.core.definitions import parse
 from dcipher.core.livetable import (
+    FLOW_RING,
     KEY_SIZE,
     MAX_OUTPUTS,
+    Flow,
+    LiveFlow,
     LiveReference,
     LiveTableError,
     Output,
@@ -23,8 +26,9 @@ from dcipher.core.livetable import (
     live_table_text,
     rpn,
 )
-from dcipher.viewer.livekeys import KEYS, RAW_DIGITS, dashboard_outputs
-from dcipher.viewer.measures import COMPUTED_SIGNALS, MEASURE_BY_ID, scaled, source_series
+from dcipher.viewer.livekeys import DASHBOARD_FLOW, KEYS, dashboard_outputs, dashboard_table
+from dcipher.viewer.measures import COUNTER_L100_SIGNAL, MEASURE_BY_ID, RATE_SIGNAL, scaled, source_series
+from dcipher.viewer.timeseries import CounterFlow
 
 ROOT = Path(__file__).resolve().parents[2]
 LIVECORE = ROOT / "firmware" / "components" / "livecore"
@@ -69,11 +73,11 @@ def run_c(program, tmp_path, table_text, commands):
     return blocks[:-1]
 
 
-def replay_both(program, tmp_path, defs, outputs, frames, packet_every=50):
+def replay_both(program, tmp_path, defs, outputs, frames, packet_every=50, flow=None):
     """Feeds `frames` (ts, id, data) to the C core and to LiveReference; returns the number of samples compared."""
-    table = live_table(defs, outputs)
+    table = live_table(defs, outputs, flow)
     in_table = {s["name"] for s in table["signals"]}
-    ref = LiveReference(defs, outputs)
+    ref = LiveReference(defs, outputs, flow)
     commands, expected = [], []
     for i, (ts, can_id, data) in enumerate(frames):
         commands.append(f"f {ts.hex()} {can_id:X} {data.hex()}\n")
@@ -178,14 +182,11 @@ def test_filters_offsets_and_caps_against_the_nas_decoder(replay, tmp_path, defs
 def test_the_dashboard_table_is_the_catalogue(replay, tmp_path, defs):
     """The board's outputs give, frame after frame, what the catalogue gives: last sample each source keeps
     (`source_series`), first source that has one, `scaled`; and the C core agrees."""
-    outputs = dashboard_outputs()
-    needed = {s["name"] for s in live_table(defs, outputs)["signals"]}
+    outputs = dashboard_outputs(defs)
+    needed = {s["name"] for s in dashboard_table(defs)["signals"]}
     frames = random_frames(defs, needed, seed=3, count=6000)
-    ref, last = LiveReference(defs, outputs), {}
-    entries = [
-        (key, MEASURE_BY_ID[m] if m else {"digits": RAW_DIGITS.get(key, 0), "sources": [{"s": key}]})
-        for key, m in KEYS.items()
-    ]
+    ref, last = LiveReference(defs, outputs, DASHBOARD_FLOW), {}
+    entries = [(key, MEASURE_BY_ID[m] if m else {"digits": 0, "sources": [{"s": key}]}) for key, m in KEYS.items()]
     checked = 0
     for i, (ts, can_id, data) in enumerate(frames):
         for name, value in ref.frame(ts, can_id, data):
@@ -205,14 +206,14 @@ def test_the_dashboard_table_is_the_catalogue(replay, tmp_path, defs):
             assert ref.shown() == want
             checked += len(want)
     assert checked > 10000
-    replay_both(replay, tmp_path, defs, outputs, frames, packet_every=5)
+    replay_both(replay, tmp_path, defs, outputs, frames, packet_every=5, flow=DASHBOARD_FLOW)
 
 
-def test_dashboard_keys_are_those_of_values_h():
+def test_dashboard_keys_are_those_of_values_h(defs):
     header = (ROOT / "medianav" / "src" / "values.h").read_text()
     keys = re.findall(r'X\(\w+, "(\w+)"', header)
     assert [k for k in keys if not k.startswith("link_")] == list(KEYS)
-    assert [o.key for o in dashboard_outputs()] == list(KEYS)
+    assert [o.key for o in dashboard_outputs(defs)] == list(KEYS)
 
 
 ODD = """
@@ -404,9 +405,152 @@ def test_format_value():
     assert format_value(12345678901.0, 0) == "12345678901"
 
 
-def test_the_board_table_leaves_out_the_dashboard_computed_sources():
-    """The fuel counter's rate and consumption are computed by the NAS dashboard only: the board has no such signal."""
-    outputs = {o.key: o for o in dashboard_outputs()}
-    assert [s.signal for s in outputs["fuel_l100"].sources] == ["fuel_inj_l100", "fuel_l100"]
-    used = {s.signal for o in outputs.values() for s in o.sources}
-    assert not used & COMPUTED_SIGNALS
+def test_the_board_reads_no_signal_that_is_no_longer_polled(defs):
+    """The board computes the fuel counter's flow as the dashboard does; a source that needs a request not sent
+    (`poll: false`) is left out, so that no shown value hangs on one."""
+    outputs = {o.key: o for o in dashboard_outputs(defs)}
+    assert [s.signal for s in outputs["fuel_l100"].sources] == [COUNTER_L100_SIGNAL]
+    assert [s.signal for s in outputs["fuel_inj_lh"].sources] == [RATE_SIGNAL]
+    assert [s.signal for s in outputs["battery"].sources] == ["battery_bcm"]
+    table = dashboard_table(defs)
+    dead = {s.name for s in defs.signals if not s.poll}
+    assert dead == {"fuel_rate", "battery", "fuel_qty_mg"}
+    assert not {s["name"] for s in table["signals"]} & dead
+    assert [s["kind"] for s in table["signals"][-2:]] == ["rate", "per"]
+
+
+FLOW_DEFS = """
+broadcast:
+  - {name: speed, can_id: 0x354, bytes: 1, formula: "A * 0.1", min_period: 0.035}
+  - {name: count, can_id: 0x66A, bytes: 1, formula: "A"}
+  - {name: other, can_id: 0x100, bytes: 1, formula: "A"}
+"""
+FLOW = Flow("rate", "per", "count", "speed", 256, 64, 2.0, 0.5, 1.0, 2.0, 0.1, 0.288, 100, 5.0)
+
+
+def flow_frames(seed, count=8000):
+    """Speed and counter frames with the cases of a trip: steady counting, wraps, resets, bursts that fill the rings,
+    still counters (fuel cut-off, then the gap), slow speeds, and other frames that move time on."""
+    rnd = random.Random(seed)
+    ts, counter, speed, frames = 50.0, 0, 120, []
+    for _ in range(count):
+        mode = rnd.random()
+        if mode < 0.02:
+            ts += rnd.choice((2.5, 3.0, 0.9))  # a pause: the counter stays still
+            frames.append((ts, 0x100, bytes([rnd.randrange(256)])))
+            continue
+        ts += rnd.choice((0.0, 0.005, 0.01, 0.04, 0.1, 0.1, 0.1))
+        if mode < 0.45:
+            speed = max(0, min(255, speed + rnd.choice((-9, -1, 0, 1, 1, 9))))
+            if rnd.random() < 0.05:
+                speed = rnd.choice((0, 30, 50, 60))  # tenths of km/h: about the 5 km/h limit
+            frames.append((ts, 0x354, bytes([speed])))
+        elif mode < 0.97:
+            counter = (counter + rnd.choice((0, 1, 1, 2, 3, 200 if rnd.random() < 0.01 else 1))) % 256
+            frames.append((ts, 0x66A, bytes([counter])))
+        else:
+            for _ in range(70):  # a burst: more steps and speeds than the rings hold
+                ts += 0.001
+                counter = (counter + 1) % 256
+                speed = (speed + 1) % 256
+                frames += [(ts, 0x66A, bytes([counter])), (ts + 0.036, 0x354, bytes([speed]))]
+            ts += 0.04
+    return frames
+
+
+def test_counter_flow_against_the_reference(replay, tmp_path):
+    """Rate and consumption of a counter flow: the C core and LiveFlow agree bit for bit, a consumption with no value
+    (NaN) included, and the shown value gives way to `--` on the dashboard."""
+    defs = parse(BASE + FLOW_DEFS)
+    outputs = [
+        Output("lh", 1, (Source("rate", 0.288),)),
+        Output("l100", 1, (Source("per"),)),
+        Output("speed", 0, (Source("speed"),)),
+    ]
+    total = 0
+    for seed in range(4):
+        total += replay_both(replay, tmp_path, defs, outputs, flow_frames(seed), packet_every=3, flow=FLOW)
+    assert total > 20000
+
+
+def test_live_flow_cases():
+    f = LiveFlow(FLOW)
+    assert f.feed(0.0, [("speed", 50.0), ("count", 0)]) == []
+    assert f.feed(0.1, [("count", 1)]) == []  # span 0.1 s: too short
+    assert f.feed(0.5, [("count", 5)]) == [("rate", 10.0), ("per", 10.0 * 0.288 * 100 / 50.0)]
+    assert f.feed(0.6, [("count", 6)]) == []  # emitted less than a second ago
+    assert f.feed(1.5, [("count", 200)]) == [("rate", 6 / 1.5), ("per", 6 / 1.5 * 0.288 * 100 / 50.0)]  # a reset
+    assert f.feed(3.4, [("other", 1)]) == []
+    rate, per = f.feed(3.6, [("other", 1)])  # still for 2 s, no recent speed: rate 0, no consumption
+    assert rate == ("rate", 0.0) and per[0] == "per" and math.isnan(per[1])
+    g = LiveFlow(FLOW)
+    g.feed(0.0, [("speed", 50.0), ("count", 0)])
+    out = g.feed(2.1, [("speed", 50.0)])
+    assert out[0] == ("rate", 0.0) and out[1] == ("per", 0.0)  # still for 2 s at 50 km/h: fuel cut off
+    assert g.feed(2.2, []) == []  # once per gap
+    assert g.feed(2.3, [("count", 1)]) == []  # a new span, 0.1 s old
+    slow = LiveFlow(FLOW)
+    slow.feed(0.0, [("speed", 4.0), ("count", 0)])
+    rate, per = slow.feed(0.5, [("count", 2)])
+    assert rate == ("rate", 4.0) and per[0] == "per" and math.isnan(per[1])
+    assert FLOW_RING == 64
+
+
+def test_live_flow_is_the_dashboard_flow_once_the_window_is_full():
+    """The NAS dashboard dates a point at the middle of its window and averages the speed around it; the board gives
+    the same rate at the end of the window, and the same consumption once the window spans its full length."""
+    rnd = random.Random(11)
+    ts, counter, rows = 0.0, 0, []
+    for _ in range(60000):
+        ts += 0.01
+        hundredths = round(ts * 100)
+        if hundredths % 10 == 0:
+            if rnd.random() < 0.003:
+                ts += 3.0  # fuel cut-off: the counter stays still
+            step = rnd.choice((0, 1, 2, 3))
+            if step:  # broadcast signals are sampled on change
+                counter = (counter + step) % 256
+                rows.append((round(ts, 2), "fuel_counter", counter))
+        elif hundredths % 4 == 1:
+            rows.append((round(ts, 2), "speed_can", 30 + 20 * math.sin(ts / 7)))
+    nas, live = CounterFlow(), LiveFlow(DASHBOARD_FLOW)
+    nas_points = [p for ts, name, value in rows for p in nas.feed(ts, name, value)]
+    live_points = [(ts, p) for ts, name, value in rows for p in live.feed(ts, [(name, value)])]
+    nas_rates = [v for name, _, v in nas_points if name == RATE_SIGNAL]
+    live_rates = [v for _, (name, v) in live_points if name == RATE_SIGNAL]
+    assert [v for v in nas_rates if v] == [v for v in live_rates if v] and len(live_rates) > 500
+    # a window spans its full length 2 s after the start or the end of a cut-off (restarted 0.1 s old)
+    since, last, full_from = None, None, {}
+    for ts, name, _ in rows:
+        if name == "fuel_counter":
+            if last is None or ts - last > DASHBOARD_FLOW.gap:
+                since = ts if last is None else ts - DASHBOARD_FLOW.restart
+            last = ts
+            full_from[ts] = ts - since >= DASHBOARD_FLOW.window
+    nas_l100 = {round(t + 1.0, 2): v for name, t, v in nas_points if name == COUNTER_L100_SIGNAL}
+    full = [(ts, v) for ts, (name, v) in live_points if name == COUNTER_L100_SIGNAL and full_from.get(ts)]
+    assert len(full) > 500 and all(nas_l100[round(ts, 2)] == v for ts, v in full)
+
+
+def test_flow_text_and_limits(defs):
+    flow_defs = parse(BASE + FLOW_DEFS)
+    table = live_table(flow_defs, [Output("l100", 1, (Source("per"),))], FLOW)
+    assert live_table_text(table).splitlines()[-4:-2] == [
+        "rate rate 1 256 64 2.0 0.5 1.0 2.0 0.1",
+        "per per 2 0 0.288 100.0 5.0",
+    ]
+    assert len(live_table(flow_defs, [Output("s", 0, (Source("speed"),))], FLOW)["signals"]) == 1  # flow unused
+    fast = parse(BASE + FLOW_DEFS.replace("min_period: 0.035", "min_period: 0.01"))
+    cases = [
+        (fast, FLOW, f"more than {FLOW_RING} samples"),
+        (flow_defs, Flow("rate", "per", "count", "other", 256, 64, 2.0, 0.5, 1.0, 2.0, 0.1, 1, 1, 5), "samples"),
+        (flow_defs, Flow("rate", "per", "nope", "speed", 256, 64, 2.0, 0.5, 1.0, 2.0, 0.1, 1, 1, 5), "unknown"),
+        (defs, Flow("rate", "per", "fuel_qty_mg", "speed_can", 256, 64, 2, 0.5, 1, 2, 0.1, 1, 1, 5), "broadcast"),
+        (flow_defs, Flow("rate", "per", "count", "speed", 256, 256, 2.0, 0.5, 1.0, 2.0, 0.1, 1, 1, 5), "range"),
+        (flow_defs, Flow("rate", "p" * 24, "count", "speed", 256, 64, 2.0, 0.5, 1.0, 2.0, 0.1, 1, 1, 5), "name"),
+        (flow_defs, Flow("rate", "per", "count", "speed", 256, 64, 2.0, 0.5, 1.0, 2.0, 0.1, math.inf, 1, 5), "inf"),
+    ]
+    for d, flow, message in cases:
+        per = flow.per if "nope" not in flow.counter else flow.rate
+        with pytest.raises(LiveTableError, match=message):
+            live_table(d, [Output("x", 1, (Source(per),))], flow)

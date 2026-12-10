@@ -37,6 +37,7 @@ class Signal:
     formula: Formula
     period: float
     status: str = ""  # empty: trusted; unseen, unverified, reduced_scale, refuted: see definitions.yaml
+    poll: bool = True  # False: decoded (older trips carry its answers), not requested
 
     @property
     def request(self) -> bytes:
@@ -106,6 +107,11 @@ class Definitions:
     _by_key: dict[tuple[int, int], Signal] = field(repr=False, compare=False)
     _by_can_id: dict[int, tuple[Broadcast, ...]] = field(repr=False, compare=False)
 
+    @property
+    def polled(self) -> tuple[Signal, ...]:
+        """The signals requested from the ECU: those not marked `poll: false`."""
+        return tuple(s for s in self.signals if s.poll)
+
     def signal_for(self, service: int, ident: int) -> Signal | None:
         """The polled signal answering this service and identifier, if any."""
         return self._by_key.get((service, ident))
@@ -159,6 +165,13 @@ def _formula(text: Any, where: str) -> Formula:
         raise DefinitionError(f"{where}: {exc}") from exc
 
 
+def _flag(entry: dict[str, Any], key: str, where: str) -> bool:
+    value = entry.get(key, True)
+    if not isinstance(value, bool):
+        raise DefinitionError(f"{where}: '{key}' must be true or false")
+    return value
+
+
 def _signal(entry: dict[str, Any], index: int) -> Signal:
     where = f"signal #{index + 1}"
     name = entry.get("name")
@@ -188,6 +201,7 @@ def _signal(entry: dict[str, Any], index: int) -> Signal:
         formula=formula,
         period=_positive(entry, "period", 1.0, where),
         status=str(entry.get("status", "")),
+        poll=_flag(entry, "poll", where),
     )
     try:
         check_request(signal.request)

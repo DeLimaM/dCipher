@@ -46,7 +46,7 @@ def _print_summary(defs: Definitions, recorder: Recorder, db: SessionDb, stats: 
     print_frame_counts(recorder, db)
     if stats is None:
         return
-    for s in defs.signals:
+    for s in defs.polled:
         st = stats.per_signal.get(s.name)
         if st is not None:
             refused = f"  refused {st.refused}" if st.refused else ""

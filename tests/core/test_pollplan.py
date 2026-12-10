@@ -35,7 +35,9 @@ signals:
 def test_liste_des_definitions_du_projet():
     defs = load(ROOT / "definitions.yaml")
     plan = poll_plan(defs)
-    assert [r["name"] for r in plan["requests"]] == [s.name for s in defs.signals]
+    assert [r["name"] for r in plan["requests"]] == [s.name for s in defs.signals if s.poll]
+    # what the bus gives is not asked (fuel counter, battery voltage of the BCM), nor what is never answered
+    assert not {"fuel_rate", "battery", "fuel_qty_mg"} & {r["name"] for r in plan["requests"]}
     assert plan["version"] == defs.version and plan["defs_sha256"] == defs.sha256
     assert plan["ecu"] == {"tx_id": 0x7E0, "rx_id": 0x7E8, "padding": 0x55}
     assert plan["engine"] == {"can_id": 0x186, "first_byte": 0, "bytes": 2, "min_raw": 2400}
@@ -59,6 +61,13 @@ def test_requetes_et_periodes():
         {"name": "rpm", "service": 0x01, "ident": 0x0C, "period_ms": 500},
         {"name": "boost", "service": 0x22, "ident": 0x2401, "period_ms": 1000},
     ]
+
+
+def test_signal_non_interroge_hors_de_la_liste():
+    """`poll: false`: still decoded (older trips carry its answers), never requested, nor counted against POLL_MAX."""
+    defs = parse(BASE + SIGNALS.replace("period: 1}", "period: 1, poll: false}"))
+    assert [r["name"] for r in poll_plan(defs)["requests"]] == ["rpm"]
+    assert defs.signal_for(0x22, 0x2401) is not None
 
 
 def test_etag_suit_le_contenu_pas_les_commentaires():

@@ -158,13 +158,13 @@ sequenceDiagram
     participant C as IsoTpClient
     participant E as ECU
 
-    C->>E: 22 28 06 (injected quantity)
+    C->>E: 22 24 01 (boost pressure)
     alt Direct response
-        E-->>C: 62 28 06 A B
+        E-->>C: 62 24 01 A B
     else Busy
         E-->>C: 7F 22 78 (response pending)
         Note over C: timeout raised to 5 s (P2*)
-        E-->>C: 62 28 06 A B
+        E-->>C: 62 24 01 A B
     else Refusal
         E-->>C: 7F 22 31 (out of range)
         Note over C: refused event, signal removed after 3 refusals
@@ -443,7 +443,8 @@ ones (`GET /api/session-file`) leaves in a single write, with `TCP_NODELAY`.
 Error codes: 400 parameter, 401 token, 403 source address, 404 unknown, 405 method, 409 different file already present, 411 length missing, 413 too large, 422 wrong hash. Errors are JSON: `{"error": "…"}`.
 
 **Polling list** (`GET /api/poll`, `core/pollplan.py`): the board's read requests, derived from `definitions.yaml`, so
-they can change without flashing. Each request goes through the whitelist again; the board keeps its own, fixed in the
+they can change without flashing. A signal marked `poll: false` stays in the definitions, to decode the answers older
+trips carry, and is not requested: what the bus gives (fuel counter, battery voltage) is never asked. Each request goes through the whitelist again; the board keeps its own, fixed in the
 firmware, and checks each received line again. The NAS refuses to serve (503) a list the board could not hold: more
 than 48 requests, interval under 50 ms, period beyond 65,535 ms, a service other than 0x01 or 0x22, responses outside
 0x7E8-0x7EF, engine condition missing, a version that is not a word of 23 characters at most, text form beyond
@@ -481,10 +482,18 @@ end 2
 **Decoding table** (`GET /api/decode`, `core/livetable.py`): what the board needs to decode the values of the MediaNav
 dashboard with the NAS decoder's meaning, so that a formula or a source can change without flashing. The values are the
 keys of `medianav/src/values.h`; each one is a measure of the catalogue (`viewer/measures.py`) chosen in
-`viewer/livekeys.py`, or a raw signal. The table holds the signals they need (polled, broadcast, derived, with their
-formulas in postfix form) and, per value, its decimals, its cap and its sources in order, each with factor, offset,
-`valid` and `skip` raw values. A source keeps its last raw value that passes its filter; the first source that has one
-gives the value. `firmware/tools/gen_tables.py` generates the same table as a fallback header (`live_table.h`); the
+`viewer/livekeys.py`, or a raw signal; a source that needs a signal not polled is left out. The table holds the
+signals they need (polled, broadcast, derived, with their formulas in postfix form, and the fuel counter flow) and, per
+value, its decimals, its cap and its sources in order, each with factor, offset, `valid` and `skip` raw values. A
+source keeps its last raw value that passes its filter; the first source that has one gives the value, a value that is
+not finite giving way to the next.
+
+The counter flow (`Flow`, two lines `rate` and `per`) is the NAS dashboard's (`CounterFlow`, `viewer/timeseries.py`)
+computed live: the counter's steps over the last 2 s divided by the span covered, at most once a second, then that
+rate over the mean speed of the same span, NaN (no value) below 5 km/h. The NAS dates a point at the middle of its
+window and averages the speed around it; the board gives the same rate at the end of the window, and the same
+consumption once the window spans its full 2 s. With the counter still for 2 s (fuel cut-off, engine stopped) the rate
+drops to 0 on the next frame. The mean speed is summed as CPython 3.12 sums floats, so that both agree to the bit. `firmware/tools/gen_tables.py` generates the same table as a fallback header (`live_table.h`); the
 C core (`firmware/components/livecore/`) reads it in the MediaNav key, which builds that header in
 (`medianav/key/README.md`); the key runs in the WiCAN, so a change of the table means an update of its image. The NAS
 refuses to serve (503) a table the board could not hold (limits in `firmware/components/livecore/include/livecore.h`:
@@ -514,7 +523,8 @@ Here the coolant temperature drops the raw 215 (the frame's 0xFF), and the boost
 `boost_rel_bar`, then from `boost_kpa` × 0.01 while the first has no value.
 
 `out <key> <digits> <cap or -> <sources>`, then per source `<signal index> <factor> <offset> <count> <valid>...
-<count> <skip>...`. The core also formats the values into a text packet (format in `livecore.h`).
+<count> <skip>...`. The flow: `rate <name> <counter index> <modulo> <max step> <window> <min span> <emit every> <gap>
+<restart>` and `per <name> <rate index> <speed index> <factor> <scale> <min speed>`, after the other signals. The core also formats the values into a text packet (format in `livecore.h`).
 
 **Firmware update over the air** (`GET /api/firmware`, `core/firmware.py`; board: `firmware/main/ota.c`). Source:
 `<root>/firmware/dcipher.bin`, put there by `firmware/publish.sh`, read again when its date or size changes. Manifest

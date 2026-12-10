@@ -251,6 +251,51 @@ static bool parse_signal(cursor_t *c, const char *dir, size_t dn, live_table_t *
     return formula(c, t, s, nsignals);
 }
 
+/* A `rate` or `per` line: the table's one counter flow. Its inputs are checked once every signal is known. */
+static bool parse_flow(cursor_t *c, const char *dir, size_t dn, live_table_t *t, unsigned nsignals)
+{
+    live_signal_t *s = &t->sig[t->nsignals];
+    *s = (live_signal_t){.first = t->ntokens};
+    unsigned long a;
+    unsigned long b;
+    if (!copy_word(c, s->name, sizeof s->name) || !number(c, 10, nsignals - 1u, &a)) {
+        return false;
+    }
+    if (is(dir, dn, "rate")) {
+        s->kind = LIVE_RATE;
+        t->flow.counter = (uint16_t)a;
+        double *const fields[] = {&t->flow.modulo,   &t->flow.max_step, &t->flow.window, &t->flow.min_span,
+                                  &t->flow.emit_every, &t->flow.gap,      &t->flow.restart};
+        for (unsigned i = 0; i < sizeof fields / sizeof fields[0]; i++) {
+            if (!real_word(c, fields[i])) {
+                return false;
+            }
+        }
+        bool ok = t->flow.rate == LIVE_NO_SIGNAL && t->flow.modulo > 0 && t->flow.max_step >= 0 &&
+                  t->flow.max_step < t->flow.modulo && t->flow.window > 0 && t->flow.gap > 0;
+        t->flow.rate = t->nsignals;
+        return ok;
+    }
+    s->kind = LIVE_PER;
+    if (!number(c, 10, nsignals - 1u, &b) || !real_word(c, &t->flow.factor) || !real_word(c, &t->flow.scale) ||
+        !real_word(c, &t->flow.min_speed) || t->flow.per != LIVE_NO_SIGNAL || a != t->flow.rate) {
+        return false;
+    }
+    t->flow.speed = (uint16_t)b;
+    t->flow.per = t->nsignals;
+    return true;
+}
+
+/* The flow's inputs are broadcast signals; a `per` needs its `rate`. */
+static bool flow_ok(const live_table_t *t)
+{
+    if (t->flow.rate == LIVE_NO_SIGNAL) {
+        return t->flow.per == LIVE_NO_SIGNAL;
+    }
+    return t->sig[t->flow.counter].kind == LIVE_BC &&
+           (t->flow.per == LIVE_NO_SIGNAL || t->sig[t->flow.speed].kind == LIVE_BC);
+}
+
 /* A count, then that many raw values: a source's `valid` or `skip` list. */
 static bool raw_list(cursor_t *c, uint8_t *count, double values[LIVE_MAX_FILTER])
 {
@@ -327,6 +372,8 @@ static void index_broadcast(live_table_t *t)
 bool live_table_parse(const char *text, size_t len, live_table_t *out, unsigned *bad_line)
 {
     memset(out, 0, sizeof *out);
+    out->flow.rate = LIVE_NO_SIGNAL;
+    out->flow.per = LIVE_NO_SIGNAL;
     const char *p = text;
     const char *end = text + len;
     unsigned line = 0;
@@ -359,11 +406,15 @@ bool live_table_parse(const char *text, size_t len, live_table_t *out, unsigned 
         } else if (ok && (is(dir, dn, "sig") || is(dir, dn, "bc") || is(dir, dn, "der"))) {
             ok = out->nsignals < nsignals && parse_signal(&c, dir, dn, out, (unsigned)nsignals);
             out->nsignals++;
+        } else if (ok && (is(dir, dn, "rate") || is(dir, dn, "per"))) {
+            ok = out->nsignals < nsignals && parse_flow(&c, dir, dn, out, (unsigned)nsignals);
+            out->nsignals++;
         } else if (ok && is(dir, dn, "out")) {
             ok = out->nsignals == nsignals && parse_output(&c, out);
         } else if (ok && is(dir, dn, "end")) {
             unsigned long count;
-            ok = out->nsignals == nsignals && number(&c, 10, LIVE_MAX_OUTPUTS, &count) && count == out->noutputs;
+            ok = out->nsignals == nsignals && number(&c, 10, LIVE_MAX_OUTPUTS, &count) && count == out->noutputs &&
+                 flow_ok(out);
             if (ok) {
                 index_broadcast(out);
                 return true;
@@ -686,6 +737,135 @@ static void broadcast(live_state_t *s, double ts, uint32_t id, const uint8_t *da
     }
 }
 
+/* The flow's sample: a value of its rate or per signal, NaN for "no value". */
+static void flow_set(live_state_t *s, uint16_t i, double v)
+{
+    s->value[i] = v;
+    s->has[i] = true;
+    note(s, i);
+}
+
+/* Rate * factor * scale over the mean of the speed samples of the last `span` seconds; NaN below min_speed. The sum
+ * is CPython's sum() of floats (3.12 and later): Neumaier's compensated summation, the compensation added at the end
+ * when it is finite and not zero. */
+static double flow_per(const live_state_t *s, double rate, double ts, double span)
+{
+    const live_table_t *t = s->table;
+    double sum = 0.0;
+    double c = 0.0;
+    unsigned n = 0;
+    for (unsigned k = 0; k < s->flow.nspeeds; k++) {
+        unsigned j = (s->flow.speed_first + k) % LIVE_FLOW_RING;
+        if (s->flow.speed_ts[j] >= ts - span) {
+            double x = s->flow.speed[j];
+            double sx = sum + x;
+            c += fabs(sum) >= fabs(x) ? (sum - sx) + x : (x - sx) + sum;
+            sum = sx;
+            n++;
+        }
+    }
+    if (c != 0.0 && isfinite(c)) {
+        sum += c;
+    }
+    double mean = n > 0 ? sum / n : NAN;
+    return mean >= t->flow.min_speed ? rate * t->flow.factor * t->flow.scale / mean : NAN;
+}
+
+static void flow_speed(live_state_t *s, double ts, double v)
+{
+    if (s->flow.nspeeds == LIVE_FLOW_RING) {
+        s->flow.speed_first = (uint8_t)((s->flow.speed_first + 1u) % LIVE_FLOW_RING);
+        s->flow.nspeeds--;
+    }
+    unsigned j = (s->flow.speed_first + s->flow.nspeeds) % LIVE_FLOW_RING;
+    s->flow.speed_ts[j] = ts;
+    s->flow.speed[j] = v;
+    s->flow.nspeeds++;
+    while (ts - s->flow.speed_ts[s->flow.speed_first] > s->table->flow.window) {
+        s->flow.speed_first = (uint8_t)((s->flow.speed_first + 1u) % LIVE_FLOW_RING);
+        s->flow.nspeeds--;
+    }
+}
+
+/* A new counter value: its step kept, the window slid, and the rate given when due. */
+static void flow_count(live_state_t *s, double ts, double v)
+{
+    const live_table_t *t = s->table;
+    if (!s->flow.started) {
+        s->flow.started = true;
+        s->flow.prev_ts = ts;
+        s->flow.prev_value = v;
+        s->flow.since = ts;
+        return;
+    }
+    double last_ts = s->flow.prev_ts;
+    double last_value = s->flow.prev_value;
+    s->flow.prev_ts = ts;
+    s->flow.prev_value = v;
+    s->flow.in_gap = false;
+    if (ts - last_ts > t->flow.gap) {
+        s->flow.nsteps = 0;
+        s->flow.since = ts - t->flow.restart;
+    }
+    double div;
+    double step;
+    py_divmod(v - last_value, t->flow.modulo, &div, &step);
+    if (step <= t->flow.max_step) {
+        if (s->flow.nsteps == LIVE_FLOW_RING) {
+            s->flow.step_first = (uint8_t)((s->flow.step_first + 1u) % LIVE_FLOW_RING);
+            s->flow.nsteps--;
+        }
+        unsigned j = (s->flow.step_first + s->flow.nsteps) % LIVE_FLOW_RING;
+        s->flow.step_ts[j] = ts;
+        s->flow.step[j] = step;
+        s->flow.nsteps++;
+    }
+    while (s->flow.nsteps > 0 && ts - s->flow.step_ts[s->flow.step_first] >= t->flow.window) {
+        s->flow.step_first = (uint8_t)((s->flow.step_first + 1u) % LIVE_FLOW_RING);
+        s->flow.nsteps--;
+    }
+    double span = fmin(t->flow.window, ts - s->flow.since);
+    if (span < t->flow.min_span || (s->flow.emitted && ts - s->flow.last_emit < t->flow.emit_every)) {
+        return;
+    }
+    s->flow.emitted = true;
+    s->flow.last_emit = ts;
+    double sum = 0.0;
+    for (unsigned k = 0; k < s->flow.nsteps; k++) {
+        sum += s->flow.step[(s->flow.step_first + k) % LIVE_FLOW_RING];
+    }
+    double rate = sum / span;
+    flow_set(s, t->flow.rate, rate);
+    if (t->flow.per != LIVE_NO_SIGNAL) {
+        flow_set(s, t->flow.per, flow_per(s, rate, ts, span));
+    }
+}
+
+/* The flow after the samples of one frame, then the drop to 0 once the counter has been still for `gap` seconds. */
+static void flow(live_state_t *s, double ts)
+{
+    const live_table_t *t = s->table;
+    if (t->flow.rate == LIVE_NO_SIGNAL) {
+        return;
+    }
+    unsigned n = s->nupdated;
+    for (unsigned k = 0; k < n; k++) {
+        uint16_t i = s->updated[k];
+        if (t->flow.per != LIVE_NO_SIGNAL && i == t->flow.speed) {
+            flow_speed(s, ts, s->value[i]);
+        } else if (i == t->flow.counter) {
+            flow_count(s, ts, s->value[i]);
+        }
+    }
+    if (s->flow.started && !s->flow.in_gap && ts - s->flow.prev_ts > t->flow.gap) {
+        s->flow.in_gap = true;
+        flow_set(s, t->flow.rate, 0.0);
+        if (t->flow.per != LIVE_NO_SIGNAL) {
+            flow_set(s, t->flow.per, flow_per(s, 0.0, ts, t->flow.window));
+        }
+    }
+}
+
 unsigned live_frame(live_state_t *s, double ts, uint32_t id, const uint8_t *data, uint8_t dlc)
 {
     s->nupdated = 0;
@@ -699,6 +879,7 @@ unsigned live_frame(live_state_t *s, double ts, uint32_t id, const uint8_t *data
         }
     }
     broadcast(s, ts, id, data, dlc);
+    flow(s, ts);
     return s->nupdated;
 }
 
