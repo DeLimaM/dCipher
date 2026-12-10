@@ -156,7 +156,7 @@ class Poller:
     def active_signals(self) -> list[Signal]:
         """Signals to poll: those the calculator does not support are left out, with an event."""
         active = []
-        for s in self.defs.signals:
+        for s in self.defs.polled:
             if s.service == OBD_CURRENT_DATA and self.supported is not None and s.ident not in self.supported:
                 self._event("unsupported_signal", f"{s.name} (PID {s.ident:02X})")
                 continue

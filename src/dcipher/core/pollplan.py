@@ -42,8 +42,8 @@ def poll_plan(defs: Definitions) -> dict[str, Any]:
         raise PollPlanError(str(exc)) from exc
     if not RX_IDS[0] <= defs.rx_id <= RX_IDS[1]:
         raise PollPlanError(f"rx_id 0x{defs.rx_id:03X} outside 0x{RX_IDS[0]:03X}..0x{RX_IDS[1]:03X}")
-    if len(defs.signals) > POLL_MAX:
-        raise PollPlanError(f"{len(defs.signals)} requests (> {POLL_MAX})")
+    if len(defs.polled) > POLL_MAX:
+        raise PollPlanError(f"{len(defs.polled)} requests (> {POLL_MAX})")
     min_interval_ms = _ms(defs.min_interval)
     if min_interval_ms < MIN_INTERVAL_MS:
         raise PollPlanError(f"min_interval {min_interval_ms} ms (< {MIN_INTERVAL_MS})")
@@ -51,7 +51,7 @@ def poll_plan(defs: Definitions) -> dict[str, Any]:
     if not 1 <= timeout_ms <= TIMEOUT_MAX_MS:
         raise PollPlanError(f"timeout {timeout_ms} ms outside 1..{TIMEOUT_MAX_MS}")
     requests = []
-    for s in defs.signals:
+    for s in defs.polled:
         if s.service not in POLL_SERVICES:
             raise PollPlanError(f"{s.name}: service 0x{s.service:02X} not polled by the card")
         try:

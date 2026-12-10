@@ -71,6 +71,7 @@ signals:
         (BASE + "signals: [{name: a, obd_pid: 0x0C, bytes: 1, formula: 'A +'}]", "syntax"),
         (BASE + "signals: [{name: a, obd_pid: 0x0C, bytes: 1, formula: 'A+B'}]", "outside the 1 bytes"),
         (BASE + "signals: [{name: a, obd_pid: 0x0C, bytes: 1, formula: A, period: -1}]", "period"),
+        (BASE + "signals: [{name: a, obd_pid: 0x0C, bytes: 1, formula: A, poll: 0}]", "'poll' must be true or false"),
         (
             BASE + f"signals: [{SIG_A}, {{name: b, obd_pid: 0x0C, bytes: 1, formula: A}}]",
             "already used",
