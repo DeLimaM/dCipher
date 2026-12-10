@@ -3,7 +3,7 @@
 Each key of `dash.exe` is shown as a measure of the catalogue (`measures.py`): its sources in order, their factors,
 offsets, `valid` and `skip` values, its decimals and its cap, so that the board shows what the NAS dashboard shows.
 A few keys have no measure and show a raw signal. The keys stay those of `values.h`; a test checks the two lists.
-A source that needs a signal no longer polled (`poll: false`) is left out: it would never have a value. The fuel
+A source that needs a signal not polled (`poll: false`) is left out: it would never have a value. The fuel
 counter rate and the consumption it gives are computed by the board as the dashboard computes them (`DASHBOARD_FLOW`).
 """
 
@@ -67,7 +67,7 @@ KEYS: dict[str, str | None] = {
 
 
 def _unpolled(defs: Definitions) -> set[str]:
-    """Signals that would never have a value on the board: those no longer polled, and what is computed from them."""
+    """Signals that would never have a value on the board: those not polled, and what is computed from them."""
     dead = {sig.name for sig in defs.signals if not sig.poll}
     return {name for name in {d.name for d in defs.derived} | dead if needed(defs, [name], DASHBOARD_FLOW) & dead}
 

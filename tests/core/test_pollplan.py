@@ -36,7 +36,7 @@ def test_liste_des_definitions_du_projet():
     defs = load(ROOT / "definitions.yaml")
     plan = poll_plan(defs)
     assert [r["name"] for r in plan["requests"]] == [s.name for s in defs.signals if s.poll]
-    # what the bus gives is no longer asked (fuel counter, battery voltage of the BCM), nor what is never answered
+    # what the bus gives is not asked (fuel counter, battery voltage of the BCM), nor what is never answered
     assert not {"fuel_rate", "battery", "fuel_qty_mg"} & {r["name"] for r in plan["requests"]}
     assert plan["version"] == defs.version and plan["defs_sha256"] == defs.sha256
     assert plan["ecu"] == {"tx_id": 0x7E0, "rx_id": 0x7E8, "padding": 0x55}

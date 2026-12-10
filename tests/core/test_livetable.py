@@ -406,7 +406,7 @@ def test_format_value():
 
 
 def test_the_board_reads_no_signal_that_is_no_longer_polled(defs):
-    """The board computes the fuel counter's flow as the dashboard does; a source that needs a request no longer sent
+    """The board computes the fuel counter's flow as the dashboard does; a source that needs a request not sent
     (`poll: false`) is left out, so that no shown value hangs on one."""
     outputs = {o.key: o for o in dashboard_outputs(defs)}
     assert [s.signal for s in outputs["fuel_l100"].sources] == [COUNTER_L100_SIGNAL]

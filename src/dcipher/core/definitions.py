@@ -37,7 +37,7 @@ class Signal:
     formula: Formula
     period: float
     status: str = ""  # empty: trusted; unseen, unverified, reduced_scale, refuted: see definitions.yaml
-    poll: bool = True  # False: still decoded (older trips carry its answers), no longer requested
+    poll: bool = True  # False: decoded (older trips carry its answers), not requested
 
     @property
     def request(self) -> bytes:

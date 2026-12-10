@@ -482,7 +482,7 @@ end 2
 **Decoding table** (`GET /api/decode`, `core/livetable.py`): what the board needs to decode the values of the MediaNav
 dashboard with the NAS decoder's meaning, so that a formula or a source can change without flashing. The values are the
 keys of `medianav/src/values.h`; each one is a measure of the catalogue (`viewer/measures.py`) chosen in
-`viewer/livekeys.py`, or a raw signal; a source that needs a signal no longer polled is left out. The table holds the
+`viewer/livekeys.py`, or a raw signal; a source that needs a signal not polled is left out. The table holds the
 signals they need (polled, broadcast, derived, with their formulas in postfix form, and the fuel counter flow) and, per
 value, its decimals, its cap and its sources in order, each with factor, offset, `valid` and `skip` raw values. A
 source keeps its last raw value that passes its filter; the first source that has one gives the value, a value that is
