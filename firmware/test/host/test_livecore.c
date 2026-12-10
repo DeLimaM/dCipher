@@ -153,6 +153,20 @@ static void test_parse_refused(void)
         HEAD "signals 1\nsig a 01 0C 1 A\nout a 0 - 1 0 1 0 0 1 x\n", /* skipped value */
         HEAD "signals 1\nsig a 01 0C 1 A\nout a 0 - 1 0 1 0 0 0\nend 2\n", /* output count */
         HEAD "signals 1\nend 0\n",                              /* end before the signals */
+        HEAD "signals 2\nbc c 100 1 0 A\nrate r 0 256 64 2 0.5 1 2\n", /* rate without restart */
+        HEAD "signals 2\nbc c 100 1 0 A\nrate r 0 0 0 2 0.5 1 2 0.1\n", /* modulo */
+        HEAD "signals 2\nbc c 100 1 0 A\nrate r 0 256 256 2 0.5 1 2 0.1\n", /* max step */
+        HEAD "signals 2\nbc c 100 1 0 A\nrate r 0 256 -1 2 0.5 1 2 0.1\n", /* negative max step */
+        HEAD "signals 2\nbc c 100 1 0 A\nrate r 0 256 64 0 0.5 1 2 0.1\n", /* window */
+        HEAD "signals 2\nbc c 100 1 0 A\nrate r 0 256 64 2 0.5 1 0 0.1\n", /* gap */
+        HEAD "signals 2\nbc c 100 1 0 A\nrate r 2 256 64 2 0.5 1 2 0.1\n", /* counter out of the table */
+        HEAD "signals 1\nrate\n",                                /* no name */
+        HEAD "signals 3\nbc c 100 1 0 A\nrate r 0 256 64 2 0.5 1 2 0.1\nrate s 0 256 64 2 0.5 1 2 0.1\n", /* two */
+        HEAD "signals 2\nbc c 100 1 0 A\nper p 0 0 1 1 5\n",       /* per without rate */
+        HEAD "signals 3\nbc c 100 1 0 A\nrate r 0 256 64 2 0.5 1 2 0.1\nper p 1 0 1 1\n", /* no min speed */
+        HEAD "signals 4\nbc c 100 1 0 A\nrate r 0 256 64 2 0.5 1 2 0.1\nper p 1 0 1 1 5\nper q 1 0 1 1 5\n", /* two */
+        HEAD "signals 2\nsig c 01 0C 1 A\nrate r 0 256 64 2 0.5 1 2 0.1\nout r 0 - 1 1 1 0 0 0\nend 1\n", /* polled */
+        HEAD "signals 3\nbc c 100 1 0 A\nrate r 0 256 64 2 0.5 1 2 0.1\nper p 1 1 1 1 5\nout r 0 - 1 1 1 0 0 0\nend 1\n", /* speed */
     };
     for (size_t i = 0; i < sizeof BAD / sizeof BAD[0]; i++) {
         unsigned bad = 99;
@@ -352,6 +366,74 @@ static void test_packet(void)
     CHECK(live_packet(&state, 8, extra, buf, sizeof buf) == 0); /* LIVE_PACKET_MAX, whatever the buffer */
 }
 
+/* 0 speed (354), 1 counter (66A), 2 rate, 3 per: the dashboard's counter flow with plain bytes. */
+static const char FLOW_TABLE[] = HEAD "signals 4\n"
+                                      "bc speed 354 1 0 A\n"
+                                      "bc count 66A 1 0 A\n"
+                                      "rate r 1 256 64 2.0 0.5 1.0 2.0 0.1\n"
+                                      "per p 2 0 0.288 100 5\n"
+                                      "out lh 1 - 1 2 0.288 0 0 0\n"
+                                      "out l100 1 - 1 3 1 0 0 0\n"
+                                      "end 2\n";
+
+static void test_flow(void)
+{
+    CHECK(parse(FLOW_TABLE));
+    CHECK(table.flow.rate == 2 && table.flow.per == 3 && table.flow.counter == 1 && table.flow.speed == 0);
+    live_reset(&state, &table);
+    CHECK(frame(0.0, 0x354, "32") == 1 && frame(0.0, 0x66A, "00") == 1); /* 50 km/h; the counter starts */
+    CHECK(frame(0.1, 0x66A, "01") == 1 && shown(0, NULL));              /* 0.1 s: too short a span */
+    CHECK(frame(0.5, 0x66A, "05") == 3 && state.value[2] == 10.0);      /* 5 counts in 0.5 s */
+    CHECK(shown(0, "2.9") && shown(1, "5.8"));                           /* 10 * 0.288 L/h, at 50 km/h */
+    CHECK(frame(0.6, 0x66A, "06") == 1);                                 /* given less than a second ago */
+    CHECK(frame(1.5, 0x66A, "C8") == 3 && state.value[2] == 4.0);       /* a jump of 194: a reset, left out */
+    CHECK(frame(3.4, 0x100, "00") == 0);
+    CHECK(frame(3.6, 0x100, "00") == 2 && shown(0, "0.0") && shown(1, NULL)); /* still 2 s, no recent speed */
+    CHECK(frame(3.7, 0x100, "00") == 0);                                 /* once per gap */
+    CHECK(frame(3.8, 0x66A, "C9") == 1);                                 /* a new span, 0.1 s old */
+    CHECK(frame(4.2, 0x66A, "CB") == 3 && state.value[2] == 3.0 / (4.2 - (3.8 - 0.1)) && shown(1, NULL)); /* 3 counts */
+    char hex[3];
+    for (unsigned i = 0; i < 70; i++) {                                  /* more speeds and steps than the rings */
+        snprintf(hex, sizeof hex, "%02X", 100u + i);
+        frame(5.0 + i * 0.001, 0x354, hex);
+        snprintf(hex, sizeof hex, "%02X", 10u + i);
+        frame(5.0 + i * 0.001, 0x66A, hex);
+    }
+    CHECK(state.flow.nsteps == LIVE_FLOW_RING && state.flow.nspeeds == LIVE_FLOW_RING);
+    /* the 63 latest steps of 1 and this one of 2, over 1.6 s; the 64 latest speeds, 106 to 169 km/h */
+    CHECK(frame(5.3, 0x66A, "51") == 3 && state.value[2] == 65.0 / 1.6);
+    CHECK(state.value[3] == 65.0 / 1.6 * 0.288 * 100 / 137.5);
+    CHECK(frame(8.0, 0x354, "00") == 3 && shown(0, "0.0") && shown(1, NULL)); /* still, and stopped */
+    static const char *const SLOW[] = {"52", "53", "54", "55", "56"};      /* a count every 0.5 s */
+    for (unsigned i = 0; i < 5; i++) {
+        frame(8.5 + i * 0.5, 0x66A, SLOW[i]);
+    }
+    CHECK(state.flow.nsteps == 4); /* the step of 8.5 s left the window at 10.5 s */
+
+    /* speeds in tenths: the mean is CPython's compensated sum (3.12), one unit in the last place from a plain one */
+    CHECK(parse(HEAD "signals 4\nbc speed 354 1 0 A 0.1 *\nbc count 66A 1 0 A\nrate r 1 256 64 2.0 0.5 1.0 2.0 0.1\n"
+                     "per p 2 0 0.288 100 5\nout l100 1 - 1 3 1 0 0 0\nend 1\n"));
+    live_reset(&state, &table);
+    frame(0.0, 0x66A, "00");
+    for (unsigned a = 50; a < 80; a++) { /* 5.0 to 7.9 km/h */
+        snprintf(hex, sizeof hex, "%02X", a);
+        frame((a - 49) * 0.01, 0x354, hex);
+    }
+    CHECK(frame(0.5, 0x66A, "05") == 3 && state.value[3] == 0x1.653594d653595p+5);
+
+    /* a rate alone, without a quantity per distance */
+    CHECK(parse(HEAD "signals 2\nbc count 66A 1 0 A\nrate r 0 256 64 2 0.5 1 2 0.1\nout r 1 - 1 1 1 0 0 0\nend 1\n"));
+    CHECK(table.flow.per == LIVE_NO_SIGNAL);
+    live_reset(&state, &table);
+    frame(0.0, 0x66A, "00");
+    CHECK(frame(0.5, 0x66A, "02") == 2 && shown(0, "4.0"));
+    CHECK(frame(3.0, 0x100, "00") == 1 && shown(0, "0.0"));
+
+    /* no flow: nothing more than the frames give */
+    CHECK(parse(TABLE));
+    CHECK(table.flow.rate == LIVE_NO_SIGNAL && table.flow.per == LIVE_NO_SIGNAL);
+}
+
 int main(void)
 {
     test_parse();
@@ -362,6 +444,7 @@ int main(void)
     test_formulas();
     test_shown_values();
     test_packet();
+    test_flow();
     printf("test_livecore: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

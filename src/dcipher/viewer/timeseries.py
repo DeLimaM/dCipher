@@ -86,6 +86,7 @@ class CounterRate:
     MIN_SPAN = 0.5  # shorter window after a start or a cut-off: too few counts for a rate
     EMIT_EVERY = 1.0
     GAP = 2.0  # no change for this long: fuel cut off, zero flow
+    RESTART = 0.1  # age given to the window at the first change after a cut-off
 
     def __init__(self) -> None:
         self._previous: tuple[float, float] | None = None
@@ -103,9 +104,9 @@ class CounterRate:
         last_ts, last_value = self._previous
         self._previous = (ts, value)
         if ts - last_ts > self.GAP:
-            out += [(last_ts + 1.0, 0.0), (ts - 0.1, 0.0)]
+            out += [(last_ts + 1.0, 0.0), (ts - self.RESTART, 0.0)]
             self._steps.clear()
-            self._since = ts - 0.1
+            self._since = ts - self.RESTART
         step = (value - last_value) % COUNTER_MODULO
         if step <= COUNTER_MAX_STEP:
             self._steps.append((ts, step))

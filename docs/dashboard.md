@@ -66,7 +66,7 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
   samples as dots and their median (instant consumption, A/C pressure). Fuel flow and instant consumption come
   first from the broadcast 66A counter (`CounterFlow`): its rate over 2 s, dated at the middle of the window, and that
   rate over the mean speed of the same window, none below 5 km/h; the polled injected quantity only for trips without
-  the counter. These two computed series are not in the board's decoding table (`COMPUTED_SIGNALS`). Warning, critical and low thresholds of the
+  the counter. The MediaNav board computes the same two series live (`Flow` in `core/livetable.py`). Warning, critical and low thresholds of the
   catalogue show as hatched zones. The same forms apply to a Dashboard track holding a single measurement. The page scrolls inside the view. Last, the **States**
   section, one text chip per state (gear, pedal switches, lights, doors, A/C...), led by a large icon over both lines:
   the Sandero 2 cluster telltale when there is one (lights, indicators, (!) handbrake, ABS, seatbelt, low fuel,

@@ -5,8 +5,8 @@ import importlib.util
 from pathlib import Path
 
 from dcipher.core import whitelist
-from dcipher.core.livetable import live_table, live_table_text
-from dcipher.viewer.livekeys import dashboard_outputs
+from dcipher.core.livetable import live_table_text
+from dcipher.viewer.livekeys import dashboard_table
 
 FIRMWARE = Path(__file__).resolve().parents[2] / "firmware"
 
@@ -27,16 +27,15 @@ def test_tables_a_jour():
 def test_liste_de_secours_identique_a_celle_du_nas():
     texte = generateur().render()
     assert '    "dcipher-poll 1\\n" \\' in texte
-    assert (
-        '    "req 01 0B 500\\n" \\' in texte and '"req 01 0C ' not in texte and '    "req 22 2806 1000\\n" \\' in texte
-    )
+    assert '    "req 01 0B 500\\n" \\' in texte and '"req 01 0C ' not in texte and '"req 22 2806 ' not in texte
     assert '    "engine 186 0 2 2400\\n" \\' in texte and texte.rstrip().endswith('\\n"')
 
 
 def test_fallback_decoding_table_is_the_nas_one(defs):
-    rows = live_table_text(live_table(defs, dashboard_outputs())).splitlines()
+    table = dashboard_table(defs)
+    rows = live_table_text(table).splitlines()
     text = generateur().render_live()
-    assert "#define LIVE_TABLE_DEFAULT \\\n" in text and rows[-1] == f"end {len(dashboard_outputs())}"
+    assert "#define LIVE_TABLE_DEFAULT \\\n" in text and rows[-1] == f"end {len(table['outputs'])}"
     assert all(f'    "{row}\\n"' in text for row in rows)
 
 

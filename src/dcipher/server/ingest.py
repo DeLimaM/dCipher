@@ -28,7 +28,7 @@ from .. import build_id
 from ..core.archive import CARD_ID, SECTOR_SIZE, ArchiveFormatError, Written
 from ..core.boardconfig import BoardConfigFile
 from ..core.firmware import IMAGE_NAME, FirmwareFile, FirmwareImage
-from ..core.livetable import LiveTableError, live_table, live_table_text
+from ..core.livetable import LiveTableError, live_table_text
 from ..core.pollplan import PollPlanError, poll_plan, poll_plan_text
 from ..core.tripstore import BAD_HASH, CONFLICT, CUT, READ_CHUNK, SESSION_FILE, SHA256_HEX, TripStore
 from ..core.web import (
@@ -43,7 +43,7 @@ from ..core.web import (
     json_response,
     make_handler,
 )
-from ..viewer.livekeys import dashboard_outputs
+from ..viewer.livekeys import dashboard_table
 from ..viewer.sessions import SessionStore
 
 BOARD, LAPTOP = "board", "laptop"
@@ -157,7 +157,7 @@ class Ingest:
             self.plan, self.plan_error = None, str(exc)
             _log(f"ingest: polling list refused, the board keeps its own: {exc}")
         try:
-            self.live: dict[str, Any] | None = live_table(store.defs, dashboard_outputs())
+            self.live: dict[str, Any] | None = dashboard_table(store.defs)
             self.live_error = ""
         except LiveTableError as exc:
             self.live, self.live_error = None, str(exc)

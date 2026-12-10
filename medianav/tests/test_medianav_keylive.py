@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 
 from dcipher.core.definitions import load
-from dcipher.core.livetable import LiveReference, live_table, live_table_text
-from dcipher.viewer.livekeys import dashboard_outputs
+from dcipher.core.livetable import LiveReference, live_table_text
+from dcipher.viewer.livekeys import DASHBOARD_FLOW, dashboard_outputs, dashboard_table
 
 ROOT = Path(__file__).resolve().parents[2]
 KEY = ROOT / "medianav" / "key"
@@ -47,7 +47,7 @@ def replay(tmp_path_factory):
     subprocess.run([*command, "-o", str(program), "-lm"], check=True)
     table = work / "table.txt"
     defs = load(ROOT / "definitions.yaml")
-    table.write_text(live_table_text(live_table(defs, dashboard_outputs())))
+    table.write_text(live_table_text(dashboard_table(defs)))
     return program, table, defs
 
 
@@ -66,8 +66,7 @@ def drive(defs, seed, count):
     """Commands for random frames of the dashboard's signals, the board's tick and the key's record every 100 ms, and
     a packet the key's queue could not take now and then; with the frames, by number."""
     rnd = random.Random(seed)
-    outputs = dashboard_outputs()
-    needed = {s["name"] for s in live_table(defs, outputs)["signals"]}
+    needed = {s["name"] for s in dashboard_table(defs)["signals"]}
     frames = livetable_tests().random_frames(defs, needed, seed=seed, count=count)
     commands, sent = [], []
     start = round(frames[0][0] * 1000)
@@ -88,7 +87,7 @@ def drive(defs, seed, count):
 def test_records_are_the_nas_values(replay):
     _, _, defs = replay
     commands, sent = drive(defs, seed=11, count=12000)
-    ref = LiveReference(defs, dashboard_outputs())
+    ref = LiveReference(defs, dashboard_outputs(defs), DASHBOARD_FLOW)
     decoded, lost, next_first, records, last_seq, last, arrived = 0, 0, 0, 0, 0, [], None
     for command, lines in zip(commands, run(replay, commands), strict=True):
         words = command.split()
