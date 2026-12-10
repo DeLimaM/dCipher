@@ -5,10 +5,20 @@ from __future__ import annotations
 import math
 from bisect import bisect_right
 from collections import deque
+from collections.abc import Iterable
 from itertools import pairwise
 from typing import Any
 
-from .measures import MEASURE_BY_ID, MEASURES, scaled, source_of, source_series
+from .measures import (
+    COUNTER_L100_SIGNAL,
+    COUNTER_LH_PER_CPS,
+    MEASURE_BY_ID,
+    MEASURES,
+    RATE_SIGNAL,
+    scaled,
+    source_of,
+    source_series,
+)
 
 HOLD_CAP_SECONDS = 30.0  # a value is not extended beyond this: beyond it, nothing is known
 SHAPE_SLICES = 24  # the distribution drawn along a range bar: time per slice between the min and the max
@@ -66,14 +76,20 @@ def cap_for(name: str, on_change: frozenset[str]) -> float:
 
 
 class CounterRate:
-    """Converts the fuel counter (modulo 256, seen on changes) into smoothed counts/s."""
+    """Converts the fuel counter (modulo 256, seen on changes) into smoothed counts/s.
 
-    WINDOW = 5.0
+    Each point is the mean over the last WINDOW seconds, dated at the middle of that window. After a fuel cut-off the
+    window restarts at the first change, so points stay in time order behind the zeros of the cut-off.
+    """
+
+    WINDOW = 2.0
+    MIN_SPAN = 0.5  # shorter window after a start or a cut-off: too few counts for a rate
     EMIT_EVERY = 1.0
     GAP = 2.0  # no change for this long: fuel cut off, zero flow
 
     def __init__(self) -> None:
         self._previous: tuple[float, float] | None = None
+        self._since = 0.0
         self._steps: deque[tuple[float, float]] = deque()
         self._last_emit = float("-inf")
 
@@ -82,21 +98,72 @@ class CounterRate:
         out: list[tuple[float, float]] = []
         if self._previous is None:
             self._previous = (ts, value)
+            self._since = ts
             return out
         last_ts, last_value = self._previous
         self._previous = (ts, value)
         if ts - last_ts > self.GAP:
             out += [(last_ts + 1.0, 0.0), (ts - 0.1, 0.0)]
             self._steps.clear()
+            self._since = ts - 0.1
         step = (value - last_value) % COUNTER_MODULO
         if step <= COUNTER_MAX_STEP:
             self._steps.append((ts, step))
-        while self._steps and ts - self._steps[0][0] > self.WINDOW:
+        while self._steps and ts - self._steps[0][0] >= self.WINDOW:
             self._steps.popleft()
-        if ts - self._last_emit >= self.EMIT_EVERY:
-            out.append((ts, sum(s for _, s in self._steps) / self.WINDOW))
+        span = min(self.WINDOW, ts - self._since)
+        if span >= self.MIN_SPAN and ts - self._last_emit >= self.EMIT_EVERY:
+            out.append((ts - span / 2, sum(s for _, s in self._steps) / span))
             self._last_emit = ts
         return out
+
+
+class CounterFlow:
+    """Fuel counter and vehicle speed, read in time order, into the counter rate and the consumption it gives.
+
+    The consumption is the rate over the mean speed of the same window, left out below MIN_KMH: standing still,
+    litres per 100 km mean nothing.
+    """
+
+    MIN_KMH = 5.0
+    SPEEDS_KEPT_S = 30.0
+
+    def __init__(self) -> None:
+        self._rate = CounterRate()
+        self._speeds: deque[tuple[float, float]] = deque()
+
+    def feed(self, ts: float, name: str, value: float) -> list[tuple[str, float, float]]:
+        """Computed points (signal, time, value) completed by one sample of any signal."""
+        if name == "speed_can":
+            self._speeds.append((ts, value))
+            while ts - self._speeds[0][0] > self.SPEEDS_KEPT_S:
+                self._speeds.popleft()
+            return []
+        if name != "fuel_counter":
+            return []
+        out: list[tuple[str, float, float]] = []
+        for t, cps in self._rate.feed(ts, value):
+            out.append((RATE_SIGNAL, t, cps))
+            speed = self._mean_speed(t - CounterRate.WINDOW / 2, t + CounterRate.WINDOW / 2)
+            if speed is not None and speed >= self.MIN_KMH:
+                out.append((COUNTER_L100_SIGNAL, t, cps * COUNTER_LH_PER_CPS * 100 / speed))
+        return out
+
+    def _mean_speed(self, start: float, end: float) -> float | None:
+        values = [v for t, v in self._speeds if start <= t <= end]
+        return sum(values) / len(values) if values else None
+
+
+def counter_series(rows: Iterable[tuple[float, str, float]]) -> dict[str, tuple[list[float], list[float]]]:
+    """The computed series of a trip, from its samples (time, signal, value) in time order."""
+    flow = CounterFlow()
+    out: dict[str, tuple[list[float], list[float]]] = {}
+    for ts, name, value in rows:
+        for signal, t, v in flow.feed(ts, name, value):
+            entry = out.setdefault(signal, ([], []))
+            entry[0].append(t)
+            entry[1].append(v)
+    return out
 
 
 def counter_total(values: list[float]) -> float:

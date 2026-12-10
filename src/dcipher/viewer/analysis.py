@@ -205,9 +205,9 @@ def compute_kpis(
     eco_known = [v for v in eco if v is not None]
     counter_ts, counter_vs = series.get("fuel_counter", ([], []))
     counts = counter_total([v for t, v in zip(counter_ts, counter_vs, strict=False) if start <= t <= end])
-    # A single fuel value: injected quantity if read, otherwise counter 66A (sessions without DDT reads).
+    # A single fuel value: the 66A counter, broadcast; the injected quantity for sessions without it.
     fuel_source = "injection" if fuel_calc is not None else None
-    if fuel_calc is None and counts:
+    if counts:
         fuel_calc = counts * COUNTER_ML_PER_COUNT / 1000
         fuel_source = "counter"
     return {

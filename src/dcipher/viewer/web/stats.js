@@ -294,7 +294,8 @@ async function renderTripStats(view) {
   const data = await api(`/api/session/${encodeURIComponent(id)}/stats${scope}`);
   if (S.page !== "stats" || S.scope === "all" || !S.info || S.info.id !== id) return;
   const k = data.kpis;
-  const fuelTip = k.fuel_source === "counter" ? "Fuel used ÷ distance · 66A counter" : k.trip_fuel_delta !== null && k.trip_fuel_delta !== undefined ? `Fuel used ÷ distance · trip computer ${num(k.trip_fuel_delta, 1)} L` : "Fuel used ÷ distance";
+  const via = { counter: " · 66A counter", injection: " · injected quantity" }[k.fuel_source] || "";
+  const fuelTip = `Fuel used ÷ distance${via}${k.trip_fuel_delta !== null && k.trip_fuel_delta !== undefined ? ` · trip computer ${num(k.trip_fuel_delta, 1)} L` : ""}`;
   const kpis = [
     kpi("dist", num(k.distance_km, 1), "km", k.trip_km_delta !== null && k.trip_km_delta !== undefined ? `Distance from speed · trip computer ${num(k.trip_km_delta, 1)} km` : "Distance from speed"),
     kpi("clock", duration(k.duration_s), "driving time", `Engine running ${duration(k.running_s)}`),
@@ -327,13 +328,13 @@ async function renderAll(view) {
   if (S.scope !== "all") return;
   const k = data.totals;
   if (!k.trips) { view.replaceChildren(el("div", { class: "empty big", text: "No finished trips yet." })); return; }
-  const counter = (k.fuel_sources || {}).counter || 0;
+  const injection = (k.fuel_sources || {}).injection || 0;
   const kpis = [
     kpi("flag", String(k.trips), "trips", leftOut()),
     kpi("dist", num(k.distance_km, 1), "km", "Distance from speed"),
     kpi("clock", hoursMinutes(k.moving_s), "driving time", `Engine running ${hoursMinutes(k.running_s)}`),
     kpi("speed", num(k.avg_speed_moving, 1), "km/h moving", "Average speed while moving"),
-    kpi("l100", num(k.l100, 1), "L/100 km", `Fuel used ÷ distance · ${num(k.fuel_l, 1)} L over ${num(k.fuel_km, 1)} km${counter ? ` · ${counter} trip${counter > 1 ? "s" : ""} by 66A counter` : ""}`),
+    kpi("l100", num(k.l100, 1), "L/100 km", `Fuel used ÷ distance · ${num(k.fuel_l, 1)} L over ${num(k.fuel_km, 1)} km${injection ? ` · ${injection} trip${injection > 1 ? "s" : ""} by injected quantity` : ""}`),
     kpi("leaf", k.eco_share === null ? "–" : `${Math.round(100 * k.eco_share)}%`, "eco mode", "Share of time in eco mode"),
     kpi("idle", share(k.idle_s, k.duration_s), "idling", `Stopped, engine running · ${hoursMinutes(k.idle_s)}`),
     kpi("cut", `${Math.round(k.cut_s / 60)} min`, "fuel cut", "Injection cut (engine braking)"),

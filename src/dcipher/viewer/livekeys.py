@@ -8,13 +8,13 @@ A few keys have no measure and show a raw signal. The keys stay those of `values
 from __future__ import annotations
 
 from ..core.livetable import Output, Source
-from .measures import MEASURE_BY_ID
+from .measures import COMPUTED_SIGNALS, MEASURE_BY_ID
 
 # Dashboard key → catalogue measure, in the order of VALUE_LIST; the link_* values come from the sender, not from the
 # table. None: the raw signal of the same name, with the decimals of RAW_DIGITS (none by default), for keys no
 # measure carries as the dashboard labels
 # them (`regen_ok` is diagnostic only; the `brake` measure is the pressure brought to %, the page shows it raw; the
-# `fuel_lh` measure falls back on a counter rate the table does not compute).
+# `fuel_lh` measure starts with a counter rate the table does not compute).
 KEYS: dict[str, str | None] = {
     "fuel_l100": "fuel_l100",
     "boost_rel_bar": "boost",
@@ -59,6 +59,7 @@ def measure_output(key: str, measure: dict) -> Output:
             skip=tuple(src.get("skip", ())),
         )
         for src in measure["sources"]
+        if src["s"] not in COMPUTED_SIGNALS  # the dashboard's own, from the 66A counter: the board has no such signal
     )
     return Output(key, measure["digits"], sources, measure.get("cap"))
 

@@ -10,8 +10,9 @@ Tests: `tests/viewer/test_dash.py`, "tous trajets confondus" section.
   stationary or empty tests are shown in the header, not added up.
 - Totals: trips, distance (integrated speed), odometer (last value, difference since the first trip: it includes
   unrecorded trips), driving time and engine-running time, idle, fuel cut-off, average speed while moving.
-- **Average consumption = litres ÷ kilometres over the trips whose fuel is known only**: injected quantity, otherwise
-  the 66A counter, as in Stats. The indicator says how many trips come from 66A.
+- **Average consumption = litres ÷ kilometres over the trips whose fuel is known only**: the 66A counter (80 mm³ per
+  count, Renault's CAN list), otherwise the injected quantity, as in Stats. The indicator says how many trips come
+  from the injected quantity.
 - Eco mode weighted by the time during which the mode is known.
 - Speed as a continuous histogram: the 1 km/h cells of the speed range regrouped per 5 km/h (`profile_from_bins`).
 - Time per band (rpm, speed, pedal, boost) and engine map, added up. A band or the map that does not cover every trip

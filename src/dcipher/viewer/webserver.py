@@ -30,9 +30,9 @@ from ..core.web import (
     make_handler,
 )
 from .boardstatus import read_status, summarize
-from .measures import MEASURES, RATE_SIGNAL
+from .measures import MEASURES
 from .sessions import SessionStore, query_number
-from .timeseries import CounterRate
+from .timeseries import CounterFlow
 
 STATIC_DIR = Path(__file__).resolve().parent / "web"
 
@@ -221,7 +221,7 @@ class Dashboard:
 
     def _stream(self, info: dict[str, Any], after: int, out: BinaryIO) -> None:
         t0 = info["t0"] or 0.0
-        rate = CounterRate()
+        flow = CounterFlow()
         keepalive = time.monotonic()
         while True:
             rows, ended = self.store.tail(info, after)
@@ -229,8 +229,7 @@ class Dashboard:
                 after = rows[-1][0]
                 samples = [[round(ts - t0, 3), name, round(value, 4)] for _, ts, name, value in rows]
                 for _, ts, name, value in rows:
-                    if name == "fuel_counter":
-                        samples += [[round(t - t0, 3), RATE_SIGNAL, round(v, 4)] for t, v in rate.feed(ts, value)]
+                    samples += [[round(t - t0, 3), sig, round(v, 4)] for sig, t, v in flow.feed(ts, name, value)]
                 out.write(f"data: {json.dumps({'rowid': after, 'samples': samples})}\n\n".encode())
                 out.flush()
                 keepalive = time.monotonic()
