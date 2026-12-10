@@ -115,3 +115,13 @@ test("records: longest, top speed at its instant, consumption over 3 km only, co
   row.children[3].listeners.click();
   assert.deepEqual(opened, [["long", 321], ["eco", 0]]);
 });
+
+test("fuel source in the tooltips: the 66A counter first, the injected quantity counted when used", () => {
+  assert.equal(run("tripFuelTip")({ fuel_source: "counter", trip_fuel_delta: 0.4 }), "Fuel used ÷ distance · 66A counter · trip computer 0.4 L");
+  assert.equal(run("tripFuelTip")({ fuel_source: "injection", trip_fuel_delta: null }), "Fuel used ÷ distance · injected quantity");
+  assert.equal(run("tripFuelTip")({ fuel_source: null }), "Fuel used ÷ distance");
+  assert.equal(run("injectionNote")({ counter: 3 }), "");
+  assert.equal(run("injectionNote")(undefined), "");
+  assert.equal(run("injectionNote")({ counter: 2, injection: 1 }), " · 1 trip by injected quantity");
+  assert.equal(run("injectionNote")({ injection: 2 }), " · 2 trips by injected quantity");
+});
