@@ -68,6 +68,8 @@ EventBits_t xEventGroupWaitBits(EventGroupHandle_t g, EventBits_t bits, BaseType
 
 BaseType_t xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t stack, void *arg, UBaseType_t prio,
                                    TaskHandle_t *handle, BaseType_t core);
+/* Any core: one core is simulated. */
+#define xTaskCreate(fn, name, stack, arg, prio, handle) xTaskCreatePinnedToCore(fn, name, stack, arg, prio, handle, 0)
 void vTaskDelay(TickType_t ticks);
 void vTaskSuspend(TaskHandle_t task);
 TickType_t xTaskGetTickCount(void);

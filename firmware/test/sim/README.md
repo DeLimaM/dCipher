@@ -3,24 +3,26 @@
 The code of `firmware/main`, unchanged, built for the laptop. The hardware is replaced under the ESP-IDF and FreeRTOS
 calls, never in the board's code: a test replays the car's bus into the TWAI driver, and the board's network task
 uploads what it stored to the NAS code running on the laptop, over a simulated Wi-Fi and Tailscale tunnel with real
-HTTP.
+HTTP. One process is one boot: when the board restarts, the test starts the program again with what a real board keeps
+across that restart.
 
 ## Pieces
 
 | File | Role |
 |---|---|
-| `sim_kernel.c` | FreeRTOS: tasks, queues, mutexes, event groups, delays. One task runs at a time, the highest priority ready one; virtual time moves only when every task is blocked, straight to the next deadline or interrupt. Deterministic: the same input gives the same bytes. A deadlock, a mutex taken twice or a task function that returns aborts the run. |
-| `sim_idf.c` | ESP-IDF: memory, clock (`esp_timer_get_time` is virtual time), a repeatable `esp_random`, the microSD and the `trips` partition kept in files (NOR flash: a write only clears bits), NVS in memory (namespaces, typed entries). `esp_restart` aborts. |
+| `sim_kernel.c` | FreeRTOS: tasks, queues, mutexes, event groups, delays. One task runs at a time, the highest priority ready one; virtual time moves only when every task is blocked, straight to the next deadline or interrupt. Virtual time is the world's: a boot starts at its own point of it (`sim_kernel_init_at`), and the board's clocks (`esp_timer_get_time`, ticks) count from that boot. Deterministic: the same input gives the same bytes. A deadlock, a mutex taken twice or a task function that returns aborts the run. |
+| `sim_idf.c` | ESP-IDF: memory, clock, a repeatable `esp_random` (seeded per boot), the microSD and the `trips` partition kept in files (NOR flash: a write only clears bits), NVS (namespaces, typed entries) kept in a file written at each change. |
+| `sim_boot.c` | Boots: the state folder (world time, boot count, RTC memory, otadata, the two application slots), the bootloader's choice with rollback (ESP-IDF v6.0.3: an image still `PENDING_VERIFY` at boot is aborted, a `NEW` one becomes `PENDING_VERIFY`), `esp_ota_*`, `esp_restart` (saves RTC memory, exit 70), `esp_reset_reason`, light sleep (`esp_light_sleep_start` lets world time pass until the timer, or the next bus frame if the wake-up is armed; the run ends when no frame is left to wake the board), the scripted power cut (half of a storage write, RTC memory lost, exit 71). `RTC_NOINIT_ATTR` puts the board's variables in one section, `rtc_noinit`: saved and loaded whole, noise after a power-on. |
 | `sim_net.c` | The network: Wi-Fi networks visible over windows of virtual time (scan, association, a link that drops when its network goes), the default event loop as a task, MicroLink (the tunnel up a few seconds after the Wi-Fi), the HTTP client over loopback to the NAS code, SHA-256 (OpenSSL). The HTTP client only reaches the NAS while the board has an address and the tunnel is up. Network operations take virtual time (scan, association, round trips, bodies at the link's rate), so the recorder runs meanwhile; the NAS answers in no virtual time. Faults are scripted: NAS down over a window, an archive upload cut after so many bytes. Before each request the board's uptime goes to a file, which the test's NAS reads as its clock. |
 | `sim_bus.c` | TWAI driver and the car's bus: a replay file, each frame handed to the reception callback of `can_node.c` at its time. Aborts if the bus is opened at another speed than 500 kbit/s, if listen-only has a TX pin, or on any transmission in listen-only mode. |
-| `sim_fakes.c` | Modules of `main/` replaced by their interface: `board.c`, `medianav_key.c` (no key), `reset_info.c`, `ota.c` (no image offered), `sleep_mode.c` (records the network task's hold), `cpu_load.c`. Their parts of the board status stay empty. |
+| `sim_fakes.c` | Modules of `main/` replaced by their interface: `board.c` (a battery at 12.6 V all along, an OBD chip that always sleeps, the transceiver's wake-up), `medianav_key.c` (no key), `cpu_load.c`. Their parts of the board status stay empty. |
 | `idf/` | The ESP-IDF headers the board's code includes, all pointing at `sim_freertos.h` and `sim_idf.h`, with the real names, types and fields. |
-| `sim_trip.c` | Driver: provisions the NVS as `tools/provision.py` does (with `--nas`), loads the settings (`auto_config_load`), boots the recorder (`auto_mode_start`), replays the bus, and puts the board to sleep (`auto_mode_park`) when the sleep core decides it (`tripsleep.h`, fed every 3 s with bus activity and the network task's hold, as `sleep_mode.c` feeds it). Without `--nas`, it then reads the archive back chunk by chunk (`archive_read_chunk`, `archive_mark_sent`) into `<card>-<first sector>.bin` files. Options: comment at the top of the file. |
+| `sim_trip.c` | Driver of one boot: provisions the NVS as `tools/provision.py` does (with `--nas`, first boot only), then does what `app_main` does in standalone mode (`reset_info_start`, `ota_start`, `can_init`, `auto_config_load`, `auto_mode_start`, `sleep_mode_start`; the order is copied from `main.c`, which is not built) and waits until the board sleeps with nothing left to wake it. Without `--nas`, it then reads the archive back chunk by chunk (`archive_read_chunk`, `archive_mark_sent`) into `<card>-<first sector>.bin` files. Prints one line of counters per boot. Options: comment at the top of the file. |
 | `test_kernel.c` | Self-test of the simulated kernel. |
 
-Built from `main/`: `archive.c`, `auto_config.c`, `auto_mode.c`, `auto_net.c`, `can_node.c`, `nas_config.c`,
-`poll_plan.c`, `status_led.c`, `tailnet.c`; from the components: `tripcore.c`, `tcarchive.c`, `tripnet.c`,
-`tripconf.c`, `tripheap.c`, `tripsleep.c`, `slcan.c`. The board's code is compiled with `-Wall -Wextra` without
+Built from `main/`: `archive.c`, `auto_config.c`, `auto_mode.c`, `auto_net.c`, `can_node.c`, `nas_config.c`, `ota.c`,
+`poll_plan.c`, `reset_info.c`, `sleep_mode.c`, `status_led.c`, `tailnet.c`; from the components: `tripcore.c`,
+`tcarchive.c`, `tripnet.c`, `tripconf.c`, `tripheap.c`, `tripsleep.c`, `tripota.c`, `slcan.c`. The board's code is compiled with `-Wall -Wextra` without
 `-Werror`, the simulation's with the host tests' flags (`-Werror -Wconversion`); everything under ASan and UBSan.
 
 ## Running
@@ -41,7 +43,13 @@ make -C firmware/test/sim coverage        # share of main/ run by the last pytes
 - `test_sim_net.py`: the board uploads to the reception service (`make_ingest_server`) on a free local port; the trips
   it publishes must hold every capture frame for frame. Networks that appear late or drop mid-upload, a NAS down for a
   while or for good, an upload cut.
+- `test_sim_boot.py`: across boots. Sleep with work left at the limit, ended by the next trip's first frame; an update
+  installed, the board restarted on it, confirmed; an update never confirmed, rolled back by the bootloader and not
+  installed again; an image with a bad signature refused; a power cut in the middle of a capture.
 - `test_sim_coverage.py`: runs its own scenarios and holds the share of `main/` run above a floor.
+
+`simrun.simulate` starts the program again while it exits with 70 (restart) or 71 (power cut), with the same state
+folder; `per_boot(n)` adds options to boot n (a NAS down for one boot, a power cut in the first).
 
 Replay file: 18-byte records, little-endian: time in ms of uptime (u32), identifier (u32), flags (u8: 1 extended,
 2 remote), dlc (u8), 8 data bytes.
@@ -49,7 +57,10 @@ Replay file: 18-byte records, little-endian: time in ms of uptime (u32), identif
 ## Limits
 
 Code takes no virtual time to run: a frame burst within one millisecond reaches the recorder all at once, and timing
-faults (a task starved by a slower one, a full queue during a long microSD write) do not show. One core and one
-interleaving of the tasks: races between the two cores are not explored. Radio, the real tunnel (MicroLink, relays),
-memory of the chip, power use and USB timing are not simulated. No run goes through a restart: NAS settings that
-differ from the board's, or an image to install, abort the run.
+faults (a task starved by a slower one, a full queue during a long microSD write) do not show. Flash work (erasing a
+slot, writing an image) and booting take no time either. One core and one interleaving of the tasks: races between the
+two cores are not explored. Radio, the real tunnel (MicroLink, relays), memory of the chip, power use and USB timing
+are not simulated. The image signature is not checked: a marker stands for it (`SIM_SIGNATURE`), the real check is the
+board's. Sleep is decisions only: the transceiver, the OBD chip and the battery are `board.c`'s interface, not its
+code; the battery never changes, so no run wakes on voltage or goes through the battery guard. A restart for NAS
+settings that differ from the board's goes through the same `esp_restart`, but no test runs one.

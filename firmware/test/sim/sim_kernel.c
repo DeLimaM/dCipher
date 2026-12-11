@@ -55,7 +55,7 @@ static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
 static struct sim_task *g_tasks[MAX_TASKS];
 static size_t g_ntasks;
 static struct sim_task *g_cur;
-static uint64_t g_now_us, g_order, g_switches;
+static uint64_t g_now_us, g_boot_us, g_order, g_switches;
 static sim_irq_t g_irqs[MAX_IRQS];
 static size_t g_nirqs;
 static bool g_in_irq; /* interrupts running: no task switch until they are done */
@@ -74,6 +74,11 @@ void sim_fail(const char *fmt, ...)
 uint64_t sim_now_us(void)
 {
     return g_now_us;
+}
+
+uint64_t sim_uptime_us(void)
+{
+    return g_now_us - g_boot_us;
 }
 
 uint64_t sim_switches(void)
@@ -230,6 +235,12 @@ static struct sim_task *task_new(const char *name, UBaseType_t prio)
 
 void sim_kernel_init(void)
 {
+    sim_kernel_init_at(0);
+}
+
+void sim_kernel_init_at(uint64_t boot_us)
+{
+    g_now_us = g_boot_us = boot_us;
     pthread_mutex_lock(&g_mx);
     g_cur = task_new("main", 1);
 }
@@ -285,7 +296,7 @@ void vTaskSuspend(TaskHandle_t task)
 
 TickType_t xTaskGetTickCount(void)
 {
-    return (TickType_t)(g_now_us / 1000u);
+    return (TickType_t)((g_now_us - g_boot_us) / 1000u);
 }
 
 /* ----------------------------------------------------------------------------------------------- queues ---- */

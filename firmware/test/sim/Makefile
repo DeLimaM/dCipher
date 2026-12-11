@@ -10,10 +10,12 @@ COMP := $(FW)/components
 PY := $(abspath ../../../.venv/bin/python)
 
 # Modules of firmware/main built here; the others are replaced by sim_fakes.c or not built.
-MAIN_SIM := archive auto_config auto_mode auto_net can_node nas_config poll_plan status_led tailnet
+MAIN_SIM := archive auto_config auto_mode auto_net can_node nas_config ota poll_plan reset_info sleep_mode status_led \
+            tailnet
 CORES := $(COMP)/tripcore/tripcore.c $(COMP)/tripcore/tcarchive.c $(COMP)/tripcore/tripnet.c \
-         $(COMP)/tripcore/tripconf.c $(COMP)/tripcore/tripheap.c $(COMP)/tripcore/tripsleep.c $(COMP)/slcan/slcan.c
-SIM := sim_kernel.c sim_idf.c sim_bus.c sim_net.c sim_fakes.c
+         $(COMP)/tripcore/tripconf.c $(COMP)/tripcore/tripheap.c $(COMP)/tripcore/tripsleep.c $(COMP)/tripcore/tripota.c \
+         $(COMP)/slcan/slcan.c
+SIM := sim_kernel.c sim_idf.c sim_boot.c sim_bus.c sim_net.c sim_fakes.c
 
 INCLUDES := -I$(abspath idf) -I$(abspath .) -I$(MAIN) -I$(COMP)/slcan/include -I$(COMP)/tripcore/include \
             -I$(COMP)/livecore/include -I$(COMP)/buslink/include

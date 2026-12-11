@@ -1,6 +1,7 @@
 /*
  * The TWAI controller and the car's bus: a replay of frames, each delivered at its time through the reception
- * callback can_node.c registers, as the driver's interrupt does. Checks what the rules require of the controller:
+ * callback can_node.c registers, as the driver's interrupt does. Times are the world's (sim_kernel.h): a boot after
+ * the first starts with the first frame after its own time. Checks what the rules require of the controller:
  * 500 kbit/s exactly, no TX pin and no transmission in listen-only mode.
  */
 #include <stdio.h>
@@ -26,6 +27,23 @@ static sim_frame_t *g_frames;
 static size_t g_count, g_pos;
 static const sim_frame_t *g_pending; /* frame being received, for twai_node_receive_from_isr */
 static sim_bus_stats_t g_stats;
+#define MAX_RUNS 64
+static struct {
+    size_t first, last;
+} g_runs[MAX_RUNS]; /* replay indices delivered during this boot, as runs of consecutive frames */
+static size_t g_nruns;
+
+static void note_delivered(size_t i)
+{
+    if (g_nruns > 0 && g_runs[g_nruns - 1].last + 1 == i) {
+        g_runs[g_nruns - 1].last = i;
+    } else if (g_nruns < MAX_RUNS) {
+        g_runs[g_nruns].first = g_runs[g_nruns].last = i;
+        g_nruns++;
+    } else {
+        sim_fail("more than %d runs of delivered frames", MAX_RUNS);
+    }
+}
 
 static uint64_t bus_next_us(void *ctx)
 {
@@ -44,6 +62,7 @@ static void bus_fire(void *ctx, uint64_t now_us)
             g_node.cbs.on_rx_done(&g_node, &edata, g_node.user);
             g_pending = NULL;
             g_stats.delivered++;
+            note_delivered(g_pos - 1);
         } else {
             g_stats.missed++;
         }
@@ -81,6 +100,9 @@ void sim_bus_load(const char *path)
     }
     fclose(fp);
     g_stats.frames = g_count;
+    while (g_pos < g_count && sim_now_us() > 0 && (uint64_t)g_frames[g_pos].t_ms * 1000u <= sim_now_us()) {
+        g_pos++; /* on the bus before this boot, or the one that woke the board: earlier boots saw them, or nobody */
+    }
     sim_kernel_add_irq(&(sim_irq_t){.next_us = bus_next_us, .fire = bus_fire});
 }
 
@@ -97,6 +119,24 @@ sim_bus_stats_t sim_bus_stats(void)
 uint32_t sim_bus_last_ms(void)
 {
     return g_count > 0 ? g_frames[g_count - 1].t_ms : 0;
+}
+
+uint64_t sim_bus_next_us(void)
+{
+    return bus_next_us(NULL);
+}
+
+void sim_bus_delivered(char *out, size_t size)
+{
+    size_t used = 0;
+    out[0] = '\0';
+    for (size_t i = 0; i < g_nruns && used < size; i++) {
+        int n = snprintf(out + used, size - used, "%s%zu-%zu", i > 0 ? "," : "", g_runs[i].first, g_runs[i].last);
+        if (n < 0 || (size_t)n >= size - used) {
+            sim_fail("delivered runs do not fit");
+        }
+        used += (size_t)n;
+    }
 }
 
 /* ------------------------------------------------------------------------------------------- driver ---- */

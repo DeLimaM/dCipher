@@ -35,5 +35,5 @@ def sim_trip() -> Path:
     build = Path.home() / ".cache" / "voiture-ecu" / "firmware-sim"
     subprocess.run(["make", "-s", "-C", str(sim)], check=True, timeout=600)
     for stale in (build / "main").glob("*.gcda"):
-        stale.unlink()
+        stale.unlink(missing_ok=True)  # another test session may have removed it first
     return build / "sim_trip"

@@ -15,7 +15,7 @@ static char g_log[512];
 static void note(const char *what)
 {
     char line[64];
-    snprintf(line, sizeof(line), "%s@%llu ", what, (unsigned long long)(sim_now_us() / 1000u));
+    snprintf(line, sizeof(line), "%s@%llu ", what, (unsigned long long)(sim_uptime_us() / 1000u));
     strncat(g_log, line, sizeof(g_log) - strlen(g_log) - 1);
 }
 
@@ -94,7 +94,10 @@ static void all_waiter(void *arg)
 
 /* Interrupt at 100 ms: pushes into a queue from the "ISR". */
 static QueueHandle_t g_irq_q;
-static uint64_t g_irq_at = 100000;
+/* The kernel boots BOOT_US into the world's time: interrupts are due in world time, the log and ticks count from
+ * the boot. */
+#define BOOT_US 7000000u
+static uint64_t g_irq_at = BOOT_US + 100000;
 
 static uint64_t irq_next(void *ctx)
 {
@@ -115,7 +118,7 @@ static void irq_fire(void *ctx, uint64_t now)
 
 int main(void)
 {
-    sim_kernel_init();
+    sim_kernel_init_at(BOOT_US);
     g_q = xQueueCreate(1, sizeof(int));
     g_m = xSemaphoreCreateMutex();
     g_irq_q = xQueueCreate(2, sizeof(int));
@@ -135,7 +138,7 @@ int main(void)
     g_log[0] = '\0';
     g_ev = xEventGroupCreate();
     xTaskCreatePinnedToCore(all_waiter, "all", 0, NULL, 3, NULL, 0);
-    xTaskCreatePinnedToCore(any_waiter, "any", 0, NULL, 3, NULL, 0);
+    xTaskCreate(any_waiter, "any", 0, NULL, 3, NULL);
     vTaskDelay(pdMS_TO_TICKS(2));
     /* The setter is preempted by the higher priority waiter it wakes, which clears the bit it waited for. */
     assert(xEventGroupSetBits(g_ev, BIT1) == 0);
@@ -150,7 +153,7 @@ int main(void)
     int v = 0;
     assert(xQueueReceive(g_irq_q, &v, 0) == pdFALSE);
     assert(xQueueReceive(g_irq_q, &v, portMAX_DELAY) == pdTRUE && v == 7);
-    assert(sim_now_us() == 100000);
+    assert(sim_now_us() == BOOT_US + 100000 && sim_uptime_us() == 100000);
     assert(xTaskGetTickCount() == 100);
     assert(uxQueueMessagesWaiting(g_irq_q) == 0);
 
@@ -158,7 +161,7 @@ int main(void)
     int x = 1;
     assert(xQueueSend(g_q, &x, 0) == pdTRUE || !puts("first send"));
     assert(xQueueSend(g_q, &x, pdMS_TO_TICKS(3)) == pdFALSE);
-    assert(sim_now_us() == 103000);
+    assert(sim_uptime_us() == 103000);
     xQueueReset(g_q);
     assert(uxQueueMessagesWaiting(g_q) == 0);
     vTaskDelay(0); /* nothing else ready: carries on */

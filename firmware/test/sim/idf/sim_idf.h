@@ -31,7 +31,9 @@ typedef int esp_err_t;
 
 #define IRAM_ATTR
 #define DMA_ATTR
-#define RTC_NOINIT_ATTR
+/* RTC memory that keeps its content across a software restart, not across a power cut: one section of the program,
+ * which sim_boot.c saves when the board restarts and loads at the next boot (noise on a power-on). */
+#define RTC_NOINIT_ATTR __attribute__((section("rtc_noinit")))
 #define EXT_RAM_BSS_ATTR
 
 /* ------------------------------------------------------------------------------- memory, system ---- */
@@ -52,6 +54,25 @@ esp_err_t heap_caps_monitor_local_minimum_free_size_stop(void);
 
 uint32_t esp_random(void);
 _Noreturn void esp_restart(void);
+typedef enum {
+    ESP_RST_UNKNOWN,
+    ESP_RST_POWERON,
+    ESP_RST_EXT,
+    ESP_RST_SW,
+    ESP_RST_PANIC,
+    ESP_RST_INT_WDT,
+    ESP_RST_TASK_WDT,
+    ESP_RST_WDT,
+    ESP_RST_DEEPSLEEP,
+    ESP_RST_BROWNOUT,
+    ESP_RST_SDIO,
+    ESP_RST_USB,
+    ESP_RST_JTAG,
+    ESP_RST_EFUSE,
+    ESP_RST_PWR_GLITCH,
+    ESP_RST_CPU_LOCKUP,
+} esp_reset_reason_t;
+esp_reset_reason_t esp_reset_reason(void);
 int64_t esp_timer_get_time(void);
 esp_err_t esp_wifi_stop(void);
 
@@ -62,6 +83,14 @@ typedef uint32_t psa_algorithm_t;
 psa_status_t psa_crypto_init(void);
 psa_status_t psa_hash_compute(psa_algorithm_t alg, const uint8_t *input, size_t input_length, uint8_t *hash,
                               size_t hash_size, size_t *hash_length);
+typedef struct {
+    void *ctx; /* OpenSSL digest context while the operation runs */
+} psa_hash_operation_t;
+#define PSA_HASH_OPERATION_INIT {0}
+psa_status_t psa_hash_setup(psa_hash_operation_t *operation, psa_algorithm_t alg);
+psa_status_t psa_hash_update(psa_hash_operation_t *operation, const uint8_t *input, size_t input_length);
+psa_status_t psa_hash_finish(psa_hash_operation_t *operation, uint8_t *hash, size_t hash_size, size_t *hash_length);
+psa_status_t psa_hash_abort(psa_hash_operation_t *operation);
 
 typedef struct {
     uint32_t magic_word;
@@ -133,7 +162,9 @@ esp_err_t sdmmc_write_sectors(sdmmc_card_t *card, const void *src, size_t start_
 
 typedef int esp_partition_type_t;
 typedef int esp_partition_subtype_t;
+#define ESP_PARTITION_TYPE_APP 0
 #define ESP_PARTITION_TYPE_DATA 1
+#define ESP_PARTITION_SUBTYPE_APP_OTA_MIN 0x10
 typedef struct {
     esp_partition_type_t type;
     esp_partition_subtype_t subtype;
@@ -146,6 +177,48 @@ const esp_partition_t *esp_partition_find_first(esp_partition_type_t type, esp_p
 esp_err_t esp_partition_read(const esp_partition_t *partition, size_t src_offset, void *dst, size_t size);
 esp_err_t esp_partition_write(const esp_partition_t *partition, size_t dst_offset, const void *src, size_t size);
 esp_err_t esp_partition_erase_range(const esp_partition_t *partition, size_t offset, size_t size);
+
+/* ------------------------------------------------------------------------------------ OTA (sim_boot.c) ---- */
+
+#define ESP_ERR_OTA_BASE 0x1500
+#define ESP_ERR_OTA_VALIDATE_FAILED (ESP_ERR_OTA_BASE + 0x03)
+#define ESP_ERR_OTA_ROLLBACK_INVALID_STATE (ESP_ERR_OTA_BASE + 0x06)
+typedef uint32_t esp_ota_handle_t;
+typedef enum {
+    ESP_OTA_IMG_NEW = 0x0U,
+    ESP_OTA_IMG_PENDING_VERIFY = 0x1U,
+    ESP_OTA_IMG_VALID = 0x2U,
+    ESP_OTA_IMG_INVALID = 0x3U,
+    ESP_OTA_IMG_ABORTED = 0x4U,
+    ESP_OTA_IMG_UNDEFINED = 0xFFFFFFFFU,
+} esp_ota_img_states_t;
+const esp_partition_t *esp_ota_get_running_partition(void);
+const esp_partition_t *esp_ota_get_next_update_partition(const esp_partition_t *start_from);
+uint8_t esp_ota_get_app_partition_count(void);
+esp_err_t esp_ota_get_state_partition(const esp_partition_t *partition, esp_ota_img_states_t *ota_state);
+esp_err_t esp_ota_get_partition_description(const esp_partition_t *partition, esp_app_desc_t *app_desc);
+esp_err_t esp_ota_mark_app_valid_cancel_rollback(void);
+esp_err_t esp_ota_set_boot_partition(const esp_partition_t *partition);
+esp_err_t esp_ota_begin(const esp_partition_t *partition, size_t image_size, esp_ota_handle_t *out_handle);
+esp_err_t esp_ota_write(esp_ota_handle_t handle, const void *data, size_t size);
+esp_err_t esp_ota_end(esp_ota_handle_t handle);
+esp_err_t esp_ota_abort(esp_ota_handle_t handle);
+
+/* ---------------------------------------------------------------------------------- sleep (sim_boot.c) ---- */
+
+typedef enum {
+    ESP_SLEEP_WAKEUP_UNDEFINED,
+    ESP_SLEEP_WAKEUP_ALL,
+    ESP_SLEEP_WAKEUP_EXT0,
+    ESP_SLEEP_WAKEUP_EXT1,
+    ESP_SLEEP_WAKEUP_TIMER,
+    ESP_SLEEP_WAKEUP_TOUCHPAD,
+    ESP_SLEEP_WAKEUP_ULP,
+    ESP_SLEEP_WAKEUP_GPIO,
+} esp_sleep_source_t;
+esp_err_t esp_sleep_enable_timer_wakeup(uint64_t time_in_us);
+esp_err_t esp_light_sleep_start(void);
+uint32_t esp_sleep_get_wakeup_causes(void);
 
 /* -------------------------------------------------------------------------------------------- NVS ---- */
 

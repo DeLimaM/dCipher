@@ -18,8 +18,9 @@ from simrun import (
     run_trip,
     sim_coverage,
 )
+from test_sim_boot import WAKE_S, image, later_trip, publish
 
-MIN_MAIN_SHARE = 40.0
+MIN_MAIN_SHARE = 52.0
 BUILT = {
     "archive.c",
     "auto_config.c",
@@ -27,7 +28,10 @@ BUILT = {
     "auto_net.c",
     "can_node.c",
     "nas_config.c",
+    "ota.c",
     "poll_plan.c",
+    "reset_info.c",
+    "sleep_mode.c",
     "status_led.c",
     "tailnet.c",
 }
@@ -49,6 +53,19 @@ def test_share_of_firmware_main_run(sim_trip, tmp_path):
     for name, kwargs in scenarios.items():
         with local_nas(tmp_path / name / "nas") as nas:
             run_net(sim_trip, tmp_path / name / "board", frames, nas, **kwargs)
+    # Across boots (test_sim_boot.py): sleep ended by the bus, an update confirmed, one rolled back, a power cut.
+    woken = frames + later_trip(WAKE_S)
+    boots = {
+        "sleep-limit": (woken, None, {"nas_down": [(0, WAKE_S)]}),
+        "update": (frames, image("sim-2"), {}),
+        "rollback": (woken, image("sim-2"), {"per_boot": lambda n: ["--nas-down", "0:-"] if n == 1 else []}),
+        "power-cut": (frames, None, {"per_boot": lambda n: ["--power-cut", "20:5"] if n == 0 else []}),
+    }
+    for name, (bus, published, kwargs) in boots.items():
+        with local_nas(tmp_path / name / "nas") as nas:
+            if published is not None:
+                publish(nas, published)
+            run_net(sim_trip, tmp_path / name / "board", bus, nas, **kwargs)
     tool = sim_coverage()
     rows = tool.report(BUILD / "main", ROOT / "firmware" / "main")
     assert len(rows) == len(list((ROOT / "firmware" / "main").glob("*.c")))

@@ -1,7 +1,7 @@
 /*
- * ESP-IDF on the host, except the TWAI (sim_bus.c) and the network (sim_net.c): memory, clock, randomness, a microSD
- * and the internal flash kept in files (they outlive the process, as the board's storage outlives a restart), and an
- * NVS in memory.
+ * ESP-IDF on the host, except the TWAI (sim_bus.c), the network (sim_net.c), boots, OTA and sleep (sim_boot.c):
+ * memory, clock, randomness, a microSD and the internal flash kept in files (they outlive the process, as the board's
+ * storage outlives a restart), and an NVS kept in a file as well.
  */
 #include "sim_hw.h"
 
@@ -66,8 +66,13 @@ esp_err_t heap_caps_monitor_local_minimum_free_size_stop(void)
     return ESP_OK;
 }
 
+void sim_random_seed(uint32_t seed)
+{
+    g_random = seed != 0 ? seed : 1u;
+}
+
 /* xorshift32: the same draws on every run. */
-uint32_t esp_random(void)
+uint32_t sim_random_next(void)
 {
     g_random ^= g_random << 13;
     g_random ^= g_random >> 17;
@@ -75,25 +80,19 @@ uint32_t esp_random(void)
     return g_random;
 }
 
-void esp_restart(void)
+uint32_t esp_random(void)
 {
-    sim_fail("esp_restart: the firmware restarted, which this run does not expect");
+    return sim_random_next();
 }
 
 int64_t esp_timer_get_time(void)
 {
-    return (int64_t)sim_now_us();
+    return (int64_t)sim_uptime_us();
 }
 
 psa_status_t psa_crypto_init(void)
 {
     return 0;
-}
-
-const esp_app_desc_t *esp_app_get_description(void)
-{
-    static const esp_app_desc_t desc = {.version = "sim", .project_name = "slcan_bridge"};
-    return &desc;
 }
 
 /* ------------------------------------------------------------------------------------------- GPIO ---- */
@@ -157,6 +156,13 @@ static bool storage_io(sim_storage_t *s, bool write, uint64_t off, void *buf, si
 {
     if (s->fd < 0 || off + len > s->bytes || (write ? s->fail_write : s->fail_read)) {
         return false;
+    }
+    if (write && sim_power_cut_due()) {
+        /* Power gone in the middle of the write: half of it reached the medium. */
+        if (pwrite(s->fd, buf, len / 2, (off_t)off) != (ssize_t)(len / 2)) {
+            sim_fail("file storage: short write");
+        }
+        sim_power_cut_now();
     }
     ssize_t n = write ? pwrite(s->fd, buf, len, (off_t)off) : pread(s->fd, buf, len, (off_t)off);
     if (n != (ssize_t)len) {
@@ -231,6 +237,9 @@ static const esp_partition_t TRIPS = {
 const esp_partition_t *esp_partition_find_first(esp_partition_type_t type, esp_partition_subtype_t subtype,
                                                 const char *label)
 {
+    if (type == ESP_PARTITION_TYPE_APP && label == NULL) {
+        return sim_boot_app_partition(subtype);
+    }
     bool match = type == TRIPS.type && subtype == TRIPS.subtype && (label == NULL || strcmp(label, "trips") == 0);
     return match && g_flash.fd >= 0 ? &TRIPS : NULL;
 }
@@ -276,8 +285,10 @@ esp_err_t esp_partition_erase_range(const esp_partition_t *partition, size_t off
 
 /* -------------------------------------------------------------------------------------------- NVS ---- */
 
-/* In memory, empty at start: a test driver provisions it as tools/provision.py does. Namespaces and typed entries as
- * in ESP-IDF: a read-only open of a namespace that holds nothing fails, a key read with another type is not found. */
+/* In memory, kept in a file (sim_nvs_file) written at each change, as ESP-IDF writes an entry to flash when it is
+ * set: empty at the first boot, a test driver provisions it as tools/provision.py does. Namespaces and typed entries
+ * as in ESP-IDF: a read-only open of a namespace that holds nothing fails, a key read with another type is not
+ * found. */
 #define NVS_MAX 32
 #define NVS_NAMESPACES 8
 typedef enum { NVS_BLOB = 1, NVS_STR, NVS_U8, NVS_U16 } nvs_type_t;
@@ -296,9 +307,12 @@ esp_err_t nvs_flash_init(void)
     return ESP_OK;
 }
 
+static void nvs_save(void);
+
 esp_err_t nvs_flash_erase(void)
 {
     memset(g_nvs, 0, sizeof(g_nvs));
+    nvs_save();
     return ESP_OK;
 }
 
@@ -383,6 +397,7 @@ static esp_err_t nvs_set(nvs_handle_t h, const char *key, nvs_type_t type, const
             g_nvs[i].type = type;
             memcpy(g_nvs[i].value, value, len);
             g_nvs[i].len = len;
+            nvs_save();
             return ESP_OK;
         }
     }
@@ -429,6 +444,35 @@ esp_err_t nvs_get_u16(nvs_handle_t h, const char *key, uint16_t *out)
 esp_err_t nvs_set_u16(nvs_handle_t h, const char *key, uint16_t value)
 {
     return nvs_set(h, key, NVS_U16, &value, sizeof(value));
+}
+
+static char g_nvs_path[4200];
+
+void sim_nvs_file(const char *path)
+{
+    snprintf(g_nvs_path, sizeof(g_nvs_path), "%s", path);
+    FILE *fp = fopen(path, "rb");
+    if (fp == NULL) {
+        return; /* first boot: erased */
+    }
+    if (fread(&g_nnamespaces, sizeof(g_nnamespaces), 1, fp) != 1 ||
+        fread(g_namespaces, sizeof(g_namespaces), 1, fp) != 1 || fread(g_nvs, sizeof(g_nvs), 1, fp) != 1) {
+        sim_fail("NVS file %s unreadable", path);
+    }
+    fclose(fp);
+}
+
+static void nvs_save(void)
+{
+    if (g_nvs_path[0] == '\0') {
+        return;
+    }
+    FILE *fp = fopen(g_nvs_path, "wb");
+    if (fp == NULL || fwrite(&g_nnamespaces, sizeof(g_nnamespaces), 1, fp) != 1 ||
+        fwrite(g_namespaces, sizeof(g_namespaces), 1, fp) != 1 || fwrite(g_nvs, sizeof(g_nvs), 1, fp) != 1 ||
+        fclose(fp) != 0) {
+        sim_fail("cannot write the NVS file %s", g_nvs_path);
+    }
 }
 
 esp_err_t nvs_commit(nvs_handle_t h)

@@ -111,7 +111,7 @@ void sim_nas_clock(const char *path)
     }
 }
 
-/* The board's uptime, for the NAS's clock to follow: 8 bytes, little-endian, ms. */
+/* World time, for the NAS's clock to follow: 8 bytes, little-endian, ms. */
 static void publish_clock(void)
 {
     uint64_t t = now_ms();
@@ -819,5 +819,41 @@ psa_status_t psa_hash_compute(psa_algorithm_t alg, const uint8_t *input, size_t 
         return -1;
     }
     *hash_length = n;
+    return PSA_SUCCESS;
+}
+
+/* Hash computed piece by piece: the image of an update, as it arrives. */
+psa_status_t psa_hash_setup(psa_hash_operation_t *operation, psa_algorithm_t alg)
+{
+    if (alg != PSA_ALG_SHA_256 || operation->ctx != NULL) {
+        return -1;
+    }
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    if (ctx == NULL || EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) != 1) {
+        EVP_MD_CTX_free(ctx);
+        return -1;
+    }
+    operation->ctx = ctx;
+    return PSA_SUCCESS;
+}
+
+psa_status_t psa_hash_update(psa_hash_operation_t *operation, const uint8_t *input, size_t input_length)
+{
+    return operation->ctx != NULL && EVP_DigestUpdate(operation->ctx, input, input_length) == 1 ? PSA_SUCCESS : -1;
+}
+
+psa_status_t psa_hash_finish(psa_hash_operation_t *operation, uint8_t *hash, size_t hash_size, size_t *hash_length)
+{
+    unsigned int n = 0;
+    bool ok = operation->ctx != NULL && hash_size >= 32 && EVP_DigestFinal_ex(operation->ctx, hash, &n) == 1;
+    psa_hash_abort(operation);
+    *hash_length = n;
+    return ok ? PSA_SUCCESS : -1;
+}
+
+psa_status_t psa_hash_abort(psa_hash_operation_t *operation)
+{
+    EVP_MD_CTX_free(operation->ctx);
+    operation->ctx = NULL;
     return PSA_SUCCESS;
 }

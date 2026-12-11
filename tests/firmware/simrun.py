@@ -13,7 +13,7 @@ import struct
 import subprocess
 import sys
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -37,13 +37,15 @@ EXT, RTR = 1, 2
 BOOT_MS = 1000  # first frame after the board's boot
 UNIX_AT_BOOT = 1_765_000_000_000
 TIMEOUT_S = 600
-NAS_AT_BOOT = 1_800_000_000.0  # the local NAS's clock when the board boots: it then follows the board's uptime
+NAS_AT_BOOT = 1_800_000_000.0  # the local NAS's clock when the board first boots: it then follows world time
 HOME = ("home", "home-password")
+EXIT_RESTART, EXIT_POWER_CUT = 70, 71  # SIM_EXIT_RESTART, SIM_EXIT_POWER_CUT of sim_hw.h
+MAX_BOOTS = 8
 
 
 @dataclass(frozen=True)
 class BusFrame:
-    """One frame on the bus, at `t_ms` of the board's uptime."""
+    """One frame on the bus, at `t_ms` of world time (the board's uptime until it first restarts)."""
 
     t_ms: int
     can_id: int
@@ -55,7 +57,7 @@ class BusFrame:
 class Run:
     """One run of sim_trip: its counters and the captures the NAS rebuilt from the archive."""
 
-    counters: dict[str, str]
+    counters: dict[str, str]  # of the last boot
     status: str  # the archive's part of the board status, as the NAS receives it
     trips: list[Trip]
     chunks: list[bytes]
@@ -67,20 +69,55 @@ def write_replay(path: Path, frames: list[BusFrame]) -> None:
     )
 
 
-def simulate(sim: Path, work: Path, frames: list[BusFrame], options: Sequence[str], *, sd: bool = True) -> list[str]:
-    """One run in `work`: the bus replayed, the flash and the card as files there. Its output lines."""
+BootOptions = Callable[[int], Sequence[str]]
+
+
+def simulate(
+    sim: Path,
+    work: Path,
+    frames: list[BusFrame],
+    options: Sequence[str],
+    *,
+    sd: bool = True,
+    per_boot: BootOptions | None = None,
+) -> list[str]:
+    """One run in `work`: the bus replayed, the flash, the card and the board's state as files there. The program is
+    started again after each restart or power cut, as the board boots again, until it sleeps with nothing left to wake
+    it. `per_boot(n)`: options added to boot n (from 0). The output lines of every boot, in order."""
     work.mkdir(parents=True, exist_ok=True)
     write_replay(work / "replay.bin", frames)
-    command = [str(sim), "--replay", str(work / "replay.bin"), "--flash", str(work / "flash.img"), *options]
+    command = [str(sim), "--replay", str(work / "replay.bin"), "--flash", str(work / "flash.img")]
+    command += ["--state", str(work / "state"), *options]
     if sd:
         command += ["--sd", str(work / "sd.img"), "--sd-mb", "64"]
-    done = subprocess.run(command, capture_output=True, text=True, timeout=TIMEOUT_S, check=False)
-    assert done.returncode == 0, done.stderr
-    return done.stdout.splitlines()
+    lines: list[str] = []
+    for boot in range(MAX_BOOTS):
+        extra = list(per_boot(boot)) if per_boot is not None else []
+        done = subprocess.run(command + extra, capture_output=True, text=True, timeout=TIMEOUT_S, check=False)
+        lines += done.stdout.splitlines()
+        if done.returncode == 0:
+            return lines
+        assert done.returncode in (EXIT_RESTART, EXIT_POWER_CUT), done.stderr
+    raise AssertionError(f"still booting after {MAX_BOOTS} boots")
 
 
 def counters_of(line: str) -> dict[str, str]:
     return dict(word.split("=", 1) for word in shlex.split(line))
+
+
+def boots_of(lines: list[str]) -> list[dict[str, str]]:
+    """The counters of each boot."""
+    return [counters_of(line) for line in lines if line.startswith("end=")]
+
+
+def delivered(frames: list[BusFrame], boots: list[dict[str, str]]) -> list[BusFrame]:
+    """The frames the controller received, over every boot (sim_bus_delivered)."""
+    out = []
+    for boot in boots:
+        for run in filter(None, boot["runs"].split(",")):
+            first, last = map(int, run.split("-"))
+            out += frames[first : last + 1]
+    return out
 
 
 def run_trip(sim: Path, work: Path, frames: list[BusFrame], *, sd: bool = True, time_ms: int = 0) -> Run:
@@ -89,6 +126,7 @@ def run_trip(sim: Path, work: Path, frames: list[BusFrame], *, sd: bool = True, 
     options = ["--out", str(out)] + (["--time-ms", str(time_ms)] if time_ms else [])
     out.mkdir(parents=True)
     lines = simulate(sim, work, frames, options, sd=sd)
+    assert len(boots_of(lines)) == 1
     store = ArchiveStore(work / "nas")
     chunks = []
     for chunk in sorted(out.glob("*.bin")):
@@ -105,8 +143,12 @@ def kept(frames: list[BusFrame]) -> list[tuple[int, int, bytes]]:
     return [(f.t_ms, f.can_id, f.data) for f in frames if not f.flags]
 
 
-def archived(trips: list[Trip]) -> list[tuple[int, int, bytes]]:
-    return [(t.start_uptime_ms + f.ms, f.can_id, f.data) for t in trips for f in t.frames]
+def archived(trips: list[Trip], boots: list[dict[str, str]] | None = None) -> list[tuple[int, int, bytes]]:
+    """The frames of the trips, at their world time: a trip's times count from the boot that recorded it (its boot_id,
+    found in `boots`; without them, a single boot at world time 0)."""
+    at = {int(b["boot_id"]): int(b["world_ms"]) for b in boots or []}
+    ordered = sorted(trips, key=lambda t: at.get(t.boot_id, 0) + t.start_uptime_ms)
+    return [(at.get(t.boot_id, 0) + t.start_uptime_ms + f.ms, f.can_id, f.data) for t in ordered for f in t.frames]
 
 
 def fabricated_trip() -> list[BusFrame]:
@@ -142,7 +184,7 @@ def sim_coverage() -> ModuleType:
 
 
 class BoardClock:
-    """`time` for the NAS code: the wall clock follows the simulated board's (NAS_AT_BOOT + its uptime, which the
+    """`time` for the NAS code: the wall clock follows the simulated world's (NAS_AT_BOOT + world time, which the
     simulation writes to `path` before each request), so that a run gives the same bytes every time and the NAS sees
     time pass as the board does. The monotonic clock stays real (server housekeeping)."""
 
@@ -187,7 +229,8 @@ def local_nas(root: Path) -> Iterator[LocalNas]:
 class NetRun:
     """One run of sim_trip with its network: its counters, and what the NAS holds afterwards."""
 
-    counters: dict[str, str]
+    counters: dict[str, str]  # of the last boot
+    boots: list[dict[str, str]]
     archive: dict[str, Any]  # the archive's part of the board status at the end of the run
     trips: list[Trip]  # published by the NAS once the captures went silent
     trip_files: list[bytes]
@@ -196,7 +239,7 @@ class NetRun:
 
 @dataclass(frozen=True)
 class Wifi:
-    """A network around the board, visible from `from_s` to `to_s` of uptime (None: until the end)."""
+    """A network around the board, visible from `from_s` to `to_s` of world time (None: until the end)."""
 
     ssid: str
     password: str
@@ -220,11 +263,14 @@ def run_net(
     nas_down: Sequence[tuple[float, float]] = (),
     cut: tuple[int, int] | None = None,
     rate: int | None = None,
+    options: Sequence[str] = (),
+    per_boot: BootOptions | None = None,
 ) -> NetRun:
     """A run whose board is provisioned with the `known` networks and uploads to `nas` through the networks `around`
-    it. `nas_down`: windows (s of uptime) where the NAS refuses connections; `cut`: (nth archive upload, body bytes
-    before the link drops); `rate`: link throughput in bytes/s."""
-    options = ["--nas", nas.url, "--token", BOARD_TOKEN, "--clock", str(nas.clock.path)]
+    it. `nas_down`: windows (s of world time) where the NAS refuses connections; `cut`: (nth archive upload, body bytes
+    before the link drops); `rate`: link throughput in bytes/s; `options`, `per_boot`: more options of sim_trip, for
+    every boot or for boot n (simulate)."""
+    options = ["--nas", nas.url, "--token", BOARD_TOKEN, "--clock", str(nas.clock.path), *options]
     for ssid, password in known:
         options += ["--net", f"{ssid}:{password}"]
     for wifi in around:
@@ -235,11 +281,12 @@ def run_net(
         options += ["--cut", f"{cut[0]}:{cut[1]}"]
     if rate is not None:
         options += ["--rate", str(rate)]
-    lines = simulate(sim, work, frames, options)
+    lines = simulate(sim, work, frames, options, per_boot=per_boot)
     nas.server.cutting.settle(nas.clock.time() + SETTLE_SECONDS + 1)  # the captures went silent: published
     nas.server.cutting.join()
     files = [p.read_bytes() for p in bins(nas.store)]
     device_file = nas.store.status / "device.json"
     device = json.loads(device_file.read_text(encoding="utf-8")) if device_file.exists() else None
-    archive = json.loads("{" + lines[1].removeprefix("status=") + "}")["archive"]
-    return NetRun(counters_of(lines[0]), archive, [parse_trip(f) for f in files], files, device)
+    archive = json.loads("{" + lines[-1].removeprefix("status=") + "}")["archive"]
+    boots = boots_of(lines)
+    return NetRun(boots[-1], boots, archive, [parse_trip(f) for f in files], files, device)

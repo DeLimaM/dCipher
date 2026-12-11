@@ -1,22 +1,29 @@
 /*
- * A trip through the recorder of firmware/main, unchanged: the replayed bus enters the TWAI driver, the recorder and
- * the archive task write the microSD, and the board goes to sleep when the sleep core decides it (tripsleep.h, fed as
- * sleep_mode.c feeds it: bus activity every 3 s, the network task's hold).
+ * One boot of the board, through firmware/main unchanged: what app_main does in standalone mode (reset cause, OTA
+ * state, CAN, settings, the recorder, sleep), then the replayed bus enters the TWAI driver, the recorder and the
+ * archive task write the microSD, and sleep_mode.c puts the board to sleep when its core decides it. The boot ends
+ * when the board sleeps with nothing left to wake it (exit 0), restarts (SIM_EXIT_RESTART) or loses its power
+ * (SIM_EXIT_POWER_CUT); the test then starts the program again with the same state folder, as the next boot.
  *
- * With --nas, the board is provisioned (tools/provision.py) and its network task, unchanged, uploads the archive to
- * the NAS code listening at that URL, over the simulated Wi-Fi and tunnel (sim_net.c). Without it, nothing is
- * provisioned: after sleep, the sectors are read back through the network side of the archive (archive_read_chunk,
- * archive_mark_sent), as the upload does, and each chunk is written to a file for the NAS code:
+ * With --nas, the board is provisioned at its first boot (tools/provision.py) and its network task, unchanged,
+ * uploads the archive to the NAS code listening at that URL, over the simulated Wi-Fi and tunnel (sim_net.c). Without
+ * it, nothing is provisioned: once asleep, the sectors are read back through the network side of the archive
+ * (archive_read_chunk, archive_mark_sent), as the upload does, and each chunk is written to a file for the NAS code:
  * <card>-<first sector>.bin.
  *
- * Usage: sim_trip --replay FILE [--out DIR] [--sd FILE] [--sd-mb N] [--flash FILE] [--time-ms UNIX_MS]
+ * Usage: sim_trip --replay FILE --state DIR [--out DIR] [--sd FILE] [--sd-mb N] [--flash FILE] [--time-ms UNIX_MS]
+ *                 [--version V] [--power-cut AT_S:OFF_S]
  *                 [--nas URL --token TOKEN [--net SSID:PASS]... [--wifi SSID:PASS:RSSI:FROM_S:TO_S]...
  *                  [--nas-down FROM_S:TO_S]... [--cut NTH:BYTES] [--rate BYTES_PER_S] [--clock FILE]]
- * Without --sd there is no card: the internal flash takes it (with --flash), or nothing records. --time-ms: the time
- * the network task would have received from the NAS, known from boot (runs without --nas). --net: a network
- * provisioned on the board; --wifi: a network around it, visible from FROM_S to TO_S seconds of uptime (TO_S "-": until
- * the end). --clock: a file where the board's uptime is written before each request, for the NAS's clock to follow
- * (sim_nas_clock). Prints one line of key=value counters, then the archive's part of the board status.
+ * Times are seconds of world time (sim_kernel.h), the board's uptime until its first restart. --state: what outlives
+ * a boot (sim_boot.c). Without --sd there is no card: the internal flash takes it (with --flash), or nothing records.
+ * --time-ms: the time the network task would have received from the NAS at world time 0, known from boot (runs
+ * without --nas). --version: of the image flashed before the first boot. --power-cut: power lost at the first storage
+ * write from AT_S, back OFF_S later. --net: a network
+ * provisioned on the board; --wifi: a network around it, visible from FROM_S to TO_S (TO_S "-": until the end).
+ * --clock: a file where world time is written before each request, for the NAS's clock to follow (sim_nas_clock).
+ * Prints one line of key=value counters per boot, and at the end of the last one the archive's part of the board
+ * status.
  */
 #include <inttypes.h>
 #include <stdatomic.h>
@@ -30,18 +37,20 @@
 #include "can_node.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "medianav_key.h"
 #include "nvs.h"
+#include "ota.h"
+#include "reset_info.h"
 #include "sim_hw.h"
 #include "sim_kernel.h"
-#include "tripsleep.h"
+#include "sleep_mode.h"
 
 #define STATUS_SIZE 1024
 #define MAX_REPEAT 8
-#define PARKED_MV 12600u                 /* battery of a parked car */
-#define RUN_MAX_MS (6ull * 3600u * 1000u) /* a run that never sleeps is a fault */
+#define BOOT_MAX_US (6ull * 3600u * 1000000u) /* a boot that never sleeps is a fault */
 
 typedef struct {
-    const char *replay, *out, *sd, *flash, *nas, *token, *clock;
+    const char *replay, *out, *sd, *flash, *nas, *token, *clock, *state, *version, *power_cut;
     uint32_t sd_mb;
     uint64_t time_ms;
     const char *net[MAX_REPEAT], *wifi[MAX_REPEAT], *down[MAX_REPEAT];
@@ -49,6 +58,9 @@ typedef struct {
     const char *cut;
     uint32_t rate;
 } args_t;
+
+static args_t g_args;
+static uint32_t g_chunks, g_sectors;
 
 static void repeat(const char **list, size_t *n, const char *v)
 {
@@ -60,7 +72,7 @@ static void repeat(const char **list, size_t *n, const char *v)
 
 static args_t parse_args(int argc, char **argv)
 {
-    args_t a = {.sd_mb = 64};
+    args_t a = {.sd_mb = 64, .version = "sim"};
     for (int i = 1; i + 1 < argc; i += 2) {
         const char *k = argv[i], *v = argv[i + 1];
         if (strcmp(k, "--replay") == 0) {
@@ -89,13 +101,19 @@ static args_t parse_args(int argc, char **argv)
             a.cut = v;
         } else if (strcmp(k, "--clock") == 0) {
             a.clock = v;
+        } else if (strcmp(k, "--state") == 0) {
+            a.state = v;
+        } else if (strcmp(k, "--version") == 0) {
+            a.version = v;
+        } else if (strcmp(k, "--power-cut") == 0) {
+            a.power_cut = v;
         } else if (strcmp(k, "--rate") == 0) {
             a.rate = (uint32_t)strtoul(v, NULL, 10);
         } else {
             sim_fail("unknown option %s", k);
         }
     }
-    if (a.replay == NULL || (a.nas == NULL && a.out == NULL) || (a.nas != NULL && a.token == NULL)) {
+    if (a.replay == NULL || a.state == NULL || (a.nas == NULL && a.out == NULL) || (a.nas != NULL && a.token == NULL)) {
         sim_fail("usage: sim_trip --replay FILE [--out DIR] [--nas URL --token TOKEN ...] (see sim_trip.c)");
     }
     return a;
@@ -117,7 +135,7 @@ static uint64_t seconds_ms(const char *v)
     return strcmp(v, "-") == 0 ? UINT64_MAX : (uint64_t)(strtod(v, NULL) * 1000.0);
 }
 
-/* What tools/provision.py writes to the "voiture" namespace, and the world around the board. */
+/* What tools/provision.py writes to the "voiture" namespace, before the first boot. */
 static void provision(const args_t *a)
 {
     nvs_handle_t h;
@@ -139,6 +157,11 @@ static void provision(const args_t *a)
     nvs_set_str(h, "ts_url", a->nas);
     nvs_commit(h);
     nvs_close(h);
+}
+
+/* The world around the board at every boot: networks, NAS faults, power cut. */
+static void world(const args_t *a)
+{
     for (size_t i = 0; i < a->nwifi; i++) {
         char ssid[33], pass[65], from[24], to[24];
         int rssi;
@@ -167,28 +190,29 @@ static void provision(const args_t *a)
     if (a->clock != NULL) {
         sim_nas_clock(a->clock);
     }
+    if (a->power_cut != NULL) {
+        char at[24], off[24];
+        if (sscanf(a->power_cut, "%23[^:]:%23s", at, off) != 2) {
+            sim_fail("--power-cut %s: AT_S:OFF_S expected", a->power_cut);
+        }
+        sim_power_cut(seconds_ms(at), seconds_ms(off));
+    }
 }
 
-/* sleep_mode.c's awake loop: until the sleep core decides to sleep. */
-static void wait_for_sleep(void)
+/* A boot that never sleeps is a fault: an interrupt source due BOOT_MAX_US after the boot. */
+static uint64_t awake_limit_next(void *ctx)
 {
-    ts_t ts;
-    ts_init(&ts);
-    uint32_t rx_seen = 0;
-    for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(TS_READ_PERIOD_MS));
-        uint32_t rx = can_rx_count();
-        bool bus = rx != rx_seen;
-        rx_seen = rx;
-        ts_hold(&ts, sim_fakes_stats().sleep_hold);
-        uint64_t t = sim_now_us() / 1000u;
-        if (ts_step(&ts, PARKED_MV, bus, false, t) == TS_ENTER_SLEEP) {
-            return;
-        }
-        if (t > RUN_MAX_MS) {
-            sim_fail("still awake after %llu ms", (unsigned long long)RUN_MAX_MS);
-        }
+    (void)ctx;
+    return sim_boot_world_us() + BOOT_MAX_US;
+}
+
+static void awake_limit_fire(void *ctx, uint64_t now_us)
+{
+    (void)ctx;
+    if (now_us < awake_limit_next(NULL)) {
+        return; /* another source's interrupt */
     }
+    sim_fail("still awake %llu s after the boot", (unsigned long long)(BOOT_MAX_US / 1000000u));
 }
 
 /* What the upload does, without HTTP: every unsent sector, chunk by chunk, then confirmed. */
@@ -212,62 +236,88 @@ static uint32_t drain(const char *out, uint32_t *chunks)
     return total;
 }
 
+/* The counters of this boot. `end`: "asleep" (the run is over: the archive's status follows), "restart" or
+ * "power_cut" (the archive may be in the middle of a write: its lock is not taken). */
+static void report(const char *end)
+{
+    bool last = strcmp(end, "asleep") == 0;
+    char unsent[16] = "-";
+    if (last) {
+        snprintf(unsent, sizeof(unsent), "%" PRIu32, archive_unsent());
+    }
+    static char delivered[4096];
+    sim_bus_delivered(delivered, sizeof(delivered));
+    sim_bus_stats_t bus = sim_bus_stats();
+    sim_fakes_stats_t fakes = sim_fakes_stats();
+    sim_net_stats_t net = sim_net_stats();
+    sim_boot_stats_t boot = sim_boot_stats();
+    printf("end=%s boot=%" PRIu32 " world_ms=%" PRIu64 " boot_id=%" PRIu32 " version=%s slot=%u ota_state=%" PRIu32
+           " warm=%d rollbacks=%" PRIu32 " installed=%" PRIu32 " images_refused=%" PRIu32 " confirmed=%" PRIu32
+           " naps=%" PRIu32 " runs=%s frames_in=%zu delivered=%zu missed=%zu recorded=%" PRIu32 " captures=%" PRIu32
+           " rx_dropped=%" PRIu32 " archive_lost=%" PRIu32 " key_frames=%" PRIu32 " sectors=%" PRIu32
+           " chunks=%" PRIu32 " unsent=%s uploads_ok=%" PRIu32 " uploads_failed=%" PRIu32
+           " time_known=%d time_offset_ms=%" PRIu64 " asleep_s=%.3f sim_s=%.3f switches=%" PRIu64
+           " transceiver=%d wifi_stops=%" PRIu32 " scans=%" PRIu32 " joins=%" PRIu32 " join_failures=%" PRIu32
+           " drops=%" PRIu32 " tunnels=%" PRIu32 " requests=%" PRIu32 " refused=%" PRIu32 " cut=%" PRIu32
+           " health=%" PRIu32 " archive=%" PRIu32 " poll=%" PRIu32 " config=%" PRIu32 " device=%" PRIu32
+           " other=%" PRIu32 " archive_bytes=%" PRIu32 " last_error=\"%s\"\n",
+           end, sim_boot_number(), sim_boot_world_us() / 1000u, am_boot_id, esp_app_get_description()->version,
+           boot.running_slot, boot.otadata_state, boot.warm, boot.rollbacks, boot.installed, boot.refused,
+           boot.confirmed, boot.naps, delivered, bus.frames, bus.delivered, bus.missed, am_stats.frames,
+           am_stats.captures, am_stats.rx_dropped, am_stats.archive_lost, fakes.key_frames, g_sectors, g_chunks, unsent,
+           am_stats.archive_ok, am_stats.archive_fail, atomic_load(&am_time_known), am_time_offset_ms,
+           (double)boot.asleep_us / 1e6, (double)sim_now_us() / 1e6, sim_switches(), fakes.transceiver,
+           sim_wifi_stops(), net.scans, net.joins, net.join_failures, net.drops, net.tunnels, net.requests,
+           net.refused, net.cut, net.health, net.archive, net.poll, net.config, net.device, net.other,
+           net.archive_bytes, am_stats.last_error);
+    if (last) {
+        static char status[STATUS_SIZE];
+        archive_status_json(status, sizeof(status));
+        printf("status=%s\n", status + 1);
+    }
+    fflush(stdout);
+}
+
 int main(int argc, char **argv)
 {
-    args_t a = parse_args(argc, argv);
-    sim_kernel_init();
-    if (a.sd != NULL) {
-        sim_sd_insert(a.sd, a.sd_mb);
+    g_args = parse_args(argc, argv);
+    const args_t *a = &g_args;
+    sim_boot_begin(a->state, a->version);
+    sim_kernel_init_at(sim_boot_world_us());
+    sim_kernel_add_irq(&(sim_irq_t){.next_us = awake_limit_next, .fire = awake_limit_fire});
+    if (a->sd != NULL) {
+        sim_sd_insert(a->sd, a->sd_mb);
     }
-    if (a.flash != NULL) {
-        sim_flash_attach(a.flash);
+    if (a->flash != NULL) {
+        sim_flash_attach(a->flash);
     }
-    sim_bus_load(a.replay);
-    if (a.time_ms != 0) {
-        am_time_offset_ms = a.time_ms;
+    sim_bus_load(a->replay);
+    if (a->time_ms != 0) {
+        am_time_offset_ms = a->time_ms + sim_boot_world_us() / 1000u;
         atomic_store(&am_time_known, true);
     }
-    if (a.nas != NULL) {
-        provision(&a);
+    if (a->nas != NULL && sim_boot_number() == 0) {
+        provision(a);
     }
+    world(a);
+    sim_boot_on_exit(report);
 
-    /* app_main, standalone mode: what main.c does before handing over to the recorder. */
+    /* app_main, standalone mode (main.c), from the reset cause to sleep. */
+    reset_info_start();
+    ota_start();
     can_init();
     auto_config_t cfg;
     auto_config_load(&cfg);
     auto_mode_start(&cfg);
-    wait_for_sleep();
-    uint64_t asleep_ms = sim_now_us() / 1000u;
-    auto_mode_park();
+    sleep_mode_start(auto_mode_park, medianav_key_in_use);
+    sim_boot_wait_end();
 
-    uint32_t chunks = 0, sectors = 0;
-    if (a.nas == NULL) {
-        sectors = drain(a.out, &chunks);
+    if (a->nas == NULL) {
+        g_sectors = drain(a->out, &g_chunks);
         if (archive_unsent() != 0) {
             sim_fail("%" PRIu32 " sectors still unsent after the drain", archive_unsent());
         }
     }
-    static char status[STATUS_SIZE];
-    archive_status_json(status, sizeof(status));
-    sim_bus_stats_t bus = sim_bus_stats();
-    sim_fakes_stats_t fakes = sim_fakes_stats();
-    sim_net_stats_t net = sim_net_stats();
-    printf("frames_in=%zu delivered=%zu missed=%zu recorded=%" PRIu32 " captures=%" PRIu32 " rx_dropped=%" PRIu32
-           " archive_lost=%" PRIu32 " key_frames=%" PRIu32 " sectors=%" PRIu32 " chunks=%" PRIu32 " unsent=%" PRIu32
-           " uploads_ok=%" PRIu32 " uploads_failed=%" PRIu32 " time_known=%d time_offset_ms=%" PRIu64
-           " asleep_s=%.3f sim_s=%.3f switches=%" PRIu64 " transceiver=%d wifi_stops=%" PRIu32 " ota_confirms=%" PRIu32
-           " scans=%" PRIu32 " joins=%" PRIu32 " join_failures=%" PRIu32 " drops=%" PRIu32 " tunnels=%" PRIu32
-           " requests=%" PRIu32 " refused=%" PRIu32 " cut=%" PRIu32 " health=%" PRIu32 " archive=%" PRIu32
-           " poll=%" PRIu32 " config=%" PRIu32 " device=%" PRIu32 " other=%" PRIu32 " archive_bytes=%" PRIu32
-           " last_error=\"%s\"\n",
-           bus.frames, bus.delivered, bus.missed, am_stats.frames, am_stats.captures, am_stats.rx_dropped,
-           am_stats.archive_lost, fakes.key_frames, sectors, chunks, archive_unsent(), am_stats.archive_ok,
-           am_stats.archive_fail, atomic_load(&am_time_known), am_time_offset_ms, (double)asleep_ms / 1e3,
-           (double)sim_now_us() / 1e6, sim_switches(), fakes.transceiver, sim_wifi_stops(), fakes.ota_confirms,
-           net.scans, net.joins, net.join_failures, net.drops, net.tunnels, net.requests, net.refused, net.cut,
-           net.health, net.archive, net.poll, net.config, net.device, net.other, net.archive_bytes,
-           am_stats.last_error);
-    printf("status=%s\n", status + 1);
-    fflush(stdout);
+    report("asleep");
     exit(0); /* the firmware's tasks stay suspended: nothing to join */
 }

@@ -49,7 +49,8 @@ def test_trip_uploaded_over_http_reaches_the_nas_frame_for_frame(sim_trip, tmp_p
     assert int(c["uploads_ok"]) > 1 and c["uploads_failed"] == "0" and c["last_error"] == ""
     assert c["archive_bytes"] == str(int(result.archive["written"]) * 4096)  # each sector sent once
     assert result.device["ssid"] == "home"
-    assert int(c["ota_confirms"]) > 0  # the NAS accepted the token: the image would be confirmed
+    # The image flashed over USB runs from erased otadata: nothing to confirm (test_sim_boot.py confirms an update).
+    assert (c["confirmed"], c["slot"], c["warm"]) == ("0", "0", "0")
     # The time comes from the NAS (/api/health), whose clock is NAS_AT_BOOT at the board's boot: late by the time its
     # answer took to come back (ROUND_TRIP_MS of sim_net.c), to the ms (float rounding on the NAS's side).
     assert c["time_known"] == "1" and abs(int(c["time_offset_ms"]) - (NAS_AT_BOOT * 1000 - 100)) <= 1
