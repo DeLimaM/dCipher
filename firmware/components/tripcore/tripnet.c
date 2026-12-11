@@ -4,10 +4,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#define LED_SENDING_HALF_MS 100u
-#define LED_IDLE_PERIOD_MS 2000u
-#define LED_IDLE_ON_MS 100u
-#define LED_LEVEL 200u /* out of 255: wican-fw level */
 
 int tn_pick_network(const char *const *known, size_t known_count, const tn_ap_t *aps, size_t ap_count,
                     const bool *aside)
@@ -61,16 +57,6 @@ bool tn_scan_due(const tn_t *n, const tn_inputs_t *in, uint64_t now_ms)
         return false;
     }
     return !n->scanned || now_ms - n->last_scan_ms >= TN_SCAN_INTERVAL_MS;
-}
-
-bool tn_hold_sleep(bool image_waiting, uint32_t unsent)
-{
-    return unsent > 0 || image_waiting;
-}
-
-bool tn_hold_between(uint32_t unsent, bool reached)
-{
-    return unsent > 0 && reached;
 }
 
 bool tn_status_still_due(bool due, bool status_posted)
@@ -151,6 +137,9 @@ const char *tn_reset_name(int reason, tn_wake_t wake, tn_mark_t mark)
     if (reason == 3 && wake == TN_WAKE_BUS) {
         return "sleep_bus";
     }
+    if (reason == 3 && wake == TN_WAKE_SCHEDULED) {
+        return "sleep_scheduled";
+    }
     return reason >= 0 && (size_t)reason < sizeof(NAMES) / sizeof(NAMES[0]) ? NAMES[reason] : "unknown";
 }
 
@@ -211,25 +200,6 @@ bool tn_parse_archive_ack(int http_status, const char *json, const char *sha256,
     uint64_t next;
     return http_status == 200 && sha256[0] != '\0' && strstr(json, sha256) != NULL &&
            parse_number(json, "\"next\":", &next) && next >= upto && next <= UINT32_MAX;
-}
-
-tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms)
-{
-    static const tn_rgb_t off = {0, 0, 0}, red = {LED_LEVEL, 0, 0}, green = {0, LED_LEVEL, 0}, blue = {0, 0, LED_LEVEL},
-                          magenta = {LED_LEVEL, 0, LED_LEVEL};
-    if (s->bridge) {
-        return blue;
-    }
-    tn_rgb_t color = s->fault ? red : s->net == TN_LED_SYNCED ? green : magenta;
-    bool on;
-    if (s->fault) {
-        on = true;
-    } else if (s->net == TN_LED_SENDING) {
-        on = now_ms / LED_SENDING_HALF_MS % 2u == 0;
-    } else {
-        on = s->capturing || now_ms % LED_IDLE_PERIOD_MS < LED_IDLE_ON_MS;
-    }
-    return on ? color : off;
 }
 
 void tn_gone_init(tn_gone_t *g)

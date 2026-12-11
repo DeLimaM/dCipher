@@ -1,4 +1,4 @@
-/* WiCAN Pro sleep (sleep_mode.c): rule in tripsleep.h, after wican-fw v4.52p. */
+/* WiCAN Pro sleep (sleep_mode.c): rule in tripstate.h and tripsleep.h, after wican-fw v4.52p. */
 #pragma once
 
 #include <stdbool.h>
@@ -10,7 +10,7 @@
  * bridge: tasks stopped, CAN closed). Called once, from the sleep task. */
 typedef void (*sleep_prepare_t)(void);
 
-/* Whether a host uses the USB now (ts_step's `host`): the head unit on the key, the computer on the bridge. */
+/* Whether a host uses the USB now (tst_step's `host`): the head unit on the key, the computer on the bridge. */
 typedef bool (*sleep_host_t)(void);
 
 /* Bus activity and voltage monitoring, and sleep. */
@@ -18,9 +18,13 @@ void sleep_mode_start(sleep_prepare_t prepare, sleep_host_t host);
 /* XS: sleep requested right away, host on the USB or not (tests). With the bus talking, it wakes the board at
  * once. */
 void sleep_mode_force(void);
-/* Work left for the NAS (archive sectors to send, image to install: tn_hold_sleep during a session, tn_hold_between
- * between two): sleep delayed while true, within the limit of ts_hold (tripsleep.h). Set by the network task. */
+/* Work left for the NAS (archive sectors to send, image to install: tst_hold_session during a session,
+ * tst_hold_between between two): sleep delayed while true, within the limit of the hold (TS_HOLD_MAX_MS). Set by the
+ * network task. */
 void sleep_mode_hold(bool hold);
+/* The network task finished a pass (a scan with no network, or a session) with no restart waiting: a scheduled
+ * wake-up may sleep again (tst_step). */
+void sleep_mode_net_done(void);
 /* XV: "XV <mV> <state>" then the report of the previous sleep, kept in RTC memory across the restart. */
 size_t sleep_mode_report(char *out, size_t size);
 /* What ended the sleep this boot comes out of (TN_WAKE_NONE: not a wake-up); same answer before and after

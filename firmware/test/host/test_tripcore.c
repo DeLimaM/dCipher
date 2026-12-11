@@ -4,6 +4,7 @@
 #include "tripcore.h"
 #include "tripnet.h"
 #include "tripsleep.h"
+#include "tripstate.h"
 #include "tripusb.h"
 
 #include <stdio.h>
@@ -224,21 +225,28 @@ static void test_parse_time(void)
     CHECK(!tn_parse_now_ms("{\"now_ms\": 99999999999999999999999}", &v)); /* exceeds 64 bits */
 }
 
+/* One reading of the sleep decision awake or asleep (tst_step), the hold as last set in s.sleep.hold. */
+static ts_action_t step(tst_t *s, uint32_t mv, bool bus, bool host, uint64_t now_ms)
+{
+    tst_inputs_t in = {.battery_mv = mv, .bus = bus, .host = host, .hold = s->sleep.hold};
+    return tst_step(s, &in, now_ms);
+}
+
 static void test_sleep_hold(void)
 {
-    CHECK(!tn_hold_sleep(false, 0)); /* nothing left: sleep as usual */
-    CHECK(tn_hold_sleep(false, 1));  /* sectors left: held, whatever the network */
-    CHECK(tn_hold_sleep(false, 4293));
-    CHECK(tn_hold_sleep(true, 0)); /* image waiting: held too, phone hotspot included */
-    CHECK(tn_hold_sleep(true, 1));
+    CHECK(!tst_hold_session(false, 0)); /* nothing left: sleep as usual */
+    CHECK(tst_hold_session(false, 1));  /* sectors left: held, whatever the network */
+    CHECK(tst_hold_session(false, 4293));
+    CHECK(tst_hold_session(true, 0)); /* image waiting: held too, phone hotspot included */
+    CHECK(tst_hold_session(true, 1));
 }
 
 static void test_hold_between(void)
 {
-    CHECK(!tn_hold_between(0, true));  /* nothing left: sleep as usual */
-    CHECK(tn_hold_between(1, true));   /* sectors left, a known network found during this stop */
-    CHECK(!tn_hold_between(1, false)); /* none found: sleep as usual */
-    CHECK(!tn_hold_between(0, false));
+    CHECK(!tst_hold_between(0, true));  /* nothing left: sleep as usual */
+    CHECK(tst_hold_between(1, true));   /* sectors left, a known network found during this stop */
+    CHECK(!tst_hold_between(1, false)); /* none found: sleep as usual */
+    CHECK(!tst_hold_between(0, false));
 }
 
 /* One stop simulated second by second, with the sleep and network decisions of the board (sleep_mode.c,
@@ -271,8 +279,8 @@ static const sim_session_t *sim_next(const sim_stop_t *sim, uint32_t done)
 
 static sim_result_t sim_stop(const sim_stop_t *sim)
 {
-    ts_t s;
-    ts_init(&s);
+    tst_t s;
+    tst_init(&s, false);
     tn_t n;
     tn_init(&n);
     uint64_t retry_at = 0, session_end = 0, busy_until = 0;
@@ -294,7 +302,7 @@ static sim_result_t sim_stop(const sim_stop_t *sim)
         /* A scan blocks the network task (the hold stays as it was), then a session may start. */
         if (!in_session && t >= busy_until) {
             if (!joining && !sim->no_hold_between) {
-                hold = tn_hold_between(r.unsent, reached);
+                hold = tst_hold_between(r.unsent, reached);
             }
             tn_inputs_t in = {.unsent = r.unsent, .configured = true, .time_known = true};
             if (!joining && t >= 10000 && tn_scan_due(&n, &in, t)) { /* the capture closes 10 s after the silence */
@@ -311,11 +319,11 @@ static sim_result_t sim_stop(const sim_stop_t *sim)
             }
         }
         if (in_session) {
-            hold = tn_hold_sleep(false, r.unsent);
+            hold = tst_hold_session(false, r.unsent);
         }
         if (t % TS_READ_PERIOD_MS == 0) {
-            ts_hold(&s, hold);
-            if (ts_step(&s, 12600, false, false, t) == TS_ENTER_SLEEP) {
+            s.sleep.hold = hold;
+            if (step(&s, 12600, false, false, t) == TS_ENTER_SLEEP) {
                 r.sleep_ms = t;
                 return r;
             }
@@ -428,6 +436,7 @@ static void test_reset_reason(void)
     CHECK(strcmp(tn_reset_name(3, TN_WAKE_NONE, TN_MARK_NONE), "sw") == 0);
     CHECK(strcmp(tn_reset_name(3, TN_WAKE_VOLTAGE, TN_MARK_NONE), "sleep") == 0); /* wake-up from sleep: esp_restart() */
     CHECK(strcmp(tn_reset_name(3, TN_WAKE_BUS, TN_MARK_NONE), "sleep_bus") == 0); /* woken by the CAN bus */
+    CHECK(strcmp(tn_reset_name(3, TN_WAKE_SCHEDULED, TN_MARK_NONE), "sleep_scheduled") == 0); /* 6 h asleep */
     CHECK(strcmp(tn_reset_name(4, TN_WAKE_BUS, TN_MARK_NONE), "panic") == 0);
     CHECK(strcmp(tn_reset_name(3, TN_WAKE_BUS, TN_MARK_UPDATE), "update") == 0);
     CHECK(strcmp(tn_reset_name(4, TN_WAKE_VOLTAGE, TN_MARK_NONE), "panic") == 0); /* the wake-up only counts for a software restart */
@@ -490,121 +499,121 @@ static void test_sleep_voltage(void)
 
 static void test_sleep_states(void)
 {
-    ts_t s;
-    ts_init(&s);
+    tst_t s;
+    tst_init(&s, false);
     const uint64_t t0 = 1000000;
     /* Engine running, alternator held off by the engine computer: the bus keeps the board awake. */
-    CHECK(ts_step(&s, 12000, true, false, t0) == TS_NONE && s.state == TS_NORMAL);
-    CHECK(ts_step(&s, 12000, true, false, t0 + 10 * TS_SLEEP_DELAY_MS) == TS_NONE && s.state == TS_NORMAL);
+    CHECK(step(&s, 12000, true, false, t0) == TS_NONE && s.sleep.state == TS_NORMAL);
+    CHECK(step(&s, 12000, true, false, t0 + 10 * TS_SLEEP_DELAY_MS) == TS_NONE && s.sleep.state == TS_NORMAL);
     /* Bus silent: asleep TS_SLEEP_DELAY_MS later, whatever the voltage. */
-    CHECK(ts_step(&s, 14400, false, false, t0 + 3000) == TS_NONE && s.state == TS_QUIET);
-    CHECK(ts_step(&s, 12600, false, false, t0 + 3000 + TS_SLEEP_DELAY_MS - 1) == TS_NONE);
-    CHECK(ts_step(&s, 12600, false, false, t0 + 3000 + TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && s.state == TS_SLEEPING);
-    CHECK(!s.guard && s.armed);
-    CHECK(ts_step(&s, 12600, false, false, t0 + 400000) == TS_NONE && s.state == TS_SLEEPING); /* only once */
+    CHECK(step(&s, 14400, false, false, t0 + 3000) == TS_NONE && s.sleep.state == TS_QUIET);
+    CHECK(step(&s, 12600, false, false, t0 + 3000 + TS_SLEEP_DELAY_MS - 1) == TS_NONE);
+    CHECK(step(&s, 12600, false, false, t0 + 3000 + TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && s.sleep.state == TS_SLEEPING);
+    CHECK(!s.sleep.guard && s.sleep.armed);
+    CHECK(step(&s, 12600, false, false, t0 + 400000) == TS_NONE && s.sleep.state == TS_SLEEPING); /* only once */
     /* Voltage fallback while asleep. */
-    CHECK(ts_step(&s, 13200, false, false, t0 + 402000) == TS_NONE && s.state == TS_WAKE_PENDING);
-    CHECK(ts_step(&s, 12900, false, false, t0 + 404000) == TS_NONE && s.state == TS_SLEEPING); /* dropped again */
-    CHECK(ts_step(&s, 14300, false, false, t0 + 406000) == TS_NONE && s.state == TS_WAKE_PENDING);
-    CHECK(ts_step(&s, 14300, false, false, t0 + 406000 + TS_WAKE_CONFIRM_MS - 1) == TS_NONE);
-    CHECK(ts_step(&s, 14300, false, false, t0 + 406000 + TS_WAKE_CONFIRM_MS) == TS_WAKE);
-    CHECK(ts_step(&s, 14300, false, true, t0 + 410000) == TS_WAKE); /* asleep, the computer changes nothing */
+    CHECK(step(&s, 13200, false, false, t0 + 402000) == TS_NONE && s.sleep.state == TS_WAKE_PENDING);
+    CHECK(step(&s, 12900, false, false, t0 + 404000) == TS_NONE && s.sleep.state == TS_SLEEPING); /* dropped again */
+    CHECK(step(&s, 14300, false, false, t0 + 406000) == TS_NONE && s.sleep.state == TS_WAKE_PENDING);
+    CHECK(step(&s, 14300, false, false, t0 + 406000 + TS_WAKE_CONFIRM_MS - 1) == TS_NONE);
+    CHECK(step(&s, 14300, false, false, t0 + 406000 + TS_WAKE_CONFIRM_MS) == TS_WAKE);
+    CHECK(step(&s, 14300, false, true, t0 + 410000) == TS_WAKE); /* asleep, the computer changes nothing */
 
-    ts_init(&s); /* asleep above the wake-up level (charger on the battery): no voltage wake-up until it drops */
-    CHECK(ts_step(&s, 13800, false, false, 0) == TS_NONE && s.state == TS_QUIET);
-    CHECK(ts_step(&s, 13800, false, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && !s.armed);
-    CHECK(ts_step(&s, 13800, false, false, TS_SLEEP_DELAY_MS + 2000) == TS_NONE && s.state == TS_SLEEPING);
-    CHECK(ts_step(&s, 13800, false, false, TS_SLEEP_DELAY_MS + 60000) == TS_NONE && s.state == TS_SLEEPING);
-    CHECK(ts_step(&s, 12700, false, false, TS_SLEEP_DELAY_MS + 62000) == TS_NONE && s.armed);
-    CHECK(ts_step(&s, 14300, false, false, TS_SLEEP_DELAY_MS + 64000) == TS_NONE && s.state == TS_WAKE_PENDING);
+    tst_init(&s, false); /* asleep above the wake-up level (charger on the battery): no voltage wake-up until it drops */
+    CHECK(step(&s, 13800, false, false, 0) == TS_NONE && s.sleep.state == TS_QUIET);
+    CHECK(step(&s, 13800, false, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && !s.sleep.armed);
+    CHECK(step(&s, 13800, false, false, TS_SLEEP_DELAY_MS + 2000) == TS_NONE && s.sleep.state == TS_SLEEPING);
+    CHECK(step(&s, 13800, false, false, TS_SLEEP_DELAY_MS + 60000) == TS_NONE && s.sleep.state == TS_SLEEPING);
+    CHECK(step(&s, 12700, false, false, TS_SLEEP_DELAY_MS + 62000) == TS_NONE && s.sleep.armed);
+    CHECK(step(&s, 14300, false, false, TS_SLEEP_DELAY_MS + 64000) == TS_NONE && s.sleep.state == TS_WAKE_PENDING);
 
-    ts_init(&s); /* the bus talks again: the delay starts over */
-    CHECK(ts_step(&s, 12600, false, false, 0) == TS_NONE && s.state == TS_QUIET);
-    CHECK(ts_step(&s, 12600, true, false, 200000) == TS_NONE && s.state == TS_NORMAL);
-    CHECK(ts_step(&s, 12600, false, false, 250000) == TS_NONE && s.state == TS_QUIET);
-    CHECK(ts_step(&s, 12600, false, false, 250000 + TS_SLEEP_DELAY_MS - 1) == TS_NONE);
-    CHECK(ts_step(&s, 12600, false, false, 250000 + TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP);
+    tst_init(&s, false); /* the bus talks again: the delay starts over */
+    CHECK(step(&s, 12600, false, false, 0) == TS_NONE && s.sleep.state == TS_QUIET);
+    CHECK(step(&s, 12600, true, false, 200000) == TS_NONE && s.sleep.state == TS_NORMAL);
+    CHECK(step(&s, 12600, false, false, 250000) == TS_NONE && s.sleep.state == TS_QUIET);
+    CHECK(step(&s, 12600, false, false, 250000 + TS_SLEEP_DELAY_MS - 1) == TS_NONE);
+    CHECK(step(&s, 12600, false, false, 250000 + TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP);
 
-    ts_init(&s); /* a host on the USB: no sleep for the silent bus, and the delay starts over when it leaves */
-    CHECK(ts_step(&s, 12600, false, true, 0) == TS_NONE && s.state == TS_NORMAL);
-    CHECK(ts_step(&s, 12600, false, true, 10 * TS_SLEEP_DELAY_MS) == TS_NONE && s.state == TS_NORMAL);
-    CHECK(ts_step(&s, 12600, false, false, 11 * TS_SLEEP_DELAY_MS) == TS_NONE && s.state == TS_QUIET);
-    CHECK(ts_step(&s, 12600, false, true, 11 * TS_SLEEP_DELAY_MS + 1000) == TS_NONE && s.state == TS_NORMAL);
+    tst_init(&s, false); /* a host on the USB: no sleep for the silent bus, and the delay starts over when it leaves */
+    CHECK(step(&s, 12600, false, true, 0) == TS_NONE && s.sleep.state == TS_NORMAL);
+    CHECK(step(&s, 12600, false, true, 10 * TS_SLEEP_DELAY_MS) == TS_NONE && s.sleep.state == TS_NORMAL);
+    CHECK(step(&s, 12600, false, false, 11 * TS_SLEEP_DELAY_MS) == TS_NONE && s.sleep.state == TS_QUIET);
+    CHECK(step(&s, 12600, false, true, 11 * TS_SLEEP_DELAY_MS + 1000) == TS_NONE && s.sleep.state == TS_NORMAL);
     /* The battery guard holds even with a host (the head unit left on with the ignition off). */
-    CHECK(ts_step(&s, 11000, false, true, 20 * TS_SLEEP_DELAY_MS) == TS_NONE && s.low);
-    CHECK(ts_step(&s, 11000, false, true, 21 * TS_SLEEP_DELAY_MS - 1) == TS_NONE);
-    CHECK(ts_step(&s, 11000, false, true, 21 * TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && s.guard);
+    CHECK(step(&s, 11000, false, true, 20 * TS_SLEEP_DELAY_MS) == TS_NONE && s.sleep.low);
+    CHECK(step(&s, 11000, false, true, 21 * TS_SLEEP_DELAY_MS - 1) == TS_NONE);
+    CHECK(step(&s, 11000, false, true, 21 * TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && s.sleep.guard);
 
-    ts_init(&s); /* battery guard: below TS_GUARD_MV for TS_SLEEP_DELAY_MS, asleep with the bus talking */
-    CHECK(ts_step(&s, 11400, true, false, 0) == TS_NONE && s.low && s.state == TS_NORMAL);
-    CHECK(ts_step(&s, 11700, true, false, 3000) == TS_NONE && !s.low); /* back above: starts over */
-    CHECK(ts_step(&s, 11400, true, false, 6000) == TS_NONE && s.low);
-    CHECK(ts_step(&s, 11400, true, false, 6000 + TS_SLEEP_DELAY_MS - 1) == TS_NONE);
-    CHECK(ts_step(&s, 11400, true, false, 6000 + TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && s.guard && s.armed);
-    ts_init(&s); /* the guard ignores the hold */
-    ts_hold(&s, true);
-    CHECK(ts_step(&s, 11000, false, false, 0) == TS_NONE);
-    CHECK(ts_step(&s, 11000, false, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && s.guard);
+    tst_init(&s, false); /* battery guard: below TS_GUARD_MV for TS_SLEEP_DELAY_MS, asleep with the bus talking */
+    CHECK(step(&s, 11400, true, false, 0) == TS_NONE && s.sleep.low && s.sleep.state == TS_NORMAL);
+    CHECK(step(&s, 11700, true, false, 3000) == TS_NONE && !s.sleep.low); /* back above: starts over */
+    CHECK(step(&s, 11400, true, false, 6000) == TS_NONE && s.sleep.low);
+    CHECK(step(&s, 11400, true, false, 6000 + TS_SLEEP_DELAY_MS - 1) == TS_NONE);
+    CHECK(step(&s, 11400, true, false, 6000 + TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && s.sleep.guard && s.sleep.armed);
+    tst_init(&s, false); /* the guard ignores the hold */
+    s.sleep.hold = true;
+    CHECK(step(&s, 11000, false, false, 0) == TS_NONE);
+    CHECK(step(&s, 11000, false, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && s.sleep.guard);
 
-    ts_init(&s); /* XS: sleep right away, computer plugged in, bus talking or engine running */
-    ts_force_sleep(&s);
-    CHECK(ts_step(&s, 12600, false, true, 0) == TS_ENTER_SLEEP && s.state == TS_SLEEPING && !s.forced);
-    ts_init(&s);
-    ts_force_sleep(&s);
-    CHECK(ts_step(&s, 14400, true, false, 0) == TS_ENTER_SLEEP && !s.armed && !s.guard);
-    s.state = (ts_state_t)99;
-    CHECK(ts_step(&s, 12600, false, false, 0) == TS_NONE);
+    tst_init(&s, false); /* XS: sleep right away, computer plugged in, bus talking or engine running */
+    tst_force_sleep(&s);
+    CHECK(step(&s, 12600, false, true, 0) == TS_ENTER_SLEEP && s.sleep.state == TS_SLEEPING && !s.sleep.forced);
+    tst_init(&s, false);
+    tst_force_sleep(&s);
+    CHECK(step(&s, 14400, true, false, 0) == TS_ENTER_SLEEP && !s.sleep.armed && !s.sleep.guard);
+    s.sleep.state = (ts_state_t)99;
+    CHECK(step(&s, 12600, false, false, 0) == TS_NONE);
 
-    ts_init(&s); /* NAS session still busy: sleep delayed, TS_HOLD_MAX_MS at most after the usual delay */
-    CHECK(!s.hold);
-    CHECK(ts_step(&s, 12600, false, false, 0) == TS_NONE && s.state == TS_QUIET);
-    ts_hold(&s, true);
-    CHECK(ts_step(&s, 12600, false, false, TS_SLEEP_DELAY_MS) == TS_NONE && s.state == TS_QUIET);
-    CHECK(ts_step(&s, 12600, false, false, TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS - 1) == TS_NONE);
-    CHECK(ts_step(&s, 12600, false, false, TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS) == TS_ENTER_SLEEP);
-    ts_init(&s); /* hold released: sleep at the next reading once the usual delay is over */
-    CHECK(ts_step(&s, 12600, false, false, 0) == TS_NONE);
-    ts_hold(&s, true);
-    CHECK(ts_step(&s, 12600, false, false, TS_SLEEP_DELAY_MS + 60000) == TS_NONE);
-    ts_hold(&s, false);
-    CHECK(ts_step(&s, 12600, false, false, TS_SLEEP_DELAY_MS + 63000) == TS_ENTER_SLEEP);
-    ts_init(&s); /* released before the usual delay: no effect */
-    CHECK(ts_step(&s, 12600, false, false, 0) == TS_NONE);
-    ts_hold(&s, true);
-    ts_hold(&s, false);
-    CHECK(ts_step(&s, 12600, false, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP);
-    ts_init(&s); /* the limit counts from the start of the silence: a hold set late does not extend it */
-    CHECK(ts_step(&s, 12600, false, false, 0) == TS_NONE);
-    CHECK(ts_step(&s, 12600, false, false, TS_SLEEP_DELAY_MS - 1) == TS_NONE);
-    ts_hold(&s, true);
-    CHECK(ts_step(&s, 12600, false, false, TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS - 1) == TS_NONE);
-    CHECK(ts_step(&s, 12600, false, false, TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS) == TS_ENTER_SLEEP);
-    ts_init(&s); /* bus talking again during the hold: the delay starts over */
-    ts_hold(&s, true);
-    CHECK(ts_step(&s, 12600, false, false, 0) == TS_NONE);
-    CHECK(ts_step(&s, 12600, true, false, TS_SLEEP_DELAY_MS + 1000) == TS_NONE && s.state == TS_NORMAL);
-    CHECK(ts_step(&s, 12600, false, false, TS_SLEEP_DELAY_MS + 2000) == TS_NONE && s.state == TS_QUIET);
-    CHECK(ts_step(&s, 12600, false, false, 2 * TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS + 1999) == TS_NONE);
-    CHECK(ts_step(&s, 12600, false, false, 2 * TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS + 2000) == TS_ENTER_SLEEP);
-    ts_init(&s); /* XS: the hold does not apply */
-    ts_hold(&s, true);
-    ts_force_sleep(&s);
-    CHECK(ts_step(&s, 12600, false, false, 0) == TS_ENTER_SLEEP);
+    tst_init(&s, false); /* NAS session still busy: sleep delayed, TS_HOLD_MAX_MS at most after the usual delay */
+    CHECK(!s.sleep.hold);
+    CHECK(step(&s, 12600, false, false, 0) == TS_NONE && s.sleep.state == TS_QUIET);
+    s.sleep.hold = true;
+    CHECK(step(&s, 12600, false, false, TS_SLEEP_DELAY_MS) == TS_NONE && s.sleep.state == TS_QUIET);
+    CHECK(step(&s, 12600, false, false, TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS - 1) == TS_NONE);
+    CHECK(step(&s, 12600, false, false, TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS) == TS_ENTER_SLEEP);
+    tst_init(&s, false); /* hold released: sleep at the next reading once the usual delay is over */
+    CHECK(step(&s, 12600, false, false, 0) == TS_NONE);
+    s.sleep.hold = true;
+    CHECK(step(&s, 12600, false, false, TS_SLEEP_DELAY_MS + 60000) == TS_NONE);
+    s.sleep.hold = false;
+    CHECK(step(&s, 12600, false, false, TS_SLEEP_DELAY_MS + 63000) == TS_ENTER_SLEEP);
+    tst_init(&s, false); /* released before the usual delay: no effect */
+    CHECK(step(&s, 12600, false, false, 0) == TS_NONE);
+    s.sleep.hold = true;
+    s.sleep.hold = false;
+    CHECK(step(&s, 12600, false, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP);
+    tst_init(&s, false); /* the limit counts from the start of the silence: a hold set late does not extend it */
+    CHECK(step(&s, 12600, false, false, 0) == TS_NONE);
+    CHECK(step(&s, 12600, false, false, TS_SLEEP_DELAY_MS - 1) == TS_NONE);
+    s.sleep.hold = true;
+    CHECK(step(&s, 12600, false, false, TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS - 1) == TS_NONE);
+    CHECK(step(&s, 12600, false, false, TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS) == TS_ENTER_SLEEP);
+    tst_init(&s, false); /* bus talking again during the hold: the delay starts over */
+    s.sleep.hold = true;
+    CHECK(step(&s, 12600, false, false, 0) == TS_NONE);
+    CHECK(step(&s, 12600, true, false, TS_SLEEP_DELAY_MS + 1000) == TS_NONE && s.sleep.state == TS_NORMAL);
+    CHECK(step(&s, 12600, false, false, TS_SLEEP_DELAY_MS + 2000) == TS_NONE && s.sleep.state == TS_QUIET);
+    CHECK(step(&s, 12600, false, false, 2 * TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS + 1999) == TS_NONE);
+    CHECK(step(&s, 12600, false, false, 2 * TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS + 2000) == TS_ENTER_SLEEP);
+    tst_init(&s, false); /* XS: the hold does not apply */
+    s.sleep.hold = true;
+    tst_force_sleep(&s);
+    CHECK(step(&s, 12600, false, false, 0) == TS_ENTER_SLEEP);
 }
 
 static void test_sleep_bus_wake(void)
 {
-    ts_t s;
-    ts_init(&s);
-    CHECK(ts_step(&s, 12600, false, false, 0) == TS_NONE);
-    CHECK(ts_step(&s, 12600, false, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP);
-    CHECK(ts_bus_wake(&s, 0));
-    CHECK(ts_bus_wake(&s, TS_IDLE_BUS_WAKES_MAX - 1));
-    CHECK(!ts_bus_wake(&s, TS_IDLE_BUS_WAKES_MAX)); /* woken for nothing too often: voltage only */
-    ts_init(&s); /* battery guard: the bus may still be talking, voltage only */
-    CHECK(ts_step(&s, 11000, true, false, 0) == TS_NONE);
-    CHECK(ts_step(&s, 11000, true, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP);
-    CHECK(!ts_bus_wake(&s, 0));
+    tst_t s;
+    tst_init(&s, false);
+    CHECK(step(&s, 12600, false, false, 0) == TS_NONE);
+    CHECK(step(&s, 12600, false, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP);
+    CHECK(ts_bus_wake(&s.sleep, 0));
+    CHECK(ts_bus_wake(&s.sleep, TS_IDLE_BUS_WAKES_MAX - 1));
+    CHECK(!ts_bus_wake(&s.sleep, TS_IDLE_BUS_WAKES_MAX)); /* woken for nothing too often: voltage only */
+    tst_init(&s, false); /* battery guard: the bus may still be talking, voltage only */
+    CHECK(step(&s, 11000, true, false, 0) == TS_NONE);
+    CHECK(step(&s, 11000, true, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP);
+    CHECK(!ts_bus_wake(&s.sleep, 0));
 }
 
 static void test_sleep_report(void)
@@ -694,38 +703,156 @@ static bool rgb_is(tn_rgb_t c, unsigned r, unsigned g, unsigned b)
     return c.r == r && c.g == g && c.b == b;
 }
 
+static tn_rgb_t led(const tst_view_t *v, uint32_t now_ms)
+{
+    return tst_led(tst_state(v), v->net, now_ms);
+}
+
 static void test_led_rgb(void)
 {
     const unsigned L = 200;
     /* Bridge: solid blue, whatever the rest says. */
-    tn_status_t bridge = {.bridge = true, .fault = true, .net = TN_LED_SENDING};
-    CHECK(rgb_is(tn_led_rgb(&bridge, 0), 0, 0, L) && rgb_is(tn_led_rgb(&bridge, 150), 0, 0, L));
-    CHECK(rgb_is(tn_led_rgb(&bridge, 1000), 0, 0, L));
+    tst_view_t bridge = {.bridge = true, .fault = true, .net = TN_LED_SENDING};
+    CHECK(rgb_is(led(&bridge, 0), 0, 0, L) && rgb_is(led(&bridge, 150), 0, 0, L));
+    CHECK(rgb_is(led(&bridge, 1000), 0, 0, L));
 
     /* Everything is on the NAS: green, 100 ms flash every 2 s when idle, solid during a capture. */
-    tn_status_t logger = {.net = TN_LED_SYNCED};
-    CHECK(rgb_is(tn_led_rgb(&logger, 0), 0, L, 0) && rgb_is(tn_led_rgb(&logger, 99), 0, L, 0));
-    CHECK(rgb_is(tn_led_rgb(&logger, 100), 0, 0, 0) && rgb_is(tn_led_rgb(&logger, 1999), 0, 0, 0));
-    CHECK(rgb_is(tn_led_rgb(&logger, 2050), 0, L, 0));
+    tst_view_t logger = {.net = TN_LED_SYNCED};
+    CHECK(rgb_is(led(&logger, 0), 0, L, 0) && rgb_is(led(&logger, 99), 0, L, 0));
+    CHECK(rgb_is(led(&logger, 100), 0, 0, 0) && rgb_is(led(&logger, 1999), 0, 0, 0));
+    CHECK(rgb_is(led(&logger, 2050), 0, L, 0));
     logger.capturing = true;
-    CHECK(rgb_is(tn_led_rgb(&logger, 500), 0, L, 0) && rgb_is(tn_led_rgb(&logger, 1999), 0, L, 0));
+    CHECK(rgb_is(led(&logger, 500), 0, L, 0) && rgb_is(led(&logger, 1999), 0, L, 0));
 
     /* Data is waiting: magenta, same rhythm. */
     logger.net = TN_LED_WAITING;
-    CHECK(rgb_is(tn_led_rgb(&logger, 500), L, 0, L));
+    CHECK(rgb_is(led(&logger, 500), L, 0, L));
     logger.capturing = false;
-    CHECK(rgb_is(tn_led_rgb(&logger, 50), L, 0, L) && rgb_is(tn_led_rgb(&logger, 500), 0, 0, 0));
+    CHECK(rgb_is(led(&logger, 50), L, 0, L) && rgb_is(led(&logger, 500), 0, 0, 0));
 
     /* Sending the backlog: magenta at 5 Hz, capture or not. */
     logger.net = TN_LED_SENDING;
-    CHECK(rgb_is(tn_led_rgb(&logger, 0), L, 0, L) && rgb_is(tn_led_rgb(&logger, 99), L, 0, L));
-    CHECK(rgb_is(tn_led_rgb(&logger, 100), 0, 0, 0) && rgb_is(tn_led_rgb(&logger, 200), L, 0, L));
+    CHECK(rgb_is(led(&logger, 0), L, 0, L) && rgb_is(led(&logger, 99), L, 0, L));
+    CHECK(rgb_is(led(&logger, 100), 0, 0, 0) && rgb_is(led(&logger, 200), L, 0, L));
     logger.capturing = true;
-    CHECK(rgb_is(tn_led_rgb(&logger, 100), 0, 0, 0));
+    CHECK(rgb_is(led(&logger, 100), 0, 0, 0));
 
     /* Archive unavailable: solid red, the network does not hide it. */
-    tn_status_t fault = {.fault = true, .net = TN_LED_SENDING};
-    CHECK(rgb_is(tn_led_rgb(&fault, 100), L, 0, 0) && rgb_is(tn_led_rgb(&fault, 1000), L, 0, 0));
+    tst_view_t fault = {.fault = true, .net = TN_LED_SENDING};
+    CHECK(rgb_is(led(&fault, 100), L, 0, 0) && rgb_is(led(&fault, 1000), L, 0, 0));
+}
+
+/* The LED before the state machine (tn_led_rgb), kept as the reference for the states it knew. */
+static tn_rgb_t led_before(bool bridge, bool capturing, bool fault, tn_led_t net, uint32_t now_ms)
+{
+    const tn_rgb_t off = {0, 0, 0}, red = {200, 0, 0}, green = {0, 200, 0}, blue = {0, 0, 200}, magenta = {200, 0, 200};
+    if (bridge) {
+        return blue;
+    }
+    tn_rgb_t color = fault ? red : net == TN_LED_SYNCED ? green : magenta;
+    bool on;
+    if (fault) {
+        on = true;
+    } else if (net == TN_LED_SENDING) {
+        on = now_ms / 100u % 2u == 0;
+    } else {
+        on = capturing || now_ms % 2000u < 100u;
+    }
+    return on ? color : off;
+}
+
+static void test_led_unchanged(void)
+{
+    /* Without the new facts (update, failed connection, scheduled wake-up), every combination shows what it showed. */
+    for (unsigned k = 0; k < 24; k++) {
+        tst_view_t v = {.bridge = k & 1u, .capturing = (k >> 1) & 1u, .fault = (k >> 2) & 1u, .net = (tn_led_t)(k >> 3)};
+        for (uint32_t t = 0; t < 4100; t += 25) {
+            tn_rgb_t a = led(&v, t), b = led_before(v.bridge, v.capturing, v.fault, v.net, t);
+            CHECK(a.r == b.r && a.g == b.g && a.b == b.b);
+        }
+    }
+}
+
+static void test_machine_states(void)
+{
+    const unsigned L = 200;
+    tst_view_t v = {.net = TN_LED_WAITING};
+    CHECK(tst_state(&v) == TST_IDLE && strcmp(tst_name(TST_IDLE), "idle") == 0);
+    v.scheduled = true;
+    CHECK(tst_state(&v) == TST_SCHEDULED && strcmp(tst_name(tst_state(&v)), "scheduled") == 0);
+    /* Scheduled wake-up: the idle flash, magenta or green. */
+    CHECK(rgb_is(led(&v, 50), L, 0, L) && rgb_is(led(&v, 500), 0, 0, 0));
+    v.send_failed = true; /* data waiting, last connection failed: a red flash every 2 s */
+    CHECK(tst_state(&v) == TST_SEND_FAILED && strcmp(tst_name(TST_SEND_FAILED), "send_failed") == 0);
+    CHECK(rgb_is(led(&v, 50), L, 0, 0) && rgb_is(led(&v, 500), 0, 0, 0) && rgb_is(led(&v, 2050), L, 0, 0));
+    v.net = TN_LED_SYNCED; /* nothing waits any more: the failure no longer shows */
+    CHECK(tst_state(&v) == TST_SCHEDULED && rgb_is(led(&v, 50), 0, L, 0));
+    v.net = TN_LED_WAITING;
+    v.capturing = true; /* a capture first */
+    CHECK(tst_state(&v) == TST_CAPTURE && strcmp(tst_name(TST_CAPTURE), "capture") == 0);
+    v.net = TN_LED_SENDING;
+    CHECK(tst_state(&v) == TST_SENDING && strcmp(tst_name(TST_SENDING), "sending") == 0);
+    v.updating = true; /* updating: white at 1 Hz, over the upload and the capture */
+    CHECK(tst_state(&v) == TST_UPDATING && strcmp(tst_name(TST_UPDATING), "updating") == 0);
+    CHECK(rgb_is(led(&v, 0), L, L, L) && rgb_is(led(&v, 499), L, L, L) && rgb_is(led(&v, 500), 0, 0, 0));
+    CHECK(rgb_is(led(&v, 1000), L, L, L));
+    v.fault = true;
+    CHECK(tst_state(&v) == TST_FAULT && strcmp(tst_name(TST_FAULT), "fault") == 0);
+    v.bridge = true;
+    CHECK(tst_state(&v) == TST_BRIDGE && strcmp(tst_name(TST_BRIDGE), "bridge") == 0);
+    v.asleep = true; /* asleep: off, whatever the rest */
+    CHECK(tst_state(&v) == TST_SLEEP && strcmp(tst_name(TST_SLEEP), "sleep") == 0);
+    CHECK(rgb_is(led(&v, 0), 0, 0, 0) && rgb_is(led(&v, 50), 0, 0, 0));
+    CHECK(strcmp(tst_name(TST_COUNT), "unknown") == 0);
+}
+
+/* One reading of a scheduled wake-up, hold and network pass given. */
+static ts_action_t sched(tst_t *s, uint32_t mv, bool bus, bool host, bool hold, bool net_done, uint64_t now_ms)
+{
+    tst_inputs_t in = {.battery_mv = mv, .bus = bus, .host = host, .hold = hold, .net_done = net_done};
+    return tst_step(s, &in, now_ms);
+}
+
+static void test_scheduled_wake(void)
+{
+    tst_t s;
+    /* Asleep: after TS_SCHEDULED_MS, wake up on schedule, above TS_SCHEDULED_MIN_MV only. */
+    tst_init(&s, false);
+    CHECK(step(&s, 12600, false, false, 0) == TS_NONE);
+    CHECK(step(&s, 12600, false, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP);
+    const uint64_t slept = TS_SLEEP_DELAY_MS;
+    CHECK(step(&s, 12600, false, false, slept + TS_SCHEDULED_MS - 1) == TS_NONE);
+    CHECK(step(&s, 12600, false, false, slept + TS_SCHEDULED_MS) == TS_WAKE_SCHEDULED);
+    CHECK(step(&s, TS_SCHEDULED_MIN_MV - 1, false, false, slept + TS_SCHEDULED_MS) == TS_NONE); /* battery too low */
+    CHECK(step(&s, TS_SCHEDULED_MIN_MV, false, false, slept + 2 * TS_SCHEDULED_MS) == TS_WAKE_SCHEDULED);
+    /* Not after the battery guard. */
+    tst_init(&s, false);
+    CHECK(step(&s, 11000, true, false, 0) == TS_NONE);
+    CHECK(step(&s, 11000, true, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && s.sleep.guard);
+    CHECK(step(&s, 12600, false, false, TS_SLEEP_DELAY_MS + 2 * TS_SCHEDULED_MS) == TS_NONE);
+
+    ts_t awake; /* the asleep rule does nothing awake */
+    ts_init(&awake);
+    CHECK(ts_asleep_step(&awake, 14400, 2 * TS_SCHEDULED_MS) == TS_NONE && awake.state == TS_NORMAL);
+
+    /* Awake on schedule: asleep again as soon as the network pass is over, nothing held. */
+    tst_init(&s, true);
+    CHECK(tst_scheduled(&s));
+    CHECK(sched(&s, 12600, false, false, false, false, 0) == TS_NONE);
+    CHECK(sched(&s, 12600, false, false, true, true, 30000) == TS_NONE); /* sectors left to send: held */
+    CHECK(sched(&s, 12600, false, false, false, true, 33000) == TS_ENTER_SLEEP && !s.sleep.guard);
+    tst_init(&s, true); /* a host on the USB: it stays awake */
+    CHECK(sched(&s, 12600, false, true, false, true, 3000) == TS_NONE && tst_scheduled(&s));
+    tst_init(&s, true); /* the bus talks: an ordinary wake-up from then on, the usual delay */
+    CHECK(sched(&s, 12600, true, false, false, false, 3000) == TS_NONE && !tst_scheduled(&s));
+    CHECK(sched(&s, 12600, false, false, false, true, 6000) == TS_NONE);
+    CHECK(sched(&s, 12600, false, false, false, true, 6000 + TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP);
+    tst_init(&s, true); /* no network pass ever over: the usual delay still applies */
+    CHECK(sched(&s, 12600, false, false, false, false, 0) == TS_NONE);
+    CHECK(sched(&s, 12600, false, false, false, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP);
+    tst_init(&s, true); /* a low battery: the guard, as on any wake-up */
+    CHECK(sched(&s, 11000, false, true, false, false, 0) == TS_NONE);
+    CHECK(sched(&s, 11000, false, true, false, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && s.sleep.guard);
 }
 
 /* ---- poll list in text format ---- */
@@ -1021,6 +1148,9 @@ int main(void)
     test_reset_reason();
     test_archive_ack();
     test_led_rgb();
+    test_led_unchanged();
+    test_machine_states();
+    test_scheduled_wake();
     test_usb();
     test_host_gone();
     test_sleep_voltage();

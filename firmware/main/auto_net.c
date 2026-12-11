@@ -23,7 +23,7 @@
 #include "psa/crypto.h"
 #include "reset_info.h"
 #include "sleep_mode.h"
-#include "status_led.h"
+#include "machine.h"
 #include "tcarchive.h"
 #include "tripcore.h"
 #include "tripheap.h"
@@ -67,7 +67,7 @@ static const auto_network_t *s_links[TN_MAX_LINKS];
 static const char *s_ssids[TN_MAX_LINKS];
 static size_t s_link_count;
 static uint64_t s_retry_at[TN_MAX_LINKS]; /* each network set aside until then after a failed session (TN_RETRY_MS) */
-/* A scan found a known network, set aside or not, since the last capture closed or since boot (tn_hold_between). */
+/* A scan found a known network, set aside or not, since the last capture closed or since boot (tst_hold_between). */
 static bool s_reached;
 static size_t s_probe_cursor;
 
@@ -354,7 +354,7 @@ static void post_status(const char *progress)
     int n = snprintf(body, sizeof(body),
                      "{\"firmware\":\"%s\",\"defs\":\"%s\",\"plan\":{\"etag\":\"%s\",\"source\":\"%s\"},"
                      "\"config\":{\"applied\":\"%s\",\"stored\":\"%s\"},\"boot\":%" PRIu32
-                     ",\"uptime_ms\":%" PRIu64 ",\"mode\":\"%s\",\"frames\":%" PRIu32 ",\"captures\":%" PRIu32
+                     ",\"uptime_ms\":%" PRIu64 ",\"mode\":\"%s\",\"phase\":\"%s\",\"frames\":%" PRIu32 ",\"captures\":%" PRIu32
                      ",\"rx_dropped\":%" PRIu32 ",\"bus_off\":%" PRIu32 ",\"poll\":{\"requests\":%" PRIu32
                      ",\"answers\":%" PRIu32 ",\"timeouts\":%" PRIu32 ",\"refused\":%" PRIu32
                      "},\"archive_lost\":%" PRIu32 ",\"archive_uploads_ok\":%" PRIu32
@@ -363,7 +363,7 @@ static void post_status(const char *progress)
                      ",\"rssi\":%d,\"ssid\":%s,\"relay\":%u,\"time_known\":%s,\"last_error\":\"%s\"%s}",
                      FW_VERSION, s_plan_version, s_plan_etag, s_plan_from_nas ? "nas" : "firmware", am_cfg.config_etag,
                      s_config_stored, am_boot_id,
-                     am_now_ms(), am_cfg.poll ? "poll" : "listen", am_stats.frames,
+                     am_now_ms(), am_cfg.poll ? "poll" : "listen", tst_name(machine_state()), am_stats.frames,
                      am_stats.captures, am_stats.rx_dropped, am_stats.bus_off, am_poll.requests, am_poll.answers,
                      am_poll.timeouts, am_poll.refused, am_stats.archive_lost, am_stats.archive_ok, am_stats.archive_fail,
                      archive, reset, ota, key, sleep, heap, cpu, rssi, ssid, (unsigned)board_tunnel_relay(),
@@ -394,10 +394,10 @@ static bool drain(bool image_waiting)
         uint64_t t = am_now_ms();
         uint32_t waiting = archive_waiting(t), sent = 0;
         bool ok = true;
-        sleep_mode_hold(tn_hold_sleep(image_waiting, waiting));
+        sleep_mode_hold(tst_hold_session(image_waiting, waiting));
         if (waiting > 0) {
             total = done + waiting > total ? done + waiting : total;
-            status_led_net(TN_LED_SENDING);
+            machine_net(TN_LED_SENDING);
             if (t - status_at >= STATUS_PERIOD_MS) {
                 char progress[96];
                 snprintf(progress, sizeof(progress),
@@ -413,7 +413,7 @@ static bool drain(bool image_waiting)
             ok = archive_send(&sent);
             done += sent;
         } else {
-            status_led_net(TN_LED_SYNCED); /* without waiting for the end of the connection */
+            machine_net(TN_LED_SYNCED); /* without waiting for the end of the connection */
             post_status("");
             /* Nothing to send, no capture: a firmware image. */
             if (net_allowed_now() && ota_check(client_for, net_allowed_now)) {
@@ -469,13 +469,13 @@ static bool link_session(const auto_network_t *net)
     if (ok && net_allowed_now()) {
         fetch_plan();
         fetch_config();
-        /* An image to install holds sleep back while this link lasts, as do sectors left to send (tn_hold_sleep). */
+        /* An image to install holds sleep back while this link lasts, as do sectors left to send (tst_hold_session). */
         bool image_waiting = ota_peek(client_for);
         if (!settings_restart_due()) {
             ok = drain(image_waiting);
         }
     }
-    /* The hold is not released here: the network task sets it again at its next tick (tn_hold_between), and a
+    /* The hold is not released here: the network task sets it again at its next tick (tst_hold_between), and a
      * release in between would let the board sleep before a second attempt. */
     board_tunnel_stop();
     board_wifi_disconnect();
@@ -483,6 +483,15 @@ static bool link_session(const auto_network_t *net)
     board_ram_watch(false);
     cpu_load_set_link(false);
     return ok;
+}
+
+/* A pass of the network task is over (`over`: a scan found no network, or a session ended), unless a restart waits
+ * (new settings, new image): the scheduled wake-up may go back to sleep (tst_step). */
+static void pass_done(bool over)
+{
+    if (over && !atomic_load(&am_settings_restart) && !atomic_load(&am_update_restart)) {
+        sleep_mode_net_done();
+    }
 }
 
 static void net_task(void *arg)
@@ -501,6 +510,9 @@ static void net_task(void *arg)
     if (s_arc_chunk == NULL) {
         am_note_error("no memory for the upload");
     }
+    if (!configured) {
+        sleep_mode_net_done(); /* no network to join: nothing for a scheduled wake-up to do */
+    }
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(NET_TICK_MS));
         if (atomic_load(&am_park)) {
@@ -516,9 +528,9 @@ static void net_task(void *arg)
             tn_scan_request(&net);
             s_reached = false; /* a new stop: networks found before it say nothing about this one */
         }
-        status_led_fault(!archive_accepting());
+        machine_fault(!archive_accepting());
         uint32_t unsent = archive_waiting(t);
-        sleep_mode_hold(tn_hold_between(unsent, s_reached));
+        sleep_mode_hold(tst_hold_between(unsent, s_reached));
         tn_inputs_t in = {
             .unsent = unsent,
             .capturing = am_capturing,
@@ -527,7 +539,7 @@ static void net_task(void *arg)
             .configured = configured,
             .key_in_use = medianav_key_in_use(),
         };
-        status_led_net(configured && in.unsent > 0 ? TN_LED_WAITING : TN_LED_SYNCED);
+        machine_net(configured && in.unsent > 0 ? TN_LED_WAITING : TN_LED_SYNCED);
         if (!tn_scan_due(&net, &in, t)) {
             continue;
         }
@@ -540,16 +552,20 @@ static void net_task(void *arg)
         tn_scan_done(&net, am_now_ms());
         if (best < 0 || !net_allowed_now()) { /* or a capture started during the scan */
             cpu_load_set_link(false);
+            pass_done(best < 0);
             continue;
         }
         /* Held from the start of the session, as during the upload (drain): association and tunnel setup take up to
          * a minute. */
-        sleep_mode_hold(tn_hold_sleep(false, archive_waiting(am_now_ms())));
-        if (link_session(s_links[best])) {
+        sleep_mode_hold(tst_hold_session(false, archive_waiting(am_now_ms())));
+        bool ok = link_session(s_links[best]);
+        machine_send_failed(!ok);
+        if (ok) {
             status_due = tn_status_still_due(status_due, s_status_posted);
         } else {
             s_retry_at[best] = am_now_ms() + TN_RETRY_MS;
         }
+        pass_done(true);
     }
 }
 

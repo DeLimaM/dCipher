@@ -12,61 +12,21 @@ void ts_init(ts_t *s)
     s->state = TS_NORMAL;
 }
 
-void ts_force_sleep(ts_t *s)
-{
-    s->forced = true;
-}
-
-void ts_hold(ts_t *s, bool hold)
-{
-    s->hold = hold;
-}
-
-static ts_action_t enter_sleep(ts_t *s, uint32_t battery_mv, bool guard)
+void ts_enter_sleep(ts_t *s, uint32_t battery_mv, bool guard, uint64_t now_ms)
 {
     s->state = TS_SLEEPING;
     s->guard = guard;
     s->armed = battery_mv < TS_WAKE_MV;
-    return TS_ENTER_SLEEP;
+    s->asleep_ms = now_ms;
 }
 
-ts_action_t ts_step(ts_t *s, uint32_t battery_mv, bool bus, bool host, uint64_t now_ms)
+ts_action_t ts_asleep_step(ts_t *s, uint32_t battery_mv, uint64_t now_ms)
 {
-    bool forced = s->forced;
-    s->forced = false;
     switch (s->state) {
-    case TS_NORMAL:
-    case TS_QUIET:
-        if (forced) {
-            return enter_sleep(s, battery_mv, false);
-        }
-        if (battery_mv >= TS_GUARD_MV) {
-            s->low = false;
-        } else if (!s->low) {
-            s->low = true;
-            s->low_since_ms = now_ms;
-        } else if (now_ms - s->low_since_ms >= TS_SLEEP_DELAY_MS) {
-            return enter_sleep(s, battery_mv, true); /* host or not: the battery first */
-        }
-        if (host) {
-            s->state = TS_NORMAL; /* a host on the USB: the bus delay starts over when it leaves */
-            return TS_NONE;
-        }
-        if (bus) {
-            s->state = TS_NORMAL;
-            return TS_NONE;
-        }
-        if (s->state == TS_NORMAL) {
-            s->state = TS_QUIET;
-            s->since_ms = now_ms;
-            return TS_NONE;
-        }
-        uint64_t quiet_ms = now_ms - s->since_ms;
-        if (quiet_ms >= TS_SLEEP_DELAY_MS && !(s->hold && quiet_ms < (uint64_t)TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS)) {
-            return enter_sleep(s, battery_mv, false);
-        }
-        return TS_NONE;
     case TS_SLEEPING:
+        if (!s->guard && now_ms - s->asleep_ms >= TS_SCHEDULED_MS && battery_mv >= TS_SCHEDULED_MIN_MV) {
+            return TS_WAKE_SCHEDULED;
+        }
         if (battery_mv < TS_WAKE_MV) {
             s->armed = true;
         } else if (s->armed) {

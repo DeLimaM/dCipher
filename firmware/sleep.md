@@ -32,9 +32,9 @@ alternator and can hold the battery at about 12 V for minutes with the engine ru
 - Differences from wican-fw: the bus decides instead of the voltage; no sleep while a host uses the USB (the head unit
   reading the MediaNav key: configured and not suspended, `tu_key_in_use`; the computer on the bridge), the battery guard aside;
   after six attempts without effect, the chip is put in reset and the board keeps sleeping (wican-fw restarts).
-- **Work left for the NAS**: during a session (`tn_hold_sleep`), while archive sectors remain to be sent or a
+- **Work left for the NAS**: during a session (`tst_hold_session`), while archive sectors remain to be sent or a
   firmware image waits to be installed (`ota_peek` when a session opens, docs/protocols.md), whatever the network,
-  phone hotspot included; between two sessions (`tn_hold_between`), while archive sectors remain and a scan found a
+  phone hotspot included; between two sessions (`tst_hold_between`), while archive sectors remain and a scan found a
   known network since the last capture closed, or since boot without a capture (a network set aside after a failed
   session is not probed, and a phone hotspot may only answer a probe: once found, it counts until the limit). Sleep
   then waits up to 10 more minutes (`TS_HOLD_MAX_MS`), counted from the start of the silence, so 15 min of silent
@@ -44,10 +44,19 @@ alternator and can hold the battery at about 12 V for minutes with the engine ru
   image only installs once the capture is over and the archive sent; installed, the board restarts (`update`) and the
   5 min start over. No hold for an image once it installed, refused or failed. What the limit leaves unsent goes at
   the next wake-up.
+- **Scheduled wake-up**: after 6 h asleep (`TS_SCHEDULED_MS`, measured by the clock), the board restarts on its own
+  (`reset` `sleep_scheduled`, `sleep.reason` 3), so that an update published meanwhile installs and what the limit left
+  unsent goes, even with the car parked for days. Not below 12.2 V read asleep (`TS_SCHEDULED_MIN_MV`), nor after the
+  battery guard. Awake on schedule, the board sleeps again as soon as the network task has finished a pass (a scan
+  without a known network, or a session) with nothing held and no restart waiting, without the 5 min of silent bus;
+  the hold and its limit apply as usual. The bus talking meanwhile makes it an ordinary wake-up. Nothing is
+  transmitted on the bus: the recorder only polls during a capture. The count of bus wake-ups without a frame is kept
+  across it.
 - Same ESP32 side as wican-fw: CPU power-down in light sleep, flash and PSRAM leakage fixes, internal RTC clock, no
   automatic light sleep (`PM_ENABLE`). AW2023 LED left active, PWM at 0.
-- Rule in plain C tested on the host: `tripsleep.{h,c}` (state machine, bus wake-up arming, voltage conversion, chip
-  monitoring).
+- Rule in plain C tested on the host: the decision awake is the board's state machine (`tripstate.{h,c}`, `tst_step`:
+  silent bus, battery guard, host, hold, scheduled wake-up); asleep, `tripsleep.{h,c}` (voltage and scheduled
+  wake-ups, bus wake-up arming, voltage conversion, chip monitoring).
 
 ## OBD chip status pin (GPIO7): 0 = running, 1 = asleep
 

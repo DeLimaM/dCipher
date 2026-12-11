@@ -17,7 +17,8 @@
  * Light sleep (esp_light_sleep_start) lets the world's time pass with every task stopped: until the timer, or until the next frame on the bus
  * if the transceiver's wake-up is armed (board_can_wake_arm). The battery is at 12.6 V unless the run scripts its
  * voltage (sim_battery_at). When no frame is left to wake the board and the voltage will not change any more, the run
- * ends: sim_boot_wait_end returns in the driver.
+ * ends: sim_boot_wait_end returns in the driver. With an end time (sim_boot_end_at), the board sleeps on until then,
+ * its own timer free to wake it (the scheduled wake-up), and the run ends at its first nap past that time.
  *
  * A power cut is scripted (sim_power_cut): the first write to the microSD or the flash at or after its time writes
  * half its bytes, and the boot ends there.
@@ -358,6 +359,12 @@ static struct {
     uint32_t mv;
 } g_battery[MAX_BATTERY_STEPS];
 static size_t g_nbattery;
+static uint64_t g_end_at_us; /* sim_boot_end_at; 0: when nothing is left to wake the board */
+
+void sim_boot_end_at(uint64_t world_ms)
+{
+    g_end_at_us = world_ms * 1000u;
+}
 
 void sim_battery_at(uint64_t world_ms, uint32_t mv)
 {
@@ -405,7 +412,8 @@ esp_err_t esp_light_sleep_start(void)
     }
     bool armed = sim_fakes_stats().can_wake_armed;
     uint64_t frame_us = armed ? sim_bus_next_us() : UINT64_MAX;
-    if (frame_us == UINT64_MAX && !battery_changes_later()) {
+    bool idle = frame_us == UINT64_MAX && !battery_changes_later();
+    if (idle && sim_now_us() >= g_end_at_us) {
         xQueueSend(end_signal(), &(uint8_t){1}, 0); /* nothing will ever wake the board: the run is over */
         vTaskSuspend(NULL);
     }

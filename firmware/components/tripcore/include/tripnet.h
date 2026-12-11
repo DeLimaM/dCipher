@@ -16,7 +16,7 @@
 #define TN_SCAN_INTERVAL_MS 30000u
 /* A session over a network failed (Wi-Fi, tunnel or NAS): that network alone is set aside for this long, so that
  * another one can take over instead of the same one being joined again at every scan. Sleep waits for the next
- * attempt (tn_hold_between), so that it fits in the same stop, within the limit of the hold. */
+ * attempt (tst_hold_between, tripstate.h), so that it fits in the same stop, within the limit of the hold. */
 #define TN_RETRY_MS 120000u
 #define TN_MIN_TIME_MS 1577836800000ull /* 2020: below that, the time received makes no sense */
 
@@ -64,15 +64,6 @@ bool tn_status_still_due(bool due, bool status_posted);
  * board is going to sleep either, the wake-up restarts it anyway. */
 bool tn_restart_now(bool requested, bool parking, bool capturing);
 void tn_scan_done(tn_t *n, uint64_t now_ms);
-/* Sleep held back while a session with the NAS lasts (ts_hold, tripsleep.h): archive sectors left to send, or a
- * firmware image waiting to be installed. */
-bool tn_hold_sleep(bool image_waiting, uint32_t unsent);
-/* Sleep held back between two sessions: archive sectors left to send, and a known network found by a scan since the
- * last capture closed, or since boot without a capture (`reached`), so that the next attempt (TN_RETRY_MS after a
- * failure) comes before sleep. A network set aside is not probed, and a phone hotspot may only answer a probe: once
- * found, a network counts until the limit of the hold (TS_HOLD_MAX_MS) rather than until a scan misses it. No known
- * network found: the board sleeps as usual. */
-bool tn_hold_between(uint32_t unsent, bool reached);
 /* A capture just closed: scan right away, the ignition can be turned off any moment. */
 void tn_scan_request(tn_t *n);
 
@@ -109,6 +100,7 @@ typedef enum {
     TN_WAKE_NONE,
     TN_WAKE_VOLTAGE, /* battery voltage back up: the fallback */
     TN_WAKE_BUS,     /* activity on the CAN bus, flagged by the transceiver */
+    TN_WAKE_SCHEDULED, /* TS_SCHEDULED_MS asleep (tripsleep.h) */
 } tn_wake_t;
 
 /* Short name of an esp_reset_reason() reason (index in esp_reset_reason_t); "sleep" for the wake-up from sleep on the
@@ -124,34 +116,18 @@ typedef enum { TN_ACK_ERROR, TN_ACK_OK, TN_ACK_REFUSED } tn_ack_t;
  * `upto`. */
 bool tn_parse_archive_ack(int http_status, const char *json, const char *sha256, uint32_t upto);
 
-/* Where the recorder's data stands, as seen from the network task. */
+/* Where the recorder's data stands, as seen from the network task: the colour of the LED (tst_led). */
 typedef enum {
     TN_LED_SYNCED,  /* nothing waiting; also without network settings */
     TN_LED_WAITING, /* sectors are waiting for the NAS, no connection */
     TN_LED_SENDING, /* connected, sending the backlog */
 } tn_led_t;
 
-/* Status LED, at a glance. The colour says where the data stands, the rhythm what the board is doing.
- * Colour (RGB LED, WiCAN Pro):
- *   blue      slcan bridge (computer plugged in), always solid
- *   green     everything is on the NAS
- *   magenta   data is waiting for the NAS
- *   red       archive unavailable (neither microSD nor internal flash): nothing is recorded; always solid
- * Rhythm: solid = capture in progress; flash every 2 s = awake without capture; fast blink (5 Hz) = sending the
- * backlog. Off: sleep, or boot. */
+/* A colour of the status LED (tst_led, tripstate.h). */
 typedef struct {
     uint8_t r, g, b;
 } tn_rgb_t;
 
-typedef struct {
-    bool bridge;    /* slcan bridge; otherwise standalone recorder */
-    bool capturing; /* recorder: capture in progress */
-    bool fault;     /* recorder: archive unavailable */
-    tn_led_t net;   /* recorder: where the data stands */
-} tn_status_t;
-
-/* Colour to show now; now_ms paces the flash and the blinking. */
-tn_rgb_t tn_led_rgb(const tn_status_t *s, uint32_t now_ms);
 
 /* slcan bridge: computer absent (no USB SOF) without interruption for TN_HOST_GONE_MS, the board closes CAN and
  * restarts into the key and the recorder (tripusb.h). Covers an unplugged cable, a computer that never came after its

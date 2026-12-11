@@ -31,7 +31,7 @@
 #include "poll_plan.h"
 #include "psa/crypto.h"
 #include "reset_info.h"
-#include "status_led.h"
+#include "machine.h"
 #include "tcarchive.h"
 #include "tripcore.h"
 #include "tripusb.h"
@@ -166,7 +166,7 @@ static void capture_begin(logger_t *l, uint64_t t)
     tc_poll_reset(&am_poll, t);
     am_stats.captures++;
     am_capturing = true;
-    status_led_capturing(true);
+    machine_capturing(true);
 }
 
 static void capture_end(logger_t *l)
@@ -176,7 +176,7 @@ static void capture_end(logger_t *l)
     }
     l->session = 0;
     am_capturing = false;
-    status_led_capturing(false);
+    machine_capturing(false);
     atomic_store(&am_capture_closed, true);
 }
 
@@ -363,7 +363,7 @@ void auto_mode_park(void)
     atomic_store(&am_park, true);
     wait_parked(&s_logger_parked, 2000);
     archive_park(PARK_ARCHIVE_TIMEOUT_MS); /* last sectors of the capture on the board */
-    status_led_park();
+    machine_park();
     wait_parked(&am_net_parked, PARK_NET_TIMEOUT_MS);
     board_wifi_stop(); /* even if the upload did not finish: it resumes on the next wake-up */
     medianav_key_park();
@@ -375,12 +375,12 @@ void auto_mode_start(const auto_config_t *cfg)
     am_boot_id = board_random();
     medianav_key_start(); /* first: the head unit sees the key as early as possible */
     psa_crypto_init();
-    status_led_start(false);
+    machine_start(false);
     tc_poll_plan_t plan;
     bool plan_from_nas = poll_plan_load(&plan);
     tc_poll_init(&am_poll, &plan);
     archive_start();
-    status_led_fault(!archive_accepting());
+    machine_fault(!archive_accepting());
     xTaskCreatePinnedToCore(logger_task, "logger", 6144, NULL, LOGGER_PRIORITY, NULL, 1);
     auto_net_start(&plan, plan_from_nas);
 }
