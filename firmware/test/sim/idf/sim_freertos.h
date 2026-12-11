@@ -51,6 +51,21 @@ SemaphoreHandle_t xSemaphoreCreateMutex(void);
 BaseType_t xSemaphoreTake(SemaphoreHandle_t s, TickType_t wait);
 BaseType_t xSemaphoreGive(SemaphoreHandle_t s);
 
+/* Event groups: a task waits for some bits (any or all of them), whoever sets them wakes every waiter satisfied. */
+typedef uint32_t EventBits_t;
+typedef struct sim_event_group *EventGroupHandle_t;
+EventGroupHandle_t xEventGroupCreate(void);
+EventBits_t xEventGroupSetBits(EventGroupHandle_t g, EventBits_t bits);
+EventBits_t xEventGroupClearBits(EventGroupHandle_t g, EventBits_t bits);
+EventBits_t xEventGroupGetBits(EventGroupHandle_t g);
+EventBits_t xEventGroupWaitBits(EventGroupHandle_t g, EventBits_t bits, BaseType_t clear_on_exit, BaseType_t wait_all,
+                                TickType_t wait);
+#ifndef BIT
+#define BIT(n) (1u << (n))
+#endif
+#define BIT0 BIT(0)
+#define BIT1 BIT(1)
+
 BaseType_t xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t stack, void *arg, UBaseType_t prio,
                                    TaskHandle_t *handle, BaseType_t core);
 void vTaskDelay(TickType_t ticks);

@@ -1,6 +1,7 @@
 /*
- * ESP-IDF on the host, except the TWAI (sim_bus.c): memory, clock, randomness, a microSD and the internal flash kept
- * in files (they outlive the process, as the board's storage outlives a restart), and an NVS in memory.
+ * ESP-IDF on the host, except the TWAI (sim_bus.c) and the network (sim_net.c): memory, clock, randomness, a microSD
+ * and the internal flash kept in files (they outlive the process, as the board's storage outlives a restart), and an
+ * NVS in memory.
  */
 #include "sim_hw.h"
 
@@ -15,7 +16,6 @@
 static sim_storage_t g_sd = {.fd = -1};
 static sim_storage_t g_flash = {.fd = -1};
 static uint32_t g_random = 0x2545f491u;
-static uint32_t g_wifi_stops;
 
 /* ------------------------------------------------------------------------------------- memory, system ---- */
 
@@ -43,6 +43,29 @@ size_t heap_caps_get_minimum_free_size(uint32_t caps)
     return 4u * 1024u * 1024u;
 }
 
+size_t heap_caps_get_largest_free_block(uint32_t caps)
+{
+    (void)caps;
+    return 4u * 1024u * 1024u;
+}
+
+/* The host's allocator never refuses: the callback is never called. */
+esp_err_t heap_caps_register_failed_alloc_callback(esp_alloc_failed_hook_t callback)
+{
+    (void)callback;
+    return ESP_OK;
+}
+
+esp_err_t heap_caps_monitor_local_minimum_free_size_start(void)
+{
+    return ESP_OK;
+}
+
+esp_err_t heap_caps_monitor_local_minimum_free_size_stop(void)
+{
+    return ESP_OK;
+}
+
 /* xorshift32: the same draws on every run. */
 uint32_t esp_random(void)
 {
@@ -60,17 +83,6 @@ void esp_restart(void)
 int64_t esp_timer_get_time(void)
 {
     return (int64_t)sim_now_us();
-}
-
-esp_err_t esp_wifi_stop(void)
-{
-    g_wifi_stops++;
-    return ESP_OK;
-}
-
-uint32_t sim_wifi_stops(void)
-{
-    return g_wifi_stops;
 }
 
 psa_status_t psa_crypto_init(void)
@@ -264,53 +276,159 @@ esp_err_t esp_partition_erase_range(const esp_partition_t *partition, size_t off
 
 /* -------------------------------------------------------------------------------------------- NVS ---- */
 
-/* Empty, as on a board provisioned without a poll list from the NAS: values set during the run are kept in memory. */
-#define NVS_MAX 8
+/* In memory, empty at start: a test driver provisions it as tools/provision.py does. Namespaces and typed entries as
+ * in ESP-IDF: a read-only open of a namespace that holds nothing fails, a key read with another type is not found. */
+#define NVS_MAX 32
+#define NVS_NAMESPACES 8
+typedef enum { NVS_BLOB = 1, NVS_STR, NVS_U8, NVS_U16 } nvs_type_t;
+static char g_namespaces[NVS_NAMESPACES][16];
+static size_t g_nnamespaces;
 static struct {
+    nvs_handle_t ns;
     char key[16];
+    nvs_type_t type;
     uint8_t value[4096];
     size_t len;
 } g_nvs[NVS_MAX];
 
-esp_err_t nvs_open(const char *name, nvs_open_mode_t mode, nvs_handle_t *out)
+esp_err_t nvs_flash_init(void)
 {
-    (void)name;
-    (void)mode;
-    *out = 1;
     return ESP_OK;
 }
 
-esp_err_t nvs_get_blob(nvs_handle_t h, const char *key, void *out, size_t *len)
+esp_err_t nvs_flash_erase(void)
 {
-    (void)h;
-    for (size_t i = 0; i < NVS_MAX; i++) {
-        if (g_nvs[i].len > 0 && strcmp(g_nvs[i].key, key) == 0) {
-            if (*len < g_nvs[i].len) {
-                return ESP_ERR_INVALID_ARG;
-            }
-            memcpy(out, g_nvs[i].value, g_nvs[i].len);
-            *len = g_nvs[i].len;
-            return ESP_OK;
-        }
-    }
-    return ESP_ERR_NVS_NOT_FOUND;
+    memset(g_nvs, 0, sizeof(g_nvs));
+    return ESP_OK;
 }
 
-esp_err_t nvs_set_blob(nvs_handle_t h, const char *key, const void *value, size_t len)
+static bool namespace_used(nvs_handle_t ns)
 {
-    (void)h;
+    for (size_t i = 0; i < NVS_MAX; i++) {
+        if (g_nvs[i].type != 0 && g_nvs[i].ns == ns) {
+            return true;
+        }
+    }
+    return false;
+}
+
+esp_err_t nvs_open(const char *name, nvs_open_mode_t mode, nvs_handle_t *out)
+{
+    if (strlen(name) >= sizeof(g_namespaces[0])) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    size_t i = 0;
+    while (i < g_nnamespaces && strcmp(g_namespaces[i], name) != 0) {
+        i++;
+    }
+    if (i == g_nnamespaces) {
+        if (mode == NVS_READONLY) {
+            return ESP_ERR_NVS_NOT_FOUND;
+        }
+        if (g_nnamespaces == NVS_NAMESPACES) {
+            return ESP_ERR_NO_MEM;
+        }
+        snprintf(g_namespaces[g_nnamespaces++], sizeof(g_namespaces[0]), "%s", name);
+    }
+    *out = (nvs_handle_t)(i + 1);
+    if (mode == NVS_READONLY && !namespace_used(*out)) {
+        return ESP_ERR_NVS_NOT_FOUND;
+    }
+    return ESP_OK;
+}
+
+static int nvs_find(nvs_handle_t h, const char *key, nvs_type_t type)
+{
+    for (int i = 0; i < NVS_MAX; i++) {
+        if (g_nvs[i].type == type && g_nvs[i].ns == h && strcmp(g_nvs[i].key, key) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static esp_err_t nvs_get(nvs_handle_t h, const char *key, nvs_type_t type, void *out, size_t *len)
+{
+    int i = nvs_find(h, key, type);
+    if (i < 0) {
+        return ESP_ERR_NVS_NOT_FOUND;
+    }
+    if (out == NULL) {
+        *len = g_nvs[i].len;
+        return ESP_OK;
+    }
+    if (*len < g_nvs[i].len) {
+        return ESP_ERR_NVS_INVALID_LENGTH;
+    }
+    memcpy(out, g_nvs[i].value, g_nvs[i].len);
+    *len = g_nvs[i].len;
+    return ESP_OK;
+}
+
+static esp_err_t nvs_set(nvs_handle_t h, const char *key, nvs_type_t type, const void *value, size_t len)
+{
     if (len == 0 || len > sizeof(g_nvs[0].value) || strlen(key) >= sizeof(g_nvs[0].key)) {
         return ESP_ERR_INVALID_ARG;
     }
+    for (nvs_type_t t = NVS_BLOB; t <= NVS_U16; t++) {
+        int old = nvs_find(h, key, t);
+        if (old >= 0) {
+            g_nvs[old].type = 0; /* a key holds one value, of the last type written */
+        }
+    }
     for (size_t i = 0; i < NVS_MAX; i++) {
-        if (g_nvs[i].len == 0 || strcmp(g_nvs[i].key, key) == 0) {
+        if (g_nvs[i].type == 0) {
+            g_nvs[i].ns = h;
             snprintf(g_nvs[i].key, sizeof(g_nvs[i].key), "%s", key);
+            g_nvs[i].type = type;
             memcpy(g_nvs[i].value, value, len);
             g_nvs[i].len = len;
             return ESP_OK;
         }
     }
     return ESP_ERR_NO_MEM;
+}
+
+esp_err_t nvs_get_blob(nvs_handle_t h, const char *key, void *out, size_t *len)
+{
+    return nvs_get(h, key, NVS_BLOB, out, len);
+}
+
+esp_err_t nvs_set_blob(nvs_handle_t h, const char *key, const void *value, size_t len)
+{
+    return nvs_set(h, key, NVS_BLOB, value, len);
+}
+
+esp_err_t nvs_get_str(nvs_handle_t h, const char *key, char *out, size_t *len)
+{
+    return nvs_get(h, key, NVS_STR, out, len);
+}
+
+esp_err_t nvs_set_str(nvs_handle_t h, const char *key, const char *value)
+{
+    return nvs_set(h, key, NVS_STR, value, strlen(value) + 1);
+}
+
+esp_err_t nvs_get_u8(nvs_handle_t h, const char *key, uint8_t *out)
+{
+    size_t len = sizeof(*out);
+    return nvs_get(h, key, NVS_U8, out, &len);
+}
+
+esp_err_t nvs_set_u8(nvs_handle_t h, const char *key, uint8_t value)
+{
+    return nvs_set(h, key, NVS_U8, &value, sizeof(value));
+}
+
+esp_err_t nvs_get_u16(nvs_handle_t h, const char *key, uint16_t *out)
+{
+    size_t len = sizeof(*out);
+    return nvs_get(h, key, NVS_U16, out, &len);
+}
+
+esp_err_t nvs_set_u16(nvs_handle_t h, const char *key, uint16_t value)
+{
+    return nvs_set(h, key, NVS_U16, &value, sizeof(value));
 }
 
 esp_err_t nvs_commit(nvs_handle_t h)

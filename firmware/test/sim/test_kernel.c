@@ -1,9 +1,10 @@
-/* The simulated kernel alone: priorities, preemption, timeouts, virtual time, mutexes, interrupts. */
+/* The simulated kernel alone: priorities, preemption, timeouts, virtual time, mutexes, interrupts, event groups. */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -72,6 +73,25 @@ static void waiter(void *arg)
     vTaskSuspend(NULL);
 }
 
+/* Event groups: one task waits for any of two bits and clears them, another for both, with a timeout. */
+static EventGroupHandle_t g_ev;
+
+static void any_waiter(void *arg)
+{
+    (void)arg;
+    EventBits_t got = xEventGroupWaitBits(g_ev, BIT0 | BIT1, pdTRUE, pdFALSE, portMAX_DELAY);
+    note(got == BIT1 ? "any1" : "any?");
+    vTaskSuspend(NULL);
+}
+
+static void all_waiter(void *arg)
+{
+    (void)arg;
+    EventBits_t got = xEventGroupWaitBits(g_ev, BIT0 | BIT1, pdFALSE, pdTRUE, pdMS_TO_TICKS(4));
+    note(got == 0 ? "all-timeout" : "all?");
+    vTaskSuspend(NULL);
+}
+
 /* Interrupt at 100 ms: pushes into a queue from the "ISR". */
 static QueueHandle_t g_irq_q;
 static uint64_t g_irq_at = 100000;
@@ -111,6 +131,21 @@ int main(void)
     xTaskCreatePinnedToCore(waiter, "waiter", 0, NULL, 4, NULL, 0);
     vTaskDelay(pdMS_TO_TICKS(20));
     assert(strcmp(g_log, "held@50 busy@51 released@55 taken@55 ") == 0 || !puts(g_log));
+
+    g_log[0] = '\0';
+    g_ev = xEventGroupCreate();
+    xTaskCreatePinnedToCore(all_waiter, "all", 0, NULL, 3, NULL, 0);
+    xTaskCreatePinnedToCore(any_waiter, "any", 0, NULL, 3, NULL, 0);
+    vTaskDelay(pdMS_TO_TICKS(2));
+    /* The setter is preempted by the higher priority waiter it wakes, which clears the bit it waited for. */
+    assert(xEventGroupSetBits(g_ev, BIT1) == 0);
+    note("set");
+    vTaskDelay(pdMS_TO_TICKS(5));
+    assert(strcmp(g_log, "any1@72 set@72 all-timeout@74 ") == 0 || !puts(g_log));
+    xEventGroupSetBits(g_ev, BIT0 | BIT1);
+    assert(xEventGroupClearBits(g_ev, BIT0) == (BIT0 | BIT1));
+    assert(xEventGroupGetBits(g_ev) == BIT1);
+    assert(xEventGroupWaitBits(g_ev, BIT0, pdFALSE, pdFALSE, 0) == BIT1); /* not set, no wait */
 
     int v = 0;
     assert(xQueueReceive(g_irq_q, &v, 0) == pdFALSE);

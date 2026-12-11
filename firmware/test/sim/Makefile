@@ -10,9 +10,10 @@ COMP := $(FW)/components
 PY := $(abspath ../../../.venv/bin/python)
 
 # Modules of firmware/main built here; the others are replaced by sim_fakes.c or not built.
-MAIN_SIM := archive auto_mode can_node poll_plan status_led
-CORES := $(COMP)/tripcore/tripcore.c $(COMP)/tripcore/tcarchive.c $(COMP)/tripcore/tripnet.c $(COMP)/slcan/slcan.c
-SIM := sim_kernel.c sim_idf.c sim_bus.c sim_fakes.c
+MAIN_SIM := archive auto_config auto_mode auto_net can_node nas_config poll_plan status_led tailnet
+CORES := $(COMP)/tripcore/tripcore.c $(COMP)/tripcore/tcarchive.c $(COMP)/tripcore/tripnet.c \
+         $(COMP)/tripcore/tripconf.c $(COMP)/tripcore/tripheap.c $(COMP)/tripcore/tripsleep.c $(COMP)/slcan/slcan.c
+SIM := sim_kernel.c sim_idf.c sim_bus.c sim_net.c sim_fakes.c
 
 INCLUDES := -I$(abspath idf) -I$(abspath .) -I$(MAIN) -I$(COMP)/slcan/include -I$(COMP)/tripcore/include \
             -I$(COMP)/livecore/include -I$(COMP)/buslink/include
@@ -44,7 +45,7 @@ $(BUILD)/sim/%.o: %.c $(HEADERS)
 	$(CC) $(BASE) $(STRICT) -c $< -o $@
 
 $(BUILD)/sim_trip: $(MAIN_OBJS) $(CORE_OBJS) $(SIM_OBJS) $(BUILD)/sim/sim_trip.o
-	$(CC) $(SANITIZE) --coverage $^ -o $@ -lpthread
+	$(CC) $(SANITIZE) --coverage $^ -o $@ -lpthread -lcrypto
 
 $(BUILD)/test_kernel: $(BUILD)/sim/sim_kernel.o $(BUILD)/sim/test_kernel.o
 	$(CC) $(SANITIZE) $^ -o $@ -lpthread

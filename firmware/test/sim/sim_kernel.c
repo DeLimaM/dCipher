@@ -22,7 +22,7 @@
 #define NO_DEADLINE UINT64_MAX
 
 typedef enum { T_READY, T_BLOCKED, T_SUSPENDED } task_state_t;
-typedef enum { W_NONE, W_DELAY, W_RECV, W_SEND, W_TAKE } wait_t;
+typedef enum { W_NONE, W_DELAY, W_RECV, W_SEND, W_TAKE, W_BITS } wait_t;
 
 struct sim_task {
     pthread_t thread;
@@ -33,9 +33,15 @@ struct sim_task {
     uint64_t order; /* when it became ready, or blocked: first come, first served between equal priorities */
     uint64_t wake_us;
     wait_t wait;
-    QueueHandle_t on;
+    void *on; /* queue, mutex or event group waited on */
+    EventBits_t bits; /* W_BITS: bits waited for (all of them or any), then the group's value when the wait was met */
+    bool all, clear, met;
     TaskFunction_t fn;
     void *arg;
+};
+
+struct sim_event_group {
+    EventBits_t bits;
 };
 
 struct sim_queue {
@@ -52,6 +58,7 @@ static struct sim_task *g_cur;
 static uint64_t g_now_us, g_order, g_switches;
 static sim_irq_t g_irqs[MAX_IRQS];
 static size_t g_nirqs;
+static bool g_in_irq; /* interrupts running: no task switch until they are done */
 
 void sim_fail(const char *fmt, ...)
 {
@@ -127,9 +134,11 @@ static void advance(void)
     if (next > g_now_us) {
         g_now_us = next;
     }
+    g_in_irq = true;
     for (size_t i = 0; i < g_nirqs; i++) {
         g_irqs[i].fire(g_irqs[i].ctx, g_now_us);
     }
+    g_in_irq = false;
     for (size_t i = 0; i < g_ntasks; i++) {
         if (g_tasks[i]->state == T_BLOCKED && g_tasks[i]->wake_us <= g_now_us) {
             make_ready(g_tasks[i]);
@@ -158,6 +167,9 @@ static void schedule(void)
 
 static void preempt_if_needed(void)
 {
+    if (g_in_irq) {
+        return; /* the scheduler runs once the interrupts are done */
+    }
     struct sim_task *best = best_ready();
     if (best != NULL && best != g_cur && best->prio > g_cur->prio) {
         make_ready(g_cur);
@@ -165,7 +177,7 @@ static void preempt_if_needed(void)
     }
 }
 
-static void block(wait_t wait, QueueHandle_t on, uint64_t deadline)
+static void block(wait_t wait, void *on, uint64_t deadline)
 {
     g_cur->state = T_BLOCKED;
     g_cur->order = ++g_order;
@@ -176,7 +188,7 @@ static void block(wait_t wait, QueueHandle_t on, uint64_t deadline)
 }
 
 /* The task waiting on `q` for `wait` that FreeRTOS would wake first: highest priority, then first arrived. */
-static bool wake_one(QueueHandle_t q, wait_t wait)
+static bool wake_one(void *q, wait_t wait)
 {
     struct sim_task *best = NULL;
     for (size_t i = 0; i < g_ntasks; i++) {
@@ -403,4 +415,76 @@ BaseType_t xSemaphoreGive(SemaphoreHandle_t s)
         preempt_if_needed();
     }
     return pdTRUE;
+}
+
+/* ----------------------------------------------------------------------------------------- event groups ---- */
+
+EventGroupHandle_t xEventGroupCreate(void)
+{
+    return calloc(1, sizeof(struct sim_event_group));
+}
+
+static bool bits_met(EventBits_t have, EventBits_t want, bool all)
+{
+    return all ? (have & want) == want : (have & want) != 0;
+}
+
+/* As FreeRTOS: the bits each woken task waited for with clear_on_exit are cleared here, before anything else runs, and
+ * each woken task returns the value the group had when its wait was met. */
+EventBits_t xEventGroupSetBits(EventGroupHandle_t g, EventBits_t bits)
+{
+    g->bits |= bits;
+    EventBits_t clear = 0;
+    bool woke = false;
+    for (size_t i = 0; i < g_ntasks; i++) {
+        struct sim_task *t = g_tasks[i];
+        if (t->state == T_BLOCKED && t->on == g && t->wait == W_BITS && bits_met(g->bits, t->bits, t->all)) {
+            if (t->clear) {
+                clear |= t->bits;
+            }
+            t->bits = g->bits;
+            t->met = true;
+            make_ready(t);
+            woke = true;
+        }
+    }
+    g->bits &= ~clear;
+    EventBits_t now = g->bits;
+    if (woke) {
+        preempt_if_needed();
+    }
+    return now;
+}
+
+EventBits_t xEventGroupClearBits(EventGroupHandle_t g, EventBits_t bits)
+{
+    EventBits_t before = g->bits;
+    g->bits &= ~bits;
+    return before;
+}
+
+EventBits_t xEventGroupGetBits(EventGroupHandle_t g)
+{
+    return g->bits;
+}
+
+EventBits_t xEventGroupWaitBits(EventGroupHandle_t g, EventBits_t bits, BaseType_t clear_on_exit, BaseType_t wait_all,
+                                TickType_t wait)
+{
+    EventBits_t have = g->bits;
+    if (bits_met(have, bits, wait_all != pdFALSE)) {
+        if (clear_on_exit != pdFALSE) {
+            g->bits &= ~bits;
+        }
+        return have;
+    }
+    if (wait == 0) {
+        return have;
+    }
+    g_cur->bits = bits;
+    g_cur->all = wait_all != pdFALSE;
+    g_cur->clear = clear_on_exit != pdFALSE;
+    g_cur->met = false;
+    block(W_BITS, g, deadline_of(wait));
+    return g_cur->met ? g_cur->bits : g->bits; /* met: the value when it was; otherwise the timeout */
 }
