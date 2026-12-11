@@ -4,9 +4,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "esp_http_client.h"
+#include "board.h"
 
-typedef esp_http_client_handle_t (*ota_client_fn)(const char *path, esp_http_client_method_t method);
+typedef board_http_t *(*ota_client_fn)(const char *path, board_http_method_t method);
 /* Whether the network may still be used: checked between two reads of the download. */
 typedef bool (*ota_continue_fn)(void);
 

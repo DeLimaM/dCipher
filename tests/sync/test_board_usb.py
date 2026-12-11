@@ -14,7 +14,7 @@ REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
 
 
 class CarteSimulee:
-    """Same dialogue as board_service.c, behind the pyserial interface."""
+    """Same dialogue as usb_service.c, behind the pyserial interface."""
 
     def __init__(self):
         self.tampon = bytearray()

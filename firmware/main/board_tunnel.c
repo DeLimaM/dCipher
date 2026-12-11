@@ -1,12 +1,12 @@
-#include "tailnet.h"
-
+/* The tunnel to the NAS through the tailnet (board.h): the board's only way to the NAS, the only part of the firmware
+ * that knows MicroLink. */
 #include <stdio.h>
 #include <string.h>
 
+#include "board.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "microlink.h"
-#include "board.h"
 #include "tripnet.h"
 
 #define TUNNEL_TIMEOUT_MS 15000u
@@ -70,7 +70,7 @@ static void describe_failure(uint32_t ip)
     s_error = s_detail;
 }
 
-bool tailnet_wake(const char *url)
+bool board_tunnel_wake(const char *url)
 {
     uint32_t ip;
     uint16_t port;
@@ -121,7 +121,7 @@ static bool start_once(const char *auth_key, const char *url, uint32_t ip, uint3
     while (!find_nas(ip, &info) && board_now_ms() < deadline) {
         vTaskDelay(pdMS_TO_TICKS(POLL_MS)); /* the peer list arrives after registration */
     }
-    bool ok = tailnet_wake(url);
+    bool ok = board_tunnel_wake(url);
     if (!ok) {
         describe_failure(ip);
     }
@@ -131,7 +131,7 @@ static bool start_once(const char *auth_key, const char *url, uint32_t ip, uint3
     return ok;
 }
 
-bool tailnet_start(const char *auth_key, const char *url, uint32_t timeout_ms)
+bool board_tunnel_start(const char *auth_key, const char *url, uint32_t timeout_ms)
 {
     uint32_t ip;
     uint16_t port;
@@ -150,23 +150,23 @@ bool tailnet_start(const char *auth_key, const char *url, uint32_t timeout_ms)
     if (ok) {
         return true;
     }
-    tailnet_stop();
+    board_tunnel_stop();
     vTaskDelay(pdMS_TO_TICKS(RESTART_PAUSE_MS));
     s_relay = follow;
     return start_once(auth_key, url, ip, timeout_ms, &nas_relay);
 }
 
-uint16_t tailnet_relay(void)
+uint16_t board_tunnel_relay(void)
 {
     return s_relay;
 }
 
-const char *tailnet_error(void)
+const char *board_tunnel_error(void)
 {
     return s_error;
 }
 
-void tailnet_stop(void)
+void board_tunnel_stop(void)
 {
     if (s_ml != NULL) {
         microlink_stop(s_ml);

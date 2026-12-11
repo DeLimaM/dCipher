@@ -1,4 +1,4 @@
-#include "board_service.h"
+#include "usb_service.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -10,14 +10,14 @@
 #include "poll_plan.h"
 #include "sleep_mode.h"
 
-static board_service_write_t s_write;
+static usb_service_write_t s_write;
 
-void board_service_init(board_service_write_t write)
+void usb_service_init(usb_service_write_t write)
 {
     s_write = write;
 }
 
-void board_service_line(void *ctx, const char *line, size_t len)
+void usb_service_line(void *ctx, const char *line, size_t len)
 {
     char out[900];
     size_t n = 0;

@@ -66,7 +66,7 @@ so there is no restart loop, and the laptop asks again.
   (`tcfg_link_list`): apart from its name, the hotspot is a network like the others. The strongest visible one is
   joined, and every network sends the same thing: everything waiting in the archive, whatever its age, the firmware
   image and the settings included.
-- **Always through Tailscale** (MicroLink, `main/tailnet.c`): on a known Wi-Fi as on the hotspot, the board reaches
+- **Always through Tailscale** (MicroLink, `main/board_tunnel.c`): on a known Wi-Fi as on the hotspot, the board reaches
   the NAS at its tailnet address (`TS_URL`), so a known network need not share the NAS's LAN. Without Tailscale
   settings the board records but never connects.
 - A session that fails (Wi-Fi, tunnel or NAS) sets that network alone aside for 2 min (`TN_RETRY_MS`): another one
@@ -100,13 +100,13 @@ so there is no restart loop, and the laptop asks again.
   `upload_total` in sectors): the only status feedback, no
   console. `reset` gives the reason for the current boot (`esp_reset_reason` name, `sleep_bus` for a wake-up from
   sleep on bus activity, `sleep` on the battery voltage), and `sleep` the report of that sleep (`firmware/sleep.md`);
-  after a crash, `crash` gives its cause and call stack (`main/reset_info.c`: wrapped panic handler, RTC memory).
+  after a crash, `crash` gives its cause and call stack (`main/reset_info.c`, `main/board_sys.c`: wrapped panic handler, RTC memory).
   Addresses are translated with the ELF of the same build:
   `xtensa-esp32s3-elf-addr2line -pfiaC -e slcan_bridge.elf <addresses>`.
-- MicroLink: ordinary sockets fail with `EHOSTUNREACH` until the tunnel is up, hence `tailnet_wake`. MicroLink only
+- MicroLink: ordinary sockets fail with `EHOSTUNREACH` until the tunnel is up, hence `board_tunnel_wake`. MicroLink only
   opens one DERP relay and sends everything through it: it must be the NAS's, which the NAS picks and may change.
   `tools/fetch_tailnet.py` turns MicroLink's hard-coded region into a variable and exposes each peer's region;
-  `main/tailnet.c` starts on the region kept in NVS (namespace `tailnet`, key `derp`; 18, Paris, by default). Once
+  `main/board_tunnel.c` starts on the region kept in NVS (namespace `tailnet`, key `derp`; 18, Paris, by default). Once
   the NAS's region is known and differs (`tn_relay_follow`), the board keeps it, and if the tunnel failed, starts
   again on it once, within the same session. The status gives the region in use (`relay`), the error of a failed
   tunnel both regions (`relay <board>/<NAS>`). Its identity is kept in NVS (namespaces `microlink`, `ml_peers`). The same script patches `wireguard_lwip`: over the DERP relay, the MicroLink
@@ -147,7 +147,7 @@ No set clock. At every boot, `GET /api/health` gives the time and a
 `TC_EV_TIME_ANCHOR` marker is written into each capture chunk: the time stays correct after a power cut. A capture made
 entirely off-network: dated by the NAS from the vehicle's minute counter (frame `350`), see `../docs/sync.md`.
 
-## USB service commands (`main/board_service.c`)
+## USB service commands (`main/usb_service.c`)
 
 Bridge mode, CAN channel **closed** (BELL otherwise); no path to the bus. Lines starting with `X`, the only ones allowed
 to exceed 32 characters: `XI` status (firmware, polling list, storage, sectors waiting), `XV`, `XS`, `XO` sleep

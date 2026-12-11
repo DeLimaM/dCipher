@@ -100,7 +100,8 @@ size_t board_obd_chip_probe(char *out, size_t size)
 
 /* ---------------------------------------------------------------------------------------- board_cpu.c ---- */
 
-/* No reading: the core's idle run time has no counterpart here. The status's `cpu` field stays empty. */
+/* No reading: the cores' idle run time has no counterpart here. The status sends "cpu":{}, as the board does before
+ * its first reading. */
 void board_cpu_start(board_cpu_reading_fn on_reading)
 {
     (void)on_reading;

@@ -25,7 +25,6 @@
 #include "auto_mode_internal.h"
 #include "board.h"
 #include "esp_attr.h"
-#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "medianav_key.h"
@@ -366,7 +365,7 @@ void auto_mode_park(void)
     archive_park(PARK_ARCHIVE_TIMEOUT_MS); /* last sectors of the capture on the board */
     status_led_park();
     wait_parked(&am_net_parked, PARK_NET_TIMEOUT_MS);
-    esp_wifi_stop(); /* even if the upload did not finish: it resumes on the next wake-up */
+    board_wifi_stop(); /* even if the upload did not finish: it resumes on the next wake-up */
     medianav_key_park();
 }
 

@@ -13,7 +13,6 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
-#include "sdkconfig.h"
 #include "slcan.h"
 #include "tcarchive.h"
 #include "tripcpu.h"
@@ -152,3 +151,100 @@ bool board_sd_open(ta_dev_t *dev, int *detect);
 uint32_t board_sd_mb(void);
 /* The internal flash's "trips" partition; false if the partition table has none. */
 bool board_flash_open(ta_dev_t *dev);
+
+/* --------------------------------------------------------------------------------------------------- network ---- */
+/* Wi-Fi station (board_net.c), the tunnel to the NAS through the tailnet (board_tunnel.c, the only part of the
+ * firmware that knows MicroLink), and HTTP requests to the NAS over it (board_net.c). */
+
+void board_wifi_start(void);
+void board_wifi_stop(void);
+/* Visible networks into aps[0..max), with their signal; -1 if the scan failed. */
+int board_wifi_scan(tn_ap_t *aps, size_t max);
+/* Scan for `ssid` alone (an iPhone may only answer a probe request that names it): whether it answered. */
+bool board_wifi_probe(const char *ssid);
+/* Joins the network and waits for an address, `timeout_ms` at most. */
+bool board_wifi_connect(const char *ssid, const char *pass, uint32_t timeout_ms);
+/* The network joined by the last board_wifi_connect dropped since. */
+bool board_wifi_lost(void);
+void board_wifi_disconnect(void);
+/* Signal of the network joined, dBm; 0 if none. */
+int board_wifi_rssi(void);
+
+/* To call with Wi-Fi connected. Waits for registration, then the tunnel to the NAS (`url`: http://<ip>:<port>), each
+ * within `timeout_ms`. The board joins the relay kept in NVS; the NAS on another one, the board keeps the NAS's and,
+ * if the tunnel failed, starts again once on it (tn_relay_follow). */
+bool board_tunnel_start(const char *auth_key, const char *url, uint32_t timeout_ms);
+/* Relay (DERP region) of the last start, 0 before the first one. */
+uint16_t board_tunnel_relay(void);
+/* Restarts the tunnel to the NAS: a plain socket does not, it fails as long as the tunnel is not up. */
+bool board_tunnel_wake(const char *url);
+/* Why board_tunnel_start failed: the board's only status feedback is `last_error`, on the NAS. */
+const char *board_tunnel_error(void);
+void board_tunnel_stop(void);
+
+/* A request to the NAS, made by board_http_new, then sent by one of the calls that end it (board_http_get_text,
+ * _get_ok, _put, _post), or read as a stream (board_http_stream ... board_http_end). */
+typedef struct board_http board_http_t;
+typedef enum { BOARD_HTTP_GET, BOARD_HTTP_PUT, BOARD_HTTP_POST } board_http_method_t;
+/* Failures of a request with no HTTP status. */
+enum { BOARD_HTTP_NOT_REACHED = -1, BOARD_HTTP_BODY_CUT = -2, BOARD_HTTP_NO_ANSWER = -3 };
+
+/* `url` with the board's `token` (Authorization: Bearer), 15 s timeout; NULL if it cannot be made. */
+board_http_t *board_http_new(const char *url, board_http_method_t method, const char *token);
+void board_http_set_timeout(board_http_t *h, uint32_t ms);
+void board_http_set_header(board_http_t *h, const char *name, const char *value);
+/* GET of a short text: HTTP status (BOARD_HTTP_NOT_REACHED if none). *len: the body's length if it fit in `out` and
+ * arrived whole (status 200 only), -1 otherwise. Ends the request. */
+int board_http_get_text(board_http_t *h, char *out, size_t size, int *len);
+/* GET: whether the answer is 200; `out` (NUL-terminated, `size` - 1 bytes at most) holds the start of its body, empty
+ * if none. Ends the request. */
+bool board_http_get_ok(board_http_t *h, char *out, size_t size);
+/* PUT of `body` in one write: the HTTP status and the start of the answer in `reply` (NUL-terminated by the caller),
+ * or the step that failed (BOARD_HTTP_NOT_REACHED, _BODY_CUT, _NO_ANSWER). Ends the request. */
+int board_http_put(board_http_t *h, const void *body, size_t len, char *reply, size_t size);
+/* POST of `body`: the HTTP status, BOARD_HTTP_NOT_REACHED if the request did not complete. Ends the request. */
+int board_http_post(board_http_t *h, const char *content_type, const char *body, size_t len);
+/* GET to read as it comes: the body's length from the headers, -1 if the NAS was not reached. Then board_http_status,
+ * board_http_read (bytes read, <= 0: no more), and board_http_end in every case. */
+int64_t board_http_stream(board_http_t *h);
+int board_http_status(board_http_t *h);
+int board_http_read(board_http_t *h, void *buf, size_t size);
+void board_http_end(board_http_t *h);
+
+/* ------------------------------------------------------------------------------------------ firmware update ---- */
+/* The two application slots (board_ota.c): an image is written into the one not running, checked (signature
+ * included: only an image signed with the running one's key), then booted; the bootloader rolls back an image that
+ * restarts before board_ota_confirm. */
+
+/* The running image booted after an update and is not confirmed yet. */
+bool board_ota_pending(void);
+/* Version of the image the bootloader rolled back, if a slot holds one: true and `version` filled. */
+bool board_ota_rejected(char *version, size_t size);
+/* The running image is kept from now on. */
+bool board_ota_confirm(void);
+/* The slot the next image goes to, and its size; false if there is none. Before board_ota_begin. */
+bool board_ota_slot(size_t *size);
+/* Erases the slot (seconds) for an image of `image_size` bytes, then board_ota_write as it arrives, and board_ota_end
+ * (or board_ota_abort). */
+bool board_ota_begin(size_t image_size);
+bool board_ota_write(const void *buf, size_t len);
+void board_ota_abort(void);
+/* Whether the whole image is valid and signed with the running image's key. */
+bool board_ota_end(void);
+/* The next boot runs the slot just written. */
+bool board_ota_boot_next(void);
+
+/* ------------------------------------------------------------------------------------------ USB serial port ---- */
+/* The native USB as the slcan bridge's serial port (board_usb.c), after board_usb_bridge. */
+
+/* Driver installed, its reception interrupt off: the bridge reads the FIFO itself (board_usb_serial_read_fifo), and
+ * the host is held back (NAK) while it does not. */
+void board_usb_serial_start(void);
+/* Bytes the driver received before its interrupt was turned off; 0 once none is left. */
+int board_usb_serial_read_buffered(void *buf, size_t size);
+/* Bytes waiting in the hardware FIFO, read now; 0 if none. */
+size_t board_usb_serial_read_fifo(void *buf, size_t size);
+/* Bytes queued, within `timeout_ms`. */
+int board_usb_serial_write(const void *buf, size_t len, uint32_t timeout_ms);
+/* A host reads the port (start-of-frame packets seen lately). */
+bool board_usb_serial_connected(void);

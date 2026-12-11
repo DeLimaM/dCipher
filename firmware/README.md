@@ -17,9 +17,14 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 | `components/tripcore/` | Captures and polling list (`tripcore`), network and LED decisions (`tripnet`), sleep (`tripsleep`), ring archive (`tcarchive`), settings from the NAS (`tripconf`), updates over the air (`tripota`), internal RAM report (`tripheap`), the native USB's use: key or bridge (`tripusb`), plain C |
 | `components/livecore/` | Live decoding for the MediaNav dashboard: table drawn from `definitions.yaml` and the catalogue (`core/livetable.py`, served by `GET /api/decode`, fallback `live_table.h`), frames decoded with the NAS decoder's meaning, shown values as the catalogue gives them and the packet that carries them (sized for ESP-NOW v2); plain C, tested against the NAS decoder by `tests/core/test_livetable.py`; run by the MediaNav key (`../medianav/key/`), in this firmware and in the Waveshare board's |
 | `components/buslink/` | The raw bus to the MediaNav key: packet format, the board's sender, the key's receiver; plain C |
-| `main/main.c` | Boot choice (bridge or recorder and key, from the RTC mark: `tripusb.h`), USB-Serial-JTAG, the two bridge tasks |
-| `main/can_node.{h,c}` | TWAI controller: open and close, transmission pool, interrupts, error state |
-| `main/board.{h,c}` | Pins, transceiver standby, LED, OBD chip, battery voltage, USB switch |
+| `main/board.h` | **The hardware layer's interface**, the only way the rest of `main/` reaches the hardware, by domain: board (pins, transceiver standby, LED, OBD chip, battery voltage, USB switch), settings memory, clock and system, memory, CPU load, CAN bus, archive storage, network, firmware update, USB serial port. Checked by `tests/firmware/test_hardware_layer.py`: outside the `board*` files, no ESP-IDF header but FreeRTOS, `esp_attr.h` and `psa/crypto.h` |
+| `main/board.c`, `board_pins.h` | Board: pins (private to the layer), transceiver standby, LED, OBD chip, battery voltage, USB switch |
+| `main/board_can.c` | CAN bus: TWAI controller, open and close, transmission pool, interrupts, error state |
+| `main/board_settings.c`, `board_storage.c` | Settings memory (NVS); the archive's microSD and internal flash partition |
+| `main/board_sys.c`, `board_cpu.c` | Clock, randomness, restart, reason for the boot and crash record (wrapped panic handler), memory, light sleep; CPU load readings |
+| `main/board_net.c`, `board_tunnel.c` | Wi-Fi station and HTTP requests to the NAS; the tunnel through the tailnet (MicroLink) |
+| `main/board_ota.c`, `board_usb.c` | The two application slots (write, check, boot, confirm); the native USB as the bridge's serial port |
+| `main/main.c` | Boot choice (bridge or recorder and key, from the RTC mark: `tripusb.h`), the two bridge tasks |
 | `main/auto_mode.c`, `auto_net.c`, `auto_config.c` | Standalone recorder (recording task), its network task, its settings (NVS and NAS); shared state in `auto_mode_internal.h`: `standalone.md` |
 | `main/medianav_key.{h,c}` | The MediaNav key served on the native USB (component `key`, `../medianav/key/`): every frame received, from the recording task straight to the key's queue; the laptop's request for the bridge; whether the head unit uses the key (no network, no sleep then); its status field ([`../docs/protocols.md`](../docs/protocols.md#13-http-reception)) |
 | `main/status_led.c`, `tn_led_rgb` in `tripnet.c` | Status LED, colours and patterns: `led.md` |
@@ -27,9 +32,9 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 | `main/archive.c`, `components/tripcore/tcarchive.c` | Whole-bus archive: microSD, otherwise internal memory (`microsd.md`) |
 | `main/poll_plan.c` | Polling list received from the NAS, kept in NVS (`standalone.md`) |
 | `main/nas_config.c` | Settings received from the NAS (networks, hotspot, Tailscale, polling off), kept in NVS (`standalone.md`) |
-| `main/board_service.c` | USB service commands `X…` (`standalone.md`) |
+| `main/usb_service.c` | USB service commands `X…` (`standalone.md`) |
 | `main/ota.c`, `components/tripcore/tripota.c` | Firmware update over the air from the NAS: manifest, decision, download, rollback |
-| `main/cpu_load.c`, `components/tripcore/tripcpu.c` | CPU load of each core, read once a second, sent with the status ([`../docs/protocols.md`](../docs/protocols.md)) |
+| `main/cpu_load.c`, `components/tripcore/tripcpu.c` | CPU load of each core, read once a second (`board_cpu.c`), sent with the status ([`../docs/protocols.md`](../docs/protocols.md)) |
 | `partitions.csv` | Two application slots (`ota_0`, `ota_1`), `otadata`, NVS, `trips` archive |
 | `sdkconfig.defaults` | The only versioned config (console on UART0, USB reserved for slcan) |
 | `idf.sh` | `idf.py` wrapper: build and sdkconfig in `~/.cache/voiture-ecu/`, signing key, sdkconfig rebuilt when the defaults change; `DCIPHER_ROLLBACK_TEST=1`: rollback test image |
@@ -53,7 +58,7 @@ Standard Lawicel (`S6 O L C t T r R V N F Z M m`), with these differences:
 - **Read-only guard** (`slcan_tx_allowed`): only transmits 11-bit frames to 0x7DF / 0x7E0–0x7E7, an ISO-TP single
   frame for service 0x01, 0x03, 0x09, 0x19 or 0x22 with the lengths `core/whitelist.py` allows, or flow control.
   Everything else → BELL, nothing on the bus. Every frame of the firmware, bridge and recorder alike, goes through it
-  in `node_transmit` (`main/can_node.c`). The rules are generated from `src/dcipher/core/whitelist.py`
+  in `node_transmit` (`main/board_can.c`). The rules are generated from `src/dcipher/core/whitelist.py`
   (`components/slcan/include/slcan_whitelist.h`, `tools/gen_tables.py`), and the host tests replay a corpus of
   requests with the Python verdict (`test/host/whitelist_corpus.h`): the two cannot drift apart. Adding a service
   (e.g. 0x10, 0x3E if a DID requires it) is a deliberate decision, made in `whitelist.py` only.
@@ -128,7 +133,7 @@ priority on the bus. The firmware therefore asks the hardware for a single shot 
 
 The driver's calculation gives 20 time quanta of 100 ns, sample point at 85 %, but **SJW = 1 quantum** (`esp_twai.c`:
 `phase_seg2 >> 1`): too short to follow the car's bus, the controller loses sync (error, burst of form errors, deaf for
-a few ms) and loses frames, even in listen-only. `can_node.c` sets the same bit with **SJW = 3** (`CAN_TIMING`,
+a few ms) and loses frames, even in listen-only. `board_can.c` sets the same bit with **SJW = 3** (`CAN_TIMING`,
 `twai_node_reconfig_timing`). In normal mode (`POLL=1`, `O`), an *error active* node that loses sync
 would send active error frames on the bus: that is the other reason for this setting.
 `F24` in listen-only is normal: the HAL sets REC to 128 (S3 erratum `TWAI_LL_HAS_LOM_DOM_ISSUE`).
