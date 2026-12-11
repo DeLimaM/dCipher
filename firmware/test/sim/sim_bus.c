@@ -1,0 +1,185 @@
+/*
+ * The TWAI controller and the car's bus: a replay of frames, each delivered at its time through the reception
+ * callback can_node.c registers, as the driver's interrupt does. Checks what the rules require of the controller:
+ * 500 kbit/s exactly, no TX pin and no transmission in listen-only mode.
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "sim_hw.h"
+#include "sim_idf.h"
+#include "sim_kernel.h"
+
+#define RECORD_SIZE 18u
+#define APB_HZ 80000000u
+#define BITRATE 500000u
+
+struct twai_node_base {
+    bool created, enabled, listen_only;
+    uint32_t ts_hz;
+    twai_event_callbacks_t cbs;
+    void *user;
+};
+
+static struct twai_node_base g_node;
+static sim_frame_t *g_frames;
+static size_t g_count, g_pos;
+static const sim_frame_t *g_pending; /* frame being received, for twai_node_receive_from_isr */
+static sim_bus_stats_t g_stats;
+
+static uint64_t bus_next_us(void *ctx)
+{
+    (void)ctx;
+    return g_pos < g_count ? (uint64_t)g_frames[g_pos].t_ms * 1000u : UINT64_MAX;
+}
+
+static void bus_fire(void *ctx, uint64_t now_us)
+{
+    (void)ctx;
+    while (g_pos < g_count && (uint64_t)g_frames[g_pos].t_ms * 1000u <= now_us) {
+        const sim_frame_t *f = &g_frames[g_pos++];
+        if (g_node.enabled && g_node.cbs.on_rx_done != NULL) {
+            twai_rx_done_event_data_t edata = {0};
+            g_pending = f;
+            g_node.cbs.on_rx_done(&g_node, &edata, g_node.user);
+            g_pending = NULL;
+            g_stats.delivered++;
+        } else {
+            g_stats.missed++;
+        }
+    }
+}
+
+void sim_bus_load(const char *path)
+{
+    FILE *fp = fopen(path, "rb");
+    if (fp == NULL) {
+        sim_fail("replay %s not found", path);
+    }
+    uint8_t rec[RECORD_SIZE];
+    size_t cap = 0;
+    uint32_t last = 0;
+    while (fread(rec, 1, RECORD_SIZE, fp) == RECORD_SIZE) {
+        if (g_count == cap) {
+            cap = cap ? cap * 2 : 4096;
+            g_frames = realloc(g_frames, cap * sizeof(*g_frames));
+            if (g_frames == NULL) {
+                sim_fail("replay too big");
+            }
+        }
+        sim_frame_t *f = &g_frames[g_count++];
+        f->t_ms = (uint32_t)rec[0] | (uint32_t)rec[1] << 8 | (uint32_t)rec[2] << 16 | (uint32_t)rec[3] << 24;
+        f->id = (uint32_t)rec[4] | (uint32_t)rec[5] << 8 | (uint32_t)rec[6] << 16 | (uint32_t)rec[7] << 24;
+        f->ext = rec[8] & 1u;
+        f->rtr = rec[8] & 2u;
+        f->dlc = rec[9];
+        memcpy(f->data, rec + 10, 8);
+        if (f->t_ms < last || f->dlc > 8) {
+            sim_fail("replay record %zu: time goes back or dlc %u", g_count, f->dlc);
+        }
+        last = f->t_ms;
+    }
+    fclose(fp);
+    g_stats.frames = g_count;
+    sim_kernel_add_irq(&(sim_irq_t){.next_us = bus_next_us, .fire = bus_fire});
+}
+
+bool sim_bus_done(void)
+{
+    return g_pos == g_count;
+}
+
+sim_bus_stats_t sim_bus_stats(void)
+{
+    return g_stats;
+}
+
+uint32_t sim_bus_last_ms(void)
+{
+    return g_count > 0 ? g_frames[g_count - 1].t_ms : 0;
+}
+
+/* ------------------------------------------------------------------------------------------- driver ---- */
+
+esp_err_t twai_new_node_onchip(const twai_onchip_node_config_t *cfg, twai_node_handle_t *node_ret)
+{
+    if (g_node.created) {
+        sim_fail("second TWAI node");
+    }
+    if (cfg->bit_timing.bitrate != BITRATE) {
+        sim_fail("bus opened at %u bit/s", (unsigned)cfg->bit_timing.bitrate);
+    }
+    if (cfg->flags.enable_listen_only && cfg->io_cfg.tx != GPIO_NUM_NC) {
+        sim_fail("listen-only with a TX pin");
+    }
+    memset(&g_node, 0, sizeof(g_node));
+    g_node.created = true;
+    g_node.listen_only = cfg->flags.enable_listen_only;
+    g_node.ts_hz = cfg->timestamp_resolution_hz;
+    *node_ret = &g_node;
+    return ESP_OK;
+}
+
+esp_err_t twai_node_reconfig_timing(twai_node_handle_t node, const twai_timing_advanced_config_t *bit_timing,
+                                    const twai_timing_advanced_config_t *data_timing)
+{
+    (void)node;
+    (void)data_timing;
+    uint32_t quanta = 1u + bit_timing->prop_seg + bit_timing->tseg_1 + bit_timing->tseg_2;
+    if (bit_timing->brp == 0 || APB_HZ / (bit_timing->brp * quanta) != BITRATE) {
+        sim_fail("bit timing does not give 500 kbit/s");
+    }
+    return ESP_OK;
+}
+
+esp_err_t twai_node_register_event_callbacks(twai_node_handle_t node, const twai_event_callbacks_t *cbs,
+                                             void *user_data)
+{
+    node->cbs = *cbs;
+    node->user = user_data;
+    return ESP_OK;
+}
+
+esp_err_t twai_node_enable(twai_node_handle_t node)
+{
+    node->enabled = true;
+    return ESP_OK;
+}
+
+esp_err_t twai_node_disable(twai_node_handle_t node)
+{
+    node->enabled = false;
+    return ESP_OK;
+}
+
+esp_err_t twai_node_delete(twai_node_handle_t node)
+{
+    memset(node, 0, sizeof(*node));
+    return ESP_OK;
+}
+
+esp_err_t twai_node_transmit(twai_node_handle_t node, const twai_frame_t *frame, int timeout_ms)
+{
+    (void)frame;
+    (void)timeout_ms;
+    if (node->listen_only) {
+        sim_fail("transmission in listen-only mode");
+    }
+    g_stats.transmitted++;
+    sim_fail("transmission: the simulated bus does not answer requests");
+}
+
+esp_err_t twai_node_receive_from_isr(twai_node_handle_t node, twai_frame_t *rx)
+{
+    if (g_pending == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    rx->header.id = g_pending->id;
+    rx->header.ide = g_pending->ext;
+    rx->header.rtr = g_pending->rtr;
+    rx->header.dlc = g_pending->dlc;
+    rx->header.timestamp = (uint64_t)g_pending->t_ms * node->ts_hz / 1000u;
+    size_t n = g_pending->rtr ? 0 : g_pending->dlc;
+    memcpy(rx->buffer, g_pending->data, n < rx->buffer_len ? n : rx->buffer_len);
+    return ESP_OK;
+}

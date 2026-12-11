@@ -98,7 +98,8 @@ Extras: `logger` (python-can, to talk to the bus), `bench` (pyserial), `dev` (te
 
 ```sh
 make check          # lint (ruff with public docstrings, vulture, mypy), Python tests (98 % floor, lines and branches),
-                    # firmware host tests (every line of the plain C components executed), JavaScript tests
+                    # firmware host tests (every line of the plain C components executed), simulated firmware
+                    # (tests/firmware: trips through firmware/main to the NAS code), JavaScript tests
 make check-fast     # while coding: lint and Python tests without coverage, stops at the first failure
 make check-medianav # MediaNav programs and virtual unit (medianav/): ruff and their tests, outside `check`
 ```

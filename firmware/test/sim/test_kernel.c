@@ -1,0 +1,132 @@
+/* The simulated kernel alone: priorities, preemption, timeouts, virtual time, mutexes, interrupts. */
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "sim_kernel.h"
+
+static char g_log[512];
+
+static void note(const char *what)
+{
+    char line[64];
+    snprintf(line, sizeof(line), "%s@%llu ", what, (unsigned long long)(sim_now_us() / 1000u));
+    strncat(g_log, line, sizeof(g_log) - strlen(g_log) - 1);
+}
+
+static QueueHandle_t g_q;
+static SemaphoreHandle_t g_m;
+
+/* High priority consumer: wakes on each item, before the producer goes on. */
+static void consumer(void *arg)
+{
+    (void)arg;
+    int v;
+    for (;;) {
+        if (xQueueReceive(g_q, &v, pdMS_TO_TICKS(30)) == pdTRUE) {
+            note(v == 1 ? "got1" : "got2");
+        } else {
+            note("timeout");
+            vTaskSuspend(NULL);
+        }
+    }
+}
+
+static void producer(void *arg)
+{
+    (void)arg;
+    int one = 1, two = 2;
+    note("produce");
+    xQueueSend(g_q, &one, 0); /* the consumer runs right away: preemption */
+    note("after1");
+    vTaskDelay(pdMS_TO_TICKS(10));
+    xQueueSend(g_q, &two, 0);
+    note("after2");
+    vTaskSuspend(NULL);
+}
+
+/* Two tasks of the same priority around a mutex held across a delay. */
+static void holder(void *arg)
+{
+    (void)arg;
+    xSemaphoreTake(g_m, portMAX_DELAY);
+    note("held");
+    vTaskDelay(pdMS_TO_TICKS(5));
+    xSemaphoreGive(g_m);
+    note("released");
+    vTaskSuspend(NULL);
+}
+
+static void waiter(void *arg)
+{
+    (void)arg;
+    assert(xSemaphoreTake(g_m, pdMS_TO_TICKS(1)) == pdFALSE); /* still held after 1 ms */
+    note("busy");
+    xSemaphoreTake(g_m, portMAX_DELAY);
+    note("taken");
+    xSemaphoreGive(g_m);
+    vTaskSuspend(NULL);
+}
+
+/* Interrupt at 100 ms: pushes into a queue from the "ISR". */
+static QueueHandle_t g_irq_q;
+static uint64_t g_irq_at = 100000;
+
+static uint64_t irq_next(void *ctx)
+{
+    (void)ctx;
+    return g_irq_at;
+}
+
+static void irq_fire(void *ctx, uint64_t now)
+{
+    (void)ctx;
+    if (now >= g_irq_at) {
+        int v = 7;
+        BaseType_t woken;
+        assert(xQueueSendFromISR(g_irq_q, &v, &woken) == pdTRUE);
+        g_irq_at = UINT64_MAX;
+    }
+}
+
+int main(void)
+{
+    sim_kernel_init();
+    g_q = xQueueCreate(1, sizeof(int));
+    g_m = xSemaphoreCreateMutex();
+    g_irq_q = xQueueCreate(2, sizeof(int));
+    sim_kernel_add_irq(&(sim_irq_t){.next_us = irq_next, .fire = irq_fire});
+
+    xTaskCreatePinnedToCore(consumer, "consumer", 0, NULL, 5, NULL, 0);
+    xTaskCreatePinnedToCore(producer, "producer", 0, NULL, 3, NULL, 0);
+    vTaskDelay(pdMS_TO_TICKS(50));
+    assert(strcmp(g_log, "produce@0 got1@0 after1@0 got2@10 after2@10 timeout@40 ") == 0 || !puts(g_log));
+
+    g_log[0] = '\0';
+    xTaskCreatePinnedToCore(holder, "holder", 0, NULL, 4, NULL, 0);
+    xTaskCreatePinnedToCore(waiter, "waiter", 0, NULL, 4, NULL, 0);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    assert(strcmp(g_log, "held@50 busy@51 released@55 taken@55 ") == 0 || !puts(g_log));
+
+    int v = 0;
+    assert(xQueueReceive(g_irq_q, &v, 0) == pdFALSE);
+    assert(xQueueReceive(g_irq_q, &v, portMAX_DELAY) == pdTRUE && v == 7);
+    assert(sim_now_us() == 100000);
+    assert(xTaskGetTickCount() == 100);
+    assert(uxQueueMessagesWaiting(g_irq_q) == 0);
+
+    /* A full queue with a timeout: the send fails after the wait, without anybody reading. */
+    int x = 1;
+    assert(xQueueSend(g_q, &x, 0) == pdTRUE || !puts("first send"));
+    assert(xQueueSend(g_q, &x, pdMS_TO_TICKS(3)) == pdFALSE);
+    assert(sim_now_us() == 103000);
+    xQueueReset(g_q);
+    assert(uxQueueMessagesWaiting(g_q) == 0);
+    vTaskDelay(0); /* nothing else ready: carries on */
+    printf("kernel: ok, %llu switches\n", (unsigned long long)sim_switches());
+    return 0;
+}

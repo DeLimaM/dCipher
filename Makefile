@@ -27,6 +27,7 @@ check-medianav:
 
 test-firmware:
 	$(MAKE) -s -C firmware/test/host
+	$(MAKE) -s -C firmware/test/sim test
 
 test-js:
 	if [ -d tests/js ]; then node --test tests/js/; fi

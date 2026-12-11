@@ -37,6 +37,7 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 | `tools/gen_tables.py` | Generated headers: fallback polling list, whitelist rules, whitelist test corpus |
 | `tools/usb_bridge.py` | Laptop side: asks the MediaNav key for the slcan bridge (vendor request through usbfs, no root), prints the bridge's port; used by `flash.sh` and `tools/provision.py` |
 | `test/host/` | Host tests of the plain C components (`make`), gcc + gcov + ASan/UBSan |
+| `test/sim/`, `tools/sim_coverage.py` | Simulated firmware: `main/` unchanged on a simulated FreeRTOS and fake ESP-IDF, a trip replayed to the NAS code ([`test/sim/README.md`](test/sim/README.md)) |
 
 ## Protocol
 
@@ -69,6 +70,7 @@ Standard Lawicel (`S6 O L C t T r R V N F Z M m`), with these differences:
 ```sh
 cd firmware
 make -C test/host                       # host tests (without ESP-IDF)
+make -C test/sim test coverage          # simulated firmware: kernel self-test, share of main/ run
 ./idf.sh set-target esp32s3             # once
 ./idf.sh build
 ./flash.sh                              # build and flash over USB (wican.md)
