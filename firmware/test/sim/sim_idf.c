@@ -6,10 +6,12 @@
 #include "sim_hw.h"
 
 #include <fcntl.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
+#include "esp_log.h"
 #include "sim_idf.h"
 #include "sim_kernel.h"
 
@@ -18,6 +20,16 @@ static sim_storage_t g_flash = {.fd = -1};
 static uint32_t g_random = 0x2545f491u;
 
 /* ------------------------------------------------------------------------------------- memory, system ---- */
+
+void sim_log(char level, const char *tag, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    fprintf(stderr, "%c (%.3f s) %s: ", level, (double)sim_now_us() / 1e6, tag);
+    vfprintf(stderr, fmt, ap);
+    fputc('\n', stderr);
+    va_end(ap);
+}
 
 void *heap_caps_malloc(size_t size, uint32_t caps)
 {
@@ -29,6 +41,11 @@ void *heap_caps_calloc(size_t n, size_t size, uint32_t caps)
 {
     (void)caps;
     return calloc(n, size);
+}
+
+void heap_caps_free(void *ptr)
+{
+    free(ptr);
 }
 
 size_t heap_caps_get_free_size(uint32_t caps)
@@ -150,11 +167,12 @@ static void storage_open(sim_storage_t *s, const char *path, uint64_t bytes, uin
         }
     }
     s->bytes = bytes;
+    s->fail_from_us = UINT64_MAX;
 }
 
 static bool storage_io(sim_storage_t *s, bool write, uint64_t off, void *buf, size_t len)
 {
-    if (s->fd < 0 || off + len > s->bytes || (write ? s->fail_write : s->fail_read)) {
+    if (s->fd < 0 || off + len > s->bytes || (write ? s->fail_write : s->fail_read) || sim_now_us() >= s->fail_from_us) {
         return false;
     }
     if (write && sim_power_cut_due()) {
@@ -176,6 +194,11 @@ sim_storage_t *sim_sd_insert(const char *path, uint32_t mb)
 {
     storage_open(&g_sd, path, (uint64_t)mb * 1024u * 1024u, 0);
     return &g_sd;
+}
+
+void sim_sd_fail_at(uint64_t world_ms)
+{
+    g_sd.fail_from_us = world_ms * 1000u;
 }
 
 sim_storage_t *sim_flash_attach(const char *path)

@@ -11,22 +11,28 @@ from simrun import (
     HOME,
     ROOT,
     UNIX_AT_BOOT,
+    BusFrame,
     Wifi,
     fabricated_trip,
     local_nas,
     run_net,
     run_trip,
     sim_coverage,
+    simulate,
 )
 from test_sim_boot import WAKE_S, image, later_trip, publish
+from test_sim_usb import BRIDGE_VALUE, bridge_session
 
-MIN_MAIN_SHARE = 52.0
+MIN_MAIN_SHARE = 63.0
 BUILT = {
     "archive.c",
     "auto_config.c",
     "auto_mode.c",
     "auto_net.c",
+    "board_service.c",
     "can_node.c",
+    "main.c",
+    "medianav_key.c",
     "nas_config.c",
     "ota.c",
     "poll_plan.c",
@@ -49,6 +55,7 @@ def test_share_of_firmware_main_run(sim_trip, tmp_path):
         "nas-down-mid-upload": {"nas_down": [(end_s + 21, end_s + 81)], "rate": 20_000},
         "cut": {"cut": (2, 10_000)},
         "link-lost": {"around": [Wifi(*HOME, to_s=end_s + 23), Wifi(*HOME, from_s=end_s + 60)], "rate": 20_000},
+        "sd-fail": {"options": ["--sd-fail", "20"]},
     }
     for name, kwargs in scenarios.items():
         with local_nas(tmp_path / name / "nas") as nas:
@@ -60,12 +67,26 @@ def test_share_of_firmware_main_run(sim_trip, tmp_path):
         "update": (frames, image("sim-2"), {}),
         "rollback": (woken, image("sim-2"), {"per_boot": lambda n: ["--nas-down", "0:-"] if n == 1 else []}),
         "power-cut": (frames, None, {"per_boot": lambda n: ["--power-cut", "20:5"] if n == 0 else []}),
+        "voltage": (frames, None, {"options": ["--battery", f"{end_s + 400:g}:13800"]}),
     }
     for name, (bus, published, kwargs) in boots.items():
         with local_nas(tmp_path / name / "nas") as nas:
             if published is not None:
                 publish(nas, published)
             run_net(sim_trip, tmp_path / name / "board", bus, nas, **kwargs)
+    # The USB (test_sim_usb.py): the head unit reading the key, the key's queue full, the bridge given and refused.
+    with local_nas(tmp_path / "head-unit" / "nas") as nas:
+        reads = ["--head-unit", f"0.5:{end_s + 20:g}", "--reads", str(tmp_path / "reads.bin")]
+        run_net(sim_trip, tmp_path / "head-unit" / "board", frames, nas, options=reads)
+    with local_nas(tmp_path / "stall" / "nas") as nas:
+        run_net(sim_trip, tmp_path / "stall" / "board", frames, nas, options=["--stall", "link:10:15"])
+    # The battery guard, then the voltage back up (test_sim_boot.py).
+    talking = [BusFrame(t, 0x186, bytes(8)) for t in range(1000, 900_000, 50)]
+    (tmp_path / "guard" / "out").mkdir(parents=True)
+    guard = ["--out", str(tmp_path / "guard" / "out"), "--battery", "60:11000", "--battery", "600:13800"]
+    simulate(sim_trip, tmp_path / "guard" / "board", talking, guard)
+    bridge_session(sim_trip, tmp_path / "bridge", BRIDGE_VALUE)
+    bridge_session(sim_trip, tmp_path / "refused", 0x1234)
     tool = sim_coverage()
     rows = tool.report(BUILD / "main", ROOT / "firmware" / "main")
     assert len(rows) == len(list((ROOT / "firmware" / "main").glob("*.c")))

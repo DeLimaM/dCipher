@@ -96,6 +96,25 @@ static void all_waiter(void *arg)
 static QueueHandle_t g_irq_q;
 /* The kernel boots BOOT_US into the world's time: interrupts are due in world time, the log and ticks count from
  * the boot. */
+/* Three ticks 10 ms apart, then the task ends itself. */
+static void ticker(void *arg)
+{
+    for (int i = 0; i < 3; i++) {
+        note(arg);
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    vTaskDelete(NULL);
+}
+
+/* Waits 10 ms, ticks once, then ends; suspended by main before its delay runs out, it never ticks. */
+static void napper(void *arg)
+{
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(10));
+    note("napper");
+    vTaskSuspend(NULL);
+}
+
 #define BOOT_US 7000000u
 static uint64_t g_irq_at = BOOT_US + 100000;
 
@@ -165,6 +184,30 @@ int main(void)
     xQueueReset(g_q);
     assert(uxQueueMessagesWaiting(g_q) == 0);
     vTaskDelay(0); /* nothing else ready: carries on */
+
+    /* A task denied the CPU over a window keeps its place and runs once the window is over. */
+    g_log[0] = '\0';
+    sim_task_stall("ticker", BOOT_US + 110000, BOOT_US + 135000);
+    xTaskCreatePinnedToCore(ticker, "ticker", 0, "tick", 2, NULL, 0);
+    vTaskDelay(pdMS_TO_TICKS(50));
+    assert(strcmp(g_log, "tick@103 tick@135 tick@145 ") == 0 || !puts(g_log));
+
+    /* Light sleep: nothing runs meanwhile; a delay that ran out during it ends right after. */
+    g_log[0] = '\0';
+    xTaskCreatePinnedToCore(ticker, "sleepy", 0, "sleepy", 3, NULL, 0);
+    sim_kernel_sleep(sim_now_us() + 25000);
+    note("main");
+    vTaskDelay(pdMS_TO_TICKS(30));
+    assert(strcmp(g_log, "sleepy@153 sleepy@178 main@178 sleepy@188 ") == 0 || !puts(g_log));
+
+    /* A task suspended by another while it waits never runs again. */
+    g_log[0] = '\0';
+    TaskHandle_t napping;
+    xTaskCreatePinnedToCore(napper, "napper", 0, NULL, 2, &napping, 0);
+    vTaskSuspend(napping);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    assert(g_log[0] == '\0' || !puts(g_log));
+    assert(uxTaskGetStackHighWaterMark(NULL) == 0 && uxTaskGetStackHighWaterMark(napping) == 0);
     printf("kernel: ok, %llu switches\n", (unsigned long long)sim_switches());
     return 0;
 }

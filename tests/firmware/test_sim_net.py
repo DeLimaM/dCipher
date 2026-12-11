@@ -135,3 +135,15 @@ def test_link_lost_then_back(sim_trip, tmp_path, lost_after_s):
     assert c["drops"] == "1" and int(c["joins"]) >= 2
     if lost_after_s == 23:
         assert c["uploads_failed"] == "1" and c["last_error"] == "archive: upload cut"
+
+
+def test_microsd_failing_mid_trip_the_internal_flash_takes_over(sim_trip, tmp_path):
+    result = run(sim_trip, tmp_path, options=["--sd-fail", "20"])
+    c, archive = result.counters, result.archive
+    assert (archive["store"], archive["sd"], archive["epoch"]) == ("flash", "failed", 1)
+    assert (c["unsent"], c["rx_dropped"], c["uploads_failed"]) == ("0", "0", "0")
+    # what the dead card held is gone, and the sectors of its failed writes (MAX_WRITE_FAILS); from then on the
+    # internal flash records and the NAS gets the rest of the trip frame for frame
+    expected, got = kept(FRAMES), archived(result.trips)
+    assert got == expected[len(expected) - len(got) :]
+    assert 20_000 < got[0][0] < 25_000 and len(got) > len(expected) // 2

@@ -405,7 +405,9 @@ esp_err_t esp_wifi_scan_start(const wifi_scan_config_t *config, bool block)
     if (!g_started || !block) {
         return ESP_ERR_INVALID_STATE;
     }
-    g_stats.scans++;
+    if (g_stats.scans++ == 0) {
+        g_stats.first_scan_ms = sim_now_us() / 1000u;
+    }
     wait_ms(SCAN_MS);
     uint64_t t = now_ms();
     g_nscan = 0;
@@ -657,7 +659,9 @@ static void drop_socket(struct esp_http_client *c)
 
 esp_err_t esp_http_client_open(esp_http_client_handle_t c, int write_len)
 {
-    g_stats.requests++;
+    if (g_stats.requests++ == 0) {
+        g_stats.first_request_ms = sim_now_us() / 1000u;
+    }
     wait_ms(ROUND_TRIP_MS);
     if (!nas_reachable()) {
         g_stats.refused++;

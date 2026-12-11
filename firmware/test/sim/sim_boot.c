@@ -14,9 +14,10 @@
  * esp_app_desc_t at byte 32). The signature check of esp_ota_end is replaced by a marker the test appends
  * (SIM_SIGNATURE): an image without it is refused as one signed with another key would be.
  *
- * Light sleep (esp_light_sleep_start) lets the world's time pass: until the timer, or until the next frame on the bus
- * if the transceiver's wake-up is armed (board_can_wake_arm). The battery stays at 12.6 V: the voltage never wakes the
- * board. When no frame is left to wake it, the run ends: sim_boot_wait_end returns in the driver.
+ * Light sleep (esp_light_sleep_start) lets the world's time pass with every task stopped: until the timer, or until the next frame on the bus
+ * if the transceiver's wake-up is armed (board_can_wake_arm). The battery is at 12.6 V unless the run scripts its
+ * voltage (sim_battery_at). When no frame is left to wake the board and the voltage will not change any more, the run
+ * ends: sim_boot_wait_end returns in the driver.
  *
  * A power cut is scripted (sim_power_cut): the first write to the microSD or the flash at or after its time writes
  * half its bytes, and the boot ends there.
@@ -349,9 +350,37 @@ void sim_power_cut_now(void)
 
 /* --------------------------------------------------------------------------------- battery, sleep ---- */
 
+#define MAX_BATTERY_STEPS 8
+#define BATTERY_SETTLE_US 10000000u /* several naps (TS_NAP_MS) and a wake-up's confirmation (TS_WAKE_CONFIRM_MS) */
+
+static struct {
+    uint64_t from_us;
+    uint32_t mv;
+} g_battery[MAX_BATTERY_STEPS];
+static size_t g_nbattery;
+
+void sim_battery_at(uint64_t world_ms, uint32_t mv)
+{
+    if (g_nbattery == MAX_BATTERY_STEPS || (g_nbattery > 0 && world_ms * 1000u < g_battery[g_nbattery - 1].from_us)) {
+        sim_fail("battery steps: at most %d, in time order", MAX_BATTERY_STEPS);
+    }
+    g_battery[g_nbattery].from_us = world_ms * 1000u;
+    g_battery[g_nbattery++].mv = mv;
+}
+
 uint32_t sim_battery_mv(void)
 {
-    return PARKED_MV;
+    uint32_t mv = PARKED_MV;
+    for (size_t i = 0; i < g_nbattery && g_battery[i].from_us <= sim_now_us(); i++) {
+        mv = g_battery[i].mv;
+    }
+    return mv;
+}
+
+/* A change of the battery voltage still to come, or so recent that the board's naps have not all seen it yet. */
+static bool battery_changes_later(void)
+{
+    return g_nbattery > 0 && g_battery[g_nbattery - 1].from_us + BATTERY_SETTLE_US > sim_now_us();
 }
 
 /* Created on first use: the kernel starts after sim_boot_begin, which gives it the world's time. */
@@ -376,14 +405,14 @@ esp_err_t esp_light_sleep_start(void)
     }
     bool armed = sim_fakes_stats().can_wake_armed;
     uint64_t frame_us = armed ? sim_bus_next_us() : UINT64_MAX;
-    if (frame_us == UINT64_MAX) {
+    if (frame_us == UINT64_MAX && !battery_changes_later()) {
         xQueueSend(end_signal(), &(uint8_t){1}, 0); /* nothing will ever wake the board: the run is over */
         vTaskSuspend(NULL);
     }
     uint64_t now = sim_now_us(), until = now + g_timer_us;
     bool bus = frame_us < until;
     uint64_t wake = bus ? (frame_us > now ? frame_us : now) : until;
-    vTaskDelay((TickType_t)((wake - now + 999u) / 1000u));
+    sim_kernel_sleep(now + (wake - now + 999u) / 1000u * 1000u); /* rounded up to the tick */
     g_causes = bus ? BIT(ESP_SLEEP_WAKEUP_GPIO) : BIT(ESP_SLEEP_WAKEUP_TIMER);
     return ESP_OK;
 }

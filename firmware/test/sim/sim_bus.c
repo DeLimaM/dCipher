@@ -2,7 +2,8 @@
  * The TWAI controller and the car's bus: a replay of frames, each delivered at its time through the reception
  * callback can_node.c registers, as the driver's interrupt does. Times are the world's (sim_kernel.h): a boot after
  * the first starts with the first frame after its own time. Checks what the rules require of the controller:
- * 500 kbit/s exactly, no TX pin and no transmission in listen-only mode.
+ * 500 kbit/s exactly, no TX pin and no transmission in listen-only mode. Nobody on the bus answers: a transmission
+ * aborts the run, unless a log of transmissions was asked for (sim_bus_tx_log), where each one is kept.
  */
 #include <stdio.h>
 #include <string.h>
@@ -27,6 +28,7 @@ static sim_frame_t *g_frames;
 static size_t g_count, g_pos;
 static const sim_frame_t *g_pending; /* frame being received, for twai_node_receive_from_isr */
 static sim_bus_stats_t g_stats;
+static FILE *g_tx_log; /* transmissions accepted and kept here; none allowed without it */
 #define MAX_RUNS 64
 static struct {
     size_t first, last;
@@ -200,13 +202,33 @@ esp_err_t twai_node_delete(twai_node_handle_t node)
 
 esp_err_t twai_node_transmit(twai_node_handle_t node, const twai_frame_t *frame, int timeout_ms)
 {
-    (void)frame;
     (void)timeout_ms;
     if (node->listen_only) {
         sim_fail("transmission in listen-only mode");
     }
+    if (g_tx_log == NULL) {
+        sim_fail("transmission: the simulated bus does not answer requests");
+    }
     g_stats.transmitted++;
-    sim_fail("transmission: the simulated bus does not answer requests");
+    char data[17] = "";
+    for (size_t i = 0; i < frame->buffer_len && i < 8; i++) {
+        snprintf(data + 2 * i, 3, "%02X", frame->buffer[i]);
+    }
+    fprintf(g_tx_log, "%llu %03X %s\n", (unsigned long long)(sim_now_us() / 1000u), (unsigned)frame->header.id, data);
+    fflush(g_tx_log);
+    if (node->cbs.on_tx_done != NULL) {
+        twai_tx_done_event_data_t done = {.is_tx_success = true, .done_tx_frame = frame};
+        node->cbs.on_tx_done(node, &done, node->user); /* sent at once, nobody answers */
+    }
+    return ESP_OK;
+}
+
+void sim_bus_tx_log(const char *path)
+{
+    g_tx_log = fopen(path, "a");
+    if (g_tx_log == NULL) {
+        sim_fail("cannot open %s", path);
+    }
 }
 
 esp_err_t twai_node_receive_from_isr(twai_node_handle_t node, twai_frame_t *rx)

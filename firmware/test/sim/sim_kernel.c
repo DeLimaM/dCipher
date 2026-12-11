@@ -29,6 +29,7 @@ struct sim_task {
     pthread_cond_t cv;
     char name[16];
     UBaseType_t prio;
+    uint32_t stack;
     task_state_t state;
     uint64_t order; /* when it became ready, or blocked: first come, first served between equal priorities */
     uint64_t wake_us;
@@ -59,6 +60,10 @@ static uint64_t g_now_us, g_boot_us, g_order, g_switches;
 static sim_irq_t g_irqs[MAX_IRQS];
 static size_t g_nirqs;
 static bool g_in_irq; /* interrupts running: no task switch until they are done */
+static struct {
+    char name[16];
+    uint64_t from_us, to_us;
+} g_stall;
 
 void sim_fail(const char *fmt, ...)
 {
@@ -105,17 +110,47 @@ static void make_ready(struct sim_task *t)
     t->wake_us = NO_DEADLINE;
 }
 
+void sim_task_stall(const char *name, uint64_t from_us, uint64_t to_us)
+{
+    snprintf(g_stall.name, sizeof(g_stall.name), "%s", name);
+    g_stall.from_us = from_us;
+    g_stall.to_us = to_us;
+}
+
+static bool stalled(const struct sim_task *t)
+{
+    return g_now_us >= g_stall.from_us && g_now_us < g_stall.to_us && strcmp(t->name, g_stall.name) == 0;
+}
+
 static struct sim_task *best_ready(void)
 {
     struct sim_task *best = NULL;
     for (size_t i = 0; i < g_ntasks; i++) {
         struct sim_task *t = g_tasks[i];
-        if (t->state == T_READY && (best == NULL || t->prio > best->prio ||
+        if (t->state == T_READY && !stalled(t) && (best == NULL || t->prio > best->prio ||
                                     (t->prio == best->prio && t->order < best->order))) {
             best = t;
         }
     }
     return best;
+}
+
+/* Virtual time moves on to `to_us`: the interrupts due run, then the tasks whose delay ran out are ready. */
+static void jump(uint64_t to_us)
+{
+    if (to_us > g_now_us) {
+        g_now_us = to_us;
+    }
+    g_in_irq = true;
+    for (size_t i = 0; i < g_nirqs; i++) {
+        g_irqs[i].fire(g_irqs[i].ctx, g_now_us);
+    }
+    g_in_irq = false;
+    for (size_t i = 0; i < g_ntasks; i++) {
+        if (g_tasks[i]->state == T_BLOCKED && g_tasks[i]->wake_us <= g_now_us) {
+            make_ready(g_tasks[i]);
+        }
+    }
 }
 
 /* Nothing ready: virtual time jumps to the next deadline or interrupt, which then run. */
@@ -133,22 +168,15 @@ static void advance(void)
             next = due;
         }
     }
+    for (size_t i = 0; i < g_ntasks; i++) {
+        if (g_tasks[i]->state == T_READY && stalled(g_tasks[i]) && g_stall.to_us < next) {
+            next = g_stall.to_us; /* the stalled task runs again then */
+        }
+    }
     if (next == NO_DEADLINE) {
         sim_fail("every task blocked for good (deadlock)");
     }
-    if (next > g_now_us) {
-        g_now_us = next;
-    }
-    g_in_irq = true;
-    for (size_t i = 0; i < g_nirqs; i++) {
-        g_irqs[i].fire(g_irqs[i].ctx, g_now_us);
-    }
-    g_in_irq = false;
-    for (size_t i = 0; i < g_ntasks; i++) {
-        if (g_tasks[i]->state == T_BLOCKED && g_tasks[i]->wake_us <= g_now_us) {
-            make_ready(g_tasks[i]);
-        }
-    }
+    jump(next);
 }
 
 /* The current task has set its own state: the baton goes to the best ready task, possibly itself. */
@@ -262,6 +290,7 @@ BaseType_t xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t
     (void)stack;
     (void)core;
     struct sim_task *t = task_new(name, prio);
+    t->stack = stack;
     t->fn = fn;
     t->arg = arg;
     if (pthread_create(&t->thread, NULL, task_thread, t) != 0) {
@@ -287,11 +316,33 @@ void vTaskDelay(TickType_t ticks)
 void vTaskSuspend(TaskHandle_t task)
 {
     if (task != NULL && task != g_cur) {
-        sim_fail("vTaskSuspend of another task: not simulated");
+        task->state = T_SUSPENDED; /* never resumed: no vTaskResume here */
+        return;
     }
     g_cur->state = T_SUSPENDED;
     schedule();
     sim_fail("a suspended task resumed");
+}
+
+void vTaskDelete(TaskHandle_t task)
+{
+    if (task != NULL && task != g_cur) {
+        sim_fail("vTaskDelete of another task: not simulated");
+    }
+    g_cur->state = T_SUSPENDED; /* never runs again; its thread stays parked */
+    schedule();
+    sim_fail("a deleted task ran again");
+}
+
+UBaseType_t uxTaskGetStackHighWaterMark(TaskHandle_t task)
+{
+    return (task != NULL ? task : g_cur)->stack;
+}
+
+void sim_kernel_sleep(uint64_t until_us)
+{
+    jump(until_us);
+    preempt_if_needed();
 }
 
 TickType_t xTaskGetTickCount(void)

@@ -1,7 +1,7 @@
 /*
- * Modules of firmware/main replaced whole in this simulation, by their interface: the board's own hardware (board.c),
- * the MediaNav key (medianav_key.c) and the CPU load (cpu_load.c). Each keeps the contract the recorder, the network
- * task and sleep rely on and nothing else; the parts of the board status they own stay empty.
+ * Modules of firmware/main replaced whole in this simulation, by their interface: the board's own hardware (board.c)
+ * and the CPU load (cpu_load.c). Each keeps the contract the recorder, the network task, the key, the bridge and sleep
+ * rely on and nothing else; the parts of the board status they own stay empty.
  */
 #include <stdatomic.h>
 #include <stdio.h>
@@ -11,7 +11,6 @@
 #include "cpu_load.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "medianav_key.h"
 #include "sim_hw.h"
 #include "sim_kernel.h"
 
@@ -23,6 +22,21 @@ sim_fakes_stats_t sim_fakes_stats(void)
 }
 
 /* ------------------------------------------------------------------------------------------- board.c ---- */
+
+void board_early_init(void)
+{
+}
+
+/* The native USB's switch and pulls (sim_usb.c holds both uses of the USB). */
+void board_usb_bridge(void)
+{
+    g_stats.usb_bridge = true;
+}
+
+void board_usb_key(void)
+{
+    g_stats.usb_key = true;
+}
 
 void board_can_tx_recessive(void)
 {
@@ -80,47 +94,16 @@ void board_obd_chip_reset(void)
     sim_fail("OBD chip put in reset: it always sleeps here");
 }
 
-/* ------------------------------------------------------------------------------------ medianav_key.c ---- */
-
-bool medianav_key_start(void)
+size_t board_obd_chip_probe(char *out, size_t size)
 {
-    return false; /* no key: the recorder runs without it */
-}
-
-void medianav_key_frame(const tc_frame_t *f, uint64_t now_ms)
-{
-    (void)f;
-    (void)now_ms;
-    g_stats.key_frames++;
-}
-
-void medianav_key_tick(uint64_t now_ms)
-{
-    (void)now_ms;
-}
-
-bool medianav_key_in_use(void)
-{
-    return false;
-}
-
-size_t medianav_key_status_json(char *out, size_t size)
-{
-    (void)size;
-    out[0] = '\0';
-    return 0;
-}
-
-bool medianav_key_bridge_requested(void)
-{
-    return false;
-}
-
-void medianav_key_park(void)
-{
+    return (size_t)snprintf(out, size, "XO sim\r");
 }
 
 /* ---------------------------------------------------------------------------------------- cpu_load.c ---- */
+
+void cpu_load_start(void)
+{
+}
 
 void cpu_load_set_link(bool in_link)
 {

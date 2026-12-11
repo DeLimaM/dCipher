@@ -18,6 +18,13 @@ void sim_kernel_init(void);
  * goes on across the board's restarts; the board's own clocks (esp_timer_get_time, ticks) count from its boot. */
 void sim_kernel_init_at(uint64_t boot_us);
 void sim_kernel_add_irq(const sim_irq_t *irq);
+/* Light sleep of the chip, from the running task: virtual time jumps to `until_us` with no other task run meanwhile,
+ * as both cores stop. As it ends, the interrupts due fire (a frame that woke the chip finds its controller closed),
+ * then the tasks whose delay ran out are ready, as after FreeRTOS's tick compensation. */
+void sim_kernel_sleep(uint64_t until_us);
+/* The task named `name` gets no CPU from `from_us` to `to_us` of world time, as if a busier task took it: it keeps its
+ * place, and runs again once the window is over. One window per run. */
+void sim_task_stall(const char *name, uint64_t from_us, uint64_t to_us);
 /* World time, in µs: what the bus replay, the networks around the board and the NAS's clock follow. */
 uint64_t sim_now_us(void);
 /* Time since this boot, in µs. */

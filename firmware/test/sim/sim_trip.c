@@ -1,6 +1,6 @@
 /*
- * One boot of the board, through firmware/main unchanged: what app_main does in standalone mode (reset cause, OTA
- * state, CAN, settings, the recorder, sleep), then the replayed bus enters the TWAI driver, the recorder and the
+ * One boot of the board, through firmware/main unchanged: app_main (main.c) starts the recorder and the MediaNav key, or
+ * the bridge when the previous boot restarted for it; then the replayed bus enters the TWAI driver, the recorder and the
  * archive task write the microSD, and sleep_mode.c puts the board to sleep when its core decides it. The boot ends
  * when the board sleeps with nothing left to wake it (exit 0), restarts (SIM_EXIT_RESTART) or loses its power
  * (SIM_EXIT_POWER_CUT); the test then starts the program again with the same state folder, as the next boot.
@@ -11,17 +11,28 @@
  * (archive_read_chunk, archive_mark_sent), as the upload does, and each chunk is written to a file for the NAS code:
  * <card>-<first sector>.bin.
  *
- * Usage: sim_trip --replay FILE --state DIR [--out DIR] [--sd FILE] [--sd-mb N] [--flash FILE] [--time-ms UNIX_MS]
- *                 [--version V] [--power-cut AT_S:OFF_S]
+ * Usage: sim_trip --replay FILE --state DIR [--out DIR] [--sd FILE] [--sd-mb N] [--sd-fail AT_S] [--flash FILE]
+ *                 [--time-ms UNIX_MS]
+ *                 [--version V] [--power-cut AT_S:OFF_S] [--battery AT_S:MV]... [--stall TASK:FROM_S:TO_S] [--tx-log FILE]
+ *                 [--head-unit ON_S:OFF_S [--reads FILE] | --laptop IN_S:OUT_S[:WVALUE] [--serial FILE] [--slcan AT_S:LINE]...]
  *                 [--nas URL --token TOKEN [--net SSID:PASS]... [--wifi SSID:PASS:RSSI:FROM_S:TO_S]...
  *                  [--nas-down FROM_S:TO_S]... [--cut NTH:BYTES] [--rate BYTES_PER_S] [--clock FILE]]
  * Times are seconds of world time (sim_kernel.h), the board's uptime until its first restart. --state: what outlives
  * a boot (sim_boot.c). Without --sd there is no card: the internal flash takes it (with --flash), or nothing records.
+ * --sd-fail: the card fails for good from AT_S on.
  * --time-ms: the time the network task would have received from the NAS at world time 0, known from boot (runs
  * without --nas). --version: of the image flashed before the first boot. --power-cut: power lost at the first storage
  * write from AT_S, back OFF_S later. --net: a network
  * provisioned on the board; --wifi: a network around it, visible from FROM_S to TO_S (TO_S "-": until the end).
  * --clock: a file where world time is written before each request, for the NAS's clock to follow (sim_nas_clock).
+ *
+ * The board's USB (sim_usb.c), one host per run: --head-unit ON_S:OFF_S, the head unit powered over that window, its
+ * reads of values.txt kept in --reads FILE; or --laptop IN_S:OUT_S[:WVALUE], the laptop plugged in over that window,
+ * asking the key for the bridge (wValue in hex, the right one by default), the lines --slcan AT_S:LINE sent on the
+ * bridge and its answers kept in --serial FILE. --stall TASK:FROM_S:TO_S: that task gets no CPU over the window.
+ * --battery AT_S:MV: the battery's voltage from AT_S on (12.6 V before the first step); repeated, in time order.
+ * --tx-log FILE: frames the board transmits are accepted and kept there (sim_bus.c); without it, a transmission aborts.
+ *
  * Prints one line of key=value counters per boot, and at the end of the last one the archive's part of the board
  * status.
  */
@@ -37,6 +48,7 @@
 #include "can_node.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "key_bus.h"
 #include "medianav_key.h"
 #include "nvs.h"
 #include "ota.h"
@@ -44,6 +56,7 @@
 #include "sim_hw.h"
 #include "sim_kernel.h"
 #include "sleep_mode.h"
+#include "tripusb.h"
 
 #define STATUS_SIZE 1024
 #define MAX_REPEAT 8
@@ -51,6 +64,9 @@
 
 typedef struct {
     const char *replay, *out, *sd, *flash, *nas, *token, *clock, *state, *version, *power_cut;
+    const char *head_unit, *reads, *laptop, *serial, *stall, *tx_log, *sd_fail;
+    const char *slcan[MAX_REPEAT], *battery[MAX_REPEAT];
+    size_t nslcan, nbattery;
     uint32_t sd_mb;
     uint64_t time_ms;
     const char *net[MAX_REPEAT], *wifi[MAX_REPEAT], *down[MAX_REPEAT];
@@ -58,6 +74,8 @@ typedef struct {
     const char *cut;
     uint32_t rate;
 } args_t;
+
+void app_main(void); /* main.c */
 
 static args_t g_args;
 static uint32_t g_chunks, g_sectors;
@@ -81,6 +99,8 @@ static args_t parse_args(int argc, char **argv)
             a.out = v;
         } else if (strcmp(k, "--sd") == 0) {
             a.sd = v;
+        } else if (strcmp(k, "--sd-fail") == 0) {
+            a.sd_fail = v;
         } else if (strcmp(k, "--sd-mb") == 0) {
             a.sd_mb = (uint32_t)strtoul(v, NULL, 10);
         } else if (strcmp(k, "--flash") == 0) {
@@ -107,6 +127,22 @@ static args_t parse_args(int argc, char **argv)
             a.version = v;
         } else if (strcmp(k, "--power-cut") == 0) {
             a.power_cut = v;
+        } else if (strcmp(k, "--head-unit") == 0) {
+            a.head_unit = v;
+        } else if (strcmp(k, "--reads") == 0) {
+            a.reads = v;
+        } else if (strcmp(k, "--laptop") == 0) {
+            a.laptop = v;
+        } else if (strcmp(k, "--serial") == 0) {
+            a.serial = v;
+        } else if (strcmp(k, "--slcan") == 0) {
+            repeat(a.slcan, &a.nslcan, v);
+        } else if (strcmp(k, "--battery") == 0) {
+            repeat(a.battery, &a.nbattery, v);
+        } else if (strcmp(k, "--stall") == 0) {
+            a.stall = v;
+        } else if (strcmp(k, "--tx-log") == 0) {
+            a.tx_log = v;
         } else if (strcmp(k, "--rate") == 0) {
             a.rate = (uint32_t)strtoul(v, NULL, 10);
         } else {
@@ -190,6 +226,47 @@ static void world(const args_t *a)
     if (a->clock != NULL) {
         sim_nas_clock(a->clock);
     }
+    if (a->head_unit != NULL) {
+        char on[24], off[24];
+        if (sscanf(a->head_unit, "%23[^:]:%23s", on, off) != 2) {
+            sim_fail("--head-unit %s: ON_S:OFF_S expected", a->head_unit);
+        }
+        sim_head_unit(seconds_ms(on), seconds_ms(off), a->reads);
+    }
+    if (a->laptop != NULL) {
+        char in[24], out[24];
+        unsigned value = TU_BRIDGE_VALUE;
+        if (sscanf(a->laptop, "%23[^:]:%23[^:]:%x", in, out, &value) < 2) {
+            sim_fail("--laptop %s: IN_S:OUT_S[:WVALUE] expected", a->laptop);
+        }
+        sim_laptop(seconds_ms(in), seconds_ms(out), (uint16_t)value, a->serial);
+    }
+    for (size_t i = 0; i < a->nslcan; i++) {
+        char at[24];
+        int used = 0;
+        if (sscanf(a->slcan[i], "%23[^:]:%n", at, &used) != 1 || used == 0) {
+            sim_fail("--slcan %s: AT_S:LINE expected", a->slcan[i]);
+        }
+        sim_laptop_send(seconds_ms(at), a->slcan[i] + used);
+    }
+    for (size_t i = 0; i < a->nbattery; i++) {
+        char at[24];
+        unsigned mv;
+        if (sscanf(a->battery[i], "%23[^:]:%u", at, &mv) != 2) {
+            sim_fail("--battery %s: AT_S:MV expected", a->battery[i]);
+        }
+        sim_battery_at(seconds_ms(at), mv);
+    }
+    if (a->stall != NULL) {
+        char name[16], from[24], to[24];
+        if (sscanf(a->stall, "%15[^:]:%23[^:]:%23s", name, from, to) != 3) {
+            sim_fail("--stall %s: TASK:FROM_S:TO_S expected", a->stall);
+        }
+        sim_task_stall(name, seconds_ms(from) * 1000u, seconds_ms(to) * 1000u);
+    }
+    if (a->tx_log != NULL) {
+        sim_bus_tx_log(a->tx_log);
+    }
     if (a->power_cut != NULL) {
         char at[24], off[24];
         if (sscanf(a->power_cut, "%23[^:]:%23s", at, off) != 2) {
@@ -249,27 +326,41 @@ static void report(const char *end)
     sim_bus_delivered(delivered, sizeof(delivered));
     sim_bus_stats_t bus = sim_bus_stats();
     sim_fakes_stats_t fakes = sim_fakes_stats();
+    sim_usb_stats_t usb = sim_usb_stats();
+    probe_link link;
+    key_bus_snapshot(&link);
+    probe_values values;
+    key_bus_values(&values);
     sim_net_stats_t net = sim_net_stats();
     sim_boot_stats_t boot = sim_boot_stats();
     printf("end=%s boot=%" PRIu32 " world_ms=%" PRIu64 " boot_id=%" PRIu32 " version=%s slot=%u ota_state=%" PRIu32
            " warm=%d rollbacks=%" PRIu32 " installed=%" PRIu32 " images_refused=%" PRIu32 " confirmed=%" PRIu32
            " naps=%" PRIu32 " runs=%s frames_in=%zu delivered=%zu missed=%zu recorded=%" PRIu32 " captures=%" PRIu32
-           " rx_dropped=%" PRIu32 " archive_lost=%" PRIu32 " key_frames=%" PRIu32 " sectors=%" PRIu32
+           " rx_dropped=%" PRIu32 " archive_lost=%" PRIu32 " sectors=%" PRIu32
            " chunks=%" PRIu32 " unsent=%s uploads_ok=%" PRIu32 " uploads_failed=%" PRIu32
            " time_known=%d time_offset_ms=%" PRIu64 " asleep_s=%.3f sim_s=%.3f switches=%" PRIu64
            " transceiver=%d wifi_stops=%" PRIu32 " scans=%" PRIu32 " joins=%" PRIu32 " join_failures=%" PRIu32
            " drops=%" PRIu32 " tunnels=%" PRIu32 " requests=%" PRIu32 " refused=%" PRIu32 " cut=%" PRIu32
            " health=%" PRIu32 " archive=%" PRIu32 " poll=%" PRIu32 " config=%" PRIu32 " device=%" PRIu32
-           " other=%" PRIu32 " archive_bytes=%" PRIu32 " last_error=\"%s\"\n",
+           " other=%" PRIu32 " archive_bytes=%" PRIu32 " last_error=\"%s\"",
            end, sim_boot_number(), sim_boot_world_us() / 1000u, am_boot_id, esp_app_get_description()->version,
            boot.running_slot, boot.otadata_state, boot.warm, boot.rollbacks, boot.installed, boot.refused,
            boot.confirmed, boot.naps, delivered, bus.frames, bus.delivered, bus.missed, am_stats.frames,
-           am_stats.captures, am_stats.rx_dropped, am_stats.archive_lost, fakes.key_frames, g_sectors, g_chunks, unsent,
+           am_stats.captures, am_stats.rx_dropped, am_stats.archive_lost, g_sectors, g_chunks, unsent,
            am_stats.archive_ok, am_stats.archive_fail, atomic_load(&am_time_known), am_time_offset_ms,
            (double)boot.asleep_us / 1e6, (double)sim_now_us() / 1e6, sim_switches(), fakes.transceiver,
            sim_wifi_stops(), net.scans, net.joins, net.join_failures, net.drops, net.tunnels, net.requests,
            net.refused, net.cut, net.health, net.archive, net.poll, net.config, net.device, net.other,
            net.archive_bytes, am_stats.last_error);
+    printf(" usb_key=%d bridge=%d key_packets=%" PRIu32 " key_lost_packets=%" PRIu32 " key_queue_full=%" PRIu32
+           " key_frames=%" PRIu32 " key_records=%" PRIu32 " key_in_use=%d mounts=%" PRIu32 " disconnects=%" PRIu32
+           " head_unit_reads=%" PRIu32 " vendor_acked=%" PRIu32 " vendor_stalled=%" PRIu32 " serial_in=%" PRIu32
+           " serial_out=%" PRIu32 " transmitted=%zu first_scan_ms=%" PRIu64 " first_request_ms=%" PRIu64 " woken_by=%s battery_mv=%" PRIu32 "\n",
+           fakes.usb_key, fakes.usb_bridge, link.packets, link.lost_packets, link.queue_full, values.frames,
+           values.records, medianav_key_in_use(), usb.mounts, usb.disconnects, usb.head_unit_reads, usb.vendor_acked,
+           usb.vendor_stalled, usb.serial_in, usb.serial_out, bus.transmitted, net.first_scan_ms, net.first_request_ms,
+           sleep_mode_wake() == TN_WAKE_VOLTAGE ? "voltage" : sleep_mode_wake() == TN_WAKE_BUS ? "bus" : "none",
+           sim_battery_mv());
     if (last) {
         static char status[STATUS_SIZE];
         archive_status_json(status, sizeof(status));
@@ -287,6 +378,9 @@ int main(int argc, char **argv)
     sim_kernel_add_irq(&(sim_irq_t){.next_us = awake_limit_next, .fire = awake_limit_fire});
     if (a->sd != NULL) {
         sim_sd_insert(a->sd, a->sd_mb);
+        if (a->sd_fail != NULL) {
+            sim_sd_fail_at(seconds_ms(a->sd_fail));
+        }
     }
     if (a->flash != NULL) {
         sim_flash_attach(a->flash);
@@ -302,14 +396,7 @@ int main(int argc, char **argv)
     world(a);
     sim_boot_on_exit(report);
 
-    /* app_main, standalone mode (main.c), from the reset cause to sleep. */
-    reset_info_start();
-    ota_start();
-    can_init();
-    auto_config_t cfg;
-    auto_config_load(&cfg);
-    auto_mode_start(&cfg);
-    sleep_mode_start(auto_mode_park, medianav_key_in_use);
+    app_main();
     sim_boot_wait_end();
 
     if (a->nas == NULL) {

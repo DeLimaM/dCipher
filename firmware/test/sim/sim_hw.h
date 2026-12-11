@@ -15,11 +15,14 @@ typedef struct {
     int fd;
     uint64_t bytes;
     bool fail_read, fail_write;
+    uint64_t fail_from_us; /* every access fails from this world time on */
     uint32_t reads, writes;
 } sim_storage_t;
 
 /* The microSD put in: a file of `mb` megabytes, created blank if its size differs. Without this call, no card. */
 sim_storage_t *sim_sd_insert(const char *path, uint32_t mb);
+/* The microSD put in fails for good at `world_ms` of world time: every read and write from then on. */
+void sim_sd_fail_at(uint64_t world_ms);
 /* The "trips" partition of the internal flash, created erased if its size differs. Without this call, no partition. */
 sim_storage_t *sim_flash_attach(const char *path);
 uint32_t sim_wifi_stops(void);
@@ -58,7 +61,9 @@ void sim_power_cut(uint64_t world_ms, uint64_t off_ms);
 bool sim_power_cut_due(void);
 _Noreturn void sim_power_cut_now(void);
 
-/* Battery voltage: a parked car's, 12.6 V, all along. */
+/* Battery voltage: a parked car's, 12.6 V, unless steps are scripted: `mv` from `world_ms` of world time on, steps in
+ * time order. */
+void sim_battery_at(uint64_t world_ms, uint32_t mv);
 uint32_t sim_battery_mv(void);
 
 typedef struct {
@@ -102,6 +107,9 @@ sim_bus_stats_t sim_bus_stats(void);
 uint32_t sim_bus_last_ms(void);
 /* World time of the next frame on the bus, µs; UINT64_MAX if none is left. */
 uint64_t sim_bus_next_us(void);
+/* Transmissions accepted (sent at once, nobody answers) and written to `path`, one line each: world ms, identifier in
+ * hex, data in hex. Without this call, a transmission aborts the run. */
+void sim_bus_tx_log(const char *path);
 /* Replay indices of the frames handed to the controller during this boot, as runs "first-last,first-last". */
 void sim_bus_delivered(char *out, size_t size);
 
@@ -126,15 +134,39 @@ typedef struct {
     uint32_t requests, refused, cut; /* HTTP requests opened, refused (no link or NAS down), cut on purpose */
     uint32_t health, archive, poll, config, device, other; /* requests per route */
     uint32_t archive_bytes;                                 /* body bytes of the archive uploads that completed */
+    uint64_t first_scan_ms, first_request_ms;               /* world time of the first of each; 0 if none */
 } sim_net_stats_t;
 
 sim_net_stats_t sim_net_stats(void);
 
+/* ------------------------------------------------------------------------------- USB (sim_usb.c) ---- */
+
+/* One host on the board's USB cable for the whole run: the head unit or the laptop. */
+
+/* The head unit, powered on from `on_ms` to `off_ms` of world time (UINT64_MAX: until the end), its cable in from
+ * `on_ms`. Each read of values.txt goes to `reads_path` if not NULL: u64 world ms, then the 1024 bytes read. */
+void sim_head_unit(uint64_t on_ms, uint64_t off_ms, const char *reads_path);
+/* The laptop, plugged in from `in_ms` to `out_ms` of world time. On the key, it asks for the bridge with
+ * `bridge_value` as wValue once enumerated; on the bridge, what the board writes goes to `serial_path` if not NULL. */
+void sim_laptop(uint64_t in_ms, uint64_t out_ms, uint16_t bridge_value, const char *serial_path);
+#define SIM_LAPTOP_LINE_MAX 64
+/* A line the laptop sends on the bridge at `at_ms` of world time (\r added), once it is plugged in. */
+void sim_laptop_send(uint64_t at_ms, const char *line);
+
+typedef struct {
+    uint32_t mounts, disconnects;
+    uint32_t head_unit_reads, sectors_read;
+    uint32_t vendor_acked, vendor_stalled; /* bridge requests accepted (status stage acknowledged) or stalled */
+    uint32_t serial_in, serial_out;        /* bytes over the bridge's USB-Serial-JTAG */
+} sim_usb_stats_t;
+
+sim_usb_stats_t sim_usb_stats(void);
+
 /* --------------------------------------------------------------------- modules replaced (sim_fakes.c) ---- */
 
 typedef struct {
-    uint32_t key_frames; /* frames handed to the MediaNav key */
     bool transceiver;    /* active at the end of the run */
+    bool usb_key, usb_bridge; /* the native USB given to the key, or to the bridge */
     uint32_t led_writes;
     bool can_wake_armed;   /* wake-up on bus activity armed for the light sleep (board_can_wake_arm) */
     uint32_t chip_sleeps;  /* OBD chip put to sleep */

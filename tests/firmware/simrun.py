@@ -127,15 +127,21 @@ def run_trip(sim: Path, work: Path, frames: list[BusFrame], *, sd: bool = True, 
     out.mkdir(parents=True)
     lines = simulate(sim, work, frames, options, sd=sd)
     assert len(boots_of(lines)) == 1
-    store = ArchiveStore(work / "nas")
+    trips, chunks = stored_captures(out, work / "nas")
+    return Run(counters_of(lines[0]), lines[1], trips, chunks)
+
+
+def stored_captures(out: Path, nas: Path) -> tuple[list[Trip], list[bytes]]:
+    """The chunks a run without network read back (`out`) handed to the NAS's archive store in `nas`: its captures,
+    each as the board recorded it, and the chunks."""
+    store = ArchiveStore(nas)
     chunks = []
     for chunk in sorted(out.glob("*.bin")):
         card, first = chunk.stem.split("-")
         chunks.append(chunk.read_bytes())
         result = store.receive(card, int(first), chunks[-1])
         assert result.gaps == 0 and result.duplicate == 0
-    trips = [parse_trip(p.read_bytes()) for p in sorted((work / "nas").glob("*/*.bin"))]
-    return Run(counters_of(lines[0]), lines[1], trips, chunks)
+    return [parse_trip(p.read_bytes()) for p in sorted(nas.glob("*/*.bin"))], chunks
 
 
 def kept(frames: list[BusFrame]) -> list[tuple[int, int, bytes]]:

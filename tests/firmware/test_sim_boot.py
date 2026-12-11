@@ -13,11 +13,14 @@ import struct
 from simrun import (
     BusFrame,
     archived,
+    boots_of,
     delivered,
     fabricated_trip,
     kept,
     local_nas,
     run_net,
+    simulate,
+    stored_captures,
 )
 
 FRAMES = fabricated_trip()
@@ -142,3 +145,43 @@ def test_power_cut_in_the_middle_of_a_capture(sim_trip, tmp_path):
     saved = got[: len(got) - len(after)]
     assert 0 < len(saved) < len(before) and saved == before[: len(saved)]
     assert result.counters["unsent"] == "0"
+
+
+SLEEP_DELAY_S = 300  # TS_SLEEP_DELAY_MS
+READ_PERIOD_S = 3  # TS_READ_PERIOD_MS
+NAP_S = 2  # TS_NAP_MS
+
+
+def test_the_voltage_wakes_the_board_once(sim_trip, tmp_path):
+    rise_s = END_S + 400  # the board asleep, a charger or the engine lifts the battery
+    with local_nas(tmp_path / "nas") as nas:
+        result = run_net(sim_trip, tmp_path / "board", FRAMES, nas, options=["--battery", f"{rise_s:g}:13800"])
+    first, second = result.boots
+    assert (first["end"], second["end"]) == ("restart", "asleep")
+    # woken within a nap and the confirmation, not by the bus (none left)
+    assert second["woken_by"] == "voltage" and second["delivered"] == "0"
+    assert rise_s * 1000 <= int(second["world_ms"]) <= (rise_s + 2 * NAP_S) * 1000
+    # still above the threshold, the board sleeps again after the silence and stays asleep: no wake-up loop
+    assert float(second["asleep_s"]) >= SLEEP_DELAY_S and second["naps"] == "1"
+    assert archived(result.trips, result.boots) == kept(FRAMES)
+
+
+def test_the_battery_guard_puts_the_board_to_sleep_with_the_bus_talking(sim_trip, tmp_path):
+    """The battery below 11.5 V for 5 min: the board sleeps although the bus talks, the bus no longer wakes it, the
+    voltage back up does."""
+    frames = [BusFrame(t, 0x186, (1600 * 8).to_bytes(2, "big") + bytes(6)) for t in range(1000, 900_000, 50)]
+    low_s, back_s = 60, 600
+    out = tmp_path / "out"
+    out.mkdir()
+    options = ["--out", str(out), "--battery", f"{low_s}:11000", "--battery", f"{back_s}:13800"]
+    boots = boots_of(simulate(sim_trip, tmp_path / "board", frames, options))
+    guarded, woken = boots
+    assert (guarded["end"], woken["end"]) == ("restart", "asleep")
+    assert low_s + SLEEP_DELAY_S <= float(guarded["asleep_s"]) <= low_s + SLEEP_DELAY_S + READ_PERIOD_S
+    assert int(guarded["missed"]) > 0  # the bus went on talking, unheard
+    assert woken["woken_by"] == "voltage"
+    assert back_s * 1000 <= int(woken["world_ms"]) <= (back_s + 2 * NAP_S) * 1000
+    # each capture, read back from the archive, holds what its boot received (no network here: the guard's capture,
+    # never sent before the sleep, would carry no date for the NAS; the car's clock frame dates it, not in this bus)
+    trips, _ = stored_captures(out, tmp_path / "nas")
+    assert archived(trips, boots) == kept(delivered(frames, boots))

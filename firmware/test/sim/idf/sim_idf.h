@@ -9,9 +9,11 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h> /* ESP-IDF's headers bring it in */
 #include <stdlib.h>
 
 #include "freertos/FreeRTOS.h"
+#include "sim_kernel.h"
 
 /* ----------------------------------------------------------------------------------------- common ---- */
 
@@ -44,6 +46,7 @@ typedef int esp_err_t;
 #define MALLOC_CAP_INTERNAL (1u << 11)
 void *heap_caps_malloc(size_t size, uint32_t caps);
 void *heap_caps_calloc(size_t n, size_t size, uint32_t caps);
+void heap_caps_free(void *ptr);
 size_t heap_caps_get_free_size(uint32_t caps);
 size_t heap_caps_get_minimum_free_size(uint32_t caps);
 size_t heap_caps_get_largest_free_block(uint32_t caps);
@@ -54,6 +57,14 @@ esp_err_t heap_caps_monitor_local_minimum_free_size_stop(void);
 
 uint32_t esp_random(void);
 _Noreturn void esp_restart(void);
+/* An error where none may happen aborts the run, as it aborts the board. */
+#define ESP_ERROR_CHECK(x)                                                                                            \
+    do {                                                                                                               \
+        esp_err_t err_rc_ = (x);                                                                                       \
+        if (err_rc_ != ESP_OK) {                                                                                       \
+            sim_fail("ESP_ERROR_CHECK failed: %s = 0x%x", #x, (unsigned)err_rc_);                                     \
+        }                                                                                                              \
+    } while (0)
 typedef enum {
     ESP_RST_UNKNOWN,
     ESP_RST_POWERON,
