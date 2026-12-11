@@ -14,7 +14,7 @@
  * Usage: sim_trip --replay FILE --state DIR [--out DIR] [--sd FILE] [--sd-mb N] [--sd-fail AT_S] [--flash FILE]
  *                 [--time-ms UNIX_MS]
  *                 [--version V] [--power-cut AT_S:OFF_S] [--battery AT_S:MV]... [--stall TASK:FROM_S:TO_S] [--tx-log FILE]
- *                 [--end AT_S]
+ *                 [--end AT_S] [--poll]
  *                 [--head-unit ON_S:OFF_S [--reads FILE] | --laptop IN_S:OUT_S[:WVALUE] [--serial FILE] [--slcan AT_S:LINE]...]
  *                 [--nas URL --token TOKEN [--net SSID:PASS]... [--wifi SSID:PASS:RSSI:FROM_S:TO_S]...
  *                  [--nas-down FROM_S:TO_S]... [--cut NTH:BYTES] [--rate BYTES_PER_S] [--clock FILE]]
@@ -33,6 +33,7 @@
  * bridge and its answers kept in --serial FILE. --stall TASK:FROM_S:TO_S: that task gets no CPU over the window.
  * --battery AT_S:MV: the battery's voltage from AT_S on (12.6 V before the first step); repeated, in time order.
  * --tx-log FILE: frames the board transmits are accepted and kept there (sim_bus.c); without it, a transmission aborts.
+ * --poll: with --nas, the board is provisioned to poll the engine computer during captures (POLL=1).
  * --end AT_S: the board sleeps on until then (scheduled wake-ups included), instead of the run ending as soon as
  * nothing outside the board can wake it.
  *
@@ -75,6 +76,7 @@ typedef struct {
     size_t nnet, nwifi, ndown;
     const char *cut;
     uint32_t rate;
+    bool poll;
 } args_t;
 
 void app_main(void); /* main.c */
@@ -93,7 +95,15 @@ static void repeat(const char **list, size_t *n, const char *v)
 static args_t parse_args(int argc, char **argv)
 {
     args_t a = {.sd_mb = 64, .version = "sim"};
-    for (int i = 1; i + 1 < argc; i += 2) {
+    for (int i = 1; i < argc; i += 2) {
+        if (strcmp(argv[i], "--poll") == 0) {
+            a.poll = true;
+            i--; /* no value */
+            continue;
+        }
+        if (i + 1 == argc) {
+            sim_fail("%s: value expected", argv[i]);
+        }
         const char *k = argv[i], *v = argv[i + 1];
         if (strcmp(k, "--replay") == 0) {
             a.replay = v;
@@ -195,6 +205,9 @@ static void provision(const args_t *a)
     nvs_set_str(h, "token", a->token);
     nvs_set_str(h, "ts_key", "tskey-auth-sim");
     nvs_set_str(h, "ts_url", a->nas);
+    if (a->poll) {
+        nvs_set_u8(h, "poll", 1);
+    }
     nvs_commit(h);
     nvs_close(h);
 }

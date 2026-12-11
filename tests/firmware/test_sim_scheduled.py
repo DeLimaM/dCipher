@@ -96,3 +96,17 @@ def test_bus_talking_during_a_scheduled_wake_makes_it_an_ordinary_one(sim_trip, 
     assert float(woken["asleep_s"]) >= 3 + 20 + 300  # the trip (20 s), then 5 min of silent bus
     assert {t.boot_id for t in result.trips} == {int(first["boot_id"]), int(woken["boot_id"])}
     assert result.device["phase"] == "idle" and result.counters["unsent"] == "0"
+
+
+def test_polling_board_transmits_during_the_trip_and_never_on_a_scheduled_wake(sim_trip, tmp_path):
+    """The board in service polls the engine computer during captures: the requests go out on the trip, and the
+    scheduled wake-ups, with the bus silent, transmit nothing (they must not wake the car)."""
+    tx = tmp_path / "tx.txt"
+    options = ["--poll", "--tx-log", str(tx), *run_end()]
+    with local_nas(tmp_path / "nas") as nas:
+        result = run_net(sim_trip, tmp_path / "board", FRAMES, nas, options=options)
+    first, *woken = result.boots
+    assert int(first["transmitted"]) > 0 and len(woken) == 2
+    for boot in woken:
+        assert_silent_wake(boot)
+    assert result.device["mode"] == "poll"

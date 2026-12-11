@@ -521,5 +521,5 @@ def test_direct_perime_n_est_plus_affiche():
 
 def test_phase_of_the_state_machine_shown_when_sent():
     assert faits(summarize(etat(phase="scheduled"), NOW))["Phase"] == {"label": "Phase", "value": "scheduled"}
-    assert "Phase" not in faits(summarize(etat(), NOW))  # firmware before the state machine
+    assert "Phase" not in faits(summarize(etat(), NOW))  # a status without phase
     assert "Phase" not in faits(summarize(etat(phase=3), NOW))

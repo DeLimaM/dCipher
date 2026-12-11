@@ -742,8 +742,8 @@ static void test_led_rgb(void)
     CHECK(rgb_is(led(&fault, 100), L, 0, 0) && rgb_is(led(&fault, 1000), L, 0, 0));
 }
 
-/* The LED before the state machine (tn_led_rgb), kept as the reference for the states it knew. */
-static tn_rgb_t led_before(bool bridge, bool capturing, bool fault, tn_led_t net, uint32_t now_ms)
+/* Reference rule of the LED for the bridge, the archive failure, the capture and the three network states. */
+static tn_rgb_t led_reference(bool bridge, bool capturing, bool fault, tn_led_t net, uint32_t now_ms)
 {
     const tn_rgb_t off = {0, 0, 0}, red = {200, 0, 0}, green = {0, 200, 0}, blue = {0, 0, 200}, magenta = {200, 0, 200};
     if (bridge) {
@@ -761,13 +761,13 @@ static tn_rgb_t led_before(bool bridge, bool capturing, bool fault, tn_led_t net
     return on ? color : off;
 }
 
-static void test_led_unchanged(void)
+static void test_led_reference(void)
 {
-    /* Without the new facts (update, failed connection, scheduled wake-up), every combination shows what it showed. */
+    /* Without update, failed connection or scheduled wake-up, every combination shows the reference colours. */
     for (unsigned k = 0; k < 24; k++) {
         tst_view_t v = {.bridge = k & 1u, .capturing = (k >> 1) & 1u, .fault = (k >> 2) & 1u, .net = (tn_led_t)(k >> 3)};
         for (uint32_t t = 0; t < 4100; t += 25) {
-            tn_rgb_t a = led(&v, t), b = led_before(v.bridge, v.capturing, v.fault, v.net, t);
+            tn_rgb_t a = led(&v, t), b = led_reference(v.bridge, v.capturing, v.fault, v.net, t);
             CHECK(a.r == b.r && a.g == b.g && a.b == b.b);
         }
     }
@@ -1148,7 +1148,7 @@ int main(void)
     test_reset_reason();
     test_archive_ack();
     test_led_rgb();
-    test_led_unchanged();
+    test_led_reference();
     test_machine_states();
     test_scheduled_wake();
     test_usb();
