@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -24,3 +25,15 @@ def segment(payload: bytes, pad: int = 0x55) -> list[bytes]:
 @pytest.fixture(scope="session")
 def defs() -> Definitions:
     return load(DEFS_PATH)
+
+
+@pytest.fixture(scope="session")
+def sim_trip() -> Path:
+    """The simulated firmware (firmware/test/sim), built once per session (make, about ten seconds the first time).
+    Its coverage counts this session's runs only."""
+    sim = Path(__file__).resolve().parents[1] / "firmware" / "test" / "sim"
+    build = Path.home() / ".cache" / "voiture-ecu" / "firmware-sim"
+    subprocess.run(["make", "-s", "-C", str(sim)], check=True, timeout=600)
+    for stale in (build / "main").glob("*.gcda"):
+        stale.unlink(missing_ok=True)  # another test session may have removed it first
+    return build / "sim_trip"
