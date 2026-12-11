@@ -14,7 +14,7 @@
 #include "cpu_load.h"
 #include "esp_attr.h"
 #include "esp_event.h"
-#include "esp_heap_caps.h"
+#include "board.h"
 #include "esp_http_client.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
@@ -449,10 +449,11 @@ static void post_status(const char *progress)
     }
     medianav_key_status_json(key, sizeof(key));
     sleep_mode_status_json(sleep, sizeof(sleep));
+    board_ram_t ram = board_ram_internal();
     th_sample_t mem = {
-        .free = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-        .reported_min = (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
-        .largest = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+        .free = ram.free,
+        .reported_min = ram.min,
+        .largest = ram.largest,
         .refused = __atomic_load_n(&s_refused, __ATOMIC_RELAXED),
         .refused_size = s_refused_size,
         .refused_caps = s_refused_caps,
@@ -561,8 +562,8 @@ static bool drain(bool image_waiting)
 static bool link_session(const auto_network_t *net)
 {
     /* Internal RAM watched over the whole connection, from the Wi-Fi association to the disconnection. */
-    th_link_start(&s_heap, (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
-    heap_caps_monitor_local_minimum_free_size_start();
+    th_link_start(&s_heap, board_ram_internal().min);
+    board_ram_watch(true);
     s_ssid = net->ssid;
     cpu_load_set_link(true);
     /* Each step only if no capture started during the one before: a capture stops the session, not as a failure. */
@@ -593,8 +594,8 @@ static bool link_session(const auto_network_t *net)
      * release in between would let the board sleep before a second attempt. */
     tailnet_stop();
     esp_wifi_disconnect();
-    th_link_end(&s_heap, (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
-    heap_caps_monitor_local_minimum_free_size_stop();
+    th_link_end(&s_heap, board_ram_internal().min);
+    board_ram_watch(false);
     cpu_load_set_link(false);
     return ok;
 }
@@ -611,7 +612,7 @@ static void net_task(void *arg)
     for (size_t i = 0; i < s_link_count; i++) {
         s_ssids[i] = s_links[i]->ssid;
     }
-    s_arc_chunk = heap_caps_malloc((size_t)ARCHIVE_CHUNK_SECTORS * TA_SECTOR_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_arc_chunk = board_psram_alloc((size_t)ARCHIVE_CHUNK_SECTORS * TA_SECTOR_SIZE);
     if (s_arc_chunk == NULL) {
         am_note_error("no memory for the upload");
     }
@@ -674,6 +675,6 @@ void auto_net_start(const tc_poll_plan_t *plan, bool plan_from_nas)
     snprintf(s_plan_etag, sizeof(s_plan_etag), "%s", plan->etag);
     snprintf(s_plan_version, sizeof(s_plan_version), "%s", plan->version);
     th_init(&s_heap);
-    heap_caps_register_failed_alloc_callback(on_alloc_failed);
+    board_ram_on_refused(on_alloc_failed);
     xTaskCreatePinnedToCore(net_task, "net", 8192, NULL, NET_PRIORITY, NULL, 0);
 }

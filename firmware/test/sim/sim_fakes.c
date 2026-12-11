@@ -1,6 +1,6 @@
 /*
  * Modules of firmware/main replaced whole in this simulation, by their interface: the board's own hardware (board.c)
- * and the CPU load (cpu_load.c). Each keeps the contract the recorder, the network task, the key, the bridge and sleep
+ * and the CPU load readings (board_cpu.c). Each keeps the contract the recorder, the network task, the key, the bridge and sleep
  * rely on and nothing else; the parts of the board status they own stay empty.
  */
 #include <stdatomic.h>
@@ -8,7 +8,6 @@
 
 #include "auto_mode_internal.h"
 #include "board.h"
-#include "cpu_load.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sim_hw.h"
@@ -99,20 +98,10 @@ size_t board_obd_chip_probe(char *out, size_t size)
     return (size_t)snprintf(out, size, "XO sim\r");
 }
 
-/* ---------------------------------------------------------------------------------------- cpu_load.c ---- */
+/* ---------------------------------------------------------------------------------------- board_cpu.c ---- */
 
-void cpu_load_start(void)
+/* No reading: the core's idle run time has no counterpart here. The status's `cpu` field stays empty. */
+void board_cpu_start(board_cpu_reading_fn on_reading)
 {
-}
-
-void cpu_load_set_link(bool in_link)
-{
-    (void)in_link;
-}
-
-size_t cpu_load_status_json(char *out, size_t size)
-{
-    (void)size;
-    out[0] = '\0';
-    return 0;
+    (void)on_reading;
 }

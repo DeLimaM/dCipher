@@ -5,12 +5,11 @@
 #include <stdint.h>
 
 #include "board.h"
-#include "esp_app_desc.h"
 #include "tripconf.h"
 #include "tripnet.h"
 
 /* PROJECT_VER of firmware/CMakeLists.txt, read from the running image. */
-#define FW_VERSION (esp_app_get_description()->version)
+#define FW_VERSION (board_firmware_version())
 
 typedef tcfg_network_t auto_network_t;
 

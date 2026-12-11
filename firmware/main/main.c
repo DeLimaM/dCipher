@@ -12,18 +12,15 @@
  * the bridge (host_task).
  *
  * Bridge side: USB reading and writing, the two bridge tasks, and the choice at boot. The CAN controller is in
- * can_node.c.
+ * board_can.c.
  */
 #include <string.h>
 
 #include "auto_mode.h"
 #include "board.h"
 #include "board_service.h"
-#include "can_node.h"
 #include "cpu_load.h"
 #include "driver/usb_serial_jtag.h"
-#include "esp_system.h"
-#include "esp_timer.h"
 #include "medianav_key.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -58,7 +55,7 @@ static void usb_write(const char *buf, size_t len)
     int written = usb_serial_jtag_write_bytes(buf, len, USB_WRITE_TIMEOUT);
     xSemaphoreGive(s_usb_lock);
     if (written < (int)len) {
-        can_latch_flag(SLCAN_FLAG_DATA_OVERRUN); /* host missing or too slow */
+        board_can_latch_flag(SLCAN_FLAG_DATA_OVERRUN); /* host missing or too slow */
     }
 }
 
@@ -86,25 +83,25 @@ static bool hal_open(void *ctx, slcan_mode_t mode, uint32_t bitrate)
 {
     (void)ctx;
     (void)bitrate;
-    return can_open(mode);
+    return board_can_open(mode);
 }
 
 static void hal_close(void *ctx)
 {
     (void)ctx;
-    can_close();
+    board_can_close();
 }
 
 static bool hal_transmit(void *ctx, const slcan_frame_t *f)
 {
     (void)ctx;
-    return can_transmit(f);
+    return board_can_transmit(f);
 }
 
 static uint8_t hal_status_flags(void *ctx)
 {
     (void)ctx;
-    return can_status_flags();
+    return board_can_status_flags();
 }
 
 static void hal_write(void *ctx, const char *buf, size_t len)
@@ -119,7 +116,7 @@ static void bridge_park(void)
 {
     vTaskSuspend(s_host_task);
     vTaskSuspend(s_bus_task);
-    can_close();
+    board_can_close();
     status_led_park();
 }
 
@@ -150,12 +147,12 @@ static void host_task(void *arg)
         slcan_feed(&s_slcan, buf, (size_t)n);
     }
     for (;;) {
-        if (tn_host_gone_due(&gone, usb_serial_jtag_is_connected(), (uint64_t)(esp_timer_get_time() / 1000))) {
-            can_close();
+        if (tn_host_gone_due(&gone, usb_serial_jtag_is_connected(), board_now_ms())) {
+            board_can_close();
             reset_info_mark_host_left();
-            esp_restart();
+            board_restart();
         }
-        can_retry_pending();
+        board_can_retry_pending();
         uint32_t got = usb_serial_jtag_ll_read_rxfifo(buf, sizeof(buf));
         if (got == 0) {
             vTaskDelay(1);
@@ -170,15 +167,15 @@ static void bus_task(void *arg)
 {
     (void)arg;
     static char out[RX_BATCH_BYTES];
-    rx_item_t item;
+    board_can_rx_t item;
     for (;;) {
-        if (xQueueReceive(can_rx_queue(), &item, portMAX_DELAY) != pdTRUE) {
+        if (xQueueReceive(board_can_rx_queue(), &item, portMAX_DELAY) != pdTRUE) {
             continue;
         }
         size_t used = 0;
         do {
             used += slcan_format_frame(&item.frame, s_slcan.timestamps, item.ts_ms, out + used, sizeof(out) - used);
-        } while (sizeof(out) - used >= SLCAN_FRAME_MAX_TEXT && xQueueReceive(can_rx_queue(), &item, 0) == pdTRUE);
+        } while (sizeof(out) - used >= SLCAN_FRAME_MAX_TEXT && xQueueReceive(board_can_rx_queue(), &item, 0) == pdTRUE);
         usb_write(out, used);
     }
 }
@@ -191,7 +188,7 @@ void app_main(void)
     bool bridge = tu_boot_mode(auto_bridge_mark_take()) == TU_BRIDGE;
     board_early_init();
 
-    can_init();
+    board_can_init();
     auto_config_t cfg;
     auto_config_load(&cfg); /* NVS ready for the bridge's service commands */
     if (!bridge) {

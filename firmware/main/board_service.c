@@ -1,6 +1,7 @@
 #include "board_service.h"
 
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "archive.h"

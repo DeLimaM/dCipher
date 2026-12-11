@@ -45,7 +45,6 @@
 #include "archive.h"
 #include "auto_mode.h"
 #include "auto_mode_internal.h"
-#include "can_node.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "key_bus.h"

@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "board.h"
 #include "esp_app_desc.h"
 #include "esp_attr.h"
 #include "esp_ota_ops.h"
@@ -189,7 +190,7 @@ static bool wanted(ota_client_fn client_for, tota_manifest_t *m, const esp_parti
         s_last = "no update slot";
         return false;
     }
-    tota_decision_t d = tota_decide(m, esp_app_get_description()->version, s_rejected, (*part)->size);
+    tota_decision_t d = tota_decide(m, board_firmware_version(), s_rejected, (*part)->size);
     bool crashed = s_attempt_magic == CRASHED_MAGIC && strcmp(m->version, s_attempt) == 0;
     if (d == TOTA_INSTALL && (crashed || strcmp(m->version, s_failed) == 0)) {
         return false; /* s_last keeps the reason given when that version failed */

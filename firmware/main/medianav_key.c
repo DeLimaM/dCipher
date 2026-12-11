@@ -7,7 +7,6 @@
 
 #include "auto_mode_internal.h"
 #include "buslink.h"
-#include "esp_heap_caps.h"
 #include "key_bus.h"
 #include "key_usb.h"
 #include "board.h"
@@ -31,8 +30,8 @@ static void vendor_done(void)
 
 bool medianav_key_start(void)
 {
-    s_tx = heap_caps_calloc(1, sizeof(*s_tx), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    s_out = heap_caps_malloc(BL_PACKET_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_tx = board_psram_calloc(1, sizeof(*s_tx));
+    s_out = board_psram_alloc(BL_PACKET_MAX);
     if (s_tx == NULL || s_out == NULL) {
         am_note_error("no memory for the MediaNav key");
         return false;
@@ -122,8 +121,8 @@ size_t medianav_key_status_json(char *out, size_t size)
                      st.mounts, st.suspends, st.reads, st.late,
                      st.interval_max_ms, st.saves, st.save_max_ms, link.packets, link.lost_packets, link.queue_full,
                      values.frames, values.records, values.formula_errors, values.formats_bad + values.numbers_bad,
-                     values.stack_free, (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
-                     (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
+                     values.stack_free, (unsigned)board_ram_psram().free,
+                     (unsigned)board_ram_psram().min);
     if (n <= 0 || (size_t)n >= size) {
         out[0] = '\0';
         return 0;

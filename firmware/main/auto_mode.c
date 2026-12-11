@@ -24,11 +24,7 @@
 #include "archive.h"
 #include "auto_mode_internal.h"
 #include "board.h"
-#include "can_node.h"
 #include "esp_attr.h"
-#include "esp_random.h"
-#include "esp_system.h"
-#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -67,7 +63,7 @@ atomic_bool am_plan_new;
 
 uint64_t am_now_ms(void)
 {
-    return (uint64_t)(esp_timer_get_time() / 1000);
+    return board_now_ms();
 }
 
 void am_note_error(const char *msg)
@@ -166,7 +162,7 @@ static void capture_begin(logger_t *l, uint64_t t)
     if (l->arc_on) {
         segment(l, t, 0);
     }
-    l->dropped_seen = can_rx_dropped();
+    l->dropped_seen = board_can_rx_dropped();
     l->bus_off_noted = false;
     tc_poll_reset(&am_poll, t);
     am_stats.captures++;
@@ -193,9 +189,9 @@ static void restart_for_bridge(logger_t *l)
         capture_end(l);
     }
     archive_park(PARK_ARCHIVE_TIMEOUT_MS);
-    can_close();
+    board_can_close();
     s_bridge_mark = TU_BRIDGE_MARK;
-    esp_restart();
+    board_restart();
 }
 
 /* NAS settings or a firmware image received, outside a capture: the archive and the bus put away, then the next boot
@@ -203,13 +199,13 @@ static void restart_for_bridge(logger_t *l)
 static void restart_for_nas(void)
 {
     archive_park(PARK_ARCHIVE_TIMEOUT_MS);
-    can_close();
+    board_can_close();
     if (atomic_load(&am_update_restart)) {
         reset_info_mark_update();
     } else {
         reset_info_mark_settings(am_settings_restart_etag);
     }
-    esp_restart();
+    board_restart();
 }
 
 uint32_t auto_bridge_mark_take(void)
@@ -257,7 +253,7 @@ static void poll_step(logger_t *l, uint64_t t)
     if (!am_cfg.poll || !l->capture.capturing || !l->capture.running) {
         return;
     }
-    if (can_bus_off()) {
+    if (board_can_bus_off()) {
         if (!l->bus_off_noted) {
             l->bus_off_noted = true;
             am_stats.bus_off++;
@@ -265,7 +261,7 @@ static void poll_step(logger_t *l, uint64_t t)
         }
         return;
     }
-    if (!can_error_active()) {
+    if (!board_can_error_active()) {
         return; /* errors on the bus: stay silent, keep listening */
     }
     tc_frame_t req;
@@ -273,14 +269,14 @@ static void poll_step(logger_t *l, uint64_t t)
     if (tc_poll_next(&am_poll, t, &req, &dropped)) {
         slcan_frame_t f = {.id = req.id, .dlc = req.dlc};
         memcpy(f.data, req.data, sizeof(f.data));
-        if (!can_transmit(&f)) {
+        if (!board_can_transmit(&f)) {
             am_note_error("request not sent");
         }
     }
     if (dropped >= 0) {
         record_dropped_signal(l, t, dropped);
     }
-    can_retry_pending();
+    board_can_retry_pending();
 }
 
 /* The board has no clock: once the NAS has given the time, each capture chunk keeps track of it. */
@@ -297,7 +293,7 @@ static void housekeeping(logger_t *l, uint64_t t)
 {
     write_time_anchor(l, t);
     if (l->capture.capturing) {
-        uint32_t dropped = can_rx_dropped();
+        uint32_t dropped = board_can_rx_dropped();
         if (dropped != l->dropped_seen) {
             uint32_t n = dropped - l->dropped_seen;
             l->dropped_seen = dropped;
@@ -320,13 +316,13 @@ static void logger_task(void *arg)
     if (!l.arc_on) {
         am_note_error("archive unavailable");
     }
-    if (!can_open(am_cfg.poll ? SLCAN_MODE_NORMAL : SLCAN_MODE_LISTEN_ONLY)) {
+    if (!board_can_open(am_cfg.poll ? SLCAN_MODE_NORMAL : SLCAN_MODE_LISTEN_ONLY)) {
         am_note_error("cannot open the CAN");
     }
-    rx_item_t item;
+    board_can_rx_t item;
     for (;;) {
         uint64_t t;
-        if (xQueueReceive(can_rx_queue(), &item, pdMS_TO_TICKS(5)) == pdTRUE) {
+        if (xQueueReceive(board_can_rx_queue(), &item, pdMS_TO_TICKS(5)) == pdTRUE) {
             t = am_now_ms();
             if (!item.frame.ext && !item.frame.rtr) {
                 tc_frame_t f = {.id = item.frame.id, .dlc = item.frame.dlc};
@@ -349,7 +345,7 @@ static void logger_task(void *arg)
             if (am_capturing) {
                 capture_end(&l); /* last sector handed back: nothing lost */
             }
-            can_close();
+            board_can_close();
             atomic_store(&s_logger_parked, true);
             vTaskSuspend(NULL);
         }
@@ -377,7 +373,7 @@ void auto_mode_park(void)
 void auto_mode_start(const auto_config_t *cfg)
 {
     am_cfg = *cfg;
-    am_boot_id = esp_random();
+    am_boot_id = board_random();
     medianav_key_start(); /* first: the head unit sees the key as early as possible */
     psa_crypto_init();
     status_led_start(false);

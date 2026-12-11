@@ -1,4 +1,5 @@
 #include "board.h"
+#include "board_pins.h"
 
 #include <stdio.h>
 

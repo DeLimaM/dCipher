@@ -2,7 +2,8 @@
  * transceiver put in standby by STB (GPIO38), OBD chip on the same bus held in reset (GPIO41), USB-C routed by a
  * PI3USB102E (GPIO11), RGB LED behind an AW2023 on I2C.
  *
- * The rest of the firmware only knows these functions and constants.
+ * The rest of the firmware only knows the hardware through this header, grouped by domain below; the pins are private
+ * to its implementation (board_pins.h, board*.c).
  */
 #pragma once
 
@@ -10,19 +11,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "driver/gpio.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "sdkconfig.h"
-
-#define BOARD_CAN_TX GPIO_NUM_2
-#define BOARD_CAN_RX GPIO_NUM_1
-/* 4-bit SDMMC microSD reader (wican-fw v4.52p hw_config.h): whole-bus archive (archive.c). */
-#define BOARD_SD_CLK GPIO_NUM_21
-#define BOARD_SD_CMD GPIO_NUM_47
-#define BOARD_SD_D0 GPIO_NUM_14
-#define BOARD_SD_D1 GPIO_NUM_13
-#define BOARD_SD_D2 GPIO_NUM_12
-#define BOARD_SD_D3 GPIO_NUM_48
-#define BOARD_SD_DETECT GPIO_NUM_40
+#include "slcan.h"
+#include "tcarchive.h"
+#include "tripcpu.h"
+#include "tripnet.h"
 
 /* Very first call in app_main: TX recessive, transceiver in standby, OBD chip in reset, no 5 V on the USB-C, USB-C to
  * the ESP32 (after the rescue window of a cold boot) with D+ and D- held low: no device seen yet. */
@@ -61,3 +56,99 @@ void board_obd_chip_reset(void);
  * (chip sleep settings) at 2 Mbit/s, then the sleep sequence with the board awake (falling asleep, state 5 s later,
  * ATI with no answer expected, second sleep request) and back to reset. About ten seconds. */
 size_t board_obd_chip_probe(char *out, size_t size);
+
+/* ------------------------------------------------------------------------------------ settings memory (NVS) ---- */
+/* Values kept across boots, by namespace and key. Every write is committed before returning. */
+
+/* Once at boot, before any other settings call: the memory erased if its format changed. */
+void board_settings_init(void);
+/* Whether namespace `ns` holds anything (never written: false). */
+bool board_settings_exist(const char *ns);
+/* String `key`; empty string if absent or longer than `size`. */
+void board_settings_get_str(const char *ns, const char *key, char *out, size_t size);
+bool board_settings_get_u8(const char *ns, const char *key, uint8_t *value);
+bool board_settings_get_u16(const char *ns, const char *key, uint16_t *value);
+bool board_settings_set_u16(const char *ns, const char *key, uint16_t value);
+/* `*len`: room in `out` on the way in, length read on the way out. */
+bool board_settings_get_blob(const char *ns, const char *key, void *out, size_t *len);
+bool board_settings_set_blob(const char *ns, const char *key, const void *data, size_t len);
+
+/* ------------------------------------------------------------------------------------------- clock and system ---- */
+
+/* Time since boot. */
+uint64_t board_now_ms(void);
+uint32_t board_random(void);
+/* PROJECT_VER of firmware/CMakeLists.txt, read from the running image. */
+const char *board_firmware_version(void);
+/* Restarts the board now: never returns. */
+void board_restart(void);
+/* Reason for this boot, in the order of ESP-IDF's esp_reset_reason_t (tn_reset_name). */
+int board_reset_reason(void);
+/* The crash that caused this boot (cause and call stack, kept by the wrapped panic handler in RTC memory): true and
+ * *crash filled the first time after it, false otherwise. */
+bool board_crash_take(tn_crash_t *crash);
+/* One light sleep of `ms`, CPU halted; *bus: ended early by the bus activity board_can_wake_arm watches. */
+void board_nap(uint32_t ms, bool *bus);
+
+/* --------------------------------------------------------------------------------------------------- memory ---- */
+
+typedef struct {
+    uint32_t free, min, largest; /* bytes free now, lowest since boot (or since board_ram_watch), largest block */
+} board_ram_t;
+/* Called on every allocation refused, from any task, possibly with the flash cache off: IRAM only. */
+typedef void (*board_ram_refused_t)(size_t size, uint32_t caps, const char *function_name);
+
+/* PSRAM, for buffers that no DMA and no flash-cache-off code touches. NULL if none left. */
+void *board_psram_alloc(size_t size);
+void *board_psram_calloc(size_t n, size_t size);
+/* Internal RAM, where Wi-Fi, lwIP and mbedTLS live. */
+board_ram_t board_ram_internal(void);
+/* PSRAM (`largest` not read: 0). */
+board_ram_t board_ram_psram(void);
+void board_ram_on_refused(board_ram_refused_t callback);
+/* While on, the internal RAM's `min` is the lowest since the call that turned it on. */
+void board_ram_watch(bool on);
+
+/* ------------------------------------------------------------------------------------------------ CPU load ---- */
+
+typedef void (*board_cpu_reading_fn)(const tcpu_reading_t r[TCPU_CORES]);
+/* Calls `on_reading` once a second (esp_timer task) with a reading of both cores; a reading that fails, or missed in
+ * a light sleep, is skipped. */
+void board_cpu_start(board_cpu_reading_fn on_reading);
+
+/* --------------------------------------------------------------------------------------------------- CAN bus ---- */
+/* The TWAI controller (board_can.c), shared by the slcan bridge (main.c) and the standalone recorder (auto_mode.c).
+ * Only one of them uses it, chosen at boot: never both at once. */
+
+typedef struct {
+    slcan_frame_t frame;
+    uint16_t ts_ms;
+} board_can_rx_t;
+
+/* Once at boot, before anything else: the reception queue. */
+void board_can_init(void);
+bool board_can_open(slcan_mode_t mode);
+void board_can_close(void);
+/* Every transmission goes through slcan_tx_allowed (read-only), whoever the caller is. */
+bool board_can_transmit(const slcan_frame_t *f);
+void board_can_retry_pending(void);
+QueueHandle_t board_can_rx_queue(void);
+bool board_can_error_active(void);
+bool board_can_bus_off(void);
+uint32_t board_can_rx_dropped(void);
+/* Frames received since boot (wraps around): compared between two readings, it tells whether the bus talks. */
+uint32_t board_can_rx_count(void);
+/* slcan F flags: latched since the last call (then cleared), plus the current error state. */
+uint8_t board_can_status_flags(void);
+/* Latches an slcan flag for the next board_can_status_flags (callable from an interrupt). */
+void board_can_latch_flag(uint8_t flag);
+
+/* ------------------------------------------------------------------------------------------- archive storage ---- */
+/* The two places the whole-bus archive can live (archive.c), as devices of tcarchive.h. */
+
+/* The microSD reader, once per boot: *detect, the card-detect pin's level; false if no card answers (*dev untouched). */
+bool board_sd_open(ta_dev_t *dev, int *detect);
+/* Size of the card board_sd_open found, in MiB (0 before). */
+uint32_t board_sd_mb(void);
+/* The internal flash's "trips" partition; false if the partition table has none. */
+bool board_flash_open(ta_dev_t *dev);

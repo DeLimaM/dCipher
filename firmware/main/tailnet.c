@@ -3,11 +3,10 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "microlink.h"
-#include "nvs.h"
+#include "board.h"
 #include "tripnet.h"
 
 #define TUNNEL_TIMEOUT_MS 15000u
@@ -24,24 +23,16 @@ static uint16_t s_relay;
 /* Relay kept in NVS by an earlier start, TN_RELAY_DEFAULT if none. */
 static uint16_t relay_load(void)
 {
-    nvs_handle_t h;
     uint16_t region = 0;
-    if (nvs_open(RELAY_NAMESPACE, NVS_READONLY, &h) == ESP_OK) {
-        nvs_get_u16(h, RELAY_KEY, &region);
-        nvs_close(h);
+    if (!board_settings_get_u16(RELAY_NAMESPACE, RELAY_KEY, &region)) {
+        region = 0;
     }
     return region != 0 ? region : TN_RELAY_DEFAULT;
 }
 
 static void relay_save(uint16_t region)
 {
-    nvs_handle_t h;
-    if (nvs_open(RELAY_NAMESPACE, NVS_READWRITE, &h) == ESP_OK) {
-        if (nvs_set_u16(h, RELAY_KEY, region) == ESP_OK) {
-            nvs_commit(h);
-        }
-        nvs_close(h);
-    }
+    board_settings_set_u16(RELAY_NAMESPACE, RELAY_KEY, region);
 }
 
 /* http://100.99.89.56:30131 → address and port, in host order. */
@@ -114,20 +105,20 @@ static bool start_once(const char *auth_key, const char *url, uint32_t ip, uint3
         s_error = "Tailscale: cannot start";
         return false;
     }
-    int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    uint64_t deadline = board_now_ms() + timeout_ms;
     while (!microlink_is_connected(s_ml)) {
         if (microlink_get_state(s_ml) == ML_STATE_AUTH_FAILED) {
             s_error = "Tailscale: key refused or machine to approve";
             return false;
         }
-        if (esp_timer_get_time() >= deadline) {
+        if (board_now_ms() >= deadline) {
             s_error = "Tailscale: registration too long";
             return false;
         }
         vTaskDelay(pdMS_TO_TICKS(POLL_MS));
     }
     microlink_peer_info_t info;
-    while (!find_nas(ip, &info) && esp_timer_get_time() < deadline) {
+    while (!find_nas(ip, &info) && board_now_ms() < deadline) {
         vTaskDelay(pdMS_TO_TICKS(POLL_MS)); /* the peer list arrives after registration */
     }
     bool ok = tailnet_wake(url);

@@ -1,6 +1,6 @@
 /*
  * The TWAI controller and the car's bus: a replay of frames, each delivered at its time through the reception
- * callback can_node.c registers, as the driver's interrupt does. Times are the world's (sim_kernel.h): a boot after
+ * callback board_can.c registers, as the driver's interrupt does. Times are the world's (sim_kernel.h): a boot after
  * the first starts with the first frame after its own time. Checks what the rules require of the controller:
  * 500 kbit/s exactly, no TX pin and no transmission in listen-only mode. Nobody on the bus answers: a transmission
  * aborts the run, unless a log of transmissions was asked for (sim_bus_tx_log), where each one is kept.
