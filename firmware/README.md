@@ -37,7 +37,7 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 | `tools/gen_tables.py` | Generated headers: fallback polling list, whitelist rules, whitelist test corpus |
 | `tools/usb_bridge.py` | Laptop side: asks the MediaNav key for the slcan bridge (vendor request through usbfs, no root), prints the bridge's port; used by `flash.sh` and `tools/provision.py` |
 | `test/host/` | Host tests of the plain C components (`make`), gcc + gcov + ASan/UBSan |
-| `test/sim/`, `tools/sim_coverage.py` | Simulated firmware: `main/` unchanged on a simulated FreeRTOS and fake ESP-IDF, a trip replayed to the NAS code ([`test/sim/README.md`](test/sim/README.md)) |
+| `test/sim/`, `tools/sim_coverage.py` | Simulated firmware: `main/` and the MediaNav key unchanged on a simulated FreeRTOS, fake ESP-IDF and TinyUSB, a trip replayed to the NAS code, a scripted head unit or laptop on the USB ([`test/sim/README.md`](test/sim/README.md)) |
 
 ## Protocol
 

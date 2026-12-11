@@ -4,6 +4,7 @@ Decisions only: the USB's timing and the real head unit are seen on the board.""
 
 from __future__ import annotations
 
+import bisect
 import importlib.util
 import itertools
 import struct
@@ -81,7 +82,7 @@ def nas_values(defs, frames: list[BusFrame]) -> list[tuple[int, dict[str, str]]]
 def test_the_head_unit_reads_the_nas_values_and_holds_off_upload_and_sleep(sim_trip, tmp_path):
     defs = load(ROOT / "definitions.yaml")
     frames = dashboard_trip(defs, seed=5, count=3000)
-    off_ms = frames[-1].t_ms + 120_000  # the head unit stays on two minutes after the trip
+    off_ms = frames[-1].t_ms + 400_000  # on longer than the 5 min of silence after which the board would sleep
     reads_file = tmp_path / "reads.bin"
     with local_nas(tmp_path / "nas") as nas:
         run = run_net(
@@ -105,10 +106,11 @@ def test_the_head_unit_reads_the_nas_values_and_holds_off_upload_and_sleep(sim_t
     assert int(c["head_unit_reads"]) == len(reads) == -(-(off_ms - 500) // READ_MS)  # from 0.5 s, until off
     assert all(b[0] - a[0] == READ_MS and b[1] >= a[1] for a, b in itertools.pairwise(reads))
     states = nas_values(defs, frames)
+    times = [t for t, _ in states]
     for at, _, values in reads:
-        window = [shown for t, shown in states if at - RECORD_LAG_MS <= t <= at]
-        before = [shown for t, shown in states if t < at - RECORD_LAG_MS][-1:]
-        assert values in window + before or (not before and values == {})
+        first = bisect.bisect_left(times, at - RECORD_LAG_MS)
+        candidates = [shown for _, shown in states[max(first - 1, 0) : bisect.bisect_right(times, at)]]
+        assert values in candidates or (first == 0 and values == {})
     assert reads[-1][2] == states[-1][1]
 
 
@@ -126,8 +128,10 @@ def test_a_full_key_queue_loses_packets_for_the_key_alone(sim_trip, tmp_path):
     assert run.device is not None and run.device["key"]["queue_full"] == int(c["key_queue_full"])
 
 
-def bridge_session(sim_trip: Path, tmp_path: Path, value: int) -> tuple[list[BusFrame], list[dict[str, str]], Path]:
-    """The laptop plugged in from 20 s to 40 s of the fabricated trip, asking for the bridge with `value`; on the
+def bridge_session(
+    sim_trip: Path, tmp_path: Path, value: int, out_s: int = 40
+) -> tuple[list[BusFrame], list[dict[str, str]], Path]:
+    """The laptop plugged in from 20 s to `out_s` of the fabricated trip, asking for the bridge with `value`; on the
     bridge, it opens the bus, sends one request the guard allows and one it refuses, then closes it."""
     frames = fabricated_trip()
     work = tmp_path / "board"
@@ -140,7 +144,7 @@ def bridge_session(sim_trip: Path, tmp_path: Path, value: int) -> tuple[list[Bus
         "24:t7E08032EF19000000000",  # UDS 0x2E, writing a DID: refused
         "30:C",
     ]
-    options = ["--out", str(out), "--laptop", f"20:40:{value:X}", "--serial", str(tmp_path / "serial.txt")]
+    options = ["--out", str(out), "--laptop", f"20:{out_s}:{value:X}", "--serial", str(tmp_path / "serial.txt")]
     options += ["--tx-log", str(tmp_path / "tx.txt")]
     for line in lines:
         options += ["--slcan", line]
@@ -172,11 +176,12 @@ def test_the_bridge_asked_by_the_laptop_then_given_back_when_it_leaves(sim_trip,
 
 
 def test_a_wrong_request_is_stalled_and_the_board_goes_on_recording(sim_trip, tmp_path):
-    frames, boots, work = bridge_session(sim_trip, tmp_path, 0x1234)
+    out_s = 500  # past the 5 min of silence after the trip (81 s) after which the board would sleep
+    frames, boots, work = bridge_session(sim_trip, tmp_path, 0x1234, out_s)
     (only,) = boots
     assert only["end"] == "asleep" and only["vendor_stalled"] == "1" and only["vendor_acked"] == "0"
     assert only["bridge"] == "0" and only["serial_in"] == "0" and only["transmitted"] == "0"
     assert only["recorded"] == str(len(kept(frames)))
     # the laptop held the key in use until it left: the board slept after that
-    assert float(only["asleep_s"]) >= 40
+    assert float(only["asleep_s"]) >= out_s
     assert not (work / "tx.txt").exists() or (work / "tx.txt").read_text() == ""

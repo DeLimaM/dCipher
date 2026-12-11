@@ -154,15 +154,19 @@ NAP_S = 2  # TS_NAP_MS
 
 def test_the_voltage_wakes_the_board_once(sim_trip, tmp_path):
     rise_s = END_S + 400  # the board asleep, a charger or the engine lifts the battery
+    still_s = rise_s + 800  # still high long after: the run goes on, the board must not wake again
+    options = ["--battery", f"{rise_s:g}:13800", "--battery", f"{still_s:g}:13900"]
     with local_nas(tmp_path / "nas") as nas:
-        result = run_net(sim_trip, tmp_path / "board", FRAMES, nas, options=["--battery", f"{rise_s:g}:13800"])
+        result = run_net(sim_trip, tmp_path / "board", FRAMES, nas, options=options)
     first, second = result.boots
     assert (first["end"], second["end"]) == ("restart", "asleep")
     # woken within a nap and the confirmation, not by the bus (none left)
     assert second["woken_by"] == "voltage" and second["delivered"] == "0"
     assert rise_s * 1000 <= int(second["world_ms"]) <= (rise_s + 2 * NAP_S) * 1000
-    # still above the threshold, the board sleeps again after the silence and stays asleep: no wake-up loop
-    assert float(second["asleep_s"]) >= SLEEP_DELAY_S and second["naps"] == "1"
+    # still above the threshold, the board sleeps again after the silence and stays asleep through many naps
+    assert float(second["asleep_s"]) >= SLEEP_DELAY_S
+    asleep_until_s = still_s - (int(second["world_ms"]) / 1000 + float(second["asleep_s"]))
+    assert int(second["naps"]) >= asleep_until_s / NAP_S > 100
     assert archived(result.trips, result.boots) == kept(FRAMES)
 
 
@@ -182,6 +186,6 @@ def test_the_battery_guard_puts_the_board_to_sleep_with_the_bus_talking(sim_trip
     assert woken["woken_by"] == "voltage"
     assert back_s * 1000 <= int(woken["world_ms"]) <= (back_s + 2 * NAP_S) * 1000
     # each capture, read back from the archive, holds what its boot received (no network here: the guard's capture,
-    # never sent before the sleep, would carry no date for the NAS; the car's clock frame dates it, not in this bus)
+    # never sent before the sleep, reaches the NAS without a date, and this bus has no vehicle clock frame)
     trips, _ = stored_captures(out, tmp_path / "nas")
     assert archived(trips, boots) == kept(delivered(frames, boots))
