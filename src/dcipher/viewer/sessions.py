@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import quote
 
 from ..core.definitions import UNSEEN, Definitions
+from ..core.tripfile import POLL_PAUSED, POLL_RESUMED, SIGNAL_DROPPED
 from .analysis import compute_kpis, merge_totals, phase_runs, totals_from_json, totals_to_json, trip_totals
 from .distributions import (
     HISTOGRAMS,
@@ -113,6 +114,49 @@ def _integral(db: sqlite3.Connection, signal: str) -> tuple[float | None, float 
     ).fetchone()
 
 
+def _polled_signal(db: sqlite3.Connection, detail: str) -> str | None:
+    """Name of the polled signal a polling event is about. The board writes the request (service, then identifier on
+    two bytes, in hex), the laptop's poller the signal's name."""
+    row = db.execute("SELECT name FROM signal WHERE name = ?", (detail,)).fetchone()
+    if row is None and len(detail) >= 6:
+        service, ident = detail[:2].upper(), detail[2:6].upper()
+        source = f"{service}:{ident[2:] if service == '01' else ident}"  # as SessionDb writes it
+        row = db.execute("SELECT name FROM signal WHERE source = ?", (source,)).fetchone()
+    return row[0] if row else None
+
+
+def silenced_requests(db: sqlite3.Connection, t0: float) -> list[dict[str, Any]]:
+    """The polled requests that had answered in this trip, then went silent: paused by the board until they answer
+    again (`poll_paused`, `to`: when they did, None if never), or removed for the rest of the trip after an answer
+    (`signal_dropped`). A request removed without ever answering is a PID the engine computer does not support: left
+    out. Times in seconds since `t0`."""
+    found: list[dict[str, Any]] = []
+    paused: dict[str, dict[str, Any]] = {}
+    rows = db.execute(
+        "SELECT ts, kind, detail FROM event WHERE kind IN (?, ?, ?) ORDER BY ts",
+        (SIGNAL_DROPPED, POLL_PAUSED, POLL_RESUMED),
+    ).fetchall()
+    for ts, kind, detail in rows:
+        request = (detail or "")[:6] if kind != SIGNAL_DROPPED else detail or ""
+        if kind == POLL_RESUMED:
+            if request in paused:
+                paused.pop(request)["to"] = round(ts - t0, 1)
+            continue
+        signal = _polled_signal(db, request)
+        if kind == SIGNAL_DROPPED:
+            answered = (
+                signal is not None
+                and db.execute("SELECT 1 FROM sample WHERE signal = ? AND ts < ? LIMIT 1", (signal, ts)).fetchone()
+            )
+            if not answered:
+                continue
+        entry = {"request": request, "signal": signal, "from": round(ts - t0, 1), "to": None}
+        found.append(entry)
+        if kind == POLL_PAUSED:
+            paused[request] = entry
+    return found
+
+
 def _trip_summary(db: sqlite3.Connection) -> dict[str, Any]:
     """What is needed to recognise a trip in a long list, without loading its measures."""
     distance, top_speed = _integral(db, "speed_can")
@@ -192,6 +236,10 @@ class SessionStore:
                 events = db.execute("SELECT COUNT(*) FROM event").fetchone()[0]
                 summary = _trip_summary(db)
                 seen = self._seen(db)
+            # Polling events are only in the original session, not in a recomputation.
+            original = path.with_name(f"{path.name.split('.', 1)[0]}.sqlite")
+            with open_readonly(original if original.exists() else path) as db:
+                silenced = silenced_requests(db, first if first is not None else 0.0)
         except sqlite3.Error:
             return None
         if row is None:
@@ -217,6 +265,7 @@ class SessionStore:
             **summary,
             "kind": "trip" if summary["distance_km"] >= TRIP_MIN_KM else "stopped" if samples else "empty",
             "seen": seen,
+            "silenced": silenced,
         }
         info["duration_s"] = max((info["t1"] or 0) - (info["t0"] or 0), 0)
         if not info["live"]:

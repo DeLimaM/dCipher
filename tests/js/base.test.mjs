@@ -37,6 +37,18 @@ test("elapsed and duration", () => {
   assert.equal(duration(null), "–");
 });
 
+test("silencedText: the polled signals that went silent in a trip, in one sentence", () => {
+  const silencedText = run("silencedText");
+  assert.equal(silencedText(null), "");
+  assert.equal(silencedText({}), "");
+  assert.equal(silencedText({ silenced: [] }), "");
+  const paused = { request: "01000b", signal: "map_kpa", from: 40, to: 52.5 };
+  assert.equal(silencedText({ silenced: [paused] }), "1 polled signal went silent from 00:40 to 00:52: map_kpa");
+  const dropped = { request: "222401", signal: null, from: 35, to: null };
+  assert.equal(silencedText({ silenced: [paused, dropped] }),
+    "2 polled signals went silent from 00:35 to the end of the trip: map_kpa, 222401");
+});
+
 test("indexAt: last sample at or before t", () => {
   const indexAt = run("indexAt");
   assert.equal(indexAt([0, 1, 2, 3], 2.5), 2);

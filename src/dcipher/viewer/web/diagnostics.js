@@ -100,6 +100,12 @@ async function renderQuality(view) {
     page.append(el("div", { class: "card note" }, "Decoded with older definitions. To recompute:",
       el("pre", { text: info.raw_path ? `logger/.venv/bin/dcipher redecode --overwrite "${info.raw_path}"` : "raw log not found" })));
   }
+  if (info.silenced && info.silenced.length) {
+    page.append(tableCard(`Polled signals that had answered, then went silent (${num(info.silenced.length, 0)})`, ["Signal", "Request", "Silent from", "Until"],
+      info.silenced.map((s) => el("tr", {}, el("td", { class: "left", text: s.signal || "–" }), el("td", { class: "left", text: s.request }),
+        el("td", { text: elapsed(s.from) }), el("td", { text: s.to === null ? "end of trip" : elapsed(s.to) }))),
+      [0, 1]));
+  }
   page.append(signalsCard(data.signals));
   page.append(tableCard(`Events (latest ${num(data.events.length, 0)})`, ["Time", "Type", "Detail"],
     data.events.map((event) => el("tr", {}, el("td", { text: elapsed(event.t) }), el("td", { class: "left", text: event.kind }), el("td", { class: "left wrap", text: event.detail || "" }))),

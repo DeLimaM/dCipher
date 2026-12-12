@@ -87,6 +87,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 #picker { overflow: hidden; }
 #pickerlabel { overflow: hidden; text-overflow: ellipsis; }
 #interrupted::before { content: "⚠"; color: var(--alert); }
+#silenced::before, .trip .silenced::before { content: "⚠ polling"; color: var(--alert); font-size: .85em; }
+.trip .silenced { margin-right: .6em; }
 .live { display: inline-flex; align-items: center; gap: .5em; font-weight: 600; letter-spacing: .06em; font-size: .8rem; }
 .live i { width: .7em; height: .7em; border-radius: 50%; background: var(--c-temperature); animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .35; } }

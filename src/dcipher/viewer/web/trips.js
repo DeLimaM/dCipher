@@ -19,13 +19,15 @@ function tripRow(info, selected, onPick) {
   const fact = (text, known) => el("span", { class: `fact ${known ? "" : "none"}`, text: known ? text : "–" });
   const mode = info.live ? el("span", { class: "live-dot", text: "● live" }) : (ECO_LABEL[info.eco] || "");
   const start = info.coolant_start === null || info.coolant_start === undefined ? "" : `coolant ${num(info.coolant_start, 0)} °C`;
+  const lost = silencedText(info);
+  const silenced = lost ? el("span", { class: "silenced", "data-tip": lost, "aria-label": lost }) : null;
   return el("button", {
     class: `trip ${isTrip(info) ? "" : "dim"}`, type: "button", "aria-current": info.id === selected ? "true" : false, "data-id": info.id,
     onclick: () => onPick(info.id),
   }, el("span", { class: "hour", text: tripHour(info) }),
   fact(`${num(info.distance_km, 1)} km`, info.kind === "trip"), fact(duration(info.duration_s), info.samples),
   fact(`${num(info.top_speed, 0)} km/h`, info.kind === "trip" && info.top_speed !== null), fact(`${num(info.l100, 1)} L/100`, info.l100 !== null),
-  el("span", { class: "fact" }, mode), el("span", { class: "last", text: start }));
+  el("span", { class: "fact" }, mode), el("span", { class: "last" }, silenced, start));
 }
 function dayHead(day, trips) {
   const distance = trips.reduce((total, t) => total + (t.distance_km || 0), 0);
@@ -117,6 +119,9 @@ function paintTrip() {
   const cut = $("interrupted");
   setHidden(cut, !(info && info.interrupted));
   cut.dataset.tip = "Recording interrupted";
+  const lost = silencedText(info);
+  setHidden($("silenced"), !lost);
+  $("silenced").dataset.tip = lost;
   paintTop();
 }
 async function refreshSessions() {
