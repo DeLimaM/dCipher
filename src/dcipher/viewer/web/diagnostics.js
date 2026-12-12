@@ -101,10 +101,12 @@ async function renderQuality(view) {
       el("pre", { text: info.raw_path ? `logger/.venv/bin/dcipher redecode --overwrite "${info.raw_path}"` : "raw log not found" })));
   }
   if (info.silenced && info.silenced.length) {
-    page.append(tableCard(`Polled signals that had answered, then went silent (${num(info.silenced.length, 0)})`, ["Signal", "Request", "Silent from", "Until"],
-      info.silenced.map((s) => el("tr", {}, el("td", { class: "left", text: s.signal || "–" }), el("td", { class: "left", text: s.request }),
+    const what = { paused: "paused by the board", dropped: "removed by the board", unsent: "not sent by the board" };
+    page.append(tableCard(`Polling that worked, then went silent (${num(info.silenced.length, 0)})`, ["Signal", "Request", "What", "Silent from", "Until"],
+      info.silenced.map((s) => el("tr", {}, el("td", { class: "left", text: s.kind === "unsent" ? "every request" : s.signal || "–" }),
+        el("td", { class: "left", text: s.request || "" }), el("td", { class: "left", text: what[s.kind] }),
         el("td", { text: elapsed(s.from) }), el("td", { text: s.to === null ? "end of trip" : elapsed(s.to) }))),
-      [0, 1]));
+      [0, 1, 2]));
   }
   page.append(signalsCard(data.signals));
   page.append(tableCard(`Events (latest ${num(data.events.length, 0)})`, ["Time", "Type", "Detail"],

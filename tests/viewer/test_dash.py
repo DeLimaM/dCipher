@@ -415,7 +415,13 @@ def test_questions_qui_repondaient_puis_se_sont_tues(tmp_path, defs):
         (41.0, "poll_paused", "010010"),
         (52.5, "poll_resumed", "01000b0700"),
         (53.0, "poll_resumed", "0100040500"),  # was not paused in this trip: ignored
-        (55.0, "poll_unsent", "010010"),
+        (55.0, "poll_unsent", "010010"),  # the board could not send for 2 s: too short to report
+        (57.0, "poll_sent_again", "0100100400"),
+        (58.0, "poll_sent_again", "0100100400"),  # without a refusal before it: ignored
+        (60.0, "poll_paused", "01000b"),  # the same request, a second time
+        (70.0, "poll_unsent", "222401"),
+        (78.5, "poll_sent_again", "2224021100"),
+        (80.0, "poll_unsent", "222401"),  # never sent again
     ]
     session(tmp_path / "20261107T100000Z.sqlite", defs, boost, events=events)
     session(tmp_path / "20261107T110000Z.sqlite", defs, boost)
@@ -424,9 +430,12 @@ def test_questions_qui_repondaient_puis_se_sont_tues(tmp_path, defs):
     session(tmp_path / "20261107T120000Z.redecode.sqlite", defs, boost)
     magasin = SessionStore(tmp_path, defs)
     assert magasin.find("20261107T100000Z")["silenced"] == [
-        {"request": "222401", "signal": "boost_mbar", "from": 35.0, "to": None},
-        {"request": "01000b", "signal": "map_kpa", "from": 40.0, "to": 52.5},
-        {"request": "010010", "signal": "maf", "from": 41.0, "to": None},
+        {"kind": "dropped", "request": "222401", "signal": "boost_mbar", "from": 35.0, "to": None},
+        {"kind": "paused", "request": "01000b", "signal": "map_kpa", "from": 40.0, "to": 52.5},
+        {"kind": "paused", "request": "010010", "signal": "maf", "from": 41.0, "to": None},
+        {"kind": "paused", "request": "01000b", "signal": "map_kpa", "from": 60.0, "to": None},
+        {"kind": "unsent", "request": None, "signal": None, "from": 70.0, "to": 78.5},
+        {"kind": "unsent", "request": None, "signal": None, "from": 80.0, "to": None},
     ]
     assert magasin.find("20261107T110000Z")["silenced"] == []
     recalcule = magasin.find("20261107T120000Z")

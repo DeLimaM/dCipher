@@ -21,7 +21,7 @@ from typing import Any
 from urllib.parse import quote
 
 from ..core.definitions import UNSEEN, Definitions
-from ..core.tripfile import POLL_PAUSED, POLL_RESUMED, SIGNAL_DROPPED
+from ..core.tripfile import POLL_PAUSED, POLL_RESUMED, POLL_SENT_AGAIN, POLL_UNSENT, SIGNAL_DROPPED
 from .analysis import compute_kpis, merge_totals, phase_runs, totals_from_json, totals_to_json, trip_totals
 from .distributions import (
     HISTOGRAMS,
@@ -125,22 +125,39 @@ def _polled_signal(db: sqlite3.Connection, detail: str) -> str | None:
     return row[0] if row else None
 
 
+UNSENT_MIN_S = 5.0  # a shorter run of requests the board could not send costs a few samples: not reported
+
+
 def silenced_requests(db: sqlite3.Connection, t0: float) -> list[dict[str, Any]]:
-    """The polled requests that had answered in this trip, then went silent: paused by the board until they answer
-    again (`poll_paused`, `to`: when they did, None if never), or removed for the rest of the trip after an answer
-    (`signal_dropped`). A request removed without ever answering is a PID the engine computer does not support: left
-    out. Times in seconds since `t0`."""
+    """The polling that worked in this trip, then went silent, one entry per episode, `from` and `to` in seconds since
+    `t0` (`to` None: until the end of the trip):
+    - `paused`: a request that had answered, paused by the board until it answers again;
+    - `dropped`: a request removed for the rest of the trip after it had answered. One removed without ever
+      answering is a PID the engine computer does not support: left out;
+    - `unsent`: the board's CAN driver refused every request for UNSENT_MIN_S or more (no `request`, no `signal`).
+    """
     found: list[dict[str, Any]] = []
     paused: dict[str, dict[str, Any]] = {}
+    unsent: dict[str, Any] | None = None
     rows = db.execute(
-        "SELECT ts, kind, detail FROM event WHERE kind IN (?, ?, ?) ORDER BY ts",
-        (SIGNAL_DROPPED, POLL_PAUSED, POLL_RESUMED),
+        "SELECT ts, kind, detail FROM event WHERE kind IN (?, ?, ?, ?, ?) ORDER BY ts",
+        (SIGNAL_DROPPED, POLL_PAUSED, POLL_RESUMED, POLL_UNSENT, POLL_SENT_AGAIN),
     ).fetchall()
     for ts, kind, detail in rows:
+        at = round(ts - t0, 1)
         request = (detail or "")[:6] if kind != SIGNAL_DROPPED else detail or ""
         if kind == POLL_RESUMED:
             if request in paused:
-                paused.pop(request)["to"] = round(ts - t0, 1)
+                paused.pop(request)["to"] = at
+            continue
+        if kind == POLL_UNSENT:
+            unsent = {"kind": "unsent", "request": None, "signal": None, "from": at, "to": None}
+            found.append(unsent)
+            continue
+        if kind == POLL_SENT_AGAIN:
+            if unsent is not None:
+                unsent["to"] = at
+                unsent = None
             continue
         signal = _polled_signal(db, request)
         if kind == SIGNAL_DROPPED:
@@ -150,11 +167,12 @@ def silenced_requests(db: sqlite3.Connection, t0: float) -> list[dict[str, Any]]
             )
             if not answered:
                 continue
-        entry = {"request": request, "signal": signal, "from": round(ts - t0, 1), "to": None}
+        entry = {"kind": kind.split("_")[1], "request": request, "signal": signal, "from": at, "to": None}
         found.append(entry)
         if kind == POLL_PAUSED:
             paused[request] = entry
-    return found
+    short = [e for e in found if e["kind"] == "unsent" and e["to"] is not None and e["to"] - e["from"] < UNSENT_MIN_S]
+    return [e for e in found if e not in short]
 
 
 def _trip_summary(db: sqlite3.Connection) -> dict[str, Any]:

@@ -209,14 +209,17 @@ function tripFacts(info) {
   if (!info.samples) return "no data";
   return info.kind === "trip" ? `${num(info.distance_km, 1)} km · ${duration(info.duration_s)}` : `stationary · ${duration(info.duration_s)}`;
 }
-/* The polled requests that had answered, then went silent in this trip (info.silenced), in one sentence; "" if none. */
+/* The polling that went silent in this trip (info.silenced, one entry per episode), in one sentence; "" if none. */
 function silencedText(info) {
   const lost = (info && info.silenced) || [];
   if (!lost.length) return "";
   const from = Math.min(...lost.map((s) => s.from));
   const until = lost.some((s) => s.to === null) ? "the end of the trip" : elapsed(Math.max(...lost.map((s) => s.to)));
-  const names = lost.map((s) => s.signal || s.request).join(", ");
-  return `${lost.length} polled signal${lost.length > 1 ? "s" : ""} went silent from ${elapsed(from)} to ${until}: ${names}`;
+  const names = [...new Set(lost.filter((s) => s.kind !== "unsent").map((s) => s.signal || s.request))];
+  const parts = [];
+  if (names.length) parts.push(`${names.length} polled signal${names.length > 1 ? "s" : ""} went silent (${names.join(", ")})`);
+  if (lost.some((s) => s.kind === "unsent")) parts.push("the board could not send its requests");
+  return `${parts.join("; ")}, from ${elapsed(from)} to ${until}`;
 }
 
 /* ---------- data ---------- */

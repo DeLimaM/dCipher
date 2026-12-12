@@ -93,11 +93,11 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
   same frame: records instead of the trip in time, the week and the trips cloud instead of the g-g diagram and
   driver actions ([all-trips.md](all-trips.md)).
 - **Diagnostics** (link icon, second click = back): samples, misses, refusals, error frames, definitions version (and
-  the `redecode` command if it changed), every raw signal in its original unit, events. A trip where polled requests
-  that had answered went silent (`silenced` of the trip, `silenced_requests` in `sessions.py`: paused by the board,
-  or removed after an answer by a board older than the pause) lists them in a table of its own, and carries a
-  "⚠ polling" mark, with the signals and the times in its tooltip, beside its name in the header and on its row of
-  the trip selector. The signals table sorts by a
+  the `redecode` command if it changed), every raw signal in its original unit, events. A trip where polling
+  that worked went silent (`silenced` of the trip, `silenced_requests` in `sessions.py`: a request that had answered
+  paused or removed by the board, or the board unable to send its requests for 5 s or more) lists the episodes in a
+  table of its own, and carries a "⚠ polling" mark, with the signals and the times in its tooltip, beside its name in
+  the header and on its row of the trip selector. The signals table sorts by a
   click on a column header (names A to Z first, figures largest first, a second click reverses; missing values stay
   last) and keeps the rows whose label, name, unit, source or status hold every word of the filter field (Esc clears
   it). Sort and filter carry over from one trip to the next.
