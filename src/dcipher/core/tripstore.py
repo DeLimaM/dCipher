@@ -75,11 +75,18 @@ BOOT_FIELDS = ("received", "boot", "uptime_ms", "reset", "crash", "sleep", "firm
 # Kept from each status that reports the internal RAM, in `status/heap.jsonl` (save_status): the board sends one every
 # 30 s during a connection, each low point is dated to within that. The CPU load since boot goes with it, and so do
 # the upload outcome (last error, upload and loss counters, sectors left to send as `unsent`) and the OTA state: the
-# next status would otherwise overwrite a failed upload that a second attempt recovered.
+# next status would otherwise overwrite a failed upload that a second attempt recovered. What the board did since its
+# boot goes with it too (frames, captures, polling counters, phase, boot reason): `device.json` only keeps the last
+# status, which the next wake-up overwrites.
 HEAP_FIELDS = (
     "received",
     "boot",
     "uptime_ms",
+    "reset",
+    "phase",
+    "frames",
+    "captures",
+    "poll",
     "state",
     "upload_done",
     "rssi",
