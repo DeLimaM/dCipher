@@ -30,13 +30,20 @@ typedef struct {
 
 /* TC_EV_TIME_ANCHOR: real time at this point of the capture, uint64 in ms since 1970, little-endian (tripfile.py).
  * TC_EV_ARCHIVE_GAP: at the head of a capture chunk that follows another one cut for lack of a buffer (tcarchive.h);
- * uint32, records lost in between. The board does not write 4 (tripfile.py still reads it). */
+ * uint32, records lost in between. The board does not write 4 (tripfile.py still reads it).
+ * Polling events (tc_poll_note_event): service, then identifier on two bytes, most significant first;
+ * TC_EV_POLL_RESUMED and TC_EV_POLL_SENT_AGAIN add a uint16, little-endian: requests left without an answer while the
+ * request was silent, requests the CAN driver refused in a row. */
 enum {
     TC_EV_RX_OVERRUN = 1,
     TC_EV_BUS_OFF = 2,
     TC_EV_SIGNAL_DROPPED = 3,
     TC_EV_TIME_ANCHOR = 5,
     TC_EV_ARCHIVE_GAP = 6,
+    TC_EV_POLL_PAUSED = 7,
+    TC_EV_POLL_RESUMED = 8,
+    TC_EV_POLL_UNSENT = 9,
+    TC_EV_POLL_SENT_AGAIN = 10,
 };
 
 size_t tc_encode_header(uint8_t *out, uint8_t mode, uint32_t boot_id, uint32_t session, uint64_t start_uptime_ms,
@@ -92,6 +99,8 @@ typedef struct {
 #define TC_POLL_MAX 48u
 #define TC_POLL_MIN_INTERVAL_MS 50u /* the board's floor, whatever the list says */
 #define TC_POLL_MAX_MISSES 5u
+#define TC_POLL_PAUSE_MS 10000u /* a paused request is asked again this often, or at its own period if longer */
+#define TC_POLL_UNSENT_HOLD_MS 500u /* nothing is asked for this long after the CAN driver refused a request */
 #define TC_POLL_MAX_OUT_OF_RANGE 3u
 #define TC_POLL_PLAN_MAX_TEXT 4096u
 #define TC_POLL_ETAG_SIZE 17u
@@ -125,23 +134,61 @@ bool tc_poll_plan_parse(const char *text, size_t len, tc_poll_plan_t *out);
 
 /* ------------------------------------------------------ polling ---- */
 
+/*
+ * A request left without an answer TC_POLL_MAX_MISSES times in a row:
+ * - it never answered since the last tc_poll_reset: removed until the next one (a PID the engine computer does not
+ *   support stays silent);
+ * - it had answered: paused. It is asked again every TC_POLL_PAUSE_MS, and goes back to its period at its next answer.
+ * A request the CAN driver refused did not reach the engine computer: it is not a silence, and it is scheduled again
+ * as after an answer.
+ */
 typedef struct {
     tc_poll_plan_t plan;
     uint64_t due[TC_POLL_MAX];
-    uint8_t misses[TC_POLL_MAX];
+    uint16_t misses[TC_POLL_MAX]; /* requests in a row without an answer */
     uint8_t out_of_range[TC_POLL_MAX];
+    bool answered[TC_POLL_MAX]; /* since the last tc_poll_reset */
+    bool paused[TC_POLL_MAX];
     bool dropped[TC_POLL_MAX];
     bool stopped; /* service refused as a whole (NRC 0x11): nothing more until the next trip */
     int outstanding;
     uint64_t sent_ms;
     uint64_t last_request_ms;
+    uint64_t hold_until_ms;
     bool any_request;
-    uint32_t requests, answers, timeouts, refused;
+    uint32_t unsent_run; /* requests refused by the CAN driver since the last one it took */
+    uint32_t requests, answers, timeouts, refused; /* requests: those the CAN driver took */
+    uint32_t unsent, pauses;
 } tc_poll_t;
+
+/* What a call changed for one request of the list, to be written into the capture (tc_poll_note_event). */
+typedef enum {
+    TC_POLL_NOTE_NONE = 0,
+    TC_POLL_NOTE_DROPPED,
+    TC_POLL_NOTE_PAUSED,
+    TC_POLL_NOTE_RESUMED,    /* count: requests left without an answer while it was silent */
+    TC_POLL_NOTE_UNSENT,     /* first request the CAN driver refused */
+    TC_POLL_NOTE_SENT_AGAIN, /* count: requests refused before this one went */
+} tc_poll_note_kind_t;
+
+typedef struct {
+    tc_poll_note_kind_t kind;
+    int index; /* in the list */
+    uint32_t count;
+} tc_poll_note_t;
+
+#define TC_POLL_NOTE_EVENT_MAX 5u
 
 /* The list is copied: the original can be replaced right away. Counters reset. */
 void tc_poll_init(tc_poll_t *p, const tc_poll_plan_t *plan);
+/* Another list: the counters go on, the state of each request starts over (tc_poll_reset must follow). */
+void tc_poll_set_plan(tc_poll_t *p, const tc_poll_plan_t *plan);
 void tc_poll_reset(tc_poll_t *p, uint64_t now_ms);
-/* Request to transmit now, if there is one; *dropped_index receives a dropped signal (-1 otherwise). */
-bool tc_poll_next(tc_poll_t *p, uint64_t now_ms, tc_frame_t *out, int *dropped_index);
-void tc_poll_response(tc_poll_t *p, const tc_frame_t *f, uint64_t now_ms, int *dropped_index);
+/* Request to transmit now, if there is one; the caller says what became of it with tc_poll_sent. `note` can be NULL. */
+bool tc_poll_next(tc_poll_t *p, uint64_t now_ms, tc_frame_t *out, tc_poll_note_t *note);
+/* After tc_poll_next returned a request: whether the CAN driver took it. */
+void tc_poll_sent(tc_poll_t *p, bool sent, uint64_t now_ms, tc_poll_note_t *note);
+void tc_poll_response(tc_poll_t *p, const tc_frame_t *f, uint64_t now_ms, tc_poll_note_t *note);
+/* Event of a note: its type in *type, its content in `payload` (TC_POLL_NOTE_EVENT_MAX bytes); length of the content,
+ * 0 when there is nothing to write. */
+uint8_t tc_poll_note_event(const tc_poll_t *p, const tc_poll_note_t *note, uint16_t *type, uint8_t *payload);

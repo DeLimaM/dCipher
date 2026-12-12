@@ -1002,10 +1002,10 @@ static tc_frame_t reply(const char *hex)
     return f;
 }
 
-static void answer(tc_poll_t *p, const char *hex, uint64_t now, int *dropped)
+static void answer(tc_poll_t *p, const char *hex, uint64_t now, tc_poll_note_t *note)
 {
     tc_frame_t f = reply(hex);
-    tc_poll_response(p, &f, now, dropped);
+    tc_poll_response(p, &f, now, note);
 }
 
 static void test_poll(void)
@@ -1014,11 +1014,11 @@ static void test_poll(void)
     CHECK(tc_poll_plan_parse(PLAN, strlen(PLAN), &plan));
     tc_poll_t p;
     tc_frame_t out;
-    int dropped;
+    tc_poll_note_t dropped;
     tc_poll_init(&p, &plan);
     plan.count = 0; /* the list is copied: the original can change */
     tc_poll_reset(&p, 0);
-    CHECK(tc_poll_next(&p, 0, &out, &dropped) && dropped == -1);
+    CHECK(tc_poll_next(&p, 0, &out, &dropped) && dropped.kind == TC_POLL_NOTE_NONE);
     CHECK(out.id == 0x7E0 && out.dlc == 8 && out.data[0] == 2 && out.data[1] == 0x01 && out.data[2] == 0x0C &&
           out.data[3] == 0x55 && out.data[7] == 0x55 && allowed(&out));
     CHECK(!tc_poll_next(&p, 10, &out, NULL)); /* one request at a time */
@@ -1048,12 +1048,12 @@ static void test_poll(void)
         } else if (out.data[1] == 0x22) {
             answer(&p, "05622806012C5555", now + 5, NULL);
         }
-        if (dropped >= 0) {
-            gave_up = dropped;
+        if (dropped.kind == TC_POLL_NOTE_DROPPED) {
+            gave_up = dropped.index;
         }
         now += 210;
     }
-    CHECK(gave_up == 2 && p.dropped[2] && p.timeouts == 5);
+    CHECK(gave_up == 2 && p.dropped[2] && p.timeouts == 5 && p.pauses == 0);
     /* "out of range" refusal three times: dropped; service refusal: everything stops */
     tc_poll_reset(&p, now);
     for (int k = 0; k < 3; k++) {
@@ -1066,13 +1066,163 @@ static void test_poll(void)
         answer(&p, "037F223155555555", now, &dropped);
         now += 1100;
     }
-    CHECK(dropped == 1 && p.dropped[1] && p.refused == 3);
+    CHECK(dropped.kind == TC_POLL_NOTE_DROPPED && dropped.index == 1 && p.dropped[1] && p.refused == 3);
     tc_poll_next(&p, now, &out, NULL);
     answer(&p, "037F011155555555", now, NULL);
     CHECK(p.stopped && !tc_poll_next(&p, now + 5000, &out, NULL));
     answer(&p, "1014490201555531", now, NULL); /* first frame of a long answer: ignored */
     tc_poll_reset(&p, now);
     CHECK(!p.stopped && !p.dropped[1] && tc_poll_next(&p, now, &out, NULL));
+}
+
+/* Asks until `ms`, one step per millisecond; `mute`: the engine computer answers nothing. Otherwise it answers every
+ * request 5 ms later, except PID 0x5E. Notes are counted by kind in `seen`, requests by index in `asked`. */
+typedef struct {
+    uint64_t now;
+    unsigned seen[TC_POLL_NOTE_SENT_AGAIN + 1];
+    unsigned asked[3];
+    tc_poll_note_t last;
+} poll_run_t;
+
+static void poll_note(poll_run_t *r, const tc_poll_note_t *note)
+{
+    r->seen[note->kind]++;
+    if (note->kind != TC_POLL_NOTE_NONE) {
+        r->last = *note;
+    }
+}
+
+static void poll_until(tc_poll_t *p, poll_run_t *r, uint64_t ms, bool mute)
+{
+    tc_frame_t out;
+    tc_poll_note_t note;
+    for (; r->now < ms; r->now++) {
+        if (p->outstanding >= 0 && !mute && r->now - p->sent_ms == 5 && p->outstanding != 2) {
+            answer(p, p->outstanding == 0 ? "04410C1A2B555555" : "05622806012C5555", r->now, &note);
+            poll_note(r, &note);
+        }
+        if (tc_poll_next(p, r->now, &out, &note)) {
+            r->asked[p->outstanding]++;
+            poll_note(r, &note);
+            tc_poll_sent(p, true, r->now, &note);
+        }
+        poll_note(r, &note);
+    }
+}
+
+static void test_poll_pause(void)
+{
+    /* Periods: 0x0C 500 ms, 0x2806 1 s, 0x5E 500 ms (never answers). Timeout 200 ms. */
+    tc_poll_plan_t plan;
+    CHECK(tc_poll_plan_parse(PLAN, strlen(PLAN), &plan));
+    tc_poll_t p;
+    poll_run_t r = {0};
+    tc_poll_init(&p, &plan);
+    tc_poll_reset(&p, 0);
+    poll_until(&p, &r, 10000, false);
+    CHECK(r.seen[TC_POLL_NOTE_DROPPED] == 1 && r.last.index == 2 && p.dropped[2]); /* never answered: removed */
+    CHECK(p.answered[0] && p.answered[1] && !p.answered[2] && p.pauses == 0);
+
+    /* The engine computer goes silent for 13 s: both requests that answered are paused, none is removed. */
+    memset(r.asked, 0, sizeof(r.asked));
+    poll_until(&p, &r, 23000, true);
+    CHECK(r.seen[TC_POLL_NOTE_PAUSED] == 2 && r.seen[TC_POLL_NOTE_DROPPED] == 1 && p.pauses == 2);
+    CHECK(p.paused[0] && p.paused[1] && !p.dropped[0] && !p.dropped[1]);
+    CHECK(r.asked[0] == 6 && r.asked[1] <= 6 && r.asked[2] == 0); /* 5 silences, then one request per 10 s */
+
+    /* It speaks again: each request goes back to its period at its first answer, within 10 s. */
+    memset(r.asked, 0, sizeof(r.asked));
+    poll_until(&p, &r, 33100, false);
+    CHECK(r.seen[TC_POLL_NOTE_RESUMED] == 2 && !p.paused[0] && !p.paused[1] && p.misses[0] == 0);
+    uint16_t type = 0;
+    uint8_t payload[TC_POLL_NOTE_EVENT_MAX];
+    CHECK(tc_poll_note_event(&p, &r.last, &type, payload) == 5 && type == TC_EV_POLL_RESUMED);
+    CHECK(payload[0] == plan.entries[r.last.index].service && r.last.count >= 6 && payload[3] == r.last.count);
+    unsigned before = r.asked[0];
+    poll_until(&p, &r, 35100, false);
+    CHECK(r.asked[0] - before == 4); /* its 500 ms period again */
+
+    /* A paused request with a period above 10 s waits for its period. */
+    CHECK(parse_with("req 22 2806 1000", "req 22 2806 30000", &plan));
+    tc_poll_set_plan(&p, &plan);
+    CHECK(p.pauses == 2 && p.answers > 0); /* another list: the counters go on */
+    tc_poll_reset(&p, r.now);
+    CHECK(!p.answered[0] && !p.paused[0]);
+    poll_until(&p, &r, r.now + 1000, false);
+    memset(r.asked, 0, sizeof(r.asked));
+    uint64_t silent_from = r.now;
+    poll_until(&p, &r, silent_from + 200000, true);
+    CHECK(p.paused[1] && r.asked[1] >= 6 && r.asked[1] <= 7); /* 5 silences 30 s apart, then every 30 s still */
+    CHECK(r.asked[0] >= 5 + 19 && r.asked[0] <= 5 + 20);
+
+    /* Silent for a very long time: the count of silences saturates, the pause is noted once. */
+    unsigned paused_notes = r.seen[TC_POLL_NOTE_PAUSED];
+    p.misses[0] = UINT16_MAX - 1;
+    poll_until(&p, &r, r.now + 30000, true);
+    CHECK(p.misses[0] == UINT16_MAX && r.seen[TC_POLL_NOTE_PAUSED] == paused_notes);
+    /* A refusal while paused leaves the request paused, at the long interval. */
+    tc_frame_t out;
+    while (!tc_poll_next(&p, r.now, &out, NULL) || p.outstanding != 0) {
+        r.now++;
+    }
+    tc_poll_sent(&p, true, r.now, NULL);
+    answer(&p, "037F012255555555", r.now + 5, NULL);
+    CHECK(p.paused[0] && p.due[0] == r.now + 5 + TC_POLL_PAUSE_MS);
+}
+
+static void test_poll_unsent(void)
+{
+    tc_poll_plan_t plan;
+    CHECK(tc_poll_plan_parse(PLAN, strlen(PLAN), &plan));
+    tc_poll_t p;
+    tc_frame_t out;
+    tc_poll_note_t note;
+    uint16_t type = 0;
+    uint8_t payload[TC_POLL_NOTE_EVENT_MAX];
+    tc_poll_init(&p, &plan);
+    tc_poll_reset(&p, 0);
+    tc_poll_sent(&p, false, 0, &note); /* nothing was asked: ignored */
+    CHECK(note.kind == TC_POLL_NOTE_NONE && tc_poll_note_event(&p, &note, &type, payload) == 0 && p.unsent == 0);
+
+    /* The CAN driver refuses every request for 3 s: no silence is counted, nothing is removed nor paused. */
+    unsigned unsent_notes = 0;
+    uint64_t now = 0;
+    for (; now < 3000; now++) {
+        if (tc_poll_next(&p, now, &out, &note)) {
+            CHECK(note.kind == TC_POLL_NOTE_NONE);
+            tc_poll_sent(&p, false, now, &note);
+            CHECK(p.outstanding == -1 && !tc_poll_next(&p, now + TC_POLL_UNSENT_HOLD_MS - 1, &out, NULL));
+            if (note.kind == TC_POLL_NOTE_UNSENT) {
+                unsent_notes++;
+                CHECK(tc_poll_note_event(&p, &note, &type, payload) == 3 && type == TC_EV_POLL_UNSENT &&
+                      payload[0] == 0x01 && payload[1] == 0x00 && payload[2] == 0x0C);
+            }
+        }
+    }
+    CHECK(unsent_notes == 1 && p.unsent == 6 && p.requests == 0 && p.timeouts == 0); /* one try per 500 ms */
+    CHECK(p.misses[0] == 0 && p.misses[1] == 0 && p.misses[2] == 0 && !p.dropped[2] && p.pauses == 0);
+
+    /* The driver takes requests again: noted once, with the number refused. */
+    CHECK(tc_poll_next(&p, now, &out, &note));
+    tc_poll_sent(&p, true, now, &note);
+    CHECK(note.kind == TC_POLL_NOTE_SENT_AGAIN && note.count == 6 && p.requests == 1 && p.outstanding >= 0);
+    CHECK(tc_poll_note_event(&p, &note, &type, payload) == 5 && type == TC_EV_POLL_SENT_AGAIN && payload[3] == 6 &&
+          payload[4] == 0);
+    note.count = 0x12345;
+    CHECK(tc_poll_note_event(&p, &note, &type, payload) == 5 && payload[3] == 0xFF && payload[4] == 0xFF);
+    answer(&p, p.outstanding == 0 ? "04410C1A2B555555" : "05622806012C5555", now + 5, &note);
+    CHECK(note.kind == TC_POLL_NOTE_NONE);
+    now += 60;
+    CHECK(tc_poll_next(&p, now, &out, &note));
+    tc_poll_sent(&p, true, now, &note);
+    CHECK(note.kind == TC_POLL_NOTE_NONE);
+
+    /* Events of the other notes. */
+    note = (tc_poll_note_t){.kind = TC_POLL_NOTE_DROPPED, .index = 1};
+    CHECK(tc_poll_note_event(&p, &note, &type, payload) == 3 && type == TC_EV_SIGNAL_DROPPED && payload[0] == 0x22 &&
+          payload[1] == 0x28 && payload[2] == 0x06);
+    note.kind = TC_POLL_NOTE_PAUSED;
+    CHECK(tc_poll_note_event(&p, &note, &type, payload) == 3 && type == TC_EV_POLL_PAUSED);
 }
 
 static void test_poll_plan_settings(void)
@@ -1133,6 +1283,8 @@ int main(void)
     test_time_anchor();
     test_plan_parse();
     test_poll();
+    test_poll_pause();
+    test_poll_unsent();
     test_poll_plan_settings();
     test_generated_tables();
     test_pick_network();

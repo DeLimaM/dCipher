@@ -326,7 +326,7 @@ static bool settings_restart_due(void)
 static void post_status(const char *progress)
 {
     /* In PSRAM: only this task touches them, never with the flash cache off. */
-    static EXT_RAM_BSS_ATTR char body[3776], archive[640], reset[256], ota[160], key[448], sleep[192], heap[256],
+    static EXT_RAM_BSS_ATTR char body[3840], archive[640], reset[256], ota[160], key[448], sleep[192], heap[256],
         cpu[512], ssid[TN_SSID_JSON_SIZE];
     archive_status_json(archive, sizeof(archive));
     if (reset_info_json(reset, sizeof(reset)) == 0) {
@@ -357,7 +357,7 @@ static void post_status(const char *progress)
                      ",\"uptime_ms\":%" PRIu64 ",\"mode\":\"%s\",\"phase\":\"%s\",\"frames\":%" PRIu32 ",\"captures\":%" PRIu32
                      ",\"rx_dropped\":%" PRIu32 ",\"bus_off\":%" PRIu32 ",\"poll\":{\"requests\":%" PRIu32
                      ",\"answers\":%" PRIu32 ",\"timeouts\":%" PRIu32 ",\"refused\":%" PRIu32
-                     "},\"archive_lost\":%" PRIu32 ",\"archive_uploads_ok\":%" PRIu32
+                     ",\"unsent\":%" PRIu32 ",\"pauses\":%" PRIu32 "},\"archive_lost\":%" PRIu32 ",\"archive_uploads_ok\":%" PRIu32
                      ",\"archive_uploads_failed\":%" PRIu32
                      "%s%s%s%s%s%s%s"
                      ",\"rssi\":%d,\"ssid\":%s,\"relay\":%u,\"time_known\":%s,\"last_error\":\"%s\"%s}",
@@ -365,7 +365,7 @@ static void post_status(const char *progress)
                      s_config_stored, am_boot_id,
                      am_now_ms(), am_cfg.poll ? "poll" : "listen", tst_name(machine_state()), am_stats.frames,
                      am_stats.captures, am_stats.rx_dropped, am_stats.bus_off, am_poll.requests, am_poll.answers,
-                     am_poll.timeouts, am_poll.refused, am_stats.archive_lost, am_stats.archive_ok, am_stats.archive_fail,
+                     am_poll.timeouts, am_poll.refused, am_poll.unsent, am_poll.pauses, am_stats.archive_lost, am_stats.archive_ok, am_stats.archive_fail,
                      archive, reset, ota, key, sleep, heap, cpu, rssi, ssid, (unsigned)board_tunnel_relay(),
                      atomic_load(&am_time_known) ? "true" : "false", am_stats.last_error, progress);
     board_http_t *c = client_for("/api/device", BOARD_HTTP_POST);

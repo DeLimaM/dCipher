@@ -54,9 +54,21 @@ so there is no restart loop, and the laptop asks again.
   status sent to the NAS says where the list in use comes from (`plan.source`): `nas` as soon as the NAS has served or
   confirmed it (304), `firmware` otherwise.
 - One request at a time, 50 ms apart at least, every frame passed through `slcan_tx_allowed`.
-- A PID silent 5 times in a row is removed (`TC_POLL_MAX_MISSES`), a DID out of range after 3 refusals;
-  `signal_dropped` event. Stops on bus-off, an error state or the service being refused (NRC 0x11) until the next
-  engine start; after a stop of more than 2 min, polling starts over.
+- A request silent 5 times in a row (`TC_POLL_MAX_MISSES`) that never answered since polling last started over is
+  removed, as a PID the engine computer does not support (`signal_dropped` event); so is a DID out of range after 3
+  refusals. One that had answered is paused instead (`poll_paused`): asked every 10 s (`TC_POLL_PAUSE_MS`, or at its
+  own period if longer), it goes back to its period at its first answer (`poll_resumed`, with the number of requests
+  left without an answer). While the engine computer is silent, every request waits for its answer in turn (200 ms):
+  with a dozen requests in the list, the pause of the fast ones comes 6 to 7 s into the silence. A request resumes at
+  most 10 s after the engine computer answers again.
+- A request the CAN driver refuses (no transmission slot within 20 ms) did not reach the engine computer: it is not
+  counted as a silence, and nothing is asked for 500 ms (`TC_POLL_UNSENT_HOLD_MS`). The first refusal of a row is
+  written into the capture (`poll_unsent`), then the first request that goes (`poll_sent_again`, with the number
+  refused). A request the driver took and then lost after its retransmissions is counted as a silence.
+- Stops on bus-off, an error state or the service being refused (NRC 0x11) until the next engine start; after a stop
+  of more than 2 min, polling starts over.
+- The status counts, since the boot: requests taken by the driver, answers, timeouts, negative responses, requests
+  refused by the driver (`unsent`) and pauses. A new list from the NAS keeps the counters.
 - The 7E0 requests sent by the board do not appear in captures (no self-reception); the 7E8
   responses do.
 

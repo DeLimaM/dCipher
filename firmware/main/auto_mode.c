@@ -148,11 +148,15 @@ static void record_event(logger_t *l, uint64_t t, uint16_t type, const void *pay
     }
 }
 
-static void record_dropped_signal(logger_t *l, uint64_t t, int index)
+/* A request removed, paused, resumed, refused by the CAN driver or sent again: dated in the capture. */
+static void record_poll_note(logger_t *l, uint64_t t, const tc_poll_note_t *note)
 {
-    const tc_poll_entry_t *e = &am_poll.plan.entries[index];
-    uint8_t p[3] = {e->service, (uint8_t)(e->ident >> 8), (uint8_t)e->ident};
-    record_event(l, t, TC_EV_SIGNAL_DROPPED, p, sizeof(p));
+    uint16_t type;
+    uint8_t payload[TC_POLL_NOTE_EVENT_MAX];
+    uint8_t len = tc_poll_note_event(&am_poll, note, &type, payload);
+    if (len > 0) {
+        record_event(l, t, type, payload, len);
+    }
 }
 
 static void capture_begin(logger_t *l, uint64_t t)
@@ -220,7 +224,7 @@ static void take_new_plan(logger_t *l, uint64_t t)
     if (!atomic_load(&am_plan_new) || am_poll.outstanding >= 0) {
         return;
     }
-    tc_poll_init(&am_poll, &am_plan_next);
+    tc_poll_set_plan(&am_poll, &am_plan_next); /* the status counters go on */
     atomic_store(&am_plan_new, false);
     tc_poll_reset(&am_poll, t);
     tc_capture_set_engine(&l->capture, &am_poll.plan.engine);
@@ -237,11 +241,9 @@ static void handle_frame(logger_t *l, const tc_frame_t *f, uint64_t t)
         tc_poll_reset(&am_poll, t);
     }
     if (am_cfg.poll) {
-        int dropped;
-        tc_poll_response(&am_poll, f, t, &dropped);
-        if (dropped >= 0) {
-            record_dropped_signal(l, t, dropped);
-        }
+        tc_poll_note_t note;
+        tc_poll_response(&am_poll, f, t, &note);
+        record_poll_note(l, t, &note);
     }
     record_frame(l, f, t);
 }
@@ -264,17 +266,18 @@ static void poll_step(logger_t *l, uint64_t t)
         return; /* errors on the bus: stay silent, keep listening */
     }
     tc_frame_t req;
-    int dropped;
-    if (tc_poll_next(&am_poll, t, &req, &dropped)) {
+    tc_poll_note_t note;
+    if (tc_poll_next(&am_poll, t, &req, &note)) {
+        record_poll_note(l, t, &note); /* the previous request, left without an answer */
         slcan_frame_t f = {.id = req.id, .dlc = req.dlc};
         memcpy(f.data, req.data, sizeof(f.data));
-        if (!board_can_transmit(&f)) {
+        bool sent = board_can_transmit(&f);
+        if (!sent) {
             am_note_error("request not sent");
         }
+        tc_poll_sent(&am_poll, sent, t, &note);
     }
-    if (dropped >= 0) {
-        record_dropped_signal(l, t, dropped);
-    }
+    record_poll_note(l, t, &note);
     board_can_retry_pending();
 }
 

@@ -99,6 +99,8 @@ typedef struct {
     size_t delivered; /* handed to the TWAI driver's reception callback */
     size_t missed;    /* on the bus while the controller was closed */
     size_t transmitted;
+    size_t refused;  /* transmissions the driver refused (sim_bus_tx_refuse) */
+    size_t answered; /* answers of the engine computer handed to the controller (sim_bus_ecu) */
 } sim_bus_stats_t;
 
 /* Replay file: records of 18 bytes, little-endian: t_ms u32, id u32, flags u8 (1: extended, 2: remote), dlc u8, data
@@ -110,9 +112,14 @@ sim_bus_stats_t sim_bus_stats(void);
 uint32_t sim_bus_last_ms(void);
 /* World time of the next frame on the bus, µs; UINT64_MAX if none is left. */
 uint64_t sim_bus_next_us(void);
-/* Transmissions accepted (sent at once, nobody answers) and written to `path`, one line each: world ms, identifier in
- * hex, data in hex. Without this call, a transmission aborts the run. */
+/* Transmissions accepted (sent at once) and written to `path`, one line each: world ms, identifier in hex, data in
+ * hex. Without this call or an engine computer, a transmission aborts the run. */
 void sim_bus_tx_log(const char *path);
+/* An engine computer on the bus: it answers each OBD 01 or UDS 22 request sent to 0x7E0 from 0x7E8, 5 ms later, in one
+ * frame, but OBD 01 `unsupported_pid`; over [mute_from_ms, mute_to_ms) of world time it answers nothing. */
+void sim_bus_ecu(uint64_t mute_from_ms, uint64_t mute_to_ms, uint8_t unsupported_pid);
+/* The driver refuses every transmission over [from_ms, to_ms) of world time. */
+void sim_bus_tx_refuse(uint64_t from_ms, uint64_t to_ms);
 /* Replay indices of the frames handed to the controller during this boot, as runs "first-last,first-last". */
 void sim_bus_delivered(char *out, size_t size);
 
