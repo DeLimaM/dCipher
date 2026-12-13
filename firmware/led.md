@@ -11,7 +11,7 @@ rhythm what the board is doing. The same state goes to the NAS as `phase`.
 | Green | everything is on the NAS (nothing waiting); also when no network is configured |
 | Magenta | data is waiting for the NAS |
 | Solid red | archive unavailable (neither microSD nor internal memory): nothing is recorded |
-| White, blinking at 1 Hz | downloading or installing a firmware image, until the restart |
+| White, blinking at 1 Hz | downloading or installing a firmware image, until the restart (a capture shows instead) |
 | Red flash every 2 s | data is waiting and the last connection to the NAS failed (network, tunnel or NAS) |
 
 | Rhythm (green, magenta) | The board… |
@@ -26,8 +26,9 @@ A trip without network: solid green or solid magenta during the capture, flashin
 magenta until one succeeds (the board retries at the next scan); its step is in `last_error`, in the status received by
 the NAS. Brightness 200 out of 255, as in wican-fw.
 
-Order, the first that applies: asleep (off), bridge, archive unavailable, update, sending, capture, failed connection,
-then the flash of an awake board. No yellow or cyan: pairs easily confused with green and white behind the diffuser.
+Order, the first that applies: asleep (off), bridge, archive unavailable, update outside a capture, sending, capture,
+failed connection, then the flash of an awake board. An image installed just before the ignition waits for the end
+of the trip to restart: the trip shows its capture colour meanwhile, then white until the restart. No yellow or cyan: pairs easily confused with green and white behind the diffuser.
 White only blinks, during an update. Blue and magenta look a little alike, but blue only appears when the laptop asked
 for the bridge.
 
