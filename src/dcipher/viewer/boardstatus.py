@@ -229,6 +229,18 @@ def _update_fact(status: dict[str, Any]) -> dict[str, Any] | None:
     return {"label": "Firmware update", "value": ", ".join(parts), "alert": rolled_back}
 
 
+def _poll_fact(poll: dict[str, Any]) -> dict[str, Any]:
+    """Polling since the board started: answers, silences, and what only happens on a fault (requests that had
+    answered put on pause, requests the CAN driver refused)."""
+    parts = [f"{_count(poll, 'answers')} of {_count(poll, 'requests')}", f"{_count(poll, 'timeouts')} timeouts"]
+    parts += [
+        f"{count} {label}"
+        for key, label in (("pauses", "paused"), ("unsent", "not sent"))
+        if (count := _count(poll, key))
+    ]
+    return {"label": "Poll answers", "value": ", ".join(parts)}
+
+
 def _facts(status: dict[str, Any], age: float | None) -> list[dict[str, Any]]:
     archive = _block(status, "archive")
     poll = _block(status, "poll")
@@ -250,10 +262,7 @@ def _facts(status: dict[str, Any], age: float | None) -> list[dict[str, Any]]:
         *([{"label": "Phase", "value": phase}] if isinstance(phase := status.get("phase"), str) and phase else []),
         _plan_fact(status),
         *([fact] if (fact := _config_fact(status)) else []),
-        {
-            "label": "Poll answers",
-            "value": f"{_count(poll, 'answers')} of {_count(poll, 'requests')}, {_count(poll, 'timeouts')} timeouts",
-        },
+        _poll_fact(poll),
     ]
     for (block, key), _, label in ALERTS:
         count = _count(_block(status, block), key)

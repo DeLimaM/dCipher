@@ -124,11 +124,13 @@ upload is no longer shown as in progress. The details also show the archive stor
 (NAS or firmware), and the reason for the last restart (`reset`, alert for a fault: crash, brownout, watchdog), with the
 cause and the call stack of a crash. Each new `boot` appends a line to `status/boots.jsonl` (`received`, `boot`,
 `uptime_ms`, `reset`, `crash`, `sleep`, `firmware`): the reason for a restart on the road stays readable after the
-next wake-up. Each status with `heap` appends a line to `status/heap.jsonl` (`received`, `boot`, `uptime_ms`, `state`,
-`upload_done`, `rssi`, `ssid`, `relay`, `heap`, `cpu`, `last_error`, `archive_uploads_ok`, `archive_uploads_failed`,
-`archive_lost`, `ota`, and `unsent` taken from `archive`): the internal RAM low points of every connection, dated to
-within 30 s, the upload progress to compare them with, the CPU load since boot, and the upload outcome, so that a
-failed upload recovered by a second attempt stays readable.
+next wake-up. Each status with `heap` appends a line to `status/heap.jsonl` (`received`, `boot`, `uptime_ms`, `reset`,
+`phase`, `frames`, `captures`, `poll`, `state`, `upload_done`, `rssi`, `ssid`, `relay`, `heap`, `cpu`, `last_error`,
+`archive_uploads_ok`, `archive_uploads_failed`, `archive_lost`, `ota`, and `unsent` taken from `archive`): the internal
+RAM low points of every connection, dated to within 30 s, the upload progress to compare them with, the CPU load since
+boot, the upload outcome, so that a failed upload recovered by a second attempt stays readable, and what the board did
+since its boot (frames, captures, polling counters, phase), so that a wake-up that recorded nothing stays readable
+after the next one.
 
 ## Listen-only fallback, access
 

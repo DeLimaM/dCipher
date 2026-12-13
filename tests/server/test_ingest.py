@@ -291,6 +291,11 @@ def test_chaque_releve_de_memoire_garde_dans_l_historique(serveur, tmp_path):
         "heap": heap,
         "cpu": {"capture": {"seconds": 300, "load_permille": [123, 31]}},
         "frames": 12,
+        "captures": 1,
+        "phase": "upload",
+        "reset": "sleep_scheduled",
+        "poll": {"requests": 40, "answers": 38, "timeouts": 2, "refused": 0},
+        "mode": "poll",
     }
     for etat in (envoi, {**envoi, "uptime_ms": 90000, "upload_done": 128}, {"boot": 7}, {"boot": 7, "heap": "x"}):
         assert call(serveur, "POST", "/api/device", json.dumps(etat).encode())[0] == 200
@@ -299,7 +304,10 @@ def test_chaque_releve_de_memoire_garde_dans_l_historique(serveur, tmp_path):
     assert lignes[0]["heap"] == heap and lignes[0]["relay"] == 8 and lignes[0]["state"] == "uploading"
     assert lignes[0]["ssid"] == "Martin’s iPhone"
     assert lignes[0]["cpu"] == envoi["cpu"]
-    assert "frames" not in lignes[0] and lignes[0]["received"]
+    # what the board did since its boot: a wake-up with no frame stays readable after the next status
+    assert (lignes[0]["frames"], lignes[0]["captures"], lignes[0]["phase"]) == (12, 1, "upload")
+    assert lignes[0]["reset"] == "sleep_scheduled" and lignes[0]["poll"] == envoi["poll"]
+    assert "mode" not in lignes[0] and lignes[0]["received"]
     assert "unsent" not in lignes[0] and "last_error" not in lignes[0]
 
 

@@ -18,13 +18,19 @@ HEADER = struct.Struct("<4sBBHIIQ16s")
 MODES = {0: "listen", 1: "poll"}
 EVENT_FLAG = 0x8000
 TIME_ANCHOR = "time_anchor"
+SIGNAL_DROPPED, POLL_PAUSED, POLL_RESUMED = "signal_dropped", "poll_paused", "poll_resumed"
+POLL_UNSENT, POLL_SENT_AGAIN = "poll_unsent", "poll_sent_again"
 EVENT_NAMES = {
     1: "rx_overrun",
     2: "bus_off",
-    3: "signal_dropped",
+    3: SIGNAL_DROPPED,
     4: "ring_overwrite",
     5: TIME_ANCHOR,
     6: "archive_gap",  # whole-bus archive: records lost before this chunk (core/archive.py)
+    7: POLL_PAUSED,  # a polled request that had answered went silent: asked at a long interval until it answers
+    8: POLL_RESUMED,
+    9: POLL_UNSENT,  # the board's CAN driver refused a request: the engine computer did not receive it
+    10: POLL_SENT_AGAIN,
 }
 MIN_ANCHOR_MS = 1_577_836_800_000  # 2020: below that, the board did not have a valid time yet
 ANCHOR_BYTES = 8

@@ -361,6 +361,13 @@ The varint holds 7 bits per byte, most significant bit set to 1 if more bytes fo
 | 4 | `ring_overwrite` | sectors overwritten (read, no longer written by the board) |
 | 5 | `time_anchor` | u64, ms since 1970 |
 | 6 | `archive_gap` | u32, records lost for lack of buffer, at the head of a capture chunk |
+| 7 | `poll_paused` | service, identifier: a request that had answered left 5 requests in a row without an answer |
+| 8 | `poll_resumed` | service, identifier, u16: it answered again, after that many requests without an answer |
+| 9 | `poll_unsent` | service, identifier: the board's CAN driver refused the request, the first of a row |
+| 10 | `poll_sent_again` | service, identifier, u16: the driver took this request, after refusing that many |
+
+In the polling events the identifier takes two bytes, most significant first (a PID: `00`, then the PID); the u16
+are little-endian. A reader that does not know a type keeps it as `event_<type>`.
 
 A power cut can truncate the last record. What precedes it stays readable and the capture is marked truncated.
 
@@ -425,7 +432,7 @@ source address (`--allow-from`, 403), method (405 with `Allow`), route (404), to
 |---|---|---|---|
 | `GET /api/health` | no | | `ok`, `build`, `now_ms`, `clock_offset_s` |
 | `PUT /api/archive` | board | whole-bus archive: `card`, `first`, `count`, `sha256`, `boot` and `uptime_ms` (optional, for dating), `count` raw 4 KiB sectors, 1 MiB at most | `sha256`, `next` (next expected sector), `stored`, `duplicate`, `gaps`; 422: sector refused |
-| `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash, `sleep_scheduled` after the wake-up every 6 h asleep; `phase`: what the board is doing, the state of its state machine (`tst_name`, `tripstate.c`), not to be confused with the upload's `state`; `sleep`: report of the sleep the board woke from, `reason` 1 voltage, 2 bus, 3 scheduled; `config`: etags of the settings `applied` and `stored`; `heap`: internal RAM, see below; `cpu`: CPU load, see below; `ssid`: name of the network of the connection, known Wi-Fi and hotspot alike; `key`: the MediaNav key, see below); new `boot`: line appended to `status/boots.jsonl`; `heap`: line appended to `status/heap.jsonl` | `ok` |
+| `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash, `sleep_scheduled` after the wake-up every 6 h asleep; `phase`: what the board is doing, the state of its state machine (`tst_name`, `tripstate.c`), not to be confused with the upload's `state`; `sleep`: report of the sleep the board woke from, `reason` 1 voltage, 2 bus, 3 scheduled; `config`: etags of the settings `applied` and `stored`; `poll`: requests the CAN driver took, `answers`, `timeouts`, `refused` (negative responses), `unsent` (requests the driver refused), `pauses` (requests that had answered put on pause), since the boot; `heap`: internal RAM, see below; `cpu`: CPU load, see below; `ssid`: name of the network of the connection, known Wi-Fi and hotspot alike; `key`: the MediaNav key, see below); new `boot`: line appended to `status/boots.jsonl`; `heap`: line appended to `status/heap.jsonl` | `ok` |
 | `GET /api/sessions` | laptop | | `files`: name, size, date |
 | `GET /api/poll` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the list held | polling list, `ETag` header; 304: unchanged; 400: unknown format; 503: list refused by the NAS |
 | `GET /api/decode` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the table held | decoding table of the MediaNav dashboard, `ETag` header; 304: unchanged; 400: unknown format; 503: table refused by the NAS |

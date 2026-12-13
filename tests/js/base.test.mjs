@@ -37,6 +37,23 @@ test("elapsed and duration", () => {
   assert.equal(duration(null), "–");
 });
 
+test("silencedText: the polling that went silent in a trip, in one sentence", () => {
+  const silencedText = run("silencedText");
+  assert.equal(silencedText(null), "");
+  assert.equal(silencedText({}), "");
+  assert.equal(silencedText({ silenced: [] }), "");
+  const paused = { kind: "paused", request: "01000b", signal: "map_kpa", from: 40, to: 52.5 };
+  assert.equal(silencedText({ silenced: [paused] }), "1 polled signal went silent (map_kpa), from 00:40 to 00:52");
+  const dropped = { kind: "dropped", request: "222401", signal: null, from: 35, to: null };
+  const again = { ...paused, from: 60, to: 75 }; // the same signal twice: named once
+  assert.equal(silencedText({ silenced: [paused, dropped, again] }),
+    "2 polled signals went silent (map_kpa, 222401), from 00:35 to the end of the trip");
+  const unsent = { kind: "unsent", request: null, signal: null, from: 70, to: 78.5 };
+  assert.equal(silencedText({ silenced: [unsent] }), "the board could not send its requests, from 01:10 to 01:18");
+  assert.equal(silencedText({ silenced: [paused, unsent] }),
+    "1 polled signal went silent (map_kpa); the board could not send its requests, from 00:40 to 01:18");
+});
+
 test("indexAt: last sample at or before t", () => {
   const indexAt = run("indexAt");
   assert.equal(indexAt([0, 1, 2, 3], 2.5), 2);

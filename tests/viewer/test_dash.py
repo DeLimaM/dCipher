@@ -403,6 +403,45 @@ def test_resume_de_trajet_dans_la_liste(tmp_path, defs):
     assert vide["kind"] == "empty" and vide["eco"] is None and vide["coolant_start"] is None
 
 
+def test_questions_qui_repondaient_puis_se_sont_tues(tmp_path, defs):
+    """A trip lists the polled requests that had answered and then went silent: paused by the board, or removed after
+    an answer by an older board. One that never answered is not listed."""
+    boost = [(float(t), "boost_mbar", 1500.0) for t in range(0, 30)]
+    events = [
+        (3.0, "signal_dropped", "01005e"),  # never answered: a PID the engine computer does not support
+        (35.0, "signal_dropped", "222401"),  # boost_mbar, after 30 s of answers
+        (36.0, "signal_dropped", "unknown"),
+        (40.0, "poll_paused", "01000b"),
+        (41.0, "poll_paused", "010010"),
+        (52.5, "poll_resumed", "01000b0700"),
+        (53.0, "poll_resumed", "0100040500"),  # was not paused in this trip: ignored
+        (55.0, "poll_unsent", "010010"),  # the board could not send for 2 s: too short to report
+        (57.0, "poll_sent_again", "0100100400"),
+        (58.0, "poll_sent_again", "0100100400"),  # without a refusal before it: ignored
+        (60.0, "poll_paused", "01000b"),  # the same request, a second time
+        (70.0, "poll_unsent", "222401"),
+        (78.5, "poll_sent_again", "2224021100"),
+        (80.0, "poll_unsent", "222401"),  # never sent again
+    ]
+    session(tmp_path / "20261107T100000Z.sqlite", defs, boost, events=events)
+    session(tmp_path / "20261107T110000Z.sqlite", defs, boost)
+    # the laptop's poller names the signal; a recomputation has no polling events, the original session has them
+    session(tmp_path / "20261107T120000Z.sqlite", defs, boost, events=[(31.0, "signal_dropped", "boost_mbar")])
+    session(tmp_path / "20261107T120000Z.redecode.sqlite", defs, boost)
+    magasin = SessionStore(tmp_path, defs)
+    assert magasin.find("20261107T100000Z")["silenced"] == [
+        {"kind": "dropped", "request": "222401", "signal": "boost_mbar", "from": 35.0, "to": None},
+        {"kind": "paused", "request": "01000b", "signal": "map_kpa", "from": 40.0, "to": 52.5},
+        {"kind": "paused", "request": "010010", "signal": "maf", "from": 41.0, "to": None},
+        {"kind": "paused", "request": "01000b", "signal": "map_kpa", "from": 60.0, "to": None},
+        {"kind": "unsent", "request": None, "signal": None, "from": 70.0, "to": 78.5},
+        {"kind": "unsent", "request": None, "signal": None, "from": 80.0, "to": None},
+    ]
+    assert magasin.find("20261107T110000Z")["silenced"] == []
+    recalcule = magasin.find("20261107T120000Z")
+    assert recalcule["redecoded"] and [s["signal"] for s in recalcule["silenced"]] == ["boost_mbar"]
+
+
 def test_resume_de_trajet_tire_du_compteur_avant_la_quantite_injectee(tmp_path, defs):
     route = [(float(t), "speed_can", 72.0) for t in range(0, 61)]
     route += [(float(t), "fuel_inj_lh", 7.2) for t in range(0, 61)]

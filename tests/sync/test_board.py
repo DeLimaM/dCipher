@@ -103,6 +103,9 @@ def test_tout_est_envoye():
     assert valeurs["Poll list"] == "2026-11-11.1 (from the NAS)" and valeurs["Poll answers"] == "38 of 40, 2 timeouts"
     assert valeurs["Firmware"] == "auto-20-wican" and valeurs["Last error"] == "none"
     assert not any(f.get("alert") for f in resume["facts"])
+    # what only happens on a fault: requests that had answered put on pause, requests the CAN driver refused
+    fautes = summarize(etat(poll={"requests": 40, "answers": 30, "timeouts": 10, "unsent": 4, "pauses": 6}), NOW)
+    assert faits(fautes)["Poll answers"]["value"] == "30 of 40, 10 timeouts, 6 paused, 4 not sent"
 
 
 def test_liste_d_interrogation_de_secours():

@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import quote
 
 from ..core.definitions import UNSEEN, Definitions
+from ..core.tripfile import POLL_PAUSED, POLL_RESUMED, POLL_SENT_AGAIN, POLL_UNSENT, SIGNAL_DROPPED
 from .analysis import compute_kpis, merge_totals, phase_runs, totals_from_json, totals_to_json, trip_totals
 from .distributions import (
     HISTOGRAMS,
@@ -113,6 +114,67 @@ def _integral(db: sqlite3.Connection, signal: str) -> tuple[float | None, float 
     ).fetchone()
 
 
+def _polled_signal(db: sqlite3.Connection, detail: str) -> str | None:
+    """Name of the polled signal a polling event is about. The board writes the request (service, then identifier on
+    two bytes, in hex), the laptop's poller the signal's name."""
+    row = db.execute("SELECT name FROM signal WHERE name = ?", (detail,)).fetchone()
+    if row is None and len(detail) >= 6:
+        service, ident = detail[:2].upper(), detail[2:6].upper()
+        source = f"{service}:{ident[2:] if service == '01' else ident}"  # as SessionDb writes it
+        row = db.execute("SELECT name FROM signal WHERE source = ?", (source,)).fetchone()
+    return row[0] if row else None
+
+
+UNSENT_MIN_S = 5.0  # a shorter run of requests the board could not send costs a few samples: not reported
+
+
+def silenced_requests(db: sqlite3.Connection, t0: float) -> list[dict[str, Any]]:
+    """The polling that worked in this trip, then went silent, one entry per episode, `from` and `to` in seconds since
+    `t0` (`to` None: until the end of the trip):
+    - `paused`: a request that had answered, paused by the board until it answers again;
+    - `dropped`: a request removed for the rest of the trip after it had answered. One removed without ever
+      answering is a PID the engine computer does not support: left out;
+    - `unsent`: the board's CAN driver refused every request for UNSENT_MIN_S or more (no `request`, no `signal`).
+    """
+    found: list[dict[str, Any]] = []
+    paused: dict[str, dict[str, Any]] = {}
+    unsent: dict[str, Any] | None = None
+    rows = db.execute(
+        "SELECT ts, kind, detail FROM event WHERE kind IN (?, ?, ?, ?, ?) ORDER BY ts",
+        (SIGNAL_DROPPED, POLL_PAUSED, POLL_RESUMED, POLL_UNSENT, POLL_SENT_AGAIN),
+    ).fetchall()
+    for ts, kind, detail in rows:
+        at = round(ts - t0, 1)
+        request = (detail or "")[:6] if kind != SIGNAL_DROPPED else detail or ""
+        if kind == POLL_RESUMED:
+            if request in paused:
+                paused.pop(request)["to"] = at
+            continue
+        if kind == POLL_UNSENT:
+            unsent = {"kind": "unsent", "request": None, "signal": None, "from": at, "to": None}
+            found.append(unsent)
+            continue
+        if kind == POLL_SENT_AGAIN:
+            if unsent is not None:
+                unsent["to"] = at
+                unsent = None
+            continue
+        signal = _polled_signal(db, request)
+        if kind == SIGNAL_DROPPED:
+            answered = (
+                signal is not None
+                and db.execute("SELECT 1 FROM sample WHERE signal = ? AND ts < ? LIMIT 1", (signal, ts)).fetchone()
+            )
+            if not answered:
+                continue
+        entry = {"kind": kind.split("_")[1], "request": request, "signal": signal, "from": at, "to": None}
+        found.append(entry)
+        if kind == POLL_PAUSED:
+            paused[request] = entry
+    short = [e for e in found if e["kind"] == "unsent" and e["to"] is not None and e["to"] - e["from"] < UNSENT_MIN_S]
+    return [e for e in found if e not in short]
+
+
 def _trip_summary(db: sqlite3.Connection) -> dict[str, Any]:
     """What is needed to recognise a trip in a long list, without loading its measures."""
     distance, top_speed = _integral(db, "speed_can")
@@ -192,6 +254,10 @@ class SessionStore:
                 events = db.execute("SELECT COUNT(*) FROM event").fetchone()[0]
                 summary = _trip_summary(db)
                 seen = self._seen(db)
+            # Polling events are only in the original session, not in a recomputation.
+            original = path.with_name(f"{path.name.split('.', 1)[0]}.sqlite")
+            with open_readonly(original if original.exists() else path) as db:
+                silenced = silenced_requests(db, first if first is not None else 0.0)
         except sqlite3.Error:
             return None
         if row is None:
@@ -217,6 +283,7 @@ class SessionStore:
             **summary,
             "kind": "trip" if summary["distance_km"] >= TRIP_MIN_KM else "stopped" if samples else "empty",
             "seen": seen,
+            "silenced": silenced,
         }
         info["duration_s"] = max((info["t1"] or 0) - (info["t0"] or 0), 0)
         if not info["live"]:

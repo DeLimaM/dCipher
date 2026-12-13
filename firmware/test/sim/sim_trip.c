@@ -14,7 +14,7 @@
  * Usage: sim_trip --replay FILE --state DIR [--out DIR] [--sd FILE] [--sd-mb N] [--sd-fail AT_S] [--flash FILE]
  *                 [--time-ms UNIX_MS]
  *                 [--version V] [--power-cut AT_S:OFF_S] [--battery AT_S:MV]... [--stall TASK:FROM_S:TO_S] [--tx-log FILE]
- *                 [--end AT_S] [--poll]
+ *                 [--end AT_S] [--poll] [--ecu MUTE_FROM_S:MUTE_TO_S:PID] [--tx-refuse FROM_S:TO_S]
  *                 [--head-unit ON_S:OFF_S [--reads FILE] | --laptop IN_S:OUT_S[:WVALUE] [--serial FILE] [--slcan AT_S:LINE]...]
  *                 [--nas URL --token TOKEN [--net SSID:PASS]... [--wifi SSID:PASS:RSSI:FROM_S:TO_S]...
  *                  [--nas-down FROM_S:TO_S]... [--cut NTH:BYTES] [--rate BYTES_PER_S] [--clock FILE]]
@@ -34,6 +34,9 @@
  * --battery AT_S:MV: the battery's voltage from AT_S on (12.6 V before the first step); repeated, in time order.
  * --tx-log FILE: frames the board transmits are accepted and kept there (sim_bus.c); without it, a transmission aborts.
  * --poll: with --nas, the board is provisioned to poll the engine computer during captures (POLL=1).
+ * --ecu MUTE_FROM_S:MUTE_TO_S:PID: an engine computer answers the board's requests (sim_bus_ecu), but over that
+ * window ("0:0": it always answers) and but OBD 01 PID (hex), which it does not support. --tx-refuse FROM_S:TO_S: the
+ * CAN driver refuses transmissions over that window.
  * --end AT_S: the board sleeps on until then (scheduled wake-ups included), instead of the run ending as soon as
  * nothing outside the board can wake it.
  *
@@ -67,7 +70,7 @@
 
 typedef struct {
     const char *replay, *out, *sd, *flash, *nas, *token, *clock, *state, *version, *power_cut;
-    const char *head_unit, *reads, *laptop, *serial, *stall, *tx_log, *sd_fail, *end;
+    const char *head_unit, *reads, *laptop, *serial, *stall, *tx_log, *sd_fail, *end, *ecu, *tx_refuse;
     const char *slcan[MAX_REPEAT], *battery[MAX_REPEAT];
     size_t nslcan, nbattery;
     uint32_t sd_mb;
@@ -109,6 +112,10 @@ static args_t parse_args(int argc, char **argv)
             a.replay = v;
         } else if (strcmp(k, "--out") == 0) {
             a.out = v;
+        } else if (strcmp(k, "--ecu") == 0) {
+            a.ecu = v;
+        } else if (strcmp(k, "--tx-refuse") == 0) {
+            a.tx_refuse = v;
         } else if (strcmp(k, "--sd") == 0) {
             a.sd = v;
         } else if (strcmp(k, "--sd-fail") == 0) {
@@ -284,6 +291,21 @@ static void world(const args_t *a)
     if (a->tx_log != NULL) {
         sim_bus_tx_log(a->tx_log);
     }
+    if (a->ecu != NULL) {
+        char from[24], to[24];
+        unsigned pid;
+        if (sscanf(a->ecu, "%23[^:]:%23[^:]:%x", from, to, &pid) != 3 || pid > 0xFF) {
+            sim_fail("--ecu %s: MUTE_FROM_S:MUTE_TO_S:PID expected", a->ecu);
+        }
+        sim_bus_ecu(seconds_ms(from), seconds_ms(to), (uint8_t)pid);
+    }
+    if (a->tx_refuse != NULL) {
+        char from[24], to[24];
+        if (sscanf(a->tx_refuse, "%23[^:]:%23s", from, to) != 2) {
+            sim_fail("--tx-refuse %s: FROM_S:TO_S expected", a->tx_refuse);
+        }
+        sim_bus_tx_refuse(seconds_ms(from), seconds_ms(to));
+    }
     if (a->power_cut != NULL) {
         char at[24], off[24];
         if (sscanf(a->power_cut, "%23[^:]:%23s", at, off) != 2) {
@@ -383,10 +405,10 @@ static void report(const char *end)
     printf(" usb_key=%d bridge=%d key_packets=%" PRIu32 " key_lost_packets=%" PRIu32 " key_queue_full=%" PRIu32
            " key_frames=%" PRIu32 " key_records=%" PRIu32 " key_in_use=%d mounts=%" PRIu32 " disconnects=%" PRIu32
            " head_unit_reads=%" PRIu32 " vendor_acked=%" PRIu32 " vendor_stalled=%" PRIu32 " serial_in=%" PRIu32
-           " serial_out=%" PRIu32 " transmitted=%zu first_scan_ms=%" PRIu64 " first_request_ms=%" PRIu64 " woken_by=%s battery_mv=%" PRIu32 "\n",
+           " serial_out=%" PRIu32 " transmitted=%zu tx_refused=%zu ecu_answers=%zu first_scan_ms=%" PRIu64 " first_request_ms=%" PRIu64 " woken_by=%s battery_mv=%" PRIu32 "\n",
            fakes.usb_key, fakes.usb_bridge, link.packets, link.lost_packets, link.queue_full, values.frames,
            values.records, medianav_key_in_use(), usb.mounts, usb.disconnects, usb.head_unit_reads, usb.vendor_acked,
-           usb.vendor_stalled, usb.serial_in, usb.serial_out, bus.transmitted, net.first_scan_ms, net.first_request_ms,
+           usb.vendor_stalled, usb.serial_in, usb.serial_out, bus.transmitted, bus.refused, bus.answered, net.first_scan_ms, net.first_request_ms,
            wake_name(sleep_mode_wake()),
            sim_battery_mv());
     if (last) {

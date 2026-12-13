@@ -352,9 +352,8 @@ bool tc_poll_plan_parse(const char *text, size_t len, tc_poll_plan_t *out)
 
 /* ----------------------------------------------------------- polling ---- */
 
-void tc_poll_init(tc_poll_t *p, const tc_poll_plan_t *plan)
+void tc_poll_set_plan(tc_poll_t *p, const tc_poll_plan_t *plan)
 {
-    memset(p, 0, sizeof(*p));
     p->plan = *plan;
     if (p->plan.count > TC_POLL_MAX) {
         p->plan.count = TC_POLL_MAX;
@@ -365,51 +364,84 @@ void tc_poll_init(tc_poll_t *p, const tc_poll_plan_t *plan)
     p->outstanding = -1;
 }
 
+void tc_poll_init(tc_poll_t *p, const tc_poll_plan_t *plan)
+{
+    memset(p, 0, sizeof(*p));
+    tc_poll_set_plan(p, plan);
+}
+
 void tc_poll_reset(tc_poll_t *p, uint64_t now_ms)
 {
     for (size_t i = 0; i < p->plan.count; i++) {
         p->due[i] = now_ms;
         p->misses[i] = 0;
         p->out_of_range[i] = 0;
+        p->answered[i] = false;
+        p->paused[i] = false;
         p->dropped[i] = false;
     }
     p->stopped = false;
     p->outstanding = -1;
     p->any_request = false;
+    p->hold_until_ms = 0;
+}
+
+static void set_note(tc_poll_note_t *note, tc_poll_note_kind_t kind, int index, uint32_t count)
+{
+    if (note != NULL) {
+        *note = (tc_poll_note_t){.kind = kind, .index = index, .count = count};
+    }
 }
 
 static void schedule(tc_poll_t *p, int i, uint64_t now_ms)
 {
-    uint64_t next = p->due[i] + p->plan.entries[i].period_ms;
+    uint32_t period = p->plan.entries[i].period_ms;
+    if (p->paused[i]) {
+        p->due[i] = now_ms + (period > TC_POLL_PAUSE_MS ? period : TC_POLL_PAUSE_MS);
+        return;
+    }
+    uint64_t next = p->due[i] + period;
     p->due[i] = next > now_ms ? next : now_ms; /* no burst to catch up after a delay */
 }
 
-static void drop(tc_poll_t *p, int i, int *dropped_index)
+static void drop(tc_poll_t *p, int i, tc_poll_note_t *note)
 {
     p->dropped[i] = true;
-    if (dropped_index != NULL) {
-        *dropped_index = i;
-    }
+    set_note(note, TC_POLL_NOTE_DROPPED, i, 0);
 }
 
-bool tc_poll_next(tc_poll_t *p, uint64_t now_ms, tc_frame_t *out, int *dropped_index)
+/* The request sent got no answer in time. */
+static void missed(tc_poll_t *p, int i, uint64_t now_ms, tc_poll_note_t *note)
 {
-    if (dropped_index != NULL) {
-        *dropped_index = -1;
+    if (p->misses[i] < UINT16_MAX) {
+        p->misses[i]++;
     }
+    if (!p->paused[i] && p->misses[i] >= TC_POLL_MAX_MISSES) {
+        if (!p->answered[i]) {
+            drop(p, i, note); /* an unsupported PID stays silent */
+            return;
+        }
+        p->paused[i] = true;
+        p->pauses++;
+        set_note(note, TC_POLL_NOTE_PAUSED, i, 0);
+    }
+    schedule(p, i, now_ms);
+}
+
+bool tc_poll_next(tc_poll_t *p, uint64_t now_ms, tc_frame_t *out, tc_poll_note_t *note)
+{
+    set_note(note, TC_POLL_NOTE_NONE, -1, 0);
     if (p->outstanding >= 0) {
         if (now_ms - p->sent_ms < p->plan.timeout_ms) {
             return false;
         }
-        int i = p->outstanding; /* no answer: an unsupported PID stays silent too */
+        int i = p->outstanding;
         p->outstanding = -1;
         p->timeouts++;
-        if (++p->misses[i] >= TC_POLL_MAX_MISSES) {
-            drop(p, i, dropped_index);
-        }
-        schedule(p, i, now_ms);
+        missed(p, i, now_ms, note);
     }
-    if (p->stopped || (p->any_request && now_ms - p->last_request_ms < p->plan.min_interval_ms)) {
+    if (p->stopped || now_ms < p->hold_until_ms ||
+        (p->any_request && now_ms - p->last_request_ms < p->plan.min_interval_ms)) {
         return false;
     }
     int best = -1;
@@ -449,11 +481,34 @@ bool tc_poll_next(tc_poll_t *p, uint64_t now_ms, tc_frame_t *out, int *dropped_i
     return true;
 }
 
-void tc_poll_response(tc_poll_t *p, const tc_frame_t *f, uint64_t now_ms, int *dropped_index)
+void tc_poll_sent(tc_poll_t *p, bool sent, uint64_t now_ms, tc_poll_note_t *note)
 {
-    if (dropped_index != NULL) {
-        *dropped_index = -1;
+    set_note(note, TC_POLL_NOTE_NONE, -1, 0);
+    int i = p->outstanding;
+    if (i < 0) {
+        return;
     }
+    if (sent) {
+        if (p->unsent_run > 0) {
+            set_note(note, TC_POLL_NOTE_SENT_AGAIN, i, p->unsent_run);
+            p->unsent_run = 0;
+        }
+        return;
+    }
+    /* The engine computer received nothing: no silence counted. */
+    p->outstanding = -1;
+    p->requests--;
+    p->unsent++;
+    if (p->unsent_run++ == 0) {
+        set_note(note, TC_POLL_NOTE_UNSENT, i, 0);
+    }
+    p->hold_until_ms = now_ms + TC_POLL_UNSENT_HOLD_MS; /* the driver waits for a free slot: not at every request */
+    schedule(p, i, now_ms);
+}
+
+void tc_poll_response(tc_poll_t *p, const tc_frame_t *f, uint64_t now_ms, tc_poll_note_t *note)
+{
+    set_note(note, TC_POLL_NOTE_NONE, -1, 0);
     int i = p->outstanding;
     if (f->id != p->plan.rx_id || i < 0 || f->dlc < 3 || (f->data[0] >> 4) != 0) {
         return; /* single frame only: no answer in the list needs more */
@@ -469,6 +524,12 @@ void tc_poll_response(tc_poll_t *p, const tc_frame_t *f, uint64_t now_ms, int *d
     p->outstanding = -1;
     if (positive) {
         p->answers++;
+        p->answered[i] = true;
+        if (p->paused[i]) {
+            p->paused[i] = false;
+            p->due[i] = now_ms; /* back to its period from this answer */
+            set_note(note, TC_POLL_NOTE_RESUMED, i, p->misses[i]);
+        }
         p->misses[i] = 0;
     } else {
         p->refused++;
@@ -476,8 +537,32 @@ void tc_poll_response(tc_poll_t *p, const tc_frame_t *f, uint64_t now_ms, int *d
         if (nrc == 0x11) {
             p->stopped = true; /* service refused: seen when the ignition is turned off */
         } else if (nrc == 0x31 && ++p->out_of_range[i] >= TC_POLL_MAX_OUT_OF_RANGE) {
-            drop(p, i, dropped_index);
+            drop(p, i, note);
         }
     }
     schedule(p, i, now_ms);
+}
+
+uint8_t tc_poll_note_event(const tc_poll_t *p, const tc_poll_note_t *note, uint16_t *type, uint8_t *payload)
+{
+    static const uint16_t TYPES[] = {
+        [TC_POLL_NOTE_DROPPED] = TC_EV_SIGNAL_DROPPED, [TC_POLL_NOTE_PAUSED] = TC_EV_POLL_PAUSED,
+        [TC_POLL_NOTE_RESUMED] = TC_EV_POLL_RESUMED,   [TC_POLL_NOTE_UNSENT] = TC_EV_POLL_UNSENT,
+        [TC_POLL_NOTE_SENT_AGAIN] = TC_EV_POLL_SENT_AGAIN,
+    };
+    if (note->kind == TC_POLL_NOTE_NONE) {
+        return 0;
+    }
+    const tc_poll_entry_t *e = &p->plan.entries[note->index];
+    *type = TYPES[note->kind];
+    payload[0] = e->service;
+    payload[1] = (uint8_t)(e->ident >> 8);
+    payload[2] = (uint8_t)e->ident;
+    if (note->kind != TC_POLL_NOTE_RESUMED && note->kind != TC_POLL_NOTE_SENT_AGAIN) {
+        return 3;
+    }
+    uint16_t count = note->count > UINT16_MAX ? UINT16_MAX : (uint16_t)note->count;
+    payload[3] = (uint8_t)count;
+    payload[4] = (uint8_t)(count >> 8);
+    return TC_POLL_NOTE_EVENT_MAX;
 }
