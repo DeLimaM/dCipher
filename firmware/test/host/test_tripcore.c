@@ -792,10 +792,14 @@ static void test_machine_states(void)
     CHECK(tst_state(&v) == TST_CAPTURE && strcmp(tst_name(TST_CAPTURE), "capture") == 0);
     v.net = TN_LED_SENDING;
     CHECK(tst_state(&v) == TST_SENDING && strcmp(tst_name(TST_SENDING), "sending") == 0);
-    v.updating = true; /* updating: white at 1 Hz, over the upload and the capture */
+    v.capturing = false;
+    v.updating = true; /* updating: white at 1 Hz, outside a capture */
     CHECK(tst_state(&v) == TST_UPDATING && strcmp(tst_name(TST_UPDATING), "updating") == 0);
     CHECK(rgb_is(led(&v, 0), L, L, L) && rgb_is(led(&v, 499), L, L, L) && rgb_is(led(&v, 500), 0, 0, 0));
     CHECK(rgb_is(led(&v, 1000), L, L, L));
+    v.capturing = true; /* image installed just before the trip: the capture shows until the restart after it */
+    v.net = TN_LED_WAITING;
+    CHECK(tst_state(&v) == TST_CAPTURE && rgb_is(led(&v, 0), L, 0, L) && rgb_is(led(&v, 500), L, 0, L));
     v.fault = true;
     CHECK(tst_state(&v) == TST_FAULT && strcmp(tst_name(TST_FAULT), "fault") == 0);
     v.bridge = true;
@@ -1223,6 +1227,20 @@ static void test_poll_unsent(void)
           payload[1] == 0x28 && payload[2] == 0x06);
     note.kind = TC_POLL_NOTE_PAUSED;
     CHECK(tc_poll_note_event(&p, &note, &type, payload) == 3 && type == TC_EV_POLL_PAUSED);
+
+    /* A trip that ends while the driver refuses: the next trip starts its own count. */
+    now += 60;
+    tc_poll_reset(&p, now);
+    CHECK(tc_poll_next(&p, now, &out, &note));
+    tc_poll_sent(&p, false, now, &note);
+    CHECK(note.kind == TC_POLL_NOTE_UNSENT && p.unsent_run == 1);
+    tc_poll_reset(&p, now + 1000);
+    CHECK(p.unsent_run == 0 && tc_poll_next(&p, now + 1000, &out, &note));
+    tc_poll_sent(&p, false, now + 1000, &note);
+    CHECK(note.kind == TC_POLL_NOTE_UNSENT); /* noted again: a new run of refusals */
+    CHECK(tc_poll_next(&p, now + 1000 + TC_POLL_UNSENT_HOLD_MS, &out, &note));
+    tc_poll_sent(&p, true, now + 1000 + TC_POLL_UNSENT_HOLD_MS, &note);
+    CHECK(note.kind == TC_POLL_NOTE_SENT_AGAIN && note.count == 1);
 }
 
 static void test_poll_plan_settings(void)
