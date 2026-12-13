@@ -1,4 +1,4 @@
-/* Backtrace helpers of ESP-IDF v6.0.3 (esp_debug_helpers.h), for reset_info.c's panic wrapper. */
+/* Backtrace helpers of ESP-IDF v6.0.3 (esp_debug_helpers.h), for board_sys.c's panic wrapper. */
 #pragma once
 
 #include <stdbool.h>

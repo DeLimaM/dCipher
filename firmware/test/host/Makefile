@@ -1,6 +1,9 @@
 # Host tests of the slcan, tripcore, livecore and buslink cores (gcc + gcov), without ESP-IDF.
 # Objects go outside Nextcloud.
-BUILD ?= $(HOME)/.cache/voiture-ecu/firmware-host-tests
+# One build directory per copy of the repository (the deployment's copy included): make only compares dates, and would
+# otherwise run binaries built from another copy's sources.
+TREE := $(shell printf '%s' '$(abspath ../../..)' | sha256sum | cut -c1-12)
+BUILD ?= $(HOME)/.cache/voiture-ecu/firmware-host-tests/$(TREE)
 SRC := ../../components/slcan/slcan.c
 WL := ../../components/slcan/include/slcan_whitelist.h
 TRIP := ../../components/tripcore/tripcore.c
@@ -28,7 +31,7 @@ define cover
 	grep -q "Lines executed:100.00%" $(BUILD)/$(2).cov || { echo "$(2): lines never executed by the host tests" >&2; exit 1; }
 endef
 
-.PHONY: test clean
+.PHONY: test clean build-dir
 test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive $(BUILD)/test_tripconf $(BUILD)/test_tripota \
       $(BUILD)/test_tripheap $(BUILD)/test_tripcpu $(BUILD)/test_livecore $(BUILD)/test_buslink $(BUILD)/test_keylive
 	cd $(BUILD) && ./test_slcan
@@ -116,3 +119,6 @@ $(BUILD)/test_slcan: test_slcan.c whitelist_corpus.h $(SRC) $(WL) ../../componen
 
 clean:
 	rm -rf $(BUILD)
+
+build-dir:
+	@echo $(BUILD)

@@ -26,8 +26,8 @@ tst_state_t tst_state(const tst_view_t *v)
     if (v->fault) {
         return TST_FAULT;
     }
-    if (v->updating) {
-        return TST_UPDATING;
+    if (v->updating && !v->capturing) {
+        return TST_UPDATING; /* an installed image waits for the end of a capture to restart: the capture shows */
     }
     if (v->net == TN_LED_SENDING) {
         return TST_SENDING; /* also while a capture starts: the upload ends its current request first */

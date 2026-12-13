@@ -22,9 +22,9 @@ void sleep_mode_force(void);
  * tst_hold_between between two): sleep delayed while true, within the limit of the hold (TS_HOLD_MAX_MS). Set by the
  * network task. */
 void sleep_mode_hold(bool hold);
-/* The network task finished a pass (a scan with no network, or a session) with no restart waiting: a scheduled
- * wake-up may sleep again (tst_step). */
-void sleep_mode_net_done(void);
+/* True: the network task finished a pass (a scan with no network, or a session) with no restart waiting, and a
+ * scheduled wake-up may sleep again (tst_step). False: a new pass starts, the wake-up waits for its end. */
+void sleep_mode_net_done(bool done);
 /* XV: "XV <mV> <state>" then the report of the previous sleep, kept in RTC memory across the restart. */
 size_t sleep_mode_report(char *out, size_t size);
 /* What ended the sleep this boot comes out of (TN_WAKE_NONE: not a wake-up); same answer before and after

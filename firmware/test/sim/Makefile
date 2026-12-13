@@ -3,7 +3,11 @@
 #   make            build test_kernel and sim_trip
 #   make test       run the kernel self-test
 #   make coverage   lines of firmware/main run by sim_trip since its gcov data was last cleared, file by file
-BUILD ?= $(HOME)/.cache/voiture-ecu/firmware-sim
+#   make build-dir  the build directory of this copy, for the Python tests
+# One build directory per copy of the repository (the deployment's copy included): make only compares dates, and would
+# otherwise run binaries built from another copy's sources.
+TREE := $(shell printf '%s' '$(abspath ../../..)' | sha256sum | cut -c1-12)
+BUILD ?= $(HOME)/.cache/voiture-ecu/firmware-sim/$(TREE)
 FW := $(abspath ../..)
 MAIN := $(FW)/main
 COMP := $(FW)/components
@@ -39,7 +43,7 @@ SIM_OBJS := $(SIM:%.c=$(BUILD)/sim/%.o)
 KEY_OBJS := $(patsubst $(abspath ../../..)/%.c,$(BUILD)/key/%.o,$(KEY_SRCS))
 HEADERS := $(wildcard idf/*.h idf/*/*.h *.h $(MAIN)/*.h $(COMP)/*/include/*.h $(KEY)/*.h $(KEY)/core/*.h)
 
-.PHONY: all test coverage clean
+.PHONY: all test coverage clean build-dir
 all: $(BUILD)/test_kernel $(BUILD)/sim_trip
 
 $(BUILD)/main/%.o: $(MAIN)/%.c $(HEADERS)
@@ -72,3 +76,6 @@ coverage:
 
 clean:
 	rm -rf $(BUILD)
+
+build-dir:
+	@echo $(BUILD)

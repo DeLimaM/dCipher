@@ -1,4 +1,4 @@
-/* The panic handler's information (ESP-IDF v6.0.3 esp_private/panic_internal.h): reset_info.c wraps the handler. No
+/* The panic handler's information (ESP-IDF v6.0.3 esp_private/panic_internal.h): board_sys.c wraps the handler. No
  * panic happens in the simulation; the wrapper is built, never called. */
 #pragma once
 

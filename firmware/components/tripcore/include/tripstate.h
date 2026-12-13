@@ -66,7 +66,7 @@ const char *tst_name(tst_state_t s);
 /* Colour of the LED for a state; `net` gives the colour of the capture and the idle flash, now_ms paces the rhythm.
  *   blue solid        slcan bridge
  *   red solid         archive unavailable
- *   white, 1 Hz       updating the firmware
+ *   white, 1 Hz       updating the firmware, outside a capture
  *   green / magenta   everything on the NAS / data waiting: solid while capturing, a flash every 2 s while awake
  *                     without capture (no capture, scheduled wake-up)
  *   magenta, 5 Hz     sending the archive

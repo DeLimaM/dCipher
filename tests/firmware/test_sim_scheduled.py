@@ -110,3 +110,80 @@ def test_polling_board_transmits_during_the_trip_and_never_on_a_scheduled_wake(s
     for boot in woken:
         assert_silent_wake(boot)
     assert result.device["mode"] == "poll"
+
+
+def first_wake_s(sim_trip, tmp_path, nas_down=()) -> float:
+    """World time (s) of the first scheduled wake-up after the trip, from a run cut just after it."""
+    with local_nas(tmp_path / "nas-probe") as nas:
+        one_wake = run_end(END_S + SILENCE_MAX_S + SCHEDULED_S + 60)
+        probe = run_net(sim_trip, tmp_path / "probe", FRAMES, nas, nas_down=nas_down, options=one_wake)
+    return int(probe.boots[1]["world_ms"]) / 1000
+
+
+def run_nas_back_after_first_session(sim_trip, tmp_path, per_boot=None):
+    """The NAS is down from the end of the trip to just after the first session of the scheduled wake-up: the trip
+    waits on the board, and the wake-up's second attempt (once the network is back from aside) sends it."""
+    wake_s = first_wake_s(sim_trip, tmp_path, nas_down=[(END_S, 10 * SCHEDULED_S)])
+    with local_nas(tmp_path / "nas") as nas:
+        result = run_net(
+            sim_trip,
+            tmp_path / "board",
+            FRAMES,
+            nas,
+            nas_down=[(END_S, wake_s + 30)],
+            options=run_end(wake_s + 3600),
+            per_boot=(lambda boot: per_boot(nas, boot)) if per_boot else None,
+        )
+    first, woken, *_ = result.boots
+    assert first["end"] == "restart" and int(first["uploads_ok"]) == 0
+    assert woken["woken_by"] == "scheduled" and int(woken["world_ms"]) == int(wake_s * 1000)
+    assert int(woken["tunnels"]) == 2 and woken["last_error"] != "" and int(woken["uploads_ok"]) > 0  # 2nd session
+    assert_silent_wake(woken)
+    assert {t.boot_id for t in result.trips} == {int(first["boot_id"])}
+    return result
+
+
+def test_second_session_of_a_scheduled_wake_posts_its_status_before_sleep(sim_trip, tmp_path):
+    """Once the archive is sent, the wake-up still posts its final status (nothing waiting) before sleeping: the
+    failed first session does not end the wake-up's pass."""
+    result = run_nas_back_after_first_session(sim_trip, tmp_path)
+    assert result.boots[1]["end"] == "asleep" and result.counters["unsent"] == "0"
+    assert result.device["archive"]["unsent"] == 0 and "state" not in result.device
+    assert result.device["reset"] == "sleep_scheduled"
+
+
+def test_second_session_of_a_scheduled_wake_installs_the_published_image(sim_trip, tmp_path):
+    def publish_after_the_trip(nas, boot: int) -> list[str]:
+        if boot == 1:
+            publish(nas, image("sim-2"))
+        return []
+
+    result = run_nas_back_after_first_session(sim_trip, tmp_path, publish_after_the_trip)
+    woken, updated = result.boots[1], result.boots[2]
+    assert woken["installed"] == "1" and woken["end"] == "restart" and updated["version"] == "sim-2"
+
+
+def test_failed_scan_on_a_scheduled_wake_is_tried_again(sim_trip, tmp_path):
+    """The Wi-Fi driver fails the first scan of the wake-up: not taken for "no network", the next scan reaches the
+    NAS."""
+    wake_s = first_wake_s(sim_trip, tmp_path)
+    fail = ["--scan-fail", f"{wake_s:g}:{wake_s + 10:g}"]
+    with local_nas(tmp_path / "nas") as nas:
+        result = run_net(sim_trip, tmp_path / "board", FRAMES, nas, options=[*fail, *run_end(wake_s + 3600)])
+    woken = result.boots[1]
+    assert_silent_wake(woken)
+    assert int(woken["scan_failures"]) >= 1 and int(woken["requests"]) > 0
+    assert float(woken["asleep_s"]) < QUICK_S
+    assert result.device["reset"] == "sleep_scheduled"
+
+
+def test_scans_failing_through_a_scheduled_wake_end_with_the_silent_bus(sim_trip, tmp_path):
+    """Every scan of the wake-up fails: the board sleeps after the usual 5 min of silent bus, not before."""
+    wake_s = first_wake_s(sim_trip, tmp_path)
+    fail = ["--scan-fail", f"{wake_s:g}:{wake_s + 3600:g}"]
+    with local_nas(tmp_path / "nas") as nas:
+        result = run_net(sim_trip, tmp_path / "board", FRAMES, nas, options=[*fail, *run_end(wake_s + 3600)])
+    woken = result.boots[1]
+    assert_silent_wake(woken)
+    assert woken["requests"] == "0" and int(woken["scan_failures"]) >= 2 and woken["end"] == "asleep"
+    assert 300 <= float(woken["asleep_s"]) < 300 + QUICK_S

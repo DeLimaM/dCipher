@@ -256,9 +256,9 @@ void sleep_mode_hold(bool hold)
     atomic_store(&s_hold, hold);
 }
 
-void sleep_mode_net_done(void)
+void sleep_mode_net_done(bool done)
 {
-    atomic_store(&s_net_done, true);
+    atomic_store(&s_net_done, done);
 }
 
 size_t sleep_mode_report(char *out, size_t size)

@@ -41,7 +41,7 @@ COMPONENTS = (
 
 # MicroLink opens only one DERP relay and sends everything there, including to a peer attached to another one: its
 # relay must be the NAS one, which can change. The region hard-coded in the component (9, Dallas) becomes a variable,
-# `ml_derp_region` (18, Paris, by default), set by main/tailnet.c before microlink_init: announced to the control
+# `ml_derp_region` (18, Paris, by default), set by main/board_tunnel.c before microlink_init: announced to the control
 # server and used for the connection, even when the server still holds the previous one. The peer's region is exposed
 # in microlink_peer_info_t, so that the board can follow the NAS.
 #

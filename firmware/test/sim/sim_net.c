@@ -70,6 +70,10 @@ static struct {
     uint64_t from_ms, to_ms;
 } g_down[MAX_DOWN];
 static size_t g_ndown;
+static struct {
+    uint64_t from_ms, to_ms;
+} g_scan_fail[MAX_DOWN];
+static size_t g_nscan_fail;
 static uint32_t g_cut_nth, g_cut_bytes;
 static uint32_t g_rate = 100000u;
 static int g_clock_fd = -1;
@@ -95,6 +99,26 @@ void sim_nas_down(uint64_t from_ms, uint64_t to_ms)
     g_down[g_ndown].from_ms = from_ms;
     g_down[g_ndown].to_ms = to_ms;
     g_ndown++;
+}
+
+void sim_scan_fail(uint64_t from_ms, uint64_t to_ms)
+{
+    if (g_nscan_fail == MAX_DOWN) {
+        sim_fail("too many scan failures");
+    }
+    g_scan_fail[g_nscan_fail].from_ms = from_ms;
+    g_scan_fail[g_nscan_fail].to_ms = to_ms;
+    g_nscan_fail++;
+}
+
+static bool scan_fails(uint64_t t)
+{
+    for (size_t i = 0; i < g_nscan_fail; i++) {
+        if (t >= g_scan_fail[i].from_ms && t < g_scan_fail[i].to_ms) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void sim_http_cut(uint32_t nth, uint32_t bytes)
@@ -408,9 +432,13 @@ esp_err_t esp_wifi_scan_start(const wifi_scan_config_t *config, bool block)
     if (g_stats.scans++ == 0) {
         g_stats.first_scan_ms = sim_now_us() / 1000u;
     }
+    g_nscan = 0;
+    if (scan_fails(now_ms())) {
+        g_stats.scan_failures++;
+        return ESP_FAIL;
+    }
     wait_ms(SCAN_MS);
     uint64_t t = now_ms();
-    g_nscan = 0;
     for (size_t i = 0; i < g_nnets; i++) {
         bool named = config->ssid == NULL || strcmp((const char *)config->ssid, g_nets[i].ssid) == 0;
         if (named && visible(&g_nets[i], t)) {

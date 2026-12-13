@@ -1,4 +1,4 @@
-"""The board's network task, unchanged (firmware/main/auto_net.c, tailnet.c), uploads a trip to the NAS's reception
+"""The board's network task, unchanged (firmware/main/auto_net.c, board_tunnel.c), uploads a trip to the NAS's reception
 service, unchanged, running on the laptop: over the simulated Wi-Fi and Tailscale tunnel (firmware/test/sim/sim_net.c),
 with real HTTP. Networks that come and go, a NAS that is down, an upload cut: what the NAS ends up with is the trip,
 frame for frame, each at its millisecond.

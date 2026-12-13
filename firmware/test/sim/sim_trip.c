@@ -17,7 +17,8 @@
  *                 [--end AT_S] [--poll] [--ecu MUTE_FROM_S:MUTE_TO_S:PID] [--tx-refuse FROM_S:TO_S]
  *                 [--head-unit ON_S:OFF_S [--reads FILE] | --laptop IN_S:OUT_S[:WVALUE] [--serial FILE] [--slcan AT_S:LINE]...]
  *                 [--nas URL --token TOKEN [--net SSID:PASS]... [--wifi SSID:PASS:RSSI:FROM_S:TO_S]...
- *                  [--nas-down FROM_S:TO_S]... [--cut NTH:BYTES] [--rate BYTES_PER_S] [--clock FILE]]
+ *                  [--nas-down FROM_S:TO_S]... [--scan-fail FROM_S:TO_S]... [--cut NTH:BYTES] [--rate BYTES_PER_S]
+ *                  [--clock FILE]]
  * Times are seconds of world time (sim_kernel.h), the board's uptime until its first restart. --state: what outlives
  * a boot (sim_boot.c). Without --sd there is no card: the internal flash takes it (with --flash), or nothing records.
  * --sd-fail: the card fails for good from AT_S on.
@@ -75,8 +76,8 @@ typedef struct {
     size_t nslcan, nbattery;
     uint32_t sd_mb;
     uint64_t time_ms;
-    const char *net[MAX_REPEAT], *wifi[MAX_REPEAT], *down[MAX_REPEAT];
-    size_t nnet, nwifi, ndown;
+    const char *net[MAX_REPEAT], *wifi[MAX_REPEAT], *down[MAX_REPEAT], *scan_fail[MAX_REPEAT];
+    size_t nnet, nwifi, ndown, nscan_fail;
     const char *cut;
     uint32_t rate;
     bool poll;
@@ -136,6 +137,8 @@ static args_t parse_args(int argc, char **argv)
             repeat(a.wifi, &a.nwifi, v);
         } else if (strcmp(k, "--nas-down") == 0) {
             repeat(a.down, &a.ndown, v);
+        } else if (strcmp(k, "--scan-fail") == 0) {
+            repeat(a.scan_fail, &a.nscan_fail, v);
         } else if (strcmp(k, "--cut") == 0) {
             a.cut = v;
         } else if (strcmp(k, "--clock") == 0) {
@@ -236,6 +239,13 @@ static void world(const args_t *a)
             sim_fail("--nas-down %s: FROM_S:TO_S expected", a->down[i]);
         }
         sim_nas_down(seconds_ms(from), seconds_ms(to));
+    }
+    for (size_t i = 0; i < a->nscan_fail; i++) {
+        char from[24], to[24];
+        if (sscanf(a->scan_fail[i], "%23[^:]:%23s", from, to) != 2) {
+            sim_fail("--scan-fail %s: FROM_S:TO_S expected", a->scan_fail[i]);
+        }
+        sim_scan_fail(seconds_ms(from), seconds_ms(to));
     }
     unsigned nth, bytes;
     if (a->cut != NULL) {
@@ -389,7 +399,7 @@ static void report(const char *end)
            " rx_dropped=%" PRIu32 " archive_lost=%" PRIu32 " sectors=%" PRIu32
            " chunks=%" PRIu32 " unsent=%s uploads_ok=%" PRIu32 " uploads_failed=%" PRIu32
            " time_known=%d time_offset_ms=%" PRIu64 " asleep_s=%.3f sim_s=%.3f switches=%" PRIu64
-           " transceiver=%d wifi_stops=%" PRIu32 " scans=%" PRIu32 " joins=%" PRIu32 " join_failures=%" PRIu32
+           " transceiver=%d wifi_stops=%" PRIu32 " scans=%" PRIu32 " scan_failures=%" PRIu32 " joins=%" PRIu32 " join_failures=%" PRIu32
            " drops=%" PRIu32 " tunnels=%" PRIu32 " requests=%" PRIu32 " refused=%" PRIu32 " cut=%" PRIu32
            " health=%" PRIu32 " archive=%" PRIu32 " poll=%" PRIu32 " config=%" PRIu32 " device=%" PRIu32
            " other=%" PRIu32 " archive_bytes=%" PRIu32 " last_error=\"%s\"",
@@ -399,7 +409,7 @@ static void report(const char *end)
            am_stats.captures, am_stats.rx_dropped, am_stats.archive_lost, g_sectors, g_chunks, unsent,
            am_stats.archive_ok, am_stats.archive_fail, atomic_load(&am_time_known), am_time_offset_ms,
            (double)boot.asleep_us / 1e6, (double)sim_now_us() / 1e6, sim_switches(), fakes.transceiver,
-           sim_wifi_stops(), net.scans, net.joins, net.join_failures, net.drops, net.tunnels, net.requests,
+           sim_wifi_stops(), net.scans, net.scan_failures, net.joins, net.join_failures, net.drops, net.tunnels, net.requests,
            net.refused, net.cut, net.health, net.archive, net.poll, net.config, net.device, net.other,
            net.archive_bytes, am_stats.last_error);
     printf(" usb_key=%d bridge=%d key_packets=%" PRIu32 " key_lost_packets=%" PRIu32 " key_queue_full=%" PRIu32

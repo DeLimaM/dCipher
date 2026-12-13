@@ -71,18 +71,22 @@ static uint64_t s_retry_at[TN_MAX_LINKS]; /* each network set aside until then a
 static bool s_reached;
 static size_t s_probe_cursor;
 
-/* Index in s_links of the strongest visible network not set aside, -1 if none. */
+#define SCAN_NONE (-1)   /* the scan saw no known network that is not set aside */
+#define SCAN_FAILED (-2) /* the scan itself failed: nothing is known about the networks in reach */
+
+/* Index in s_links of the strongest visible network not set aside, SCAN_NONE if none, SCAN_FAILED if the scan
+ * failed. */
 static int scan_best(const bool *aside)
 {
     static tn_ap_t aps[SCAN_MAX_AP];
     int found = board_wifi_scan(aps, SCAN_MAX_AP);
     if (found < 0) {
-        return -1;
+        return SCAN_FAILED;
     }
     size_t count = (size_t)found;
     int best = tn_pick_network(s_ssids, s_link_count, aps, count, aside);
     s_reached = s_reached || best >= 0 || tn_pick_network(s_ssids, s_link_count, aps, count, NULL) >= 0;
-    int probe = -1;
+    int probe = SCAN_NONE;
     if (best < 0) {
         probe = tn_probe_next(s_ssids, s_link_count, aps, count, aside, &s_probe_cursor);
     }
@@ -490,7 +494,7 @@ static bool link_session(const auto_network_t *net)
 static void pass_done(bool over)
 {
     if (over && !atomic_load(&am_settings_restart) && !atomic_load(&am_update_restart)) {
-        sleep_mode_net_done();
+        sleep_mode_net_done(true);
     }
 }
 
@@ -511,7 +515,7 @@ static void net_task(void *arg)
         am_note_error("no memory for the upload");
     }
     if (!configured) {
-        sleep_mode_net_done(); /* no network to join: nothing for a scheduled wake-up to do */
+        sleep_mode_net_done(true); /* no network to join: nothing for a scheduled wake-up to do */
     }
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(NET_TICK_MS));
@@ -543,6 +547,7 @@ static void net_task(void *arg)
         if (!tn_scan_due(&net, &in, t)) {
             continue;
         }
+        sleep_mode_net_done(false); /* a new pass: a scheduled wake-up waits for its end */
         bool aside[TN_MAX_LINKS];
         for (size_t i = 0; i < s_link_count; i++) {
             aside[i] = t < s_retry_at[i];
@@ -552,7 +557,9 @@ static void net_task(void *arg)
         tn_scan_done(&net, am_now_ms());
         if (best < 0 || !net_allowed_now()) { /* or a capture started during the scan */
             cpu_load_set_link(false);
-            pass_done(best < 0);
+            /* A failed scan says nothing about the networks in reach: the next one comes after TN_SCAN_INTERVAL_MS
+             * (the status is still due), and the bus-silence rule bounds the wake-up if none succeeds. */
+            pass_done(best == SCAN_NONE);
             continue;
         }
         /* Held from the start of the session, as during the upload (drain): association and tunnel setup take up to

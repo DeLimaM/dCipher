@@ -1,4 +1,4 @@
-/* The Xtensa exception frame (xtensa_context.h), the fields reset_info.c's panic wrapper reads. */
+/* The Xtensa exception frame (xtensa_context.h), the fields board_sys.c's panic wrapper reads. */
 #pragma once
 
 typedef struct {

@@ -384,6 +384,7 @@ void tc_poll_reset(tc_poll_t *p, uint64_t now_ms)
     p->outstanding = -1;
     p->any_request = false;
     p->hold_until_ms = 0;
+    p->unsent_run = 0; /* refusals of a trip are not reported by the next one */
 }
 
 static void set_note(tc_poll_note_t *note, tc_poll_note_kind_t kind, int index, uint32_t count)

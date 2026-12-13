@@ -618,9 +618,9 @@ esp_err_t esp_ota_set_boot_partition(const esp_partition_t *partition)
     return ESP_OK;
 }
 
-/* ------------------------------------------------------------------------- panic (reset_info.c) ---- */
+/* -------------------------------------------------------------------------- panic (board_sys.c) ---- */
 
-/* reset_info.c wraps the panic handler; no panic happens here. */
+/* board_sys.c wraps the panic handler; no panic happens here. */
 bool g_panic_abort;
 char *g_panic_abort_details;
 

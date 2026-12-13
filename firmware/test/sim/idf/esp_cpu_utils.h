@@ -1,4 +1,4 @@
-/* esp_cpu_process_stack_pc of ESP-IDF v6.0.3 (esp_cpu_utils.h), for reset_info.c's panic wrapper. */
+/* esp_cpu_process_stack_pc of ESP-IDF v6.0.3 (esp_cpu_utils.h), for board_sys.c's panic wrapper. */
 #pragma once
 
 #include <stdint.h>
