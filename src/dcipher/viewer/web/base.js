@@ -202,6 +202,11 @@ function startOf(info) { return info.t0 ? new Date(info.t0 * 1000) : new Date(in
 const HOUR_FORMAT = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 const DAY_FORMAT = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const SHORT_DAY_FORMAT = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short" });
+/* A board fact's text: each {key} of its value replaced by the local hour of times[key] (Unix seconds). */
+function factText(fact) {
+  const times = fact.times || {};
+  return fact.value.replace(/\{(\w+)\}/g, (match, key) => (key in times ? HOUR_FORMAT.format(new Date(times[key] * 1000)) : match));
+}
 function tripHour(info) { return HOUR_FORMAT.format(startOf(info)); }
 function tripDay(info) { return DAY_FORMAT.format(startOf(info)); }
 function tripName(info) { return `${SHORT_DAY_FORMAT.format(startOf(info))} · ${tripHour(info)}`; }

@@ -122,7 +122,15 @@ last error even after a successful upload. During a catch-up, the board sends `s
 which the NAS still shows if it receives it. With no message for 2 min, the
 upload is no longer shown as in progress. The details also show the archive storage, the origin of the polling list
 (NAS or firmware), and the reason for the last restart (`reset`, alert for a fault: crash, brownout, watchdog), with the
-cause and the call stack of a crash. Each new `boot` appends a line to `status/boots.jsonl` (`received`, `boot`,
+cause and the call stack of a crash. They give the next scheduled wake-up, worked out by the NAS: the board only counts
+6 h from the moment it falls asleep and drops the Wi-Fi before that. After a scheduled wake-up (`phase: "scheduled"`)
+it sleeps right after its status, so the next one comes 6 h after that status; otherwise the bus fell silent before
+the status and sleep comes within 5 min, hence a 5 min window, 15 min while archive sectors wait (the hold). A wake-up
+still unseen 10 min after its window is counted as without contact (a trip, a known Wi-Fi out of reach, battery below
+12.2 V, the battery guard) and the next one is shown, each such wake-up widening
+the window by 5 min (it may stay awake that long). No wake-up during a capture, on the bridge or during an update. The
+times travel as Unix seconds in the fact's `times`, which `board.js` puts in local time at `{at}` and `{until}`.
+Each new `boot` appends a line to `status/boots.jsonl` (`received`, `boot`,
 `uptime_ms`, `reset`, `crash`, `sleep`, `firmware`): the reason for a restart on the road stays readable after the
 next wake-up. Each status with `heap` appends a line to `status/heap.jsonl` (`received`, `boot`, `uptime_ms`, `reset`,
 `phase`, `frames`, `captures`, `poll`, `state`, `upload_done`, `rssi`, `ssid`, `relay`, `heap`, `cpu`, `last_error`,

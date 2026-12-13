@@ -213,3 +213,11 @@ test("segmentsOf: spans of constant value, an invalid value ends the span", () =
   assert.deepEqual(JSON.parse(JSON.stringify(segmentsOf("fan", 1, 4))), [[1, 2, 0], [2, 4, 2]]);
   assert.deepEqual(JSON.parse(JSON.stringify(segmentsOf("unknown", 0, 8))), []);
 });
+
+test("factText: each {key} becomes the local hour of times[key], unknown keys stay", () => {
+  const factText = run("factText");
+  const hour = (t) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" }).format(new Date(t * 1000));
+  const at = 1_790_000_000, until = at + 300;
+  assert.equal(factText({ value: "between {at} and {until}, {x}", times: { at, until } }), `between ${hour(at)} and ${hour(until)}, {x}`);
+  assert.equal(factText({ value: "plain {at}" }), "plain {at}");
+});

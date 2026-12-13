@@ -2,6 +2,8 @@
 
 import http.client
 import json
+import math
+import re
 import threading
 import time
 from datetime import UTC, datetime
@@ -207,6 +209,106 @@ def test_archive_en_panne_ou_pas_encore_prete():
 def test_raison_du_dernier_redemarrage(champs, valeur, panne):
     fait = faits(summarize(etat(**champs), NOW))["Last restart"]
     assert (fait["value"], fait["alert"]) == (valeur, panne)
+
+
+# ------------------------------------------------- next scheduled wake-up ----
+
+SIX_H = 6 * 3600
+TRIPSLEEP = Path(__file__).resolve().parents[2] / "firmware/components/tripcore/include/tripsleep.h"
+
+
+def reveil(now=NOW, **champs):
+    return faits(summarize(etat(**champs), now)).get("Next scheduled wake-up")
+
+
+def test_constantes_de_la_veille_suivent_le_firmware():
+    texte = TRIPSLEEP.read_text(encoding="utf-8")
+
+    def ms(nom):
+        expr = re.search(rf"#define {nom} (.+?)(?:/\*|$)", texte, re.M).group(1)
+        return math.prod(int(n) for n in re.findall(r"\d+", expr))  # "300000u", "(6u * 3600u * 1000u)"
+
+    assert ms("TS_SCHEDULED_MS") == boardstatus.SCHEDULED_SECONDS * 1000
+    assert ms("TS_SLEEP_DELAY_MS") == boardstatus.SLEEP_DELAY_SECONDS * 1000
+    assert ms("TS_HOLD_MAX_MS") == boardstatus.HOLD_MAX_SECONDS * 1000
+    assert ms("TS_SCHEDULED_MIN_MV") == boardstatus.SCHEDULED_MIN_MV
+
+
+def test_reveil_apres_un_reveil_programme():
+    fait = reveil(phase="scheduled", sleep={"wake_mv": 12600})
+    assert fait == {
+        "label": "Next scheduled wake-up",
+        "value": "around {at} (in 6 h 00 min), then every 6 h",
+        "times": {"at": NOW + SIX_H},
+    }
+    assert reveil(NOW + SIX_H - 420, phase="scheduled")["value"].startswith("around {at} (in 7 min)")
+
+
+def test_reveil_apres_un_trajet():
+    fait = reveil(NOW + 3600, phase="idle", sleep={"wake_mv": 11900})
+    assert fait["value"] == "between {at} and {until} (in 5 h 00 min), then every 6 h"
+    assert fait["times"] == {"at": NOW + SIX_H, "until": NOW + SIX_H + 300}
+
+
+def test_reveil_avec_des_donnees_en_attente():
+    for phase in ("scheduled", "send_failed"):
+        fait = reveil(phase=phase, archive=archive(unsent=40))
+        assert fait["times"] == {"at": NOW + SIX_H, "until": NOW + SIX_H + 900}
+
+
+def test_reveil_attendu_sans_contact():
+    pendant = reveil(NOW + SIX_H + 300, phase="scheduled")
+    assert pendant["value"].startswith("around {at} (due now)")
+    un = reveil(NOW + SIX_H + 601, phase="scheduled")
+    assert un["times"] == {"at": NOW + 2 * SIX_H, "until": NOW + 2 * SIX_H + 300}
+    assert un["value"] == (
+        "between {at} and {until} (in 5 h 49 min), then every 6 h; 1 expected wake-up without contact "
+        "(a trip, a known Wi-Fi out of reach, battery below 12.2 V or the battery guard)"
+    )
+    limite = reveil(NOW + 2 * SIX_H + 900, phase="idle")  # the second one may still come until + 20 min
+    assert limite["times"] == {"at": NOW + 2 * SIX_H, "until": NOW + 2 * SIX_H + 600}
+    assert limite["value"].startswith("between {at} and {until} (due now)")
+    deux = reveil(NOW + 2 * SIX_H + 1500, phase="idle")
+    assert deux["times"] == {"at": NOW + 3 * SIX_H, "until": NOW + 3 * SIX_H + 900}
+    assert "; 2 expected wake-ups without contact" in deux["value"]
+
+
+def test_reveil_batterie_basse():
+    assert reveil(phase="scheduled", sleep={"wake_mv": 12300})["value"].endswith(
+        "; battery at 12.3 V, none below 12.2 V"
+    )
+    assert "battery" not in reveil(phase="scheduled", sleep={"wake_mv": 12400})["value"]
+    assert "battery" not in reveil(phase="scheduled", sleep={"wake_mv": "x"})["value"]
+
+
+@pytest.mark.parametrize(
+    ("phase", "valeur"),
+    [
+        ("capture", "6 h after the bus falls silent for 5 min"),
+        ("bridge", "none while a computer is on the USB"),
+        ("updating", "after the restart on the update"),
+    ],
+)
+def test_pas_de_reveil_a_compter(phase, valeur):
+    assert reveil(phase=phase) == {"label": "Next scheduled wake-up", "value": valeur}
+
+
+def test_pas_de_reveil_sans_phase_ni_date():
+    assert reveil() is None
+    assert reveil(phase="") is None
+    assert faits(summarize({"phase": "idle"}, NOW)).get("Next scheduled wake-up") is None
+    assert faits(summarize({"phase": "idle", "received": "hier"}, NOW)).get("Next scheduled wake-up") is None
+
+
+def test_delai_en_mots():
+    assert [boardstatus.in_text(s) for s in (-5, 59, 60, 3599, 3600, 7500)] == [
+        "due now",
+        "due now",
+        "in 1 min",
+        "in 59 min",
+        "in 1 h 00 min",
+        "in 2 h 05 min",
+    ]
 
 
 def test_pile_d_appels_du_plantage():

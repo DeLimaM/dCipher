@@ -8,7 +8,7 @@ let boardSummary = null;
 function renderBoardDialog() {
   const facts = el("dl", { class: "board-facts" });
   for (const fact of boardSummary.facts) {
-    facts.append(el("dt", { text: fact.label }), el("dd", { text: fact.value, class: fact.alert ? "alert" : undefined }));
+    facts.append(el("dt", { text: fact.label }), el("dd", { text: factText(fact), class: fact.alert ? "alert" : undefined }));
   }
   $("boardbody").replaceChildren(
     el("div", { class: "board-head" }, el("span", { class: `board-dot ${boardSummary.state}` }), el("h2", { text: boardSummary.label })),

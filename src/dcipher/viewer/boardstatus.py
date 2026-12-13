@@ -9,12 +9,15 @@ settings (`/api/config`) are `applied` at this boot and which are `stored` for t
 `heap` gives the internal RAM free now and its lowest point since boot, in bytes (`internal_free`, `internal_min`),
 and the allocations refused since boot (`refused`, docs/protocols.md). `cpu` gives the load of each core since boot,
 by phase (`capture`, `link`), mean and busiest second, in thousandths.
+The next scheduled wake-up is worked out here: the board only counts a fixed delay from the moment it falls asleep, and
+it drops the Wi-Fi before that, so it cannot send the date itself.
 The content comes from the network: any field can be missing or wrong.
 """
 
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -23,6 +26,21 @@ UPLOAD_STALE_SECONDS = 120.0  # cut during an upload: the board could not say it
 MINUTE, HOUR, DAY = 60, 3600, 86400
 SECTOR_KIB = 4  # archive sector (tcarchive.h, core/archive.py)
 NEVER, UPLOADING, LIVE, ALERT, WAITING, OK = "never", "uploading", "live", "alert", "waiting", "ok"
+# Sleep of the board (firmware/components/tripcore/include/tripsleep.h, checked by the tests).
+SCHEDULED_SECONDS = 6 * HOUR  # TS_SCHEDULED_MS: asleep that long, the board wakes on its own
+SLEEP_DELAY_SECONDS = 5 * MINUTE  # TS_SLEEP_DELAY_MS: bus silent that long, the board falls asleep
+HOLD_MAX_SECONDS = 10 * MINUTE  # TS_HOLD_MAX_MS: sleep held that much longer at most while data waits for the NAS
+SCHEDULED_MIN_MV = 12200  # TS_SCHEDULED_MIN_MV: no scheduled wake-up below it
+LOW_BATTERY_MV = SCHEDULED_MIN_MV + 200  # last voltage read this close: the wake-up may not come
+# A scheduled wake-up reports within seconds; one that does not within this delay is counted as unseen.
+UNSEEN_AFTER_SECONDS = 10 * MINUTE
+WAKE_LABEL = "Next scheduled wake-up"
+# Phases with no sleep ahead to count from.
+NO_WAKE = {
+    "capture": "6 h after the bus falls silent for 5 min",
+    "bridge": "none while a computer is on the USB",
+    "updating": "after the restart on the update",
+}
 STORES = {"sd": "SD card", "flash": "internal flash", "none": "none"}
 # By severity: the first one present gives the alert its name. (block, field): block None for the root.
 ALERTS = (
@@ -99,6 +117,56 @@ def age_text(seconds: float | None) -> str:
     if seconds < DAY:
         return f"{int(seconds // HOUR)} h ago"
     return f"{int(seconds // DAY)} d ago"
+
+
+def in_text(seconds: float) -> str:
+    """Delay ahead in words: "in 2 h 05 min", "in 7 min", "due now"."""
+    minutes = int(seconds // MINUTE)
+    if minutes < 1:
+        return "due now"
+    if minutes < 60:
+        return f"in {minutes} min"
+    return f"in {minutes // 60} h {minutes % 60:02d} min"
+
+
+def _wake_fact(status: dict[str, Any], now: float) -> dict[str, Any] | None:
+    """Next scheduled wake-up, from the last status: `times` holds the instants (Unix seconds) that the interface puts
+    in `value` at `{at}` and `{until}`, in local time. None for a firmware that does not send its phase."""
+    phase = status.get("phase")
+    if not isinstance(phase, str) or not phase:
+        return None
+    if phase in NO_WAKE:
+        return {"label": WAKE_LABEL, "value": NO_WAKE[phase]}
+    try:
+        received = datetime.fromisoformat(status["received"]).timestamp()
+    except (KeyError, TypeError, ValueError):
+        return None
+    # On a scheduled wake-up with nothing left to send, the board falls asleep right after its status. Otherwise the
+    # bus fell silent before the status (a capture stops any connection), so sleep comes at most SLEEP_DELAY_SECONDS
+    # after it, HOLD_MAX_SECONDS more while data waits for the NAS.
+    if _count(_block(status, "archive"), "unsent"):
+        spread = SLEEP_DELAY_SECONDS + HOLD_MAX_SECONDS
+    else:
+        spread = 0 if phase == "scheduled" else SLEEP_DELAY_SECONDS
+    # Wake-up k (from 0) falls between first + k periods and SLEEP_DELAY_SECONDS more per wake-up before it: one that
+    # could not reach the NAS stays awake up to that long (Wi-Fi scan). Unseen once UNSEEN_AFTER_SECONDS past its end.
+    first = received + SCHEDULED_SECONDS
+    late = now - first - spread - UNSEEN_AFTER_SECONDS
+    unseen = max(0, math.ceil(late / (SCHEDULED_SECONDS + SLEEP_DELAY_SECONDS)))
+    at = first + unseen * SCHEDULED_SECONDS
+    until = at + spread + unseen * SLEEP_DELAY_SECONDS
+    when = "around {at}" if until == at else "between {at} and {until}"
+    value = f"{when} ({in_text(at - now)}), then every 6 h"
+    if unseen:
+        value += (
+            f"; {unseen} expected wake-up{'s' if unseen > 1 else ''} without contact "
+            f"(a trip, a known Wi-Fi out of reach, battery below {SCHEDULED_MIN_MV / 1000:.1f} V or the battery guard)"
+        )
+    mv = _block(status, "sleep").get("wake_mv")
+    if phase == "scheduled" and type(mv) is int and mv < LOW_BATTERY_MV:
+        value += f"; battery at {mv / 1000:.1f} V, none below {SCHEDULED_MIN_MV / 1000:.1f} V"
+    times = {"at": at} if until == at else {"at": at, "until": until}
+    return {"label": WAKE_LABEL, "value": value, "times": times}
 
 
 def _archive_failed(archive: dict[str, Any]) -> bool:
@@ -241,10 +309,12 @@ def _poll_fact(poll: dict[str, Any]) -> dict[str, Any]:
     return {"label": "Poll answers", "value": ", ".join(parts)}
 
 
-def _facts(status: dict[str, Any], age: float | None) -> list[dict[str, Any]]:
+def _facts(status: dict[str, Any], age: float | None, now: float) -> list[dict[str, Any]]:
     archive = _block(status, "archive")
     poll = _block(status, "poll")
     facts: list[dict[str, Any]] = [{"label": "Last contact", "value": age_text(age)}]
+    if fact := _wake_fact(status, now):
+        facts.append(fact)
     if archive:
         facts.append(_store_fact(archive))
     facts += [
@@ -281,4 +351,4 @@ def summarize(status: dict[str, Any] | None, now: float) -> dict[str, Any]:
         return {"state": NEVER, "label": "Board: no contact yet", "age": "", "facts": []}
     age = _age_seconds(status, now)
     state, label = _state(status, age)
-    return {"state": state, "label": label, "age": age_text(age), "facts": _facts(status, age)}
+    return {"state": state, "label": label, "age": age_text(age), "facts": _facts(status, age, now)}
