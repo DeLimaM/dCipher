@@ -20,6 +20,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from simbuild import SIM_BUILD
 from tripdata import BOARD_TOKEN, bins, bus_store, ingest_server
 
 from dcipher.core import web
@@ -30,8 +31,10 @@ from dcipher.core.tripstore import TripStore
 from dcipher.server import ingest
 
 ROOT = Path(__file__).resolve().parents[2]
-BUILD = Path.home() / ".cache" / "voiture-ecu" / "firmware-sim"
-REAL_TRIPS = Path(os.environ.get("DCIPHER_SIM_TRIPS", BUILD.parent / "wican-key-reference" / "trips"))
+BUILD = SIM_BUILD
+REAL_TRIPS = Path(
+    os.environ.get("DCIPHER_SIM_TRIPS", Path.home() / ".cache" / "voiture-ecu" / "wican-key-reference" / "trips")
+)
 RECORD = struct.Struct("<IIBB8s")
 EXT, RTR = 1, 2
 BOOT_MS = 1000  # first frame after the board's boot
