@@ -2,7 +2,7 @@
 
 The board alone on the OBD port is only a **buffer towards the NAS**: it keeps **the whole bus**, unfiltered, in its
 archive and sends it to the NAS, from the oldest sector to the newest, as soon as a link exists. Trips, signals and the
-live view are derived from that archive by the NAS (`src/dcipher/core/archive.py`, `../docs/reception.md`), never by the
+dashboard are derived from that archive by the NAS (`src/dcipher/core/archive.py`, `../docs/reception.md`), never by the
 board: changing that logic does not require flashing. Code: `main/auto_mode.c` (recording), `main/auto_net.c`
 (network), `main/auto_config.c` (settings), decisions in plain C in `components/tripcore/`.
 

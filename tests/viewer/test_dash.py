@@ -722,6 +722,7 @@ def test_api_stats_globales(serveur, monkeypatch):
 def test_chaque_page_est_connue_et_rendue():
     page = (webserver.STATIC_DIR / "index.html").read_text(encoding="utf-8")
     vue = (webserver.STATIC_DIR / "view.js").read_text(encoding="utf-8")
+    style = (webserver.STATIC_DIR / "style.css").read_text(encoding="utf-8")
     scripts = "".join((webserver.STATIC_DIR / f"{nom}.js").read_text(encoding="utf-8") for nom in webserver.SCRIPTS)
     boutons = re.findall(r'data-page="([a-z]+)"', page)
     registre = re.search(r"const PAGE_VIEWS = \{\n(.*?)\n\};", vue, re.S).group(1)
@@ -730,6 +731,7 @@ def test_chaque_page_est_connue_et_rendue():
     for _, _, fonction in pages:
         assert re.search(rf"^(async )?function {fonction}\(view\)", scripts, re.M), fonction
     assert re.findall(r'data-scope="([a-z]+)"', page) == ["trip", "all"]
+    assert '<span id="incomplete" hidden></span>' in page and "#incomplete::before" in style  # the incomplete mark
     # Old shared links: their tabs lead to the page that replaces them.
     assert 'OLD_TABS = { dashboard: "dash", charts: "meas", stats: "stats", diagnostics: "diag" }' in vue
     assert 'tab === "overall"' in vue
