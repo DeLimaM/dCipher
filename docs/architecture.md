@@ -530,7 +530,7 @@ flowchart TB
     GUARD -->|"accepted"| POOL["Transmit pool<br/>8 frames, 16 attempts at most"]
     GUARD -->|"refused"| BELL["BELL, nothing on the bus"]
     POOL --> TWAI
-    PARSE -->|"X lines, channel closed"| SVC["board_service: status, microSD, sleep"]
+    PARSE -->|"X lines, channel closed"| SVC["usb_service: status, microSD, sleep"]
 ```
 
 ### Standalone mode

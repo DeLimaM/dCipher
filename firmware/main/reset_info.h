@@ -5,11 +5,11 @@
 
 /* At the very start of app_main: reads back and clears the crash and the settings mark kept in RTC memory. */
 void reset_info_start(void);
-/* Just before esp_restart(): the restart applies the NAS settings with this etag. */
+/* Just before board_restart(): the restart applies the NAS settings with this etag. */
 void reset_info_mark_settings(const char *etag);
-/* Just before esp_restart(): the computer left the slcan bridge. */
+/* Just before board_restart(): the computer left the slcan bridge. */
 void reset_info_mark_host_left(void);
-/* Just before esp_restart(): the next boot runs the image received over the air. */
+/* Just before board_restart(): the next boot runs the image received over the air. */
 void reset_info_mark_update(void);
 /* Etag the previous boot restarted for (reset_info_mark_settings), empty otherwise. */
 const char *reset_info_settings_etag(void);

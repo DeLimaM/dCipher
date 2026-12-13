@@ -4,7 +4,6 @@
 #include <stdint.h>
 
 #include "board.h"
-#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -16,7 +15,7 @@ static atomic_uint s_net;
 
 static uint32_t now_ms(void)
 {
-    return (uint32_t)(esp_timer_get_time() / 1000);
+    return (uint32_t)board_now_ms();
 }
 
 static void led_task(void *arg)

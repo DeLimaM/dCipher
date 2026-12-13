@@ -21,7 +21,7 @@
 /* "T" + 8 id + 1 dlc + 16 data + 4 timestamp = 30, + margin */
 #define SLCAN_MAX_LINE 32
 #define SLCAN_FRAME_MAX_TEXT (SLCAN_MAX_LINE + 1)
-/* "X" service commands (main/board_service.c): the only ones that exceed SLCAN_MAX_LINE. */
+/* "X" service commands (main/usb_service.c): the only ones that exceed SLCAN_MAX_LINE. */
 #define SLCAN_SERVICE_MAX_LINE 96
 
 #define SLCAN_VERSION_REPLY "V0100\r"

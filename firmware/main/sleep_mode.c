@@ -21,11 +21,7 @@
 #include <stdio.h>
 
 #include "board.h"
-#include "can_node.h"
 #include "esp_attr.h"
-#include "esp_sleep.h"
-#include "esp_system.h"
-#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "tripsleep.h"
@@ -75,13 +71,13 @@ static sleep_host_t s_host;
 
 static uint64_t now_ms(void)
 {
-    return (uint64_t)(esp_timer_get_time() / 1000);
+    return board_now_ms();
 }
 
 static void restart(uint8_t reason)
 {
     s_report.reason = reason;
-    esp_restart();
+    board_restart();
 }
 
 static void sleep_task(void *arg)
@@ -98,7 +94,7 @@ static void sleep_task(void *arg)
             ts_force_sleep(&ts);
             forced = true;
         }
-        uint32_t rx = can_rx_count();
+        uint32_t rx = board_can_rx_count();
         bool bus = rx != rx_seen;
         rx_seen = rx;
         if (bus) {
@@ -131,10 +127,10 @@ static void sleep_task(void *arg)
     s_report.rxd_low = !board_can_wake_arm(armed);
     s_report.bus = armed;
     for (;;) {
-        esp_sleep_enable_timer_wakeup((uint64_t)TS_NAP_MS * 1000u);
-        esp_light_sleep_start();
+        bool bus;
+        board_nap(TS_NAP_MS, &bus);
         s_report.naps++;
-        if ((esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_GPIO)) != 0) {
+        if (bus) {
             restart(REASON_BUS);
         }
         if (board_battery_mv(&mv)) {

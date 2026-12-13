@@ -11,11 +11,11 @@ KEY := $(abspath ../../../medianav/key)
 PY := $(abspath ../../../.venv/bin/python)
 
 # Modules of firmware/main built here; the others are replaced by sim_fakes.c or not built.
-MAIN_SIM := archive auto_config auto_mode auto_net board_service can_node main medianav_key nas_config ota poll_plan \
-            reset_info sleep_mode status_led tailnet
+MAIN_SIM := archive auto_config auto_mode auto_net board_can board_net board_ota board_settings board_storage board_sys board_tunnel board_usb \
+            cpu_load main medianav_key nas_config ota poll_plan reset_info sleep_mode status_led usb_service
 CORES := $(COMP)/tripcore/tripcore.c $(COMP)/tripcore/tcarchive.c $(COMP)/tripcore/tripnet.c \
          $(COMP)/tripcore/tripconf.c $(COMP)/tripcore/tripheap.c $(COMP)/tripcore/tripsleep.c $(COMP)/tripcore/tripota.c \
-         $(COMP)/tripcore/tripusb.c $(COMP)/slcan/slcan.c
+         $(COMP)/tripcore/tripusb.c $(COMP)/tripcore/tripcpu.c $(COMP)/slcan/slcan.c
 # The MediaNav key (medianav/key) and its decoding, unchanged: built with the board's flags, outside main/'s count.
 KEY_SRCS := $(KEY)/key_usb.c $(KEY)/key_bus.c $(KEY)/core/keydisk.c $(KEY)/core/probe.c $(KEY)/core/record.c \
             $(KEY)/core/keylive.c $(COMP)/buslink/buslink.c $(COMP)/livecore/livecore.c

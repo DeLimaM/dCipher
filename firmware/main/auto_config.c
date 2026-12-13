@@ -3,16 +3,14 @@
 #include <string.h>
 
 #include "auto_mode.h"
+#include "board.h"
 #include "nas_config.h"
-#include "nvs.h"
-#include "nvs_flash.h"
 
-static void read_str(nvs_handle_t h, const char *key, char *out, size_t size)
+#define NAMESPACE "voiture"
+
+static void read_str(const char *key, char *out, size_t size)
 {
-    size_t len = size;
-    if (nvs_get_str(h, key, out, &len) != ESP_OK) {
-        out[0] = '\0';
-    }
+    board_settings_get_str(NAMESPACE, key, out, size);
 }
 
 /* Last settings received from the NAS, on top of the bootstrap: extra networks, hotspot and Tailscale, polling off. */
@@ -35,13 +33,8 @@ static void apply_nas_config(auto_config_t *cfg)
 void auto_config_load(auto_config_t *cfg)
 {
     memset(cfg, 0, sizeof(*cfg));
-    esp_err_t err = nvs_flash_init();
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        nvs_flash_erase();
-        nvs_flash_init();
-    }
-    nvs_handle_t h;
-    if (nvs_open("voiture", NVS_READONLY, &h) != ESP_OK) {
+    board_settings_init();
+    if (!board_settings_exist(NAMESPACE)) {
         return; /* not set yet: records, does not upload, does not transmit */
     }
     for (size_t i = 0; i < TN_MAX_NETWORKS; i++) {
@@ -51,19 +44,18 @@ void auto_config_load(auto_config_t *cfg)
             snprintf(pass_key, sizeof(pass_key), "pass%u", (unsigned)i);
         }
         auto_network_t *net = &cfg->net[cfg->net_count];
-        read_str(h, ssid_key, net->ssid, sizeof(net->ssid));
-        read_str(h, pass_key, net->pass, sizeof(net->pass));
+        read_str(ssid_key, net->ssid, sizeof(net->ssid));
+        read_str(pass_key, net->pass, sizeof(net->pass));
         if (net->ssid[0] != '\0') {
             cfg->net_count++;
         }
     }
-    read_str(h, "token", cfg->token, sizeof(cfg->token));
-    read_str(h, "hs_ssid", cfg->hotspot.ssid, sizeof(cfg->hotspot.ssid));
-    read_str(h, "hs_pass", cfg->hotspot.pass, sizeof(cfg->hotspot.pass));
-    read_str(h, "ts_key", cfg->ts_key, sizeof(cfg->ts_key));
-    read_str(h, "ts_url", cfg->ts_url, sizeof(cfg->ts_url));
+    read_str("token", cfg->token, sizeof(cfg->token));
+    read_str("hs_ssid", cfg->hotspot.ssid, sizeof(cfg->hotspot.ssid));
+    read_str("hs_pass", cfg->hotspot.pass, sizeof(cfg->hotspot.pass));
+    read_str("ts_key", cfg->ts_key, sizeof(cfg->ts_key));
+    read_str("ts_url", cfg->ts_url, sizeof(cfg->ts_url));
     uint8_t v = 0;
-    cfg->poll = nvs_get_u8(h, "poll", &v) == ESP_OK && v == 1;
-    nvs_close(h);
+    cfg->poll = board_settings_get_u8(NAMESPACE, "poll", &v) && v == 1;
     apply_nas_config(cfg);
 }

@@ -23,14 +23,21 @@ from simrun import (
 from test_sim_boot import WAKE_S, image, later_trip, publish
 from test_sim_usb import BRIDGE_VALUE, bridge_session
 
-MIN_MAIN_SHARE = 63.0
+MIN_MAIN_SHARE = 66.0
 BUILT = {
     "archive.c",
     "auto_config.c",
     "auto_mode.c",
     "auto_net.c",
-    "board_service.c",
-    "can_node.c",
+    "board_can.c",
+    "board_net.c",
+    "board_ota.c",
+    "board_settings.c",
+    "board_storage.c",
+    "board_sys.c",
+    "board_tunnel.c",
+    "board_usb.c",
+    "cpu_load.c",
     "main.c",
     "medianav_key.c",
     "nas_config.c",
@@ -39,7 +46,7 @@ BUILT = {
     "reset_info.c",
     "sleep_mode.c",
     "status_led.c",
-    "tailnet.c",
+    "usb_service.c",
 }
 
 

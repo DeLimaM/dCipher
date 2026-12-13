@@ -7,24 +7,17 @@
 
 #include "board.h"
 #include "esp_attr.h"
-#include "esp_heap_caps.h"
-#include "esp_partition.h"
-#include "esp_random.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
-#include "driver/gpio.h"
-#include "driver/sdmmc_host.h"
-#include "sdmmc_cmd.h"
 
 /* 1 MB in PSRAM, ~80 s of whole bus: enough to wait for slow storage, or for the mount at boot. */
 #define POOL_SECTORS 256u
 #define WRITER_PRIORITY 7 /* below the recorder (8), which never waits for it */
 #define MAX_WRITE_FAILS 3u
 #define MAX_SKIPS 16u /* unreadable sectors skipped in one go, so as not to hold the lock */
-#define FLASH_SUBTYPE 0x40
 
 typedef enum { ST_IDLE, ST_STARTING, ST_READY, ST_FAILED } state_t;
 /* microSD: not tried yet, mounted, no card answers, unreadable archive or failed card */
@@ -53,7 +46,6 @@ static atomic_int s_sd = SD_IDLE;
 static atomic_int s_store = STORE_NONE;
 static atomic_uint s_epoch;
 static atomic_bool s_park, s_parked;
-static ta_flash_t s_flash;
 static struct {
     uint32_t written, write_failed, discarded, no_buffer;
 } s_stats;
@@ -69,112 +61,31 @@ static void locks_init(void)
 static bool mount_on(const ta_dev_t *dev, store_t store)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    bool ok = ta_mount(&s_ta, dev, s_io, esp_random());
+    bool ok = ta_mount(&s_ta, dev, s_io, board_random());
     xSemaphoreGive(s_lock);
     atomic_store(&s_store, ok ? store : STORE_NONE);
     return ok;
 }
 
-/* ------------------------------------------------------------------------------------------ internal flash ---- */
+/* ---------------------------------------------------------------------------------------------- storage ---- */
 
-static bool part_read(void *ctx, uint32_t off, void *buf, size_t len)
-{
-    return esp_partition_read(ctx, off, buf, len) == ESP_OK;
-}
-
-static bool part_write(void *ctx, uint32_t off, const void *buf, size_t len)
-{
-    return esp_partition_write(ctx, off, buf, len) == ESP_OK;
-}
-
-static bool part_erase(void *ctx, uint32_t off)
-{
-    return esp_partition_erase_range(ctx, off, TA_SECTOR_SIZE) == ESP_OK;
-}
+static ta_dev_t s_card_dev; /* once board_sd_open succeeded */
+static int s_detect = -1;
 
 static bool flash_mount(void)
 {
-    const esp_partition_t *part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, FLASH_SUBTYPE, "trips");
-    if (part == NULL) {
-        return false;
-    }
-    s_flash = (ta_flash_t){
-        .ctx = (void *)part,
-        .size = part->size - part->size % TA_SECTOR_SIZE,
-        .read = part_read,
-        .write = part_write,
-        .erase = part_erase,
-    };
     ta_dev_t dev;
-    ta_flash_dev(&dev, &s_flash);
-    return mount_on(&dev, STORE_FLASH);
-}
-
-/* -------------------------------------------------------------------------------------------- microSD ---- */
-
-
-static sdmmc_card_t s_card;
-static int s_detect = -1;
-static uint64_t s_card_blocks;
-
-static bool dev_read(void *ctx, uint32_t lba, void *buf, uint32_t count)
-{
-    return sdmmc_read_sectors(ctx, buf, lba, count) == ESP_OK;
-}
-
-static bool dev_write(void *ctx, uint32_t lba, const void *buf, uint32_t count)
-{
-    return sdmmc_write_sectors(ctx, buf, lba, count) == ESP_OK;
-}
-
-/* As in wican-fw: 4 bits, 40 MHz, no internal pull-up (the board has its own). */
-static bool card_init(void)
-{
-    gpio_reset_pin(BOARD_SD_DETECT);
-    gpio_set_direction(BOARD_SD_DETECT, GPIO_MODE_INPUT);
-    gpio_set_pull_mode(BOARD_SD_DETECT, GPIO_PULLUP_ONLY);
-    s_detect = gpio_get_level(BOARD_SD_DETECT);
-    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
-    host.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
-    sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
-    slot.width = 4;
-    slot.clk = BOARD_SD_CLK;
-    slot.cmd = BOARD_SD_CMD;
-    slot.d0 = BOARD_SD_D0;
-    slot.d1 = BOARD_SD_D1;
-    slot.d2 = BOARD_SD_D2;
-    slot.d3 = BOARD_SD_D3;
-    slot.d4 = slot.d5 = slot.d6 = slot.d7 = GPIO_NUM_NC; /* the S3 default values are PSRAM pins */
-    if (sdmmc_host_init() != ESP_OK) {
-        return false;
-    }
-    if (sdmmc_host_init_slot(host.slot, &slot) != ESP_OK || sdmmc_card_init(&host, &s_card) != ESP_OK) {
-        sdmmc_host_deinit();
-        return false;
-    }
-    s_card_blocks = (uint64_t)s_card.csd.capacity * s_card.csd.sector_size / TA_BLOCK;
-    return true;
-}
-
-static ta_dev_t card_dev(void)
-{
-    return (ta_dev_t){.ctx = &s_card, .blocks = s_card_blocks, .read = dev_read, .write = dev_write};
-}
-
-static uint32_t card_mb(void)
-{
-    return (uint32_t)(s_card_blocks * TA_BLOCK / (1024u * 1024u));
+    return board_flash_open(&dev) && mount_on(&dev, STORE_FLASH);
 }
 
 /* Card tried once per boot. Called under s_open. */
 static bool sd_open(void)
 {
     if (atomic_load(&s_sd) == SD_IDLE) {
-        if (!card_init()) {
+        if (!board_sd_open(&s_card_dev, &s_detect)) {
             atomic_store(&s_sd, SD_ABSENT);
         } else {
-            ta_dev_t dev = card_dev();
-            atomic_store(&s_sd, mount_on(&dev, STORE_SD) ? SD_READY : SD_FAILED);
+            atomic_store(&s_sd, mount_on(&s_card_dev, STORE_SD) ? SD_READY : SD_FAILED);
         }
     }
     return atomic_load(&s_sd) == SD_READY && atomic_load(&s_store) == STORE_SD;
@@ -248,7 +159,7 @@ static void writer_task(void *arg)
 void archive_start(void)
 {
     locks_init();
-    uint8_t *pool = heap_caps_malloc((size_t)POOL_SECTORS * TA_SECTOR_PAYLOAD, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    uint8_t *pool = board_psram_alloc((size_t)POOL_SECTORS * TA_SECTOR_PAYLOAD);
     s_free = xQueueCreate(POOL_SECTORS, sizeof(uint8_t *));
     s_write = xQueueCreate(POOL_SECTORS, sizeof(item_t));
     if (pool == NULL || s_free == NULL || s_write == NULL) {
@@ -397,7 +308,7 @@ size_t archive_status_json(char *out, size_t size)
                      ",\"formatted\":%s,\"written\":%" PRIu32 ",\"discarded\":%" PRIu32 ",\"no_buffer\":%" PRIu32
                      ",\"epoch\":%" PRIu32 "}",
                      STATE_NAMES[st], STORE_NAMES[atomic_load(&s_store)], SD_NAMES[atomic_load(&s_sd)], s_detect,
-                     card_mb(), store_mb(), s_ta.card_id, s_ta.sectors, s_ta.next_seq,
+                     board_sd_mb(), store_mb(), s_ta.card_id, s_ta.sectors, s_ta.next_seq,
                      st == ST_READY ? ta_unsent(&s_ta) : 0, s_ta.overwritten, s_ta.write_errors, s_ta.skipped,
                      s_ta.rolled, s_ta.formatted ? "true" : "false", s_stats.written, s_stats.discarded,
                      s_stats.no_buffer, (uint32_t)atomic_load(&s_epoch));
@@ -438,7 +349,7 @@ size_t archive_report(char *out, size_t size)
         n = snprintf(out, size,
                      "XD ready %d %" PRIu32 " %08" PRIx32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32
                      " %d\r",
-                     s_detect, card_mb(), s_ta.card_id, s_ta.sectors, s_ta.next_seq, s_ta.sent_seq, s_ta.overwritten,
+                     s_detect, board_sd_mb(), s_ta.card_id, s_ta.sectors, s_ta.next_seq, s_ta.sent_seq, s_ta.overwritten,
                      s_ta.rolled, s_ta.formatted ? 1 : 0);
         xSemaphoreGive(s_lock);
     }
@@ -456,16 +367,15 @@ size_t archive_probe(char *out, size_t size)
         return clip(snprintf(out, size, "XT %s\r", SD_NAMES[sd]), size);
     }
     uint32_t positions = 0;
-    ta_dev_t dev = card_dev();
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    int32_t bad = ta_probe(&dev, s_io, esp_random(), &positions);
+    int32_t bad = ta_probe(&s_card_dev, s_io, board_random(), &positions);
     xSemaphoreGive(s_lock);
-    bool ok = mount_on(&dev, STORE_SD); /* checkpoints erased: new archive */
+    bool ok = mount_on(&s_card_dev, STORE_SD); /* checkpoints erased: new archive */
     atomic_store(&s_sd, ok ? SD_READY : SD_FAILED);
     atomic_store(&s_state, ok ? ST_READY : ST_IDLE); /* otherwise the internal flash is mounted on the next request */
     xSemaphoreGive(s_open);
     return clip(snprintf(out, size, "XT %s %" PRIu32 " %" PRId32 " %" PRIu32 "\r", bad == 0 ? "ok" : "bad", positions,
-                         bad, card_mb()),
+                         bad, board_sd_mb()),
                 size);
 }
 

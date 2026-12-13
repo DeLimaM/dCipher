@@ -7,11 +7,11 @@
  * - no automatic recovery after bus-off: the host must close then reopen;
  * - every transmission goes through slcan_tx_allowed (read-only).
  */
-#include "can_node.h"
 
 #include <string.h>
 
 #include "board.h"
+#include "board_pins.h"
 #include "esp_attr.h"
 #include "esp_twai.h"
 #include "esp_twai_onchip.h"
@@ -52,7 +52,7 @@ static volatile uint8_t s_latched_flags;
 static volatile uint32_t s_rx_dropped; /* RX queue full: frame lost */
 static volatile uint32_t s_rx_count;   /* frames received, kept or not: bus activity for the sleep */
 
-IRAM_ATTR void can_latch_flag(uint8_t flag)
+IRAM_ATTR void board_can_latch_flag(uint8_t flag)
 {
     portENTER_CRITICAL_SAFE(&s_lock);
     s_latched_flags |= flag;
@@ -71,7 +71,7 @@ static IRAM_ATTR bool on_rx_done(twai_node_handle_t node, const twai_rx_done_eve
         return false;
     }
     s_rx_count++;
-    rx_item_t item = {0};
+    board_can_rx_t item = {0};
     item.frame.id = rx.header.id;
     item.frame.ext = rx.header.ide;
     item.frame.rtr = rx.header.rtr;
@@ -83,7 +83,7 @@ static IRAM_ATTR bool on_rx_done(twai_node_handle_t node, const twai_rx_done_eve
     BaseType_t woken = pdFALSE;
     if (xQueueSendFromISR(s_rx_queue, &item, &woken) != pdTRUE) {
         s_rx_dropped++;
-        can_latch_flag(SLCAN_FLAG_DATA_OVERRUN);
+        board_can_latch_flag(SLCAN_FLAG_DATA_OVERRUN);
     }
     return woken == pdTRUE;
 }
@@ -312,57 +312,57 @@ static uint8_t node_status_flags(void)
 
 /* ---------------------------------------------------------------- API ---- */
 
-void can_init(void)
+void board_can_init(void)
 {
-    s_rx_queue = xQueueCreate(RX_QUEUE_LEN, sizeof(rx_item_t));
+    s_rx_queue = xQueueCreate(RX_QUEUE_LEN, sizeof(board_can_rx_t));
 }
 
-bool can_open(slcan_mode_t mode)
+bool board_can_open(slcan_mode_t mode)
 {
     return node_open(mode, SLCAN_BITRATE);
 }
 
-void can_close(void)
+void board_can_close(void)
 {
     node_close();
 }
 
-bool can_transmit(const slcan_frame_t *f)
+bool board_can_transmit(const slcan_frame_t *f)
 {
     return node_transmit(f);
 }
 
-void can_retry_pending(void)
+void board_can_retry_pending(void)
 {
     tx_retry_pending();
 }
 
-uint8_t can_status_flags(void)
+uint8_t board_can_status_flags(void)
 {
     return node_status_flags();
 }
 
-QueueHandle_t can_rx_queue(void)
+QueueHandle_t board_can_rx_queue(void)
 {
     return s_rx_queue;
 }
 
-bool can_error_active(void)
+bool board_can_error_active(void)
 {
     return s_node != NULL && s_state == TWAI_ERROR_ACTIVE;
 }
 
-bool can_bus_off(void)
+bool board_can_bus_off(void)
 {
     return s_state == TWAI_ERROR_BUS_OFF;
 }
 
-uint32_t can_rx_dropped(void)
+uint32_t board_can_rx_dropped(void)
 {
     return s_rx_dropped;
 }
 
-uint32_t can_rx_count(void)
+uint32_t board_can_rx_count(void)
 {
     return s_rx_count;
 }
