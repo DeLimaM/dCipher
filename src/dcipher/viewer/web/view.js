@@ -1,13 +1,12 @@
-/* Overall rendering, painting of each frame, shareable link, live. Pointer and selection: pointer.js. */
+/* Overall rendering, painting of each frame, shareable link. Pointer and selection: pointer.js. */
 "use strict";
 
 /* ---------- overall rendering ---------- */
-/* The trip pages, in link order: built at once (draw) or after a request (load, every `refresh` ms while live);
-   transport: playback bar shown. */
+/* The trip pages, in link order: built at once (draw) or after a request (load); transport: playback bar shown. */
 const PAGE_VIEWS = {
   dash: { draw: renderDash, transport: true },
   meas: { draw: renderMeas, transport: true },
-  stats: { load: renderTripStats, refresh: 5000, transport: true },
+  stats: { load: renderTripStats, transport: true },
   diag: { load: renderQuality, transport: false },
 };
 function emptyView() {
@@ -15,9 +14,6 @@ function emptyView() {
 }
 function render() {
   hideHoverTip();
-  clearInterval(S.statsTimer);
-  S.relayout = false;
-  S.lastLayout = performance.now();
   const view = $("view");
   view.replaceChildren();
   view.dataset.page = S.scope === "all" ? "all" : S.page;
@@ -41,7 +37,6 @@ function render() {
   else {
     view.append(el("div", { class: "empty", text: "…" }));
     page.load(view).catch(fail);
-    if (page.refresh && S.info.live) S.statsTimer = setInterval(() => { if (!S.sel) page.load(view).catch(fail); }, page.refresh);
   }
   afterRender();
   writeHash();
@@ -59,24 +54,17 @@ function afterRender() {
 
 /* ---------------- top bar ---------- */
 function paintTop() {
-  const live = S.sessions.find((s) => s.live);
-  const onLive = S.scope === "live";
-  setPressed($("scopelive"), onLive);
   setPressed($("scopetrip"), S.scope === "trip");
   setPressed($("scopeall"), S.scope === "all");
-  $("scopelive").disabled = !live;
-  $("scopelive").dataset.tip = live ? `Live · recording since ${tripHour(live)}` : "Live · no recording right now";
-  $("recdot").classList.toggle("on", !!live);
   setHidden($("pages"), S.scope === "all");
   for (const button of $("pages").querySelectorAll("button")) setPressed(button, button.dataset.page === S.page);
-  setHidden($("livebadge"), !onLive);
   setHidden($("tripnav"), S.scope !== "trip");
   setHidden($("allchip"), S.scope !== "all");
   setPressed($("link"), S.page === "diag" && S.scope !== "all");
   if (S.scope === "all") paintAllChip();
 }
 function paintAllChip() {
-  const trips = S.sessions.filter((s) => s.kind === "trip" && !s.live);
+  const trips = S.sessions.filter((s) => s.kind === "trip" && !s.incomplete);
   if (!trips.length) { setText($("allrange"), "–"); setText($("allcount"), ""); return; }
   const first = startOf(trips[trips.length - 1]), last = startOf(trips[0]);
   const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
@@ -126,28 +114,15 @@ function paintNodes() {
   }
 }
 function paintTransport() {
-  const live = S.scope === "live";
-  const following = live && S.follow;
-  setIcon($("play"), live ? (following ? "pause" : "live") : S.playing ? "pause" : "play");
-  $("play").dataset.tip = live ? (following ? "Pause the view (recording continues)" : "Back to live") : S.playing ? "Pause (space)" : "Play (space)";
+  setIcon($("play"), S.playing ? "pause" : "play");
+  $("play").dataset.tip = S.playing ? "Pause (space)" : "Play (space)";
   setText($("clock"), S.duration ? `${elapsed(S.t)} · ${wall(S.t)}` : "–");
-  setHidden($("speed"), live);
   setText($("speed"), `×${S.speed}`);
-  setHidden($("windows"), !live);
-  for (const button of $("windows").querySelectorAll("button")) setPressed(button, Number(button.dataset.win) === S.win);
-  const fresh = $("fresh");
-  if (live && S.info && S.info.live) {
-    const age = (performance.now() - S.lastSampleAt) / 1000;
-    setHidden(fresh, age < 2);
-    if (age >= 2) { setText(fresh, `−${duration(age)}`); fresh.dataset.tip = `No data received for ${duration(age)}`; }
-    fresh.classList.toggle("stale", age >= 5);
-  } else setHidden(fresh, true);
   setHidden($("selchip"), !S.sel);
   if (S.sel) setText($("selchip"), `${elapsed(S.sel[0])}–${elapsed(S.sel[1])} ✕`);
 }
 function paintFrame(force) {
   const now = performance.now();
-  if (S.relayout && now - S.lastLayout > 1000 && (S.page === "dash" || S.page === "meas") && S.scope !== "all") { render(); return; }
   if (!S.info || S.scope === "all") {
     for (const canvas of (S.nodes && S.nodes.canvases) || []) if (canvas.dataset.k === "heat") drawHeat(canvas);
     return;
@@ -164,14 +139,12 @@ function tick(now) {
   const step = now - S.lastFrame;
   S.lastFrame = now;
   if (S.info && S.scope !== "all") {
-    if (S.scope === "live" && S.follow) S.t = S.duration;
-    else if (S.playing) {
+    if (S.playing) {
       const end = S.sel ? S.sel[1] : S.zoom ? S.zoom[1] : S.duration;
       S.t += (step / 1000) * S.speed;
       if (S.t >= end) { S.t = end; S.playing = false; }
     }
     if (S.playing || S.dirty) paintFrame(false);
-    else if (now - S.lastTransport > 1000) paintTransport(); // live freshness, even without data
   } else if (S.dirty) paintFrame(false); // all trips: the engine map, once its size is known
   requestAnimationFrame(tick);
 }
@@ -189,7 +162,7 @@ function writeHash(onlyTime) {
   else if (S.info) {
     params.set("s", S.info.id);
     params.set("page", S.page);
-    if (!(S.scope === "live" && S.follow)) params.set("t", S.t.toFixed(1));
+    params.set("t", S.t.toFixed(1));
     if (S.speed !== 1) params.set("v", S.speed);
     if (S.sel) params.set("sel", `${S.sel[0].toFixed(1)},${S.sel[1].toFixed(1)}`);
     if (S.zoom) params.set("zoom", `${S.zoom[0].toFixed(1)},${S.zoom[1].toFixed(1)}`);
@@ -217,62 +190,4 @@ function readHash() {
     zoom: pair("zoom"),
     play: params.get("play") === "1",
   };
-}
-
-/* ------------ live ---------- */
-function closeStream() {
-  if (S.source) { S.source.close(); S.source = null; }
-}
-function openStream() {
-  closeStream();
-  const source = new EventSource(`/api/session/${encodeURIComponent(S.info.id)}/live?after=${S.rowid}`);
-  source.onmessage = (event) => {
-    const { rowid, samples } = JSON.parse(event.data);
-    S.rowid = rowid;
-    S.lastSampleAt = performance.now();
-    for (const [t, name, value] of samples) {
-      let series = S.data[name];
-      if (!series) { series = S.data[name] = { t: [], v: [] }; S.relayout = true; } // new measure: rebuild the page
-      series.t.push(t);
-      series.v.push(value);
-      if (t > S.duration) S.duration = t;
-    }
-    if (S.follow) S.t = S.duration;
-    S.version += 1;
-    S.dirty = true;
-  };
-  source.addEventListener("ended", async () => {
-    closeStream();
-    await refreshSessions();
-    const again = S.sessions.find((s) => s.id === S.info.id);
-    if (again) S.info = again;
-    S.follow = false;
-    if (S.scope === "live") S.scope = "trip";
-    paintTrip();
-    render();
-  });
-  S.source = source;
-}
-/* Link counters, in the link icon's help: misses, refusals, error frames, received rate. */
-async function pollCounts() {
-  if (!S.info || !S.info.live || document.hidden) return;
-  try { S.counts = await api(`/api/session/${encodeURIComponent(S.info.id)}/counts`); } catch (error) { return; }
-  paintLink();
-}
-function sampleRate() {
-  let count = 0;
-  const since = S.duration - RATE_SPAN;
-  for (const series of Object.values(S.data)) {
-    for (let i = series.t.length - 1; i >= 0 && series.t[i] > since; i--) count += 1;
-  }
-  return count / RATE_SPAN;
-}
-function paintLink() {
-  const button = $("link");
-  let tip = "Link to the car · diagnostics";
-  if (S.info && S.info.live && S.counts) {
-    const c = S.counts;
-    tip = `Link · ${num(sampleRate(), 0)} samples/s · ${num(c.miss || 0, 0)} missed · ${num((c.refused || 0) + (c.negative_response || 0), 0)} refused · ${num(c.error_frame || 0, 0)} error frames · click: diagnostics`;
-  }
-  button.dataset.tip = tip;
 }

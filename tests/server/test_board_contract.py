@@ -1,7 +1,7 @@
-"""HTTP contract of the reception service, as the flashed firmware and the laptop use it.
+"""HTTP contract of the reception service, as the flashed firmware uses it.
 
 The firmware cannot be changed without a flash: these routes, codes and fields stay as they are whatever the server
-code becomes. Callers: `firmware/main/auto_net.c` (board), `src/dcipher/sync/nas.py` (laptop).
+code becomes. Caller: `firmware/main/auto_net.c`.
 """
 
 import hashlib
@@ -22,9 +22,8 @@ from dcipher.core.tripstore import TripStore
 from dcipher.server.ingest import make_ingest_server, token_access
 
 DEFS = Path(__file__).resolve().parents[2] / "definitions.yaml"
-BOARD_TOKEN, LAPTOP_TOKEN = "c" * 40, "d" * 40
+BOARD_TOKEN, OTHER_TOKEN = "c" * 40, "d" * 40
 CARD, CARD_ID = "0a0b0c0d", 0x0A0B0C0D
-SESSION = "20270101T100000Z.log"
 
 
 def archive_chunk() -> bytes:
@@ -46,7 +45,7 @@ def server(tmp_path):
     config.parent.mkdir()
     config.write_text("WIFI_SSID=Home\nWIFI_PASS=secret-password\n")
     store = TripStore(tmp_path / "data", load(DEFS))
-    access = token_access(BOARD_TOKEN, LAPTOP_TOKEN)
+    access = token_access(BOARD_TOKEN)
     srv = make_ingest_server(store, access, "127.0.0.1", 0, BoardConfigFile(config), None)
     threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     yield srv
@@ -55,9 +54,9 @@ def server(tmp_path):
 
 
 def call(srv, method, path, body=None, token="", headers=None):
-    """`token` empty: the client's own, the laptop's for session files, the board's otherwise; None: no token."""
+    """`token` empty: the board's; None: no token."""
     if token == "":
-        token = LAPTOP_TOKEN if path.startswith(("/api/session", "/api/sessions")) else BOARD_TOKEN
+        token = BOARD_TOKEN
     conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
     sent = {"Authorization": f"Bearer {token}"} if token else {}
     conn.request(method, path, body=body, headers={**sent, **(headers or {})})
@@ -77,10 +76,6 @@ def call(srv, method, path, body=None, token="", headers=None):
         ("POST", "/api/device"),
         ("GET", "/api/firmware?format=text"),
         ("GET", "/api/firmware/image"),
-        ("GET", "/api/sessions"),
-        ("GET", f"/api/session-file/{SESSION}"),
-        ("PUT", f"/api/session-file/{SESSION}"),
-        ("HEAD", f"/api/session-file/{SESSION}"),
     ],
 )
 def test_every_route_but_health_needs_the_token(server, method, path):
@@ -121,20 +116,6 @@ def test_device_status_accepted(server):
     assert status == 200 and json.loads(body) == {"ok": True}
 
 
-def test_laptop_session_file_round_trip(server):
-    content = b"(1.0) can0 186#3200\n"
-    sha = hashlib.sha256(content).hexdigest()
-    path = f"/api/session-file/{SESSION}"
-    assert call(server, "PUT", f"{path}?sha256={sha}&mtime_ns=1", content)[0] == 200
-    status, _, body = call(server, "GET", "/api/sessions")
-    assert status == 200 and SESSION in [f["name"] for f in json.loads(body)["files"]]
-    status, headers, body = call(server, "GET", path)
-    assert status == 200 and body == content and headers["X-Content-SHA256"] == sha
-    assert (
-        call(server, "HEAD", f"{path}?prefix_size=5&prefix_sha256={hashlib.sha256(content[:5]).hexdigest()}")[0] == 200
-    )
-
-
 def firmware_image(version=b"auto-27-wican"):
     data = bytearray(4096)
     data[0] = 0xE9
@@ -166,4 +147,4 @@ def test_firmware_refused(server, tmp_path):
     (tmp_path / "data" / "firmware" / "dcipher.bin").write_bytes(b"not an image" * 10)
     status, _, body = call(server, "GET", "/api/firmware?format=text")
     assert status == 503 and b"not an ESP32" in body
-    assert call(server, "GET", "/api/firmware/image", token=LAPTOP_TOKEN)[0] == 401  # board scope only
+    assert call(server, "GET", "/api/firmware/image", token=OTHER_TOKEN)[0] == 401  # the board's token only

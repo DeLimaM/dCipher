@@ -1,9 +1,0 @@
-[Unit]
-Description=dCipher: periodic trip sync with the NAS
-
-[Timer]
-OnBootSec=3min
-OnUnitActiveSec=15min
-
-[Install]
-WantedBy=timers.target

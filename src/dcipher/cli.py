@@ -17,7 +17,7 @@ from .viewer.sessions import SessionStore
 from .viewer.webserver import STATIC_DIR, make_server
 
 # Each module declares its commands. Without python-can (NAS), the bus commands are simply missing.
-COMMAND_MODULES = ("dcipher.logger.commands", "dcipher.server.commands", "dcipher.sync.commands")
+COMMAND_MODULES = ("dcipher.logger.commands", "dcipher.server.commands", "dcipher.board.commands")
 OPTIONAL_DEPENDENCIES = {"can"}
 
 
@@ -76,7 +76,7 @@ def cmd_dash(args: argparse.Namespace) -> int:
 
 def _add_viewing_commands(sub: argparse._SubParsersAction) -> None:
     """Dashboard and recomputation: neither one opens the bus."""
-    b = sub.add_parser("dash", help="local dashboard: live, replay, stats (read-only)")
+    b = sub.add_parser("dash", help="local dashboard: recorded trips, replay, stats (read-only)")
     b.add_argument("--out", type=Path, default=DEFAULT_OUT, help="sessions folder")
     b.add_argument("--defs", type=Path, default=DEFAULT_DEFS)
     b.add_argument("--host", default="127.0.0.1")

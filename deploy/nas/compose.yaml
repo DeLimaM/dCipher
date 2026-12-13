@@ -44,10 +44,9 @@ services:
     environment:
       PYTHONPATH: /src/src
     # All interfaces, like dash, but only the tailnet and the NAS itself are accepted: the board always comes through
-    # its tunnel, the laptop sync through the NAS's Tailscale address. One token per client: ingest-token for the
-    # board, laptop-token for the sync.
+    # its tunnel. ingest-token is the board's token.
     command: ["python", "-m", "dcipher.cli", "ingest", "--defs", "/src/definitions.yaml", "--root", "/data",
-              "--token-file", "/run/config/ingest-token", "--laptop-token-file", "/run/config/laptop-token",
+              "--token-file", "/run/config/ingest-token",
               "--board-config", "/run/config/board.env",
               "--host", "0.0.0.0", "--port", "30131",
               "--allow-from", "100.64.0.0/10", "--allow-from", "127.0.0.1"]

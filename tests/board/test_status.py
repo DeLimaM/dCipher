@@ -615,13 +615,8 @@ def test_totalisateur_et_compteur_decodes_sur_une_vraie_capture():
     assert minutes.formula(octets) == COMPTEUR
 
 
-def test_direct_par_le_partage_de_connexion():
-    resume = summarize(etat(state="live"), NOW + 5)
-    assert resume["state"] == "live" and resume["label"] == "Board: streaming"
-
-
-def test_direct_perime_n_est_plus_affiche():
-    assert summarize(etat(state="live"), NOW + 500)["state"] == "ok"
+def test_un_etat_inconnu_ne_change_pas_le_resume():
+    assert summarize(etat(state="live"), NOW + 5)["state"] == "ok"
 
 
 def test_phase_of_the_state_machine_shown_when_sent():

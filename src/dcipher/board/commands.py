@@ -1,44 +1,12 @@
-"""Commands for syncing with the NAS and reading the board status over USB."""
+"""Commands for reading the board status over USB."""
 
 from __future__ import annotations
 
 import argparse
 import sys
-from pathlib import Path
 
-from ..core.cli_support import DEFAULT_OUT, CliError
-from .board import SECTOR_KIB, Board, BoardError, open_port
-from .nas import SyncError, Unreachable
-from .sync import (
-    BOTH,
-    DEFAULT_ENV,
-    PULL,
-    PUSH,
-    SyncBusy,
-    load_sync_config,
-    run_sync,
-)
-
-EXIT_SYNC_INCOMPLETE = 1
-
-
-EXIT_SYNC_OFFLINE = 3  # NAS unreachable: normal on a laptop, the systemd timer will retry
-
-
-def cmd_sync(args: argparse.Namespace) -> int:
-    """`dcipher sync`, `push`, `pull`: finished trips between this computer and the NAS."""
-    try:
-        config = load_sync_config(args.env)
-        report = run_sync(config, args.out, args.direction, dry_run=args.dry_run)
-    except SyncBusy:
-        print("sync already running")
-        return 0
-    except Unreachable as exc:
-        print(f"NAS unreachable, will retry later: {exc}", file=sys.stderr)
-        return EXIT_SYNC_OFFLINE
-    except SyncError as exc:
-        raise CliError(str(exc)) from exc
-    return 0 if report.ok else EXIT_SYNC_INCOMPLETE
+from ..core.cli_support import CliError
+from .usb import SECTOR_KIB, Board, BoardError, open_port
 
 
 def cmd_board_status(board: Board, _args: argparse.Namespace) -> int:
@@ -114,18 +82,7 @@ def cmd_board(args: argparse.Namespace) -> int:
 
 
 def add_commands(sub: argparse._SubParsersAction) -> None:
-    """Adds the sync and board commands to the command line."""
-    for name, direction, label in (
-        ("sync", BOTH, "copy finished trips both ways between this computer and the NAS"),
-        ("push", PUSH, "send finished trips to the NAS"),
-        ("pull", PULL, "fetch trips from the NAS"),
-    ):
-        y = sub.add_parser(name, help=label)
-        y.add_argument("--out", type=Path, default=DEFAULT_OUT, help="sessions folder")
-        y.add_argument("--env", type=Path, default=DEFAULT_ENV, help="file holding SYNC_URL and SYNC_TOKEN")
-        y.add_argument("--dry-run", action="store_true", help="show what would be copied")
-        y.set_defaults(func=cmd_sync, direction=direction)
-
+    """Adds the board command to the command line."""
     u = sub.add_parser("board", help="the board over USB: its status and its bus archive (no path to the bus)")
     u.add_argument(
         "action",

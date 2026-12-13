@@ -2,8 +2,8 @@
 
 Source: `device.json`, written by `ingest` on each `POST /api/device`. The board only sends the whole bus, kept in its
 archive (microSD, or internal memory without a card): the archive status is in `archive`, `unsent` in sectors.
-During an upload, it adds `state` set to "uploading" (archive behind), `upload_done` and `upload_total` in sectors;
-during a capture followed live, `state` set to "live". `plan` says where the poll list comes from; `config`, which NAS
+During an upload, it adds `state` set to "uploading" (archive behind), `upload_done` and `upload_total` in sectors.
+`plan` says where the poll list comes from; `config`, which NAS
 settings (`/api/config`) are `applied` at this boot and which are `stored` for the next one (etags, never the values).
 `reset` says why the current boot happened, `crash` the cause and call stack of the crash that caused it.
 `heap` gives the internal RAM free now and its lowest point since boot, in bytes (`internal_free`, `internal_min`),
@@ -25,7 +25,7 @@ from typing import Any
 UPLOAD_STALE_SECONDS = 120.0  # cut during an upload: the board could not say it was finished
 MINUTE, HOUR, DAY = 60, 3600, 86400
 SECTOR_KIB = 4  # archive sector (tcarchive.h, core/archive.py)
-NEVER, UPLOADING, LIVE, ALERT, WAITING, OK = "never", "uploading", "live", "alert", "waiting", "ok"
+NEVER, UPLOADING, ALERT, WAITING, OK = "never", "uploading", "alert", "waiting", "ok"
 # Sleep of the board (firmware/components/tripcore/include/tripsleep.h, checked by the tests).
 SCHEDULED_SECONDS = 6 * HOUR  # TS_SCHEDULED_MS: asleep that long, the board wakes on its own
 SLEEP_DELAY_SECONDS = 5 * MINUTE  # TS_SLEEP_DELAY_MS: bus silent that long, the board falls asleep
@@ -179,8 +179,6 @@ def _state(status: dict[str, Any], age: float | None) -> tuple[str, str]:
     if status.get("state") == "uploading" and fresh:
         done, total = _count(status, "upload_done"), _count(status, "upload_total")
         return UPLOADING, f"Board: uploading {_mb(done)} of {_mb(total)} MB" if total else "Board: uploading"
-    if status.get("state") == "live" and fresh:
-        return LIVE, "Board: streaming"
     archive = _block(status, "archive")
     if _archive_failed(archive):
         return ALERT, "Board: archive failed"

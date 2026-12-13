@@ -2,7 +2,7 @@
 
 The board alone on the OBD port is only a **buffer towards the NAS**: it keeps **the whole bus**, unfiltered, in its
 archive and sends it to the NAS, from the oldest sector to the newest, as soon as a link exists. Trips, signals and the
-live view are derived from that archive by the NAS (`src/dcipher/core/archive.py`, `../docs/sync.md`), never by the
+live view are derived from that archive by the NAS (`src/dcipher/core/archive.py`, `../docs/reception.md`), never by the
 board: changing that logic does not require flashing. Code: `main/auto_mode.c` (recording), `main/auto_net.c`
 (network), `main/auto_config.c` (settings), decisions in plain C in `components/tripcore/`.
 
@@ -157,14 +157,14 @@ more than 4 data bytes is timed out and dropped.
 
 No set clock. At every boot, `GET /api/health` gives the time and a
 `TC_EV_TIME_ANCHOR` marker is written into each capture chunk: the time stays correct after a power cut. A capture made
-entirely off-network: dated by the NAS from the vehicle's minute counter (frame `350`), see `../docs/sync.md`.
+entirely off-network: dated by the NAS from the vehicle's minute counter (frame `350`), see `../docs/reception.md`.
 
 ## USB service commands (`main/usb_service.c`)
 
 Bridge mode, CAN channel **closed** (BELL otherwise); no path to the bus. Lines starting with `X`, the only ones allowed
 to exceed 32 characters: `XI` status (firmware, polling list, storage, sectors waiting), `XV`, `XS`, `XO` sleep
 (`sleep.md`), `XD` and `XT erase` microSD (`microsd.md`). Captures never go over USB: they go to the NAS over the
-network. On the laptop: `dcipher board` (`../docs/sync.md`).
+network. On the laptop: `dcipher board` (`../docs/reception.md`).
 
 ## LED
 

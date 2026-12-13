@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Starts a recording on the car: finds the board, brings up can0, opens the dashboard,
-# records until Ctrl-C, then closes the bridge. Real transmission (whitelisted reads):
-# to be run by me, never by Claude. `dcipher` alias in ~/.zshrc: without arguments, records;
-# with arguments (`dcipher sync`, `dcipher dash`…), passes them unchanged to the dcipher command.
+# Starts a recording on the car: finds the board, brings up can0, records until Ctrl-C, then
+# closes the bridge. Real transmission (whitelisted reads): to be run by me, never by Claude.
+# `dcipher` alias in ~/.zshrc: without arguments, records; with arguments (`dcipher dash`…),
+# passes them unchanged to the dcipher command.
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -12,8 +12,6 @@ logger="${RECORD_LOGGER:-$here/../.venv/bin/dcipher}"
 [ "$#" -eq 0 ] || exec "$logger" "$@"
 tty_sys="${RECORD_TTY_SYS:-/sys/class/tty}"
 attempts="${RECORD_ATTEMPTS:-150}" # 2 s between attempts: the board can be plugged in after the start
-port="${RECORD_PORT:-8765}"
-dash_pid=""
 up=""
 
 pause() { read -r -p "$1" _ || true; }
@@ -32,8 +30,6 @@ find_board() {
 }
 
 close_bridge() {
-    [ -n "$dash_pid" ] && kill "$dash_pid" 2>/dev/null
-    dash_pid=""
     if [ -n "$up" ]; then
         up=""
         echo
@@ -72,13 +68,6 @@ if ! sudo "$bridge" up --normal "$board"; then
 fi
 up=1
 
-if ! (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
-    "$logger" dash --port "$port" >/dev/null 2>&1 &
-    dash_pid=$!
-    sleep 1
-fi
-xdg-open "http://127.0.0.1:$port/" >/dev/null 2>&1 &
-
 echo
 echo "Recording. Hands off while driving."
 echo "Once parked: Ctrl-C in this window, and only close it at the end."
@@ -93,9 +82,6 @@ if [ "$result" -ne 0 ]; then
 fi
 close_bridge
 echo
-echo "Done. The trip is in ~/.local/share/voiture-ecu/sessions/."
-echo
-echo "Sending finished trips to the NAS:"
-"$logger" sync || echo "Not finished: it will be retried automatically."
+echo "Done. The trip is in ~/.local/share/voiture-ecu/sessions/: open it with \`dcipher dash\`."
 pause "Enter to close. "
 exit "$result"

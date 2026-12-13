@@ -1,4 +1,4 @@
-"""The NAS data folder: whole-bus archive, trips cut from it, laptop session files, board status, trip dating.
+"""The NAS data folder: whole-bus archive, trips cut from it, board status, trip dating.
 
 The archive (`archive/<card>/`, `archive.py`) is cut into trips under `bus/<card>/` (`captures.py`); trips are
 published in `sessions/`. Receiving a chunk (`archive.receive`) and cutting it (`cut`) are separate steps: the reception
@@ -7,17 +7,15 @@ service acknowledges the board in between. Used by the NAS reception service. No
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
 import sqlite3
-import tempfile
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any
 
 from .. import __version__
 from .archive import ArchiveResult, ArchiveStore, Written
@@ -43,19 +41,6 @@ from .tripfile import (
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 
 
-READ_CHUNK = 65536
-
-
-# Closed list: no -wal, no -shm, no temporary file, and no path possible in a name.
-SESSION_FILE = re.compile(r"\d{8}T\d{6}Z\.(?:redecode\.sqlite|sqlite|log|bin|dids\.json)")
-
-
-REPLACEABLE_SUFFIX = ".redecode.sqlite"  # the only file that can change (redecode --overwrite), the rest is immutable
-
-
-STORED, SAME, CONFLICT, BAD_HASH, CUT = "stored", "same", "conflict", "bad_hash", "cut"
-
-
 MAX_ANCHOR_AHEAD_SECONDS = 3600.0  # a start in the future: wrong anchor, not trusted
 
 
@@ -66,7 +51,7 @@ CLOCK_RESET_SECONDS = 86400.0
 
 
 # Real time = offset + counter minutes × 60. Starting value drawn from the laptop captures; the counter
-# drifts: each well-dated trip recalibrates it (TripStore.calibrate, docs/sync.md).
+# drifts: each well-dated trip recalibrates it (TripStore.calibrate, docs/reception.md).
 CLOCK_SEED_OFFSET_S = 1465097376.7
 
 
@@ -190,7 +175,7 @@ class TripStore:
             bus.received(stem, offset, data, boot, uptime_ms, now)
 
     def session_ids(self) -> set[str]:
-        """The trips being received, to keep away from sync: they will still change."""
+        """The trips being received: they will still change."""
         # A copy: the cutting thread may add a card meanwhile.
         return set().union(*(store.session_ids() for store in list(self._bus.values())))
 
@@ -301,52 +286,6 @@ class TripStore:
             conn.execute("PRAGMA journal_mode=DELETE")
         conn.close()
         temp.replace(base.with_suffix(".sqlite"))
-
-    def list_files(self) -> list[dict[str, Any]]:
-        """Inventory for sync: the size is enough to compare files that no longer change."""
-        files = []
-        growing = self.session_ids()  # an open trip still changes: it will be synced once closed
-        with os.scandir(self.sessions) as entries:
-            for entry in entries:
-                if (
-                    SESSION_FILE.fullmatch(entry.name)
-                    and entry.is_file()
-                    and entry.name.split(".", 1)[0] not in growing
-                ):
-                    info = entry.stat()
-                    files.append({"name": entry.name, "size": info.st_size, "mtime_ns": info.st_mtime_ns})
-        return sorted(files, key=lambda f: f["name"])
-
-    def receive_file(self, name: str, stream: BinaryIO, length: int, sha256: str, mtime_ns: int) -> str:
-        """Writes a session file without keeping it in memory; nothing appears before it is complete and verified."""
-        fd, temp_name = tempfile.mkstemp(dir=self.sessions, prefix=f".{name}.", suffix=".tmp")
-        temp = Path(temp_name)
-        try:
-            os.fchmod(fd, 0o660)
-            digest = hashlib.sha256()
-            with os.fdopen(fd, "wb") as fh:
-                left = length
-                while left:
-                    chunk = stream.read(min(left, READ_CHUNK))
-                    if not chunk:
-                        return CUT
-                    digest.update(chunk)
-                    fh.write(chunk)
-                    left -= len(chunk)
-                fh.flush()
-                os.fsync(fh.fileno())
-            if digest.hexdigest() != sha256:
-                return BAD_HASH
-            target = self.sessions / name
-            if target.exists() and not name.endswith(REPLACEABLE_SUFFIX):
-                with target.open("rb") as existing:
-                    same = hashlib.file_digest(existing, "sha256").hexdigest() == sha256
-                return SAME if same else CONFLICT
-            os.utime(temp, ns=(mtime_ns, mtime_ns))
-            temp.replace(target)
-            return STORED
-        finally:
-            temp.unlink(missing_ok=True)
 
     def save_status(self, status: dict[str, Any], now: float | None = None) -> None:
         """Last board status (`device.json`); on each new boot, one more line in `boots.jsonl`; on each status with

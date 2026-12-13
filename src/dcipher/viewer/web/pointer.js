@@ -4,20 +4,13 @@
 /* ---------- position, selection, zoom ---------- */
 function seek(t) {
   S.t = clamp(t, 0, S.duration);
-  if (S.scope === "live") S.follow = S.t >= S.duration - 1;
   S.dirty = true;
 }
 function togglePlay() {
   if (!S.info || S.scope === "all") return;
-  if (S.scope === "live") {
-    S.follow = !S.follow;
-    S.playing = false;
-    if (S.follow) S.t = S.duration;
-  } else {
-    const start = S.sel ? S.sel[0] : S.zoom ? S.zoom[0] : 0;
-    if (!S.playing && S.t >= (S.sel ? S.sel[1] : S.zoom ? S.zoom[1] : S.duration) - 0.05) S.t = start;
-    S.playing = !S.playing;
-  }
+  const start = S.sel ? S.sel[0] : S.zoom ? S.zoom[0] : 0;
+  if (!S.playing && S.t >= (S.sel ? S.sel[1] : S.zoom ? S.zoom[1] : S.duration) - 0.05) S.t = start;
+  S.playing = !S.playing;
   S.dirty = true;
   paintTransport();
 }
@@ -36,16 +29,14 @@ function afterSelection() {
 function openMoment(tripId, t) {
   S.page = "dash";
   if (S.info && S.info.id === tripId) {
-    if (S.scope === "all") S.scope = S.info.live ? "live" : "trip";
+    if (S.scope === "all") S.scope = "trip";
     S.playing = false;
     if (S.zoom && (t < S.zoom[0] || t > S.zoom[1])) S.zoom = null;
     seek(t);
-    if (S.scope === "live") S.follow = false;
     render();
     return;
   }
-  const trip = S.sessions.find((s) => s.id === tripId);
-  S.scope = trip && trip.live ? "live" : "trip";
+  S.scope = "trip";
   openSession(tripId, { t }).catch(() => {});
 }
 
@@ -98,7 +89,7 @@ function onPointerUp(event) {
   if (canvas.dataset.k === "mini") {
     const [a, b] = drag.zoom || [0, 0];
     drag.zoom = null;
-    if (S.scope !== "live" && b - a >= 2) { S.zoom = [a, b]; if (S.t < a || S.t > b) S.t = a; }
+    if (b - a >= 2) { S.zoom = [a, b]; if (S.t < a || S.t > b) S.t = a; }
     S.dirty = true;
     writeHash();
   } else setSelection(drag.from, t);
@@ -118,7 +109,7 @@ function onPointerLeave(event) {
 }
 function onViewClick(event) {
   const jump = event.target.closest(".jump[data-t]");
-  if (jump && jump.dataset.t !== "") { S.playing = false; seek(Number(jump.dataset.t)); if (S.scope === "live") S.follow = false; return; }
+  if (jump && jump.dataset.t !== "") { S.playing = false; seek(Number(jump.dataset.t)); return; }
   const pick = event.target.closest("[data-pick]");
   if (pick && !event.target.closest("button")) togglePick(pick.dataset.pick);
 }

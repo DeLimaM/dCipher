@@ -28,9 +28,7 @@ flowchart TB
         LOCAL[("local sessions")]
         DASHL["dcipher dash<br/>127.0.0.1:8765"]
         USBC["dcipher board"]
-        TIMER["dcipher sync<br/>15 min timer"]
         CAN0 --> REC --> LOCAL --> DASHL
-        LOCAL <--> TIMER
     end
 
     subgraph NAS["TrueNAS NAS"]
@@ -47,7 +45,6 @@ flowchart TB
     WICAN <-->|"USB: slcan"| CAN0
     WICAN -->|"USB: X commands, status"| USBC
     WICAN -->|"Wi-Fi or iPhone hotspot: PUT /api/archive"| INGEST
-    TIMER <-->|"HTTP + laptop token"| INGEST
     DATA -->|"nightly"| HETZNER
     DASHN --> BROWSER
     DASHL --> BROWSER
@@ -55,8 +52,8 @@ flowchart TB
 
 ## 2. The two paths of a trip
 
-A trip reaches the NAS by two paths. Both go through the same decoding code (`core/frames.py`) and produce the same
-files.
+A trip is recorded by two paths. Both go through the same decoding code (`core/frames.py`) and produce the same
+files. Only the board's reaches the NAS: the laptop is a development tool, its sessions stay on it.
 
 ```mermaid
 flowchart TB
@@ -65,7 +62,7 @@ flowchart TB
     subgraph A["A. Laptop in the car"]
         A1["USB slcan bridge"] --> A2["dcipher record<br/>polls and listens"]
         A2 --> A3[".log + .sqlite<br/>whole bus"]
-        A3 --> A4["dcipher sync<br/>at the end and every 15 min"]
+        A3 --> A4["dcipher dash<br/>on the laptop"]
     end
 
     subgraph B["B. Board alone"]
@@ -77,7 +74,6 @@ flowchart TB
     BUS --> B1
 
     STORE[("NAS: data/sessions<br/>.bin, .log, .sqlite")]
-    A4 -->|"PUT /api/session-file"| STORE
     B3 -->|"ingest: archive, splitting, decoding"| STORE
     STORE --> VIEW["Dashboard"]
 ```
@@ -86,7 +82,7 @@ flowchart TB
 |---|---|---|
 | Frames kept | all (~205 MB/h) | all (~45 MB/h, binary format) |
 | Polls the ECU | yes | not by default (`POLL=1` for yes), list supplied by the NAS |
-| Splitting, decoding | live, on the laptop | on the NAS, as data arrives |
+| Splitting, decoding | on the laptop, while recording | on the NAS, as data arrives |
 | Freeing the card | not applicable | sectors marked as sent when the NAS returns the hash |
 
 ## 3. Deployment on the NAS
@@ -104,7 +100,7 @@ flowchart TB
     end
 
     subgraph INGEST["ingest container: user 568, read-only root"]
-        I1["python -m dcipher.cli ingest<br/>0.0.0.0:30131, one token per client"]
+        I1["python -m dcipher.cli ingest<br/>0.0.0.0:30131, the board's token"]
     end
 
     subgraph DATASET["Dataset apps/dCipher on SSD"]
@@ -112,7 +108,7 @@ flowchart TB
         SESSIONS[("data/sessions/")]
         STATUS[("data/status/")]
         OTHER[("data/archive/, data/bus/")]
-        TOKEN[("config/ingest-token, config/laptop-token,<br/>config/board.env")]
+        TOKEN[("config/ingest-token,<br/>config/board.env")]
     end
 
     HETZNER[("Hetzner<br/>cloudsync task 3, 00:00<br/>encrypted, data/ only")]
@@ -140,7 +136,6 @@ Only `ingest` writes to `data/`. Procedure: [`deploy/nas/README.md`](../deploy/n
 flowchart LR
     subgraph CLIENTS["Clients"]
         BOARD["ESP32 board<br/>known Wi-Fi or hotspot, always through its tunnel"]
-        LAPTOP["Laptop<br/>dcipher sync"]
         USER["Browser"]
     end
 
@@ -153,7 +148,7 @@ flowchart LR
         direction TB
         CHECKA{"Source in<br/>--allow-from?"}
         CHECKH{"Host in<br/>--allowed-host?"}
-        CHECKT{"Bearer token<br/>with the route's scope?"}
+        CHECKT{"The board's<br/>Bearer token?"}
         DASH["dash :30130<br/>no authentication"]
         INGEST["ingest :30131"]
         R403["403"]
@@ -168,7 +163,6 @@ flowchart LR
     end
 
     BOARD --> TS
-    LAPTOP --> TS
     USER --> LAN
     USER --> TS
     LAN --> CHECKA
@@ -177,8 +171,8 @@ flowchart LR
 
 Both services share `core/web.py`: declarative routes, source address filter, `Host` filter, token scopes, JSON
 errors, ETag and gzip. `GET /api/health` is the only `ingest` route without a token: the board reads the time from it.
-`ingest` accepts the tailnet and the NAS itself only: the board always comes through its tunnel. The board's token
-opens the board's routes only, the laptop's token the sync routes only. The dashboard has no
+`ingest` accepts the tailnet and the NAS itself only: the board always comes through its tunnel; its token opens every
+other route. No route reads or writes the session files. The dashboard has no
 authentication: the source address filter (tailnet, LAN, the NAS itself, the reverse proxy's docker network), the
 Tailscale ACLs and the host name filter (DNS rebinding) restrict access.
 
@@ -191,7 +185,7 @@ flowchart TB
     CLI["cli.py<br/>wires everything"]
     LOGGER["<b>logger</b>: the only one to reach the bus<br/>commands, poller, recorder,<br/>transport, dids, sim"]
     SERVER["<b>server</b>: NAS<br/>commands, ingest"]
-    SYNC["<b>sync</b>: laptop<br/>commands, sync, nas, board"]
+    BOARD["<b>board</b>: laptop<br/>commands, usb"]
     VIEWER["<b>viewer</b>: laptop and NAS<br/>webserver, sessions, analysis, distributions,<br/>timeseries, measures, livekeys, boardstatus, web/"]
     CORE["<b>core</b>: bus-free base<br/>whitelist, definitions, formula, decoder, identification,<br/>isotp_passive, frames, storage, tripfile, tripstore, cli_support,<br/>pollplan, livetable, boardconfig, web, archive, tripcut, captures, tripbuild"]
     DEFS[("definitions.yaml")]
@@ -199,12 +193,12 @@ flowchart TB
 
     CLI --> LOGGER
     CLI --> SERVER
-    CLI --> SYNC
+    CLI --> BOARD
     CLI --> VIEWER
     LOGGER --> CORE
     SERVER --> VIEWER
     SERVER --> CORE
-    SYNC --> CORE
+    BOARD --> CORE
     VIEWER --> CORE
     DEFS --> CORE
     DEFS -->|"gen_tables.py"| FW
@@ -214,7 +208,7 @@ flowchart TB
 |---|---|
 | `python-can` | `logger` |
 | `cairocffi` | `server` |
-| `pyserial` | `sync` |
+| `pyserial` | `board` |
 | `AF_CAN` socket | `logger` |
 
 Within `core`, the layering order:
@@ -249,44 +243,37 @@ flowchart LR
     ROOT --> RED["redecode"]
     ROOT --> LC["logger/commands"]
     ROOT --> SC["server/commands"]
-    ROOT --> YC["sync/commands"]
+    ROOT --> YC["board/commands"]
     LC --> R["record"]
     LC --> ID["identify"]
     LC --> SIM["sim"]
     LC --> DI["dids"]
     LC --> DC["dids-compare"]
     SC --> IN["ingest"]
-    YC --> SY["sync, push, pull"]
     YC --> BO["board status, sd, sd-check"]
 ```
 
 ## 7. Recording on the laptop
 
-`bench/record.sh` (the `dcipher` alias without arguments) chains bringing up the bridge, the dashboard, recording and sync.
+`bench/record.sh` (the `dcipher` alias without arguments) chains bringing up the bridge, recording and closing the
+bridge. The session opens afterwards with `dcipher dash`.
 
 ```mermaid
 sequenceDiagram
     actor U as Driver
     participant S as record.sh
     participant P as bridge.sh
-    participant D as dcipher dash
     participant R as dcipher record
-    participant N as NAS
 
     U->>S: dcipher
     S->>S: looks for the board (Espressif VID 303a)
     S->>U: engine running, Enter to start
     S->>P: sudo bridge.sh up --normal
     P->>P: slcan, can-isotp, slcand, can0 up
-    S->>D: starts on 127.0.0.1:8765 if not running
-    S->>U: opens the browser
     S->>R: record --iface can0 --transmit-on-real-bus --no-uds
-    Note over R,D: during the trip, dash reads the database live
     U->>S: Ctrl-C once parked
     R-->>S: end, summary
-    S->>D: stop
     S->>P: sudo bridge.sh down
-    S->>N: dcipher sync
 ```
 
 Within `record`, three threads share the work:
@@ -315,7 +302,7 @@ flowchart TB
     COMMIT -->|"commit"| DB
 ```
 
-The poller decodes nothing. Responses are decoded by the listener: the same path serves live, listen-only and recomputation.
+The poller decodes nothing. Responses are decoded by the listener: the same path serves recording, listen-only and recomputation.
 
 ## 8. From the bus to measurements
 
@@ -408,7 +395,6 @@ One database per session, written in WAL mode. The `sample_signal_ts (signal, ts
 /mnt/apps/dCipher/
 ├── src/                 the code that runs
 ├── config/ingest-token  the board's token, 32 characters at least
-├── config/laptop-token  the laptop's token (dcipher sync), distinct from the board's
 ├── config/board.env     board settings served at /api/config (optional)
 └── data/                only what cannot be replaced: backed up
     ├── sessions/
@@ -430,12 +416,8 @@ flowchart TB
     HOST -->|yes| ROUTE{"Route"}
 
     ROUTE -->|"UI file"| STAT["file stat<br/>key: name, date, size"]
-    ROUTE -->|"/api/session/id/live"| SSE["SSE stream<br/>rereads the database every 0.5 s"]
     ROUTE -->|"/api/sessions, /api/board"| DYN["Recomputed JSON<br/>gzip level 1"]
-    ROUTE -->|"data, stats, events, counts, overall"| LIVE{"Live<br/>trip?"}
-
-    LIVE -->|yes| DYN
-    LIVE -->|no| KEY["Key: action, file, version, range"]
+    ROUTE -->|"data, stats, events, overall"| KEY["Key: action, file, version, range"]
     KEY --> CACHE{"In ResponseCache?<br/>128 MB at most"}
     STAT --> CACHE
     CACHE -->|yes| PAYLOAD["Payload<br/>body, gzip, hash"]
@@ -448,7 +430,7 @@ flowchart TB
     MATCH -->|no| R200["200, gzip if accepted"]
 ```
 
-A trip's version (`stamp`: file date and size) is part of the key, and so are the current statuses. A `redecode --overwrite` is therefore never served from the old response, nor is a badge that another session has since lifted (`unseen`). The last 4 trips also keep their measurements in memory for range statistics.
+A trip's version (`stamp`: file date and size) is part of the key, and so are the current statuses: a trip the NAS is still receiving gets a new key with each chunk. A `redecode --overwrite` is therefore never served from the old response, nor is a badge that another session has since lifted (`unseen`). The last 4 trips also keep their measurements in memory for range statistics.
 
 How the files fit together:
 
@@ -478,7 +460,7 @@ flowchart LR
     T["theme.js<br/>theme, before the stylesheet"] --> B["base.js<br/>state, formats, measurements, icons, tooltips"]
     B --> P["plot.js, cluster.js, gauges.js<br/>canvas drawing: tracks;<br/>dials, gauges, overview, engine map"]
     P --> C["dash.js, stats.js,<br/>diagnostics.js<br/>page building"]
-    C --> V["trips.js, view.js, pointer.js<br/>trips, page registry, rendering,<br/>link, live; pointer, selection"]
+    C --> V["trips.js, view.js, pointer.js<br/>trips, page registry, rendering,<br/>link; pointer, selection"]
     V --> A["app.js<br/>startup"]
     A --> X["board.js"]
 ```
@@ -487,22 +469,18 @@ A page is built once (`render`), then each frame only writes values:
 
 ```mermaid
 flowchart TB
-    TICK["tick, every frame"] --> ADV{"Playback<br/>or live?"}
+    TICK["tick, every frame"] --> ADV{"Playback?"}
     ADV -->|"playback"| T1["Advance S.t according to speed"]
-    ADV -->|"following live"| T2["S.t = end of data"]
     ADV -->|"paused, nothing new"| WAIT["Nothing to do"]
     T1 --> FRAME["paintFrame"]
-    T2 --> FRAME
 
-    FRAME --> NEW{"New signal<br/>within 1 s?"}
-    NEW -->|yes| RENDER["render: rebuilds the page"]
-    NEW -->|no| NODES["paintNodes: values,<br/>bars, min/max, alerts"]
+    FRAME --> NODES["paintNodes: values,<br/>bars, min/max, alerts"]
     NODES --> DRAW["Each canvas: off-screen background<br/>if its key changed, then cursor"]
     DRAW --> BAR{"200 ms<br/>elapsed?"}
     BAR -->|yes| PT["Bottom bar, shareable link"]
 ```
 
-Every 3 s, the trip list is reread if the page is visible. After a finished trip is opened, the previous and next ones are preloaded when idle.
+Every 3 s, the trip list is reread if the page is visible; the open trip is not reread (an incomplete one shows its mark, and is read again when opened again). After a trip is opened, the previous and next complete ones are preloaded when idle.
 
 ## 12. Firmware
 
@@ -613,8 +591,8 @@ stateDiagram-v2
 flowchart TB
     S["device.json"] --> NEVER{"Received at least once?"}
     NEVER -->|no| N["never: no contact"]
-    NEVER -->|yes| UP{"state uploading or live<br/>for less than 2 min?"}
-    UP -->|yes| U["uploading or live"]
+    NEVER -->|yes| UP{"state uploading<br/>for less than 2 min?"}
+    UP -->|yes| U["uploading"]
     UP -->|no| AL{"Archive failure, write errors,<br/>overwritten sectors, losses, bus-off,<br/>lost frames?"}
     AL -->|yes| A["alert"]
     AL -->|no| PE{"Sectors waiting?"}

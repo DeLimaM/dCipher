@@ -14,10 +14,10 @@ ALLOWED = {
     "logger": {"core", "logger"},
     "viewer": {"core", "viewer"},
     "server": {"core", "viewer", "server"},
-    "sync": {"core", "sync"},
+    "board": {"core", "board"},
 }
 # Libraries reserved for one module: this is where the rule "only logger reaches the bus" becomes checkable.
-RESERVED = {"can": {"logger"}, "serial": {"sync"}}
+RESERVED = {"can": {"logger"}, "serial": {"board"}}
 
 
 def modules_of(package):
@@ -109,11 +109,11 @@ def test_sans_python_can_les_commandes_du_bus_sont_absentes(monkeypatch):
     """The NAS image does not need python-can: dashboard and reception must start without it."""
     sans_module(monkeypatch, "can", "dcipher.logger.commands", "dcipher.logger.recorder")
     choix = cli.build_parser()._subparsers._group_actions[0].choices
-    assert {"dash", "ingest", "sync", "board", "redecode"} <= set(choix)
+    assert {"dash", "ingest", "board", "redecode"} <= set(choix)
     assert not {"record", "identify", "sim", "dids"} & set(choix)
 
 
 def test_une_autre_dependance_manquante_reste_une_erreur(monkeypatch):
-    sans_module(monkeypatch, "dcipher.sync.commands")
+    sans_module(monkeypatch, "dcipher.board.commands")
     with pytest.raises(ModuleNotFoundError):
         cli.build_parser()

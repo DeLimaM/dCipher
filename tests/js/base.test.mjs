@@ -87,7 +87,7 @@ test("smoothAt: linear between close samples, held across a gap, after the last 
   assert.equal(smoothAt("rpm", 0.025), 850);
   assert.equal(smoothAt("rpm", 0.05), 900);
   assert.equal(smoothAt("rpm", 2), 1000); // 4.9 s to the next sample: the value held, no ramp
-  assert.equal(smoothAt("rpm", 6), 2000); // after the last sample (live): held
+  assert.equal(smoothAt("rpm", 6), 2000); // after the last sample: held
   assert.equal(smoothAt("rpm", -1), null);
   assert.equal(smoothAt("absent", 1), null);
 });

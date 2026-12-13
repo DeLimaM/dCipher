@@ -1,28 +1,25 @@
-"""Reception service (NAS): the board's whole-bus archive and status, the laptop's session files.
+"""Reception service (NAS): the board's whole-bus archive and status.
 
 The board sends its archive in chunks of raw sectors (`PUT /api/archive`, `core/archive.py`), stored and
 acknowledged in the request, then cut into trips on a thread of their own, in arrival order (`Cutting`,
 `core/tripstore.py`). It fetches its list of read requests (`/api/poll`, `core/pollplan.py`) and its settings
 (`/api/config`, `core/boardconfig.py`: secrets included, never written to the logs). The table that decodes the
 MediaNav dashboard's values (`/api/decode`, `core/livetable.py`, keys in `viewer/livekeys.py`) is served for the C
-core `livecore`. The laptop pushes and pulls session files (`sync/sync.py`). Each client has its own token and scope:
-`board` or `laptop`. Exact formats: `docs/protocols.md`. Only this service writes to the trips folder. No path to the
-bus.
+core `livecore`. Every route but `/api/health` requires the board's token. Exact formats: `docs/protocols.md`. Only
+this service writes to the trips folder. No path to the bus.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import os
 import queue
-import shutil
 import threading
 import time
 from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, BinaryIO
+from typing import Any
 
 from .. import build_id
 from ..core.archive import CARD_ID, SECTOR_SIZE, ArchiveFormatError, Written
@@ -30,7 +27,7 @@ from ..core.boardconfig import BoardConfigFile
 from ..core.firmware import IMAGE_NAME, FirmwareFile, FirmwareImage
 from ..core.livetable import LiveTableError, live_table_text
 from ..core.pollplan import PollPlanError, poll_plan, poll_plan_text
-from ..core.tripstore import BAD_HASH, CONFLICT, CUT, READ_CHUNK, SESSION_FILE, SHA256_HEX, TripStore
+from ..core.tripstore import SHA256_HEX, TripStore
 from ..core.web import (
     BINARY_TYPE,
     TEXT_TYPE,
@@ -46,7 +43,7 @@ from ..core.web import (
 from ..viewer.livekeys import dashboard_table
 from ..viewer.sessions import SessionStore
 
-BOARD, LAPTOP = "board", "laptop"
+BOARD = "board"
 
 
 MAX_STATUS_BYTES = 8192
@@ -55,16 +52,10 @@ MAX_STATUS_BYTES = 8192
 MAX_ARCHIVE_BYTES = 256 * SECTOR_SIZE  # 1 MB: the board sends 64 sectors at a time
 
 
-MAX_SESSION_FILE_BYTES = 8 * 1024**3  # whole bus: ~205 MB/h, far more than a day of driving
-
-
 SETTLE_TICK_SECONDS = 15.0
 
 
 PREPARE_SECONDS = 60.0  # new or changed trips get their dashboard cache within this delay
-
-
-SESSION_FILE_PATH = r"/api/session-file/([^/]+)"
 
 
 def _log(message: str) -> None:
@@ -76,13 +67,6 @@ def _sha256_arg(request: Request, name: str = "sha256") -> str:
     if not SHA256_HEX.match(value):
         raise HttpError(HTTPStatus.BAD_REQUEST, f"{name}: 64 hex digits required")
     return value
-
-
-def _session_name(request: Request) -> str:
-    name = request.params[0]
-    if not SESSION_FILE.fullmatch(name):
-        raise HttpError(HTTPStatus.BAD_REQUEST, "name refused")
-    return name
 
 
 def _text(body: str, etag: str, headers: dict[str, str] | None = None) -> Response:
@@ -174,15 +158,11 @@ class Ingest:
             Route("POST", "/api/device", self.device, BOARD),
             Route("GET", "/api/firmware", self.firmware_manifest, BOARD),
             Route("GET", "/api/firmware/image", self.firmware_image, BOARD),
-            Route("GET", "/api/sessions", self.sessions, LAPTOP),
-            Route("GET", SESSION_FILE_PATH, self.get_session_file, LAPTOP),
-            Route("HEAD", SESSION_FILE_PATH, self.head_session_file, LAPTOP),
-            Route("PUT", SESSION_FILE_PATH, self.put_session_file, LAPTOP),
         ]
 
     def health(self, _: Request) -> Response:
         """GET /api/health: alive, build, time and clock calibration."""
-        # The board's clock comes from here; the laptop takes the vehicle counter calibration from it.
+        # The board's clock comes from here.
         now_ms = int(time.time() * 1000)
         clock = self.store.clock_offset()
         return json_response({"ok": True, "build": build_id(), "now_ms": now_ms, "clock_offset_s": clock})
@@ -279,58 +259,6 @@ class Ingest:
         self.store.save_status(status)
         return json_response({"ok": True})
 
-    def sessions(self, _: Request) -> Response:
-        """GET /api/sessions: session files held by the NAS."""
-        return json_response({"files": self.store.list_files()})
-
-    def get_session_file(self, request: Request) -> Response:
-        """GET /api/session-file/name: one session file."""
-        path = self.store.sessions / _session_name(request)
-        if not path.is_file():
-            raise HttpError(HTTPStatus.NOT_FOUND, "not found")
-        fh = path.open("rb")
-        info = os.fstat(fh.fileno())
-        digest = hashlib.file_digest(fh, "sha256").hexdigest()
-        fh.seek(0)
-
-        def send(out: BinaryIO) -> None:
-            with fh:
-                shutil.copyfileobj(fh, out, READ_CHUNK)
-
-        headers = {"Content-Length": str(info.st_size), "X-Content-SHA256": digest, "X-Mtime-Ns": str(info.st_mtime_ns)}
-        return Response(content_type=BINARY_TYPE, headers=headers, stream=send)
-
-    def head_session_file(self, request: Request) -> Response:
-        """HEAD /api/session-file/name: whether the file extends the laptop's copy."""
-        # The laptop asks whether a session file extends its copy (trip completed after it pulled it):
-        # 200 if the first `prefix_size` bytes have the hash `prefix_sha256`, 409 otherwise. Never a body.
-        name, sha = _session_name(request), _sha256_arg(request, "prefix_sha256")
-        left = request.int_arg("prefix_size")
-        path = self.store.sessions / name
-        if not path.is_file():
-            return Response(status=HTTPStatus.NOT_FOUND)
-        digest = hashlib.sha256()
-        with path.open("rb") as fh:
-            while left and (chunk := fh.read(min(READ_CHUNK, left))):
-                digest.update(chunk)
-                left -= len(chunk)
-        same = not left and digest.hexdigest() == sha
-        return Response(status=HTTPStatus.OK if same else HTTPStatus.CONFLICT)
-
-    def put_session_file(self, request: Request) -> Response:
-        """PUT /api/session-file/name: a session file from the laptop."""
-        name, sha = _session_name(request), _sha256_arg(request)
-        mtime_ns = request.int_arg("mtime_ns")
-        length = request.length(MAX_SESSION_FILE_BYTES)
-        outcome = self.store.receive_file(name, request.stream, length, sha, mtime_ns)
-        request.body_read = outcome != CUT  # cut during the upload: nothing kept, the laptop will try again
-        _log(f"ingest: {name} {length} bytes: {outcome}")
-        if outcome == BAD_HASH:
-            raise HttpError(HTTPStatus.UNPROCESSABLE_ENTITY, "wrong hash")
-        if outcome == CONFLICT:
-            raise HttpError(HTTPStatus.CONFLICT, "a different file is already there")
-        return json_response({"sha256": sha, "outcome": outcome})
-
 
 def prepare_forever(
     sessions: SessionStore, stop: threading.Event, every: float = PREPARE_SECONDS, log: Callable[[str], None] = _log
@@ -349,11 +277,9 @@ def prepare_forever(
             return
 
 
-def token_access(board_token: str, laptop_token: str, allow_from: tuple[Network, ...] = ()) -> Access:
-    """Access of the reception service: each token its own scope, never the same token for both."""
-    if board_token == laptop_token:
-        raise ValueError("the board and laptop tokens must differ")
-    return Access(networks=allow_from, tokens={board_token: frozenset({BOARD}), laptop_token: frozenset({LAPTOP})})
+def token_access(board_token: str, allow_from: tuple[Network, ...] = ()) -> Access:
+    """Access of the reception service: the board's token opens the board's routes."""
+    return Access(networks=allow_from, tokens={board_token: frozenset({BOARD})})
 
 
 class IngestServer(ThreadingHTTPServer):

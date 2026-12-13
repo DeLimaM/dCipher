@@ -2,7 +2,6 @@
 "use strict";
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
-const WINDOWS = [60, 120, 300]; // s: live window
 const HOLD_CAP = 30; // s: a value is not extended beyond this, except for on-change frames (can:)
 const SMOOTH_GAP = 1; // s: two samples further apart are not interpolated, the first one is held
 const HASH_DELAY = 250;
@@ -11,19 +10,17 @@ const TRIPS_PAGE = 100;
 const STATUS_LABEL = {
   unseen: "not seen yet", unverified: "unverified", reduced_scale: "reduced scale", refuted: "refuted",
 };
-const COUNTS_POLL_MS = 5000; // live link counters
-const RATE_SPAN = 10; // s: live sample rate, over the last seconds
 const ECO_LABEL = { eco: "Eco", normal: "Normal", mixed: "Mixed" };
+const INCOMPLETE_TIP = "Incomplete: the upload of this trip is not finished, or its recording was cut off";
 const PICKED_KEY = "dcipher-picked";
 const MAX_PICKED = 4;
 
 const S = {
-  meta: null, measures: {}, sessions: [], info: null, data: {}, catalog: {}, t0: 0, duration: 0, rowid: 0, version: 0,
+  meta: null, measures: {}, sessions: [], info: null, data: {}, catalog: {}, t0: 0, duration: 0, version: 0,
   scope: "trip", page: "dash", lastPage: "dash",
-  t: 0, hoverT: null, sel: null, zoom: null, win: 120, follow: false, playing: false, speed: 1,
-  picked: ["speed", "rpm", "power", "pedal"], counts: null, countsTimer: null, statsTimer: null, lastSampleAt: 0,
-  source: null, cache: new Map(), sessionsKey: "", openCount: 0, hashTimer: null, dirty: true, lastFrame: 0,
-  extents: new Map(), nodes: null, lastTransport: 0, lastLayout: 0, relayout: false,
+  t: 0, hoverT: null, sel: null, zoom: null, playing: false, speed: 1,
+  picked: ["speed", "rpm", "power", "pedal"], cache: new Map(), sessionsKey: "", openCount: 0, hashTimer: null, dirty: true, lastFrame: 0,
+  extents: new Map(), nodes: null, lastTransport: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -64,7 +61,6 @@ const ICONS = {
   battery: '<rect x="2.5" y="7" width="17" height="10" rx="2"/><path d="M22 11v2"/><path d="M8 12h5M10.5 9.5v5"/>',
   lat: '<path d="M3.5 12h17"/><path d="M8 7.5L3.5 12 8 16.5M16 7.5l4.5 4.5-4.5 4.5"/>',
   long: '<path d="M12 3.5v17"/><path d="M7.5 8L12 3.5 16.5 8M7.5 16l4.5 4.5 4.5-4.5"/>',
-  live: '<circle cx="12" cy="12" r="1.8"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.8 4.8a10.2 10.2 0 0 0 0 14.4M19.2 4.8a10.2 10.2 0 0 1 0 14.4"/>',
   trips: '<circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><path d="M8.2 18H15a3.2 3.2 0 0 0 0-6.4H9a3.2 3.2 0 0 1 0-6.4h6.8"/>',
   all: '<path d="M18 4.5H6.5l6 7.5-6 7.5H18"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"/>',
@@ -247,7 +243,7 @@ function valueAt(name, t) {
   return series.v[found];
 }
 /* Like valueAt, but linear between the sample before t and the next one when they are at most SMOOTH_GAP apart: a
-   gauge then moves at the display rate instead of jumping at the sample rate. After the last sample (live), held. */
+   gauge then moves at the display rate instead of jumping at the sample rate. After the last sample, held. */
 function smoothAt(name, t) {
   const held = valueAt(name, t);
   if (held === null) return null;

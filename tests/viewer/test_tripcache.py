@@ -119,10 +119,10 @@ def test_le_journal_brut_arrive_apres_la_mise_en_cache(racine, defs):
     assert info["raw_path"] == str(racine / "20261107T100000Z.log") and info["stale_defs"] is False
 
 
-def test_un_trajet_en_direct_n_est_pas_garde(tmp_path, defs):
+def test_un_trajet_incomplet_n_est_pas_garde(tmp_path, defs):
     trajet(tmp_path / "20261107T100000Z.sqlite", defs, ended=False)
     store = SessionStore(tmp_path, defs)
-    assert store.list_sessions()[0]["live"]
+    assert store.list_sessions()[0]["incomplete"]
     assert not list((tmp_path / CACHE_DIR).glob("*.info.json"))
 
 

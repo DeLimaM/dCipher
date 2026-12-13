@@ -1,4 +1,4 @@
-/* Statistics: those of the open trip (Live and Trip scopes, or the selection) and those of all trips
+/* Statistics: those of the open trip (Trip scope, or the selection) and those of all trips
    (All trips), same layout: indicators, time per band, range of each measure, engine map. */
 "use strict";
 
@@ -327,10 +327,10 @@ async function renderTripStats(view) {
 /* ---------- all trips ---------- */
 /* What the total leaves aside, for the tooltip of the trips indicator. */
 function leftOut() {
-  const live = S.sessions.some((s) => s.live);
-  const stationary = S.sessions.filter((s) => !s.live && s.kind !== "trip").length;
+  const incomplete = S.sessions.filter((s) => s.kind === "trip" && s.incomplete).length;
+  const stationary = S.sessions.filter((s) => s.kind !== "trip").length;
   const left = [];
-  if (live) left.push("the live trip, until it ends");
+  if (incomplete) left.push(`${incomplete} incomplete trip${incomplete > 1 ? "s" : ""}`);
   if (stationary) left.push(`${stationary} stationary or empty session${stationary > 1 ? "s" : ""}`);
   return left.length ? `Finished trips · not counted: ${left.join(", ")}` : "Finished trips";
 }

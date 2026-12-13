@@ -4,7 +4,7 @@ What travels at each level, from the car's twisted pair to the dashboard API. Ho
 
 Bytes are in hexadecimal. Example values are illustrative unless stated otherwise.
 
-**Contents**: [1. Layers](#1-layers) · [2. CAN](#2-can) · [3. ISO-TP](#3-iso-tp) · [4. OBD-II](#4-obd-ii) · [5. UDS](#5-uds) · [6. Broadcast frames](#6-broadcast-frames) · [7. Passive listening](#7-passive-listening) · [8. slcan](#8-slcan) · [9. candump format](#9-candump-format) · [10. Binary trip](#10-binary-trip-format) · [11. Archive](#11-whole-bus-archive) · [12. USB service](#12-usb-service) · [13. Reception](#13-http-reception) · [14. Dating](#14-dating-a-trip) · [15. Sync](#15-laptop--nas-sync) · [16. API](#16-dashboard-api)
+**Contents**: [1. Layers](#1-layers) · [2. CAN](#2-can) · [3. ISO-TP](#3-iso-tp) · [4. OBD-II](#4-obd-ii) · [5. UDS](#5-uds) · [6. Broadcast frames](#6-broadcast-frames) · [7. Passive listening](#7-passive-listening) · [8. slcan](#8-slcan) · [9. candump format](#9-candump-format) · [10. Binary trip](#10-binary-trip-format) · [11. Archive](#11-whole-bus-archive) · [12. USB service](#12-usb-service) · [13. Reception](#13-http-reception) · [14. Dating](#14-dating-a-trip) · [15. API](#15-dashboard-api)
 
 ## 1. Layers
 
@@ -420,12 +420,11 @@ USB.
 | `XV`, `XS`, `XO` | WiCAN sleep (`firmware/sleep.md`) |
 | other | `XE unknown`; error: `XE reason` |
 
-On the laptop: `dcipher board status`, `sd`, `sd-check --erase` (`sync/board.py`).
+On the laptop: `dcipher board status`, `sd`, `sd-check --erase` (`board/usb.py`).
 
 ## 13. HTTP reception
 
-`ingest` service, port 30131. Plain HTTP, `Authorization: Bearer …` token. Two tokens, each opening only its own
-routes: `board` (`--token-file`) and `laptop` (`--laptop-token-file`, `SYNC_TOKEN` on the laptop). Checks, in order:
+`ingest` service, port 30131. Plain HTTP, `Authorization: Bearer …` token: the board's (`--token-file`). Checks, in order:
 source address (`--allow-from`, 403), method (405 with `Allow`), route (404), token (401).
 
 | Method, route | Token | Body or parameters | Response |
@@ -433,21 +432,17 @@ source address (`--allow-from`, 403), method (405 with `Allow`), route (404), to
 | `GET /api/health` | no | | `ok`, `build`, `now_ms`, `clock_offset_s` |
 | `PUT /api/archive` | board | whole-bus archive: `card`, `first`, `count`, `sha256`, `boot` and `uptime_ms` (optional, for dating), `count` raw 4 KiB sectors, 1 MiB at most | `sha256`, `next` (next expected sector), `stored`, `duplicate`, `gaps`; 422: sector refused |
 | `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash, `sleep_scheduled` after the wake-up every 6 h asleep; `phase`: what the board is doing, the state of its state machine (`tst_name`, `tripstate.c`), not to be confused with the upload's `state`; `sleep`: report of the sleep the board woke from, `reason` 1 voltage, 2 bus, 3 scheduled; `config`: etags of the settings `applied` and `stored`; `poll`: requests the CAN driver took, `answers`, `timeouts`, `refused` (negative responses), `unsent` (requests the driver refused), `pauses` (requests that had answered put on pause), since the boot; `heap`: internal RAM, see below; `cpu`: CPU load, see below; `ssid`: name of the network of the connection, known Wi-Fi and hotspot alike; `key`: the MediaNav key, see below); new `boot`: line appended to `status/boots.jsonl`; `heap`: line appended to `status/heap.jsonl` | `ok` |
-| `GET /api/sessions` | laptop | | `files`: name, size, date |
 | `GET /api/poll` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the list held | polling list, `ETag` header; 304: unchanged; 400: unknown format; 503: list refused by the NAS |
 | `GET /api/decode` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the table held | decoding table of the MediaNav dashboard, `ETag` header; 304: unchanged; 400: unknown format; 503: table refused by the NAS |
 | `GET /api/config` | board | `format=text` (required); `If-None-Match` (optional): `etag` of the settings held | board settings, `ETag` header; 304: unchanged; 400: other format; 404: no settings file; 503: settings refused by the NAS |
 | `GET /api/firmware` | board | `format=text` (required) | manifest of the published firmware image; 400: other format; 404: nothing published; 503: file that is not an ESP32 application image |
 | `GET /api/firmware/image` | board | | the image itself (`application/octet-stream`); 404, 503: as above |
-| `PUT /api/session-file/name` | laptop | `sha256`, `mtime_ns`, 8 GiB at most | `sha256`, `outcome` |
-| `GET /api/session-file/name` | laptop | | file, `X-Content-SHA256`, `X-Mtime-Ns` |
-| `HEAD /api/session-file/name` | laptop | `prefix_size`, `prefix_sha256`: start of the laptop's copy | 200: the file starts with these bytes; 409: no; never a body |
 
 `PUT /api/archive` answers once the sectors are written and synced to disk; cutting them into trips, which can decode or
-rewrite a whole trip, runs afterwards on the service's cutting thread, in arrival order. Every response except the streamed
-ones (`GET /api/session-file`) leaves in a single write, with `TCP_NODELAY`.
+rewrite a whole trip, runs afterwards on the service's cutting thread, in arrival order. Every response leaves in a single write,
+with `TCP_NODELAY`.
 
-Error codes: 400 parameter, 401 token, 403 source address, 404 unknown, 405 method, 409 different file already present, 411 length missing, 413 too large, 422 wrong hash. Errors are JSON: `{"error": "…"}`.
+Error codes: 400 parameter, 401 token, 403 source address, 404 unknown, 405 method, 411 length missing, 413 too large, 422 wrong hash. Errors are JSON: `{"error": "…"}`.
 
 **Polling list** (`GET /api/poll`, `core/pollplan.py`): the board's read requests, derived from `definitions.yaml`, so
 they can change without flashing. A signal marked `poll: false` stays in the definitions, to decode the answers older
@@ -574,7 +569,7 @@ content keyed with the ingest token (it shows on the dashboard):
 | `HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL` (all four or none) | replace the provisioned hotspot and Tailscale settings |
 | `POLL` | `0` turns polling off; `1` keeps it only if the provisioning allowed it: the NAS never turns transmission on |
 | `MEDIANAV_MAC`, `MEDIANAV_SECRET` (both or none) | a MediaNav key reached over ESP-NOW, used by no image of this repository (the firmware serves the key itself and ignores it): the key's station MAC (`aa:bb:cc:dd:ee:ff`) and 32 bytes in hexadecimal, ESP-NOW's primary master key then the key's local master key |
-| `INGEST_URL`, `INGEST_TOKEN`, `BENCH`; `SYNC_URL`, `SYNC_TOKEN` | ignored: provisioning only, so a mistake on the NAS cannot cut the board off from it; laptop only |
+| `INGEST_URL`, `INGEST_TOKEN`, `BENCH`, `SYNC_URL`, `SYNC_TOKEN` | ignored: provisioning only, so a mistake on the NAS cannot cut the board off from it, or read by nothing (older files) |
 
 Unknown keys, a key given twice, a lone SSID or password, an SSID over 32 bytes, a password outside 8 to 64 bytes, a
 `TS_URL` other than `http://`, a malformed MAC or secret, or a text form beyond 2,048 bytes: refused (503, error naming the key, never its value).
@@ -700,79 +695,20 @@ flowchart TB
 
 Whole-bus archive: each capture is dated on its first received chunk, with the NAS time at the start of the request.
 The published trip then redates each capture on its `time_anchor` that arrived later (within 90 s), and a `chained`
-capture without an anchor follows the previous one's offset (`sync.md`, "Dating").
+capture without an anchor follows the previous one's offset (`reception.md`, "Dating").
 
-## 15. Laptop ↔ NAS sync
-
-`dcipher sync`, at the end of a recording and every 15 min through the systemd timer.
-
-```mermaid
-sequenceDiagram
-    participant L as Laptop
-    participant N as ingest
-
-    L->>L: exclusive lock, otherwise "already running"
-    L->>L: inventory: finished sessions only
-    L->>N: GET /api/sessions
-    N-->>L: name, size, date
-    L->>L: plan: to send, to receive, conflicts
-    loop Files to send, the database last
-        L->>L: SHA-256
-        L->>N: PUT /api/session-file/name?sha256=…&mtime_ns=…
-        N->>N: writes, checks the hash
-        N-->>L: outcome
-    end
-    loop Files to receive
-        L->>N: GET /api/session-file/name
-        N-->>L: file, X-Content-SHA256, X-Mtime-Ns
-        L->>L: checks, keeps the date, renames
-    end
-    loop Trips completed by the NAS
-        L->>N: HEAD /api/session-file/name?prefix_size=…&prefix_sha256=… (.bin)
-        N-->>L: 200 extends, 409 does not
-        L->>N: GET .bin, .log, .sqlite if the .bin extends
-        L->>L: checks, renames all three together
-    end
-```
-
-The database is transferred last, because it is what makes the trip appear in the dashboard.
-
-```mermaid
-flowchart TB
-    F["File known on one side at least"] --> NAME{"Name in the closed list?<br/>.log .sqlite .redecode.sqlite<br/>.bin .dids.json"}
-    NAME -->|no| IGN["Ignored: never -wal, -shm"]
-    NAME -->|yes| BUSY{"Session in progress:<br/>no end, written less than 10 min ago?"}
-    BUSY -->|yes| WAIT["Waits for the next run"]
-    BUSY -->|no| WHERE{"Present where?"}
-    WHERE -->|"laptop only"| PUSH["Sent"]
-    WHERE -->|"NAS only"| PULL["Received"]
-    WHERE -->|"both sides"| SIZE{"Same size?"}
-    SIZE -->|yes| SAME["Nothing to do"]
-    SIZE -->|no| RED{".redecode.sqlite?"}
-    RED -->|yes| NEW["The newest wins"]
-    RED -->|no| GROW{"Board trip (.bin) longer<br/>on the NAS, nothing longer here?"}
-    GROW -->|no| CONF["Conflict reported, nothing is touched"]
-    GROW -->|yes| PREF{"The NAS confirms:<br/>.bin and .log extend<br/>the laptop's?"}
-    PREF -->|yes| TAKE[".bin, .log, .sqlite from the NAS<br/>taken together"]
-    PREF -->|no| CONF
-```
-
-No deletion is propagated. Exit code 3: NAS unreachable, normal when off the network.
-
-## 16. Dashboard API
+## 15. Dashboard API
 
 `dash` service, port 30130 (NAS) or 8765 (laptop).
 
 | Method, route | Response |
 |---|---|
 | `GET /` and UI files | page, scripts, styles |
-| `GET /api/sessions` | trips, catalogue of signals and measurements |
+| `GET /api/sessions` | trips (`incomplete`: no recorded end yet), catalogue of signals and measurements |
 | `GET /api/session/id/data` | measurements reduced to 20,000 points per signal |
 | `GET /api/session/id/stats?from=&to=` | indicators, phases (`[offset_s, length_s, phase]`), histograms and speed per 5 km/h, measurement ranges with their shape and extreme instants, engine map, g-g cells and 95 % radius |
 | `GET /api/session/id/events` | events, achieved rates |
-| `GET /api/session/id/counts` | misses, refusals, error frames (live link) |
-| `GET /api/session/id/live?after=` | SSE stream |
-| `GET /api/overall` | every finished trip added up: totals, bands, speed per 5 km/h, engine map, ranges with percentiles and shape, extremes and their trip, one line per trip |
+| `GET /api/overall` | every complete trip added up: totals, bands, speed per 5 km/h, engine map, ranges with percentiles and shape, extremes and their trip, one line per trip |
 | `GET /api/board` | board status, NAS only |
 | `POST`, `DELETE` (any route) | 405: read-only server |
 
@@ -789,28 +725,3 @@ sequenceDiagram
     S-->>B: 304 without body
 ```
 
-Live (Server-Sent Events):
-
-```mermaid
-sequenceDiagram
-    participant B as Browser
-    participant S as dash
-    participant D as SQLite database in WAL
-    participant R as dcipher record
-
-    B->>S: GET /api/session/id/data
-    S-->>B: measurements, last_rowid
-    B->>S: GET /api/session/id/live?after=last_rowid
-    loop Every 0.5 s
-        R->>D: new rows, commit every second
-        S->>D: rowid above the last one, 5,000 at most
-        alt New rows
-            S-->>B: data: rowid, samples
-        else Nothing for 5 s
-            S-->>B: keep-alive comment
-        end
-    end
-    R->>D: ended_utc
-    S-->>B: event ended
-    B->>B: closes the stream, rereads the trip list
-```

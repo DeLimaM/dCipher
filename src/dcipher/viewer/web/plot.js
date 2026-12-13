@@ -63,21 +63,12 @@ function prep(canvas, target = canvas) {
   return { ctx, w: size.w, h: size.h, bw, bh };
 }
 
-/* The span shown: live, the window ending at the followed instant; otherwise the whole trip or the zoom. */
+/* The span shown: the whole trip or the zoom. */
 function currentView() {
-  if (S.scope === "live") {
-    const end = S.follow ? S.duration : S.t;
-    return [end - S.win, end];
-  }
   return S.zoom || [0, Math.max(S.duration, 1)];
 }
 function cursorT() { return S.hoverT !== null ? S.hoverT : S.t; }
-function statsRange() {
-  const [v0, v1] = currentView();
-  if (S.sel) return S.sel;
-  // Live, the bounds move on each frame: rounded to half a second, the statistics stay cached.
-  return S.scope === "live" ? [Math.floor(v0 * 2) / 2, Math.floor(v1 * 2) / 2] : [v0, v1];
-}
+function statsRange() { return S.sel || currentView(); }
 
 /* ---------- tracks ---------- */
 const LAYOUT = { strip: { labels: true }, card: { labels: false } };
@@ -266,7 +257,7 @@ function drawStripBase(canvas, ids, view, geo) {
     const step = timeStep(v1 - v0, pw);
     ctx.fillStyle = C.ink3;
     ctx.textBaseline = "alphabetic";
-    for (let t = Math.max(Math.ceil(v0 / step) * step, 0); t <= v1; t += step) { // live: no label before the start
+    for (let t = Math.max(Math.ceil(v0 / step) * step, 0); t <= v1; t += step) { // no label before the start
       const x = X(t);
       ctx.textAlign = x < padL + 1.2 * REM ? "left" : x > w - padR - 1.2 * REM ? "right" : "center";
       ctx.fillText(elapsed(t), x, h - 0.25 * REM);

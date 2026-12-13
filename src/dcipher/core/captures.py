@@ -367,7 +367,7 @@ class CaptureStore:
                 self._write(record, ts)
 
     def session_ids(self) -> set[str]:
-        """The trip being received, to keep away from sync: it will still change."""
+        """The trip being received: it will still change."""
         trip = self._open
         return {trip.session_id} if trip is not None and not trip.done else set()
 

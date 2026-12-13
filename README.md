@@ -18,7 +18,7 @@ flowchart TB
     subgraph LAPTOP["Laptop"]
         REC["dcipher record"]
         LDASH["Local dashboard"]
-        SYNC["dcipher sync, board"]
+        USB["dcipher board"]
     end
     subgraph NAS["NAS"]
         INGEST["ingest<br/>reception, split into trips"]
@@ -31,17 +31,15 @@ flowchart TB
     BUS -->|"listen-only"| AUTO
     BRIDGE <-->|"USB: slcan"| REC
     REC --> LDASH
-    REC --> SYNC
-    AUTO -->|"USB: status"| SYNC
+    AUTO -->|"USB: status"| USB
     AUTO -->|"Wi-Fi or hotspot: HTTP"| INGEST
-    SYNC <-->|"HTTP"| INGEST
     INGEST --> STORE --> DASH
     STORE -->|"nightly"| BACKUP
 ```
 
-Two paths bring a trip to the NAS, both decoded by the same code: the laptop records through the slcan bridge and
-syncs, or the board alone archives the whole bus and uploads it
-([`docs/architecture.md`, section 2](docs/architecture.md#2-the-two-paths-of-a-trip)).
+The board alone archives the whole bus and uploads it to the NAS, which cuts it into trips. The laptop is a
+development tool: it records through the slcan bridge and opens its own sessions, with the same decoding code; nothing
+in service depends on it ([`docs/architecture.md`, section 2](docs/architecture.md#2-the-two-paths-of-a-trip)).
 
 Details: [`docs/architecture.md`](docs/architecture.md) for how it fits together, [`docs/protocols.md`](docs/protocols.md) for the exchanges.
 
@@ -53,11 +51,11 @@ Details: [`docs/architecture.md`](docs/architecture.md) for how it fits together
 | `src/dcipher/logger` | polling and recording on the bus, simulator. **Only module that reaches the bus**                             | `core`             |
 | `src/dcipher/viewer` | dashboard: computations (`analysis`, `distributions`, `timeseries`), API, UI (`web/`); laptop and NAS         | `core`             |
 | `src/dcipher/server` | NAS only: trip reception (`ingest`)                                                                           | `core`, `viewer`   |
-| `src/dcipher/sync`   | laptop: sync with the NAS, board status over USB                                                              | `core`             |
+| `src/dcipher/board`  | laptop: board status over USB                                                                                 | `core`             |
 | `src/dcipher/cli.py` | the `dcipher` command: wires the modules together                                                             | all                |
 | `firmware/`          | ESP32-S3 (ESP-IDF): slcan bridge and standalone recording                                                     | `definitions.yaml` |
 | `bench/`             | system scripts: `vcan0`, `can0`, recording, transmission probe (`tx_probe.py`)                               | `logger`           |
-| `deploy/`            | NAS (Docker, TrueNAS), laptop (systemd)                                                                       |                    |
+| `deploy/`            | NAS (Docker, TrueNAS)                                                                                         |                    |
 
 `definitions.yaml` is the source of truth for signals: read by the Python code, it also generates the firmware tables (`firmware/tools/gen_tables.py`).
 Boundaries are checked by `tests/test_architecture.py`: a forbidden import makes the tests fail. Module diagram and
@@ -79,9 +77,8 @@ CAN, ISO-TP, OBD-II, UDS on the bus; slcan, USB service commands and HTTP betwee
 | Canvas drawing | `viewer/web/plot.js` (tracks), `cluster.js` (dials, add-on gauges), `gauges.js` (g ball, overview, engine map) | |
 | Trip indicators, All trips totals | `compute_kpis`, `trip_totals`, `merge_totals` in `viewer/analysis.py`; bands and engine map in `viewer/distributions.py` | `docs/all-trips.md` |
 | An HTTP route | route table of `viewer/webserver.py` (dashboard) or `server/ingest.py` (NAS); shared layer `core/web.py` | routes used by the firmware are pinned by `tests/server/test_board_contract.py` |
-| Splitting into trips, dating | `core/tripcut.py`; `core/tripstore.py`, `core/tripbuild.py` | `docs/sync.md` |
+| Splitting into trips, dating | `core/tripcut.py`; `core/tripstore.py`, `core/tripbuild.py` | `docs/reception.md` |
 | Board settings without a flash (networks, hotspot, polling off) | the NAS's `--board-config` file (`core/boardconfig.py`) | `firmware/standalone.md` |
-| Laptop and NAS sync | `sync/sync.py` (plan), `sync/nas.py` (client) | |
 | Firmware: CAN controller, recorder, upload, LED | `firmware/main/board_can.c` (the hardware: `board.h`), `auto_mode.c`, `auto_net.c`, the state machine (LED, sleep) in `components/tripcore/tripstate.c` | raise `PROJECT_VER` (`firmware/CMakeLists.txt`), then `firmware/publish.sh` (over the air) or `flash.sh`; `firmware/README.md` lists every file |
 | Deployment | `deploy/nas/`, `make deploy` | `deploy/nas/README.md` |
 
@@ -124,9 +121,9 @@ The laptop runs the working tree directly (`pip install -e`): nothing to deploy.
 - `docs/architecture.md`: stack diagrams: machines, NAS, network, modules, firmware
 - `docs/protocols.md`: protocol diagrams: CAN, ISO-TP, OBD, UDS, slcan, formats, API
 - `docs/application.md`: commands, recording, limits
-- `docs/dashboard.md`: dashboard (live, replay, pages, themes, measurements)
+- `docs/dashboard.md`: dashboard (replay, pages, themes, measurements)
 - `docs/all-trips.md`: All trips, totals across every trip
-- `docs/sync.md`: NAS sync, board over USB, reception
+- `docs/reception.md`: reception on the NAS, splitting and dating, board over USB
 - `docs/performance.md`: cache, rendering, how to measure
 - `firmware/README.md`: slcan bridge, safety, build and flash
 - `firmware/standalone.md`: standalone recorder, upload to the NAS, USB service

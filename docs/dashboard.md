@@ -5,19 +5,18 @@ All trips: [`all-trips.md`](all-trips.md).
 
 Local server with no added dependency (standard library), UI with no library and no network: everything is drawn
 on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opened with `mode=ro`, listening on `127.0.0.1`, foreign hosts refused,
-**read-only server** (POST and DELETE: 405): no path to the bus. Live view follows the database written by
-`record` (Server-Sent Events).
+**read-only server** (POST and DELETE: 405): no path to the bus. A trip opens once recorded: a trip still being
+received by the NAS, or a recording cut off before its end, shows the **incomplete** mark (picker chip and trip list,
+`incomplete` in `/api/sessions`), is not added to All trips, and is read again only when opened again.
 
 ## Screen
 
 - **English UI, icons first**: every button, key figure or measurement carries an icon (`ICONS`,
   `MEASURE_ICON` in `base.js`); the explanation sits in a tooltip, never as a sentence on the page.
-- **Header**: the **scope** (Live, greyed out when nothing is recording; Trips, one recorded trip, a second click opens
-  the selector; All trips), the open trip with ‹ › for its neighbours, the **pages** (`PAGES` in `base.js`): Dashboard,
+- **Header**: the **scope** (Trips, one recorded trip, a second click opens the selector; All trips), the open trip with ‹ › for its neighbours, the **pages** (`PAGES` in `base.js`): Dashboard,
   Measures, Stats; on the right the link (throughput, opens Diagnostics), the recording board (NAS only) and the theme.
-- **Bottom bar** (trip or live scope): play, clock, replay speed (×0.25 to ×32, one click moves to the next), and the
+- **Bottom bar** (trip scope): play, clock, replay speed (×0.25 to ×32, one click moves to the next), and the
   trip **overview**: drag = zoom (2 s at least), click outside the zoom = recentre it, double-click = whole trip.
-  Live: 1, 2 or 5 min windows (`WINDOWS`), freshness (`−Ns` after 2 s without data, alert after 5 s), back to live.
 - **Selection**: drag on a track; the selection chip (or Esc) clears it. Track min, median, mean and max then apply to
   it, and so does Stats.
 - **Shareable link**: `#s=<trip>&page=<page>&t=<s>&v=<speed>&sel=a,b&zoom=a,b` (seconds from the start of the
@@ -112,7 +111,7 @@ on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opene
   polled at all: speed, engine speed, torque, pedal, coolant and ambient temperature come from the frames only (`354`
   and `186` at about 25 and 20 samples per second, `5DA`, `3B7`). A `smooth` measure (speed, engine speed, torque, power, boost and its target) is
   interpolated between two samples at most 1 s apart (`smoothAt`, `base.js`), so the needles move at the display rate;
-  after the last sample (live) the value is held.
+  after the last sample the value is held.
   Pressures in bar; intake and setpoint **relative** to atmosphere, 0 at idle. Close quantities serve as last sources
   (displayed speed after wheel speed, ECU voltage after BCM battery voltage). Raw signals and refuted ones (`DIAGNOSTIC_ONLY`) only show in
   Diagnostics; an added signal must be placed in one of the two (checked by `test_dash.py`). `status:` in

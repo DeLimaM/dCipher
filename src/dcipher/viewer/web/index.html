@@ -15,7 +15,6 @@
 <header class="topbar" id="topbar">
   <span class="brand">d<b>Cipher</b></span>
   <div class="scope" role="group" aria-label="What to show">
-    <button id="scopelive" type="button" data-scope="live" aria-pressed="false" data-tip="Live"><span class="recdot" id="recdot" aria-hidden="true"></span></button>
     <button id="scopetrip" type="button" data-scope="trip" aria-pressed="false" data-tip="Recorded trip"></button>
     <button id="scopeall" type="button" data-scope="all" aria-pressed="false" data-tip="All trips combined"></button>
   </div>
@@ -25,11 +24,10 @@
     <button type="button" data-page="stats" aria-pressed="false" data-tip="Trip statistics"></button>
   </div>
   <div class="midgrp">
-    <span class="live" id="livebadge" hidden><i></i>LIVE</span>
     <div class="tripnav" id="tripnav" hidden>
       <button id="older" class="iconbtn" type="button" data-tip="Previous trip" aria-label="Previous trip"></button>
       <button id="picker" class="chip" type="button" data-tip="Choose a trip (/ key)" aria-haspopup="dialog">
-        <span id="pickerlabel">No trip</span><span id="pickerfacts" class="u num"></span><span id="interrupted" hidden></span><span id="silenced" hidden></span>
+        <span id="pickerlabel">No trip</span><span id="pickerfacts" class="u num"></span><span id="incomplete" hidden></span><span id="silenced" hidden></span>
       </button>
       <button id="newer" class="iconbtn" type="button" data-tip="Next trip" aria-label="Next trip"></button>
     </div>
@@ -37,7 +35,7 @@
   </div>
   <span class="sp"></span>
   <button id="board" class="iconbtn" type="button" hidden aria-haspopup="dialog"><span id="boarddot" class="board-dot" aria-hidden="true"></span></button>
-  <button id="link" class="iconbtn" type="button" aria-label="Link to the car: diagnostics"></button>
+  <button id="link" class="iconbtn" type="button" aria-label="Link to the car: diagnostics" data-tip="Link to the car · diagnostics"></button>
   <button id="theme" class="iconbtn" type="button" data-tip="Light / dark theme (T key)" aria-label="Change theme"></button>
 </header>
 
@@ -47,8 +45,6 @@
   <button id="play" class="iconbtn" type="button"></button>
   <span class="time" id="clock"></span>
   <button id="speed" class="chip num t-s" type="button" data-tip="Playback speed"></button>
-  <div class="wins" id="windows" role="group" aria-label="Window shown"></div>
-  <span class="fresh u t-s" id="fresh"></span>
   <canvas id="overview" data-k="mini" data-tip="Click: move · drag: zoom · double-click: whole trip" aria-label="Trip overview"></canvas>
   <span class="sp" id="footsp"></span>
   <button id="selchip" class="chip t-s num" type="button" hidden data-tip="Selection: statistics cover it. Click to clear (Esc)."></button>

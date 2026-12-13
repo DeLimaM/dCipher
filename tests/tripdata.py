@@ -18,7 +18,7 @@ from dcipher.server.ingest import make_ingest_server, token_access
 
 REELLES = Path(__file__).resolve().parents[1] / "definitions.yaml"
 BOARD_TOKEN = "b" * 40
-LAPTOP_TOKEN = "l" * 40
+OTHER_TOKEN = "l" * 40  # well formed, but not the board's
 CARD = "0a0b0c0d"
 CARD_ID = 0x0A0B0C0D
 NOW = 1_800_000_000.0
@@ -112,8 +112,8 @@ def publish(store, body, first=1, *, session=1, boot=7, uptime_ms=61000, now=NOW
 
 @contextlib.contextmanager
 def ingest_server(store, config_path=None, log=None):
-    """The reception service on a free port, board and laptop tokens set."""
-    access = token_access(BOARD_TOKEN, LAPTOP_TOKEN)
+    """The reception service on a free port, the board's token set."""
+    access = token_access(BOARD_TOKEN)
     server = make_ingest_server(store, access, "127.0.0.1", 0, BoardConfigFile(config_path, BOARD_TOKEN.encode()), log)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()

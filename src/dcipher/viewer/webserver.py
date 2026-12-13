@@ -1,7 +1,6 @@
-"""The dashboard HTTP server: interface files, JSON API, live view (SSE), response cache. Read-only.
+"""The dashboard HTTP server: interface files, JSON API, response cache. Read-only.
 
-Routes and access control come from `core/web.py`. The live view follows the SQLite database written by
-`dcipher record` or by the reception service (committed every second).
+Routes and access control come from `core/web.py`.
 """
 
 from __future__ import annotations
@@ -15,7 +14,7 @@ from collections.abc import Callable
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any
 
 from .. import build_id
 from ..core.web import (
@@ -31,8 +30,7 @@ from ..core.web import (
 )
 from .boardstatus import read_status, summarize
 from .measures import MEASURES
-from .sessions import SessionStore, query_number
-from .timeseries import CounterFlow
+from .sessions import SessionStore
 
 STATIC_DIR = Path(__file__).resolve().parent / "web"
 
@@ -72,9 +70,6 @@ GZIP_LEVEL_STORED = 6  # compressed only once, then served again
 
 
 GZIP_LEVEL_ON_THE_FLY = 1  # recomputed on each request
-
-
-LIVE_KEEPALIVE_S = 5.0
 
 
 # Always revalidated by the browser (ETag); the compressed form depends on Accept-Encoding.
@@ -132,10 +127,9 @@ def _json(request: Request, value: Any) -> Response:
 class Dashboard:
     """The dashboard routes, over one sessions folder."""
 
-    def __init__(self, store: SessionStore, board_status: Path | None = None, poll: float = 0.5) -> None:
+    def __init__(self, store: SessionStore, board_status: Path | None = None) -> None:
         self.store = store
         self.board_status = board_status
-        self.poll = poll
         self.responses = ResponseCache()
 
     def routes(self) -> list[Route]:
@@ -148,8 +142,7 @@ class Dashboard:
             Route("GET", "/api/sessions", self.sessions),
             Route("GET", "/api/overall", self.overall),
             *board,
-            Route("GET", r"/api/session/([^/]+)/(data|stats|events|counts)", self.session),
-            Route("GET", r"/api/session/([^/]+)/live", self.live),
+            Route("GET", r"/api/session/([^/]+)/(data|stats|events)", self.session),
         ]
 
     def static(self, request: Request) -> Response:
@@ -165,10 +158,10 @@ class Dashboard:
         value = {"sessions": self.store.list_sessions(), "defs_version": defs.version if defs else None}
         return _json(request, {**value, "measures": MEASURES})
 
-    def overall(self, request: Request) -> Response:
+    def overall(self, _: Request) -> Response:
         """GET /api/overall: All trips totals."""
         trips = self.store.finished_trips()
-        return self._session_json(request, trips, ("overall",), lambda: self.store.overall(trips))
+        return self._session_json(trips, ("overall",), lambda: self.store.overall(trips))
 
     def board(self, request: Request) -> Response:
         """GET /api/board: the board's state."""
@@ -182,66 +175,27 @@ class Dashboard:
         return info
 
     def session(self, request: Request) -> Response:
-        """GET /api/session/id/(data|stats|events|counts): one trip."""
+        """GET /api/session/id/(data|stats|events): one trip."""
         session_id, action = request.params
         info = self._find(session_id)
         store = self.store
         if action == "data":
-            return self._session_json(request, (info,), ("data",), lambda: store.session_data(info))
+            return self._session_json((info,), ("data",), lambda: store.session_data(info))
         if action == "stats":
             scope = store.range_of(info, request.query)
-            return self._session_json(request, (info,), ("stats", scope), lambda: store.session_stats(info, *scope))
-        if action == "events":
-            return self._session_json(request, (info,), ("events",), lambda: store.session_events(info))
-        return self._session_json(request, (info,), ("counts",), lambda: store.session_counts(info))
+            return self._session_json((info,), ("stats", scope), lambda: store.session_stats(info, *scope))
+        return self._session_json((info,), ("events",), lambda: store.session_events(info))
 
     def _session_json(
-        self, request: Request, infos: tuple[dict[str, Any], ...], key: tuple[Any, ...], compute: Callable[[], Any]
+        self, infos: tuple[dict[str, Any], ...], key: tuple[Any, ...], compute: Callable[[], Any]
     ) -> Response:
-        """A response over trips; computed only once if none of them is still being recorded."""
-        if any(info["live"] for info in infos):
-            return _json(request, compute())
+        """A response over trips, computed once per version of these trips."""
         versions = tuple((info["file"], info["stamp"]) for info in infos)
         # A status can depend on the other sessions (`unseen` lifted): part of the key too.
         statuses = tuple(sorted(self.store.statuses().items()))
         return self.responses.fetch(
             (*key, *versions, statuses), lambda: json.dumps(compute(), ensure_ascii=False).encode()
         )
-
-    def live(self, request: Request) -> Response:
-        """Live view (Server-Sent Events): the new rows, until the end of the session."""
-        info = self._find(request.params[0])
-        after = int(query_number(request.query, "after", 0))
-
-        def send(out: BinaryIO) -> None:
-            self._stream(info, after, out)
-
-        headers = {"Cache-Control": "no-store"}
-        return Response(content_type="text/event-stream; charset=utf-8", headers=headers, stream=send)
-
-    def _stream(self, info: dict[str, Any], after: int, out: BinaryIO) -> None:
-        t0 = info["t0"] or 0.0
-        flow = CounterFlow()
-        keepalive = time.monotonic()
-        while True:
-            rows, ended = self.store.tail(info, after)
-            if rows:
-                after = rows[-1][0]
-                samples = [[round(ts - t0, 3), name, round(value, 4)] for _, ts, name, value in rows]
-                for _, ts, name, value in rows:
-                    samples += [[round(t - t0, 3), sig, round(v, 4)] for sig, t, v in flow.feed(ts, name, value)]
-                out.write(f"data: {json.dumps({'rowid': after, 'samples': samples})}\n\n".encode())
-                out.flush()
-                keepalive = time.monotonic()
-            elif ended:
-                out.write(b"event: ended\ndata: {}\n\n")
-                out.flush()
-                return
-            elif time.monotonic() - keepalive > LIVE_KEEPALIVE_S:
-                out.write(b": keepalive\n\n")
-                out.flush()
-                keepalive = time.monotonic()
-            time.sleep(self.poll)
 
 
 def make_server(

@@ -10,8 +10,8 @@ import threading
 import pytest
 from tripdata import (
     BOARD_TOKEN,
-    LAPTOP_TOKEN,
     NOW,
+    OTHER_TOKEN,
     REELLES,
     TRAJET,
     bus_store,
@@ -196,7 +196,7 @@ BOARD_ROUTES = [
 ]
 
 
-LAPTOP_ROUTES = [
+FILE_ROUTES = [
     ("GET", "/api/sessions"),
     ("GET", "/api/session-file/x.bin"),
     ("PUT", "/api/session-file/x.bin?sha256=" + "0" * 64 + "&mtime_ns=1"),
@@ -204,24 +204,15 @@ LAPTOP_ROUTES = [
 
 
 @pytest.mark.parametrize(("method", "path"), BOARD_ROUTES)
-def test_le_jeton_du_laptop_n_ouvre_pas_les_routes_de_la_carte(serveur, tmp_path, method, path):
-    assert call(serveur, method, path, b"{}", token=LAPTOP_TOKEN) == (401, {"error": "token refused"})
+def test_un_autre_jeton_n_ouvre_pas_les_routes_de_la_carte(serveur, tmp_path, method, path):
+    assert call(serveur, method, path, b"{}", token=OTHER_TOKEN) == (401, {"error": "token refused"})
     assert not (tmp_path / "data" / "status" / "device.json").exists()
 
 
-@pytest.mark.parametrize(("method", "path"), LAPTOP_ROUTES)
-def test_le_jeton_de_la_carte_n_ouvre_pas_les_routes_du_laptop(serveur, tmp_path, method, path):
-    assert call(serveur, method, path, b"x", token=BOARD_TOKEN)[0] == 401
+@pytest.mark.parametrize(("method", "path"), FILE_ROUTES)
+def test_aucune_route_ne_lit_ni_n_ecrit_les_fichiers_de_session(serveur, tmp_path, method, path):
+    assert call(serveur, method, path, b"x", token=BOARD_TOKEN)[0] == 404
     assert list((tmp_path / "data" / "sessions").iterdir()) == []
-
-
-def test_tete_d_un_fichier_sans_le_bon_jeton(serveur):
-    conn = http.client.HTTPConnection("127.0.0.1", serveur.server_address[1], timeout=5)
-    query = f"prefix_size=1&prefix_sha256={'0' * 64}"
-    conn.request("HEAD", f"/api/session-file/x.bin?{query}", headers={"Authorization": f"Bearer {BOARD_TOKEN}"})
-    reponse = conn.getresponse()
-    assert reponse.status == 401 and reponse.read() == b""
-    conn.close()
 
 
 def test_refus_de_jeton_journalise_sans_le_jeton(tmp_path):
@@ -229,11 +220,6 @@ def test_refus_de_jeton_journalise_sans_le_jeton(tmp_path):
     with ingest_server(bus_store(tmp_path), log=lignes.append) as server:
         call(server, "GET", "/api/poll", token="secret-" + "x" * 40)
     assert lignes == ["ingest: token refused from 127.0.0.1 on GET /api/poll"]
-
-
-def test_jetons_identiques_refuses():
-    with pytest.raises(ValueError, match="differ"):
-        token_access(BOARD_TOKEN, BOARD_TOKEN)
 
 
 def test_longueur_absente_et_envoi_coupe(serveur):
@@ -376,7 +362,7 @@ def test_parametres_invalides(serveur, requete):
 
 def test_serveur_referme_les_trajets_et_survit_a_une_erreur(tmp_path, monkeypatch, capsys):
     store = bus_store(tmp_path)
-    server = make_ingest_server(store, token_access(BOARD_TOKEN, LAPTOP_TOKEN), "127.0.0.1", 0)
+    server = make_ingest_server(store, token_access(BOARD_TOKEN), "127.0.0.1", 0)
     appels = []
     monkeypatch.setattr(store, "settle", appels.append)
     server.service_actions()
@@ -509,10 +495,9 @@ class FauxServeur:
 
 @pytest.fixture
 def jetons(tmp_path):
-    carte, laptop = tmp_path / "board-token", tmp_path / "laptop-token"
+    carte = tmp_path / "board-token"
     carte.write_text(BOARD_TOKEN + "\n")
-    laptop.write_text(LAPTOP_TOKEN + "\n")
-    return ["--token-file", str(carte), "--laptop-token-file", str(laptop)]
+    return ["--token-file", str(carte)]
 
 
 def test_commande_ingest(monkeypatch, tmp_path, capsys, jetons):
@@ -530,7 +515,7 @@ def test_commande_ingest(monkeypatch, tmp_path, capsys, jetons):
     acces = vus["access"]
     assert acces.client_allowed("192.168.1.20") and acces.client_allowed("100.99.89.56")
     assert not acces.client_allowed("10.0.0.1")
-    assert acces.scopes(f"Bearer {BOARD_TOKEN}") == {"board"} and acces.scopes(f"Bearer {LAPTOP_TOKEN}") == {"laptop"}
+    assert acces.scopes(f"Bearer {BOARD_TOKEN}") == {"board"} and not acces.scopes(f"Bearer {OTHER_TOKEN}")
     assert vus["config"].path == tmp_path / "board.env" and vus["root"] == racine
 
 
@@ -548,12 +533,12 @@ def test_preparation_du_cache_du_tableau_de_bord_continue_apres_une_erreur():
     assert len(tours) == 2 and journal == ["ingest: cannot prepare the dashboard cache: disk full"]
 
 
-@pytest.mark.parametrize(
-    ("carte", "laptop", "message"), [("court", LAPTOP_TOKEN, "too short"), (BOARD_TOKEN, BOARD_TOKEN, "differ")]
-)
-def test_commande_ingest_refuse_des_jetons_faibles(tmp_path, capsys, carte, laptop, message):
-    (tmp_path / "b").write_text(carte)
-    (tmp_path / "l").write_text(laptop)
-    args = ["ingest", "--root", str(tmp_path / "d"), "--token-file", str(tmp_path / "b")]
-    assert cli.main([*args, "--laptop-token-file", str(tmp_path / "l")]) == 2
-    assert message in capsys.readouterr().err
+def test_commande_ingest_refuse_un_jeton_court(tmp_path, capsys):
+    (tmp_path / "b").write_text("court")
+    assert cli.main(["ingest", "--root", str(tmp_path / "d"), "--token-file", str(tmp_path / "b")]) == 2
+    assert "too short" in capsys.readouterr().err
+
+
+def test_commande_ingest_sans_jeton_du_laptop(tmp_path, jetons):
+    with pytest.raises(SystemExit):
+        cli.main(["ingest", "--root", str(tmp_path / "d"), *jetons, "--laptop-token-file", str(tmp_path / "l")])

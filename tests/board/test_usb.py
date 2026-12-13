@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 
 from dcipher import cli
-from dcipher.sync import board as board_module
-from dcipher.sync import commands as sync_commands
-from dcipher.sync.board import Board, BoardError, BoardInfo, open_port
+from dcipher.board import commands as board_commands
+from dcipher.board import usb as board_module
+from dcipher.board.usb import Board, BoardError, BoardInfo, open_port
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
 
@@ -66,7 +66,7 @@ class CarteSimulee:
 @pytest.fixture
 def carte(monkeypatch):
     simulee = CarteSimulee()
-    monkeypatch.setattr(sync_commands, "open_port", lambda port: simulee)
+    monkeypatch.setattr(board_commands, "open_port", lambda port: simulee)
     return simulee
 
 
@@ -241,6 +241,6 @@ def test_carte_absente(monkeypatch, capsys):
     def absente(port):
         raise BoardError("board not found")
 
-    monkeypatch.setattr(sync_commands, "open_port", absente)
+    monkeypatch.setattr(board_commands, "open_port", absente)
     assert lance("status") == 2
     assert "not found" in capsys.readouterr().err

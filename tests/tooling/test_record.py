@@ -37,9 +37,8 @@ def banc(tmp_path):
     tty_sys = tmp_path / "tty"
     tty_sys.mkdir()
     bouchon(bin_dir, "sudo", journal, '"$@"')
-    bouchon(bin_dir, "xdg-open", journal)
     pont = bouchon(bin_dir, "pont", journal)
-    logger = bouchon(bin_dir, "logger", journal, 'case "$1" in dash) sleep 30;; esac')
+    logger = bouchon(bin_dir, "logger", journal)
     env = {
         **os.environ,
         "PATH": f"{bin_dir}:/usr/bin:/bin",
@@ -48,7 +47,6 @@ def banc(tmp_path):
         "RECORD_TTY_SYS": str(tty_sys),
         "RECORD_ATTEMPTS": "2",
         "RECORD_WAIT": "0",
-        "RECORD_PORT": "1",  # port closed: the dashboard is started
     }
 
     def lancer(entree="\n\n"):
@@ -74,8 +72,9 @@ def test_ordre_des_etapes_et_fermeture(banc):
     assert journal.index("pont up --normal /dev/ttyACM1") < journal.index(
         "logger record --iface can0 --transmit-on-real-bus --no-uds"
     )
-    assert journal[-1] == "pont down" or "pont down" in journal[-3:]
-    assert "logger dash --port 1" in journal
+    assert journal[-1] == "pont down"
+    assert not any(ligne.startswith("logger dash") for ligne in journal)  # no dashboard during the recording
+    assert "dcipher dash" in resultat.stdout
 
 
 def test_ignore_les_autres_ports_serie(banc):
@@ -105,7 +104,7 @@ def test_pont_impossible_n_enregistre_pas(banc):
 def test_erreur_de_record_ferme_quand_meme_le_pont(banc):
     lancer, bin_dir, tty_sys, journal_chemin = banc
     carte(tty_sys, "ttyACM0", "303a")
-    bouchon(bin_dir, "logger", journal_chemin, 'case "$1" in dash) sleep 30;; record) exit 2;; esac')
+    bouchon(bin_dir, "logger", journal_chemin, 'case "$1" in record) exit 2;; esac')
     resultat, journal = lancer()
     assert resultat.returncode == 2 and "error (2)" in resultat.stdout
     assert [ligne for ligne in journal if ligne.startswith("pont ")][-1] == "pont down"
@@ -118,7 +117,7 @@ def test_ctrl_c_arrete_l_enregistrement_et_ferme_le_pont(banc, tmp_path):
         bin_dir,
         "logger",
         journal_chemin,
-        f'case "$1" in dash) sleep 30;; record) touch "{tmp_path}/en_cours"; sleep 30;; esac',
+        f'case "$1" in record) touch "{tmp_path}/en_cours"; sleep 30;; esac',
     )
     env = {
         **os.environ,
@@ -126,7 +125,6 @@ def test_ctrl_c_arrete_l_enregistrement_et_ferme_le_pont(banc, tmp_path):
         "RECORD_BRIDGE": str(bin_dir / "pont"),
         "RECORD_LOGGER": str(bin_dir / "logger"),
         "RECORD_TTY_SYS": str(tty_sys),
-        "RECORD_PORT": "1",
     }
     processus = subprocess.Popen(
         [BASH, str(SCRIPT)],
@@ -149,28 +147,11 @@ def test_ctrl_c_arrete_l_enregistrement_et_ferme_le_pont(banc, tmp_path):
     assert pont[-1] == "pont down" and pont.count("pont down") == 2
 
 
-def test_synchro_apres_la_fermeture_du_pont(banc):
-    lancer, _, tty_sys, _ = banc
-    carte(tty_sys, "ttyACM0", "303a")
-    resultat, journal = lancer()
-    assert resultat.returncode == 0
-    assert journal.index("logger sync") > len(journal) - 1 - journal[::-1].index("pont down")
-
-
-def test_echec_de_la_synchro_ne_change_pas_le_resultat(banc):
-    lancer, bin_dir, tty_sys, journal_chemin = banc
-    carte(tty_sys, "ttyACM0", "303a")
-    bouchon(bin_dir, "logger", journal_chemin, 'case "$1" in dash) sleep 30;; sync) exit 3;; esac')
-    resultat, journal = lancer()
-    assert resultat.returncode == 0 and "logger sync" in journal
-    assert "retried automatically" in resultat.stdout
-
-
 def test_avec_des_arguments_le_script_passe_la_main_a_dcipher(banc):
     lancer, _, tty_sys, journal_chemin = banc
     carte(tty_sys, "ttyACM0", "303a")
     resultat = subprocess.run(
-        [BASH, str(SCRIPT), "push", "--dry-run"], check=False, env=lancer.env, capture_output=True, text=True
+        [BASH, str(SCRIPT), "board", "status"], check=False, env=lancer.env, capture_output=True, text=True
     )
     assert resultat.returncode == 0
-    assert journal_chemin.read_text().splitlines() == ["logger push --dry-run"]
+    assert journal_chemin.read_text().splitlines() == ["logger board status"]

@@ -14,7 +14,7 @@ recorder ◄── raw CAN socket (python-can) ◄──────────
 ```
 
 Decoding is done **by listening to the bus**, not from the poller's
-responses: the same path (`core/frames.py`) serves live, listen-only, `redecode` and the board's trips.
+responses: the same path (`core/frames.py`) serves recording, listen-only, `redecode` and the board's trips.
 
 | File | Role |
 |---|---|
@@ -32,7 +32,7 @@ responses: the same path (`core/frames.py`) serves live, listen-only, `redecode`
 | `logger/recorder.py` | Plugs `core/frames.py` into python-can |
 | `logger/dids.py` | Inventory of advertised DIDs (read-only), comparison with a database without extraction |
 | `logger/sim.py` | Simulated ECU; refuses any interface other than vcan |
-| `viewer/` | Dashboard: live, replay, statistics for one trip or all of them. Read-only, no library |
+| `viewer/` | Dashboard: replay, statistics for one trip or all of them. Read-only, no library |
 
 ## Commands
 
@@ -76,8 +76,8 @@ missing. `tests/tooling/` covers the bench scripts with stubs and a simulated br
 
 ## Dashboard (`dcipher dash`)
 
-Live, replay, pages, themes, measurements: [`dashboard.md`](dashboard.md).
+Replay, pages, themes, measurements: [`dashboard.md`](dashboard.md).
 
-## Sync, board over USB, reception on the NAS
+## Board over USB, reception on the NAS
 
-See [`sync.md`](sync.md): `dcipher sync`, `push`, `pull`, `dcipher board`, "Board" button, `dcipher ingest`.
+See [`reception.md`](reception.md): `dcipher board`, "Board" button, `dcipher ingest`.

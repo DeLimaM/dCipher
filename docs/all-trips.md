@@ -6,8 +6,8 @@ Tests: `tests/viewer/test_dash.py`, "tous trajets confondus" section.
 
 ## What is counted
 
-- **Finished trips only** (at least 0.2 km, like the selector's Trips filter). The live trip (until it ends) and
-  stationary or empty tests are shown in the header, not added up.
+- **Finished trips only** (at least 0.2 km, like the selector's Trips filter). Incomplete trips (still being received,
+  or cut off before their end) and stationary or empty tests are shown in the header, not added up.
 - Totals: trips, distance (integrated speed), odometer (last value, difference since the first trip: it includes
   unrecorded trips), driving time and engine-running time, idle, fuel cut-off, average speed while moving.
 - **Average consumption = litres ÷ kilometres over the trips whose fuel is known only**: the 66A counter (80 mm³ per
@@ -41,7 +41,7 @@ Tests: `tests/viewer/test_dash.py`, "tous trajets confondus" section.
   recomputes nothing: an entry also carries a fingerprint of the code that computed it (`CODE_FILES`) and goes stale
   when that code changes. On the NAS the dashboard reads the sessions folder read-only: the reception service fills
   the cache (`prepare`, every minute, in its own thread) and removes the entries of deleted trips. On the laptop the
-  dashboard writes it itself. The sync ignores this folder.
+  dashboard writes it itself.
 - The whole response then goes through `ResponseCache` (gzip, ETag).
 - Measurements read for these totals bypass the cache of the 4 open trips (the scan would evict them otherwise); they
   are taken from that cache if the trip was just opened.

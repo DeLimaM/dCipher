@@ -1,31 +1,32 @@
-# Sync, board over USB, reception on the NAS
+# Reception on the NAS, board over USB
 
-Exchange diagrams: [`protocols.md`](protocols.md), sections 11 to 15. Code: `sync/` (sync, board over USB),
+Exchange diagrams: [`protocols.md`](protocols.md), sections 11 to 14. Code: `board/` (board over USB),
 `viewer/boardstatus.py`, `server/ingest.py`, `core/archive.py`, `core/captures.py`, `core/tripbuild.py`,
 `core/tripcut.py`, `core/tripstore.py`, `core/boardconfig.py`.
 
 ## Receiving the board's archive (`dcipher ingest`)
 
 The board only sends the whole bus, as raw sectors of its archive (`../firmware/standalone.md`); **the NAS alone
-derives trips, signals and the live view from it**.
+derives trips and signals from it**.
 
 - `server/ingest.py`: `PUT /api/archive?card&first&count&sha256&boot&uptime_ms`, with the board's token. Each chunk is checked
   in full (CRC, identifier, consecutive numbers) before being written (`core/archive.py`); each capture becomes
   `data/archive/<card>/<first sector>.bin`, in the `tripfile.py` format. A chunk sent again is recognised, no
   duplicate. Formats: `protocols.md`, sections 10, 11 and 13.
-- Each received chunk is split and decoded as it arrives (`core/captures.py`, state in `data/bus/<card>/`): live
-  view, trips and dashboard come from the whole bus. Dating a
+- Each received chunk is split and decoded as it arrives (`core/captures.py`, state in `data/bus/<card>/`): trips
+  and dashboard come from the whole bus. Dating a
   capture: on its first received chunk (time anchor, same board boot thanks to `boot` and `uptime_ms`, vehicle minute
   counter, reception time), redated on its time anchor in the published trip.
 - `GET /api/poll?format=text`: the board's polling list, derived from `definitions.yaml` (`core/pollplan.py`).
 - `GET /api/config?format=text`: the board's settings that may change without flashing (networks, hotspot, Tailscale,
   polling off), from `--board-config` (`core/boardconfig.py`, `protocols.md`).
 - `POST /api/device`: board status in `status/device.json`. `GET /api/health` returns `now_ms`.
-- Two tokens, one per client: `--token-file` for the board (archive, poll, config, device), `--laptop-token-file` for
-  the sync (sessions, session files). Each token only opens its own routes; the two must differ.
+- One token, the board's (`--token-file`): it opens every route but `/api/health`. No route reads or writes the
+  session files.
 - `--allow-from` (repeatable): client networks accepted, checked before the token; refused clients are logged, never
   the token they sent.
-- An open trip's database uses a classic journal (no WAL): the dashboard reads it live from a read-only mount.
+- An open trip's database uses a classic journal (no WAL): the dashboard reads it from a read-only mount while it is
+  written, and shows it as incomplete (no recorded end) until it is published.
 - Captures are reread in blocks (`TripReader`) and a closed trip is written as a stream (`TripWriter`): the service's
   memory does not depend on trip length.
 - Deployment: `../deploy/nas/README.md`.
@@ -42,8 +43,6 @@ derives trips, signals and the live view from it**.
   power). If the same capture resumes less than 2 min after the last rpm (data time), it reopens the trip under the
   same identifier, rewrites it from its captures and republishes it whole (`_continue_settled`), including after a
   service restart. Capture without a reliable date (`approximate`): never rejoined.
-- Between the end of the live feed and the close, the dashboard no longer shows `live` (more than 20 s without a write,
-  `LIVE_STALE_SECONDS`): the session looks interrupted, with no effect on the data.
 - Trips already published are not recomputed when the rule changes.
 
 ## Dating (`core/tripstore.py`)
@@ -78,7 +77,7 @@ only the published file (start, source, frame times) changes.
 ## Board plugged in over USB (`dcipher board`)
 
 Board plugged into the laptop, CAN channel closed (no recording running). Port found automatically (`--port`
-otherwise). `board.py` talks to the firmware's `X` service commands (`../firmware/standalone.md`). Captures do not go
+otherwise). `board/usb.py` talks to the firmware's `X` service commands (`../firmware/standalone.md`). Captures do not go
 over USB: they go to the NAS over the network.
 
 | Command | Effect |
@@ -86,40 +85,14 @@ over USB: they go to the NAS over the network.
 | `dcipher board status` | Firmware, polling list version, archive storage (microSD or internal memory), sectors waiting for the NAS, overwritten, write errors; exit code 1 if nothing is kept |
 | `dcipher board sd`, `sd-check --erase` | WiCAN Pro microSD (`../firmware/microsd.md`) |
 
-## Sync with the NAS (`dcipher sync`, `push`, `pull`)
-
-`sync.py` (plan and transfers) and `nas.py` (HTTP client): each side receives what it is missing, through `ingest`
-(`GET /api/sessions`, `PUT`, `GET` and `HEAD /api/session-file/<name>`). Nothing to run by hand: `bench/record.sh` syncs at the end, and the
-`dcipher-sync.timer` timer (`deploy/laptop/`, copied into `~/.config/systemd/user/`) runs every 15 min. Exit code 3 =
-NAS unreachable, normal when off the network. Settings in `board.env`: `SYNC_URL` (NAS address on the tailnet, falls
-back to `INGEST_URL`) and `SYNC_TOKEN` (the NAS's `config/laptop-token`, distinct from the board's token).
-
-- Closed list of files (`.log`, `.sqlite`, `.redecode.sqlite`, `.bin`, `.dids.json`): never `-wal`, `-shm`, nor a
-  temporary file.
-- Session in progress (no recorded end, written less than 10 min ago): ignored. Cut off abruptly: WAL journal
-  flushed, then sent.
-- Files compared by name and size; different size = **conflict reported, nothing is touched**.
-  `.redecode.sqlite` files change: the newest wins, to the second. No deletion is propagated. SHA-256 hash checked on
-  every transfer.
-- Trip completed by the NAS after it was pulled (closed because no data arrived for 150 s, then reopened when the board
-  resumed sending): `.bin` or `.log` longer on the NAS, none longer on the laptop, nothing else different. The NAS
-  checks (`HEAD /api/session-file/<name>`) that its `.bin` starts with the laptop's; if so, the laptop takes
-  `.bin`, `.log` and `.sqlite` from the NAS, all or none (downloaded then renamed together). Otherwise: conflict,
-  nothing is downloaded. The `.log` is not checked: it is rendered from the `.bin`, and re-dated when the trip's time
-  anchor arrives after a first publication.
-- The board's token opens none of these routes: a token read from the board does not give access to the trips.
-- `dcipher` alias in `~/.zshrc`: without arguments, records (`bench/record.sh`); with arguments, same as the
-  `dcipher` command.
-
 ## Board status on the dashboard
 
 "Board" button in the header, on the NAS only (`--board-status`, `/api/board`; absent without this option); a click
 opens the details. `boardstatus.py` decides everything, `board.js` displays it (refreshed every 10 s). By priority:
-catch-up in progress, live, alert (archive failure, write errors, sectors overwritten before upload, lost records,
+catch-up in progress, alert (archive failure, write errors, sectors overwritten before upload, lost records,
 bus-off, lost frames), sectors waiting, everything sent. `last_error` alone does not raise an alert: the board keeps its
 last error even after a successful upload. During a catch-up, the board sends `state: "uploading"`, `upload_done`,
-`upload_total` (in sectors, shown in MB). The board connects only outside a capture and never sends `state: "live"`,
-which the NAS still shows if it receives it. With no message for 2 min, the
+`upload_total` (in sectors, shown in MB). The board connects only outside a capture. With no message for 2 min, the
 upload is no longer shown as in progress. The details also show the archive storage, the origin of the polling list
 (NAS or firmware), and the reason for the last restart (`reset`, alert for a fault: crash, brownout, watchdog), with the
 cause and the call stack of a crash. They give the next scheduled wake-up, worked out by the NAS: the board only counts

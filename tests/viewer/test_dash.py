@@ -18,7 +18,7 @@ from dcipher import cli
 from dcipher.core.decoder import Event, Sample
 from dcipher.core.definitions import load
 from dcipher.core.storage import SessionDb
-from dcipher.core.web import Access, cacheable, make_handler, networks
+from dcipher.core.web import cacheable, networks
 from dcipher.viewer import measures, sessions, webserver
 from dcipher.viewer.analysis import compute_kpis, merge_totals, phase_runs, trip_totals
 from dcipher.viewer.distributions import (
@@ -50,7 +50,7 @@ from dcipher.viewer.timeseries import (
     weighted_pairs,
     weighted_stats,
 )
-from dcipher.viewer.webserver import Dashboard, ResponseCache, make_server
+from dcipher.viewer.webserver import ResponseCache, make_server
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
 T0 = 1_000_000.0
@@ -617,11 +617,11 @@ def garage(tmp_path, defs):
     session(
         tmp_path / "20261107T120000Z.sqlite", defs, [(0.0, "rpm_can", 800.0), (5.0, "rpm_can", 800.0)]
     )  # stationary
-    session(tmp_path / "20261107T130000Z.sqlite", defs, TRAJET, ended=False)  # live
+    session(tmp_path / "20261107T130000Z.sqlite", defs, TRAJET, ended=False)  # incomplete
     return tmp_path
 
 
-def test_stats_globales_sans_direct_ni_arret_calculees_une_fois(garage, defs, monkeypatch):
+def test_stats_globales_sans_incomplet_ni_arret_calculees_une_fois(garage, defs, monkeypatch):
     magasin = SessionStore(garage, defs)
     assert {s["id"] for s in magasin.finished_trips()} == {"20261107T100000Z", "20261107T110000Z"}
     appels = compter_lectures(monkeypatch)
@@ -729,7 +729,7 @@ def test_chaque_page_est_connue_et_rendue():
     assert boutons == ["dash", "meas", "stats"] and [p[0] for p in pages] == [*boutons, "diag"]  # diag: link icon
     for _, _, fonction in pages:
         assert re.search(rf"^(async )?function {fonction}\(view\)", scripts, re.M), fonction
-    assert re.findall(r'data-scope="([a-z]+)"', page) == ["live", "trip", "all"]
+    assert re.findall(r'data-scope="([a-z]+)"', page) == ["trip", "all"]
     # Old shared links: their tabs lead to the page that replaces them.
     assert 'OLD_TABS = { dashboard: "dash", charts: "meas", stats: "stats", diagnostics: "diag" }' in vue
     assert 'tab === "overall"' in vue
@@ -932,7 +932,7 @@ def test_liste_prefere_le_recalcul_et_ignore_les_bases_illisibles(store):
     assert principal["file"].endswith(".redecode.sqlite") and principal["redecoded"]
     assert store.find("20261107T080000Z")["samples"] == 0
     assert store.find("inconnu") is None
-    assert not principal["live"] and not principal["interrupted"] and not principal["stale_defs"]
+    assert not principal["incomplete"] and not principal["stale_defs"]
 
 
 def test_liste_dossier_absent(tmp_path, defs):
@@ -954,15 +954,13 @@ def test_session_sans_definitions_chargees(racine):
     assert magasin.session_data(info)["catalog"][RATE_SIGNAL]["status"] == ""
 
 
-def test_session_en_cours_puis_interrompue(tmp_path, defs):
+def test_session_sans_fin_incomplete_quel_que_soit_son_age(tmp_path, defs):
     db = session(tmp_path / "20261107T110000Z.sqlite", defs, TRAJET[:10], ended=False)
-    magasin = SessionStore(tmp_path, defs)
-    assert magasin.find("20261107T110000Z")["live"]
+    assert SessionStore(tmp_path, defs).find("20261107T110000Z")["incomplete"]
     vieux = time.time() - 1000
     for nom in os.listdir(tmp_path):
         os.utime(tmp_path / nom, (vieux, vieux))
-    info = SessionStore(tmp_path, defs).find("20261107T110000Z")
-    assert info["interrupted"] and not info["live"]
+    assert SessionStore(tmp_path, defs).find("20261107T110000Z")["incomplete"]
     db.close()
 
 
@@ -1081,7 +1079,6 @@ def test_api_donnees(serveur):
     assert data["signals"]["rpm_can"]["v"][0] == 800.0
     assert RATE_SIGNAL in data["signals"]
     assert data["catalog"]["soot_g"]["status"] == "unverified"
-    assert data["last_rowid"] > 0
 
 
 def test_api_statistiques_entiere_et_portion(serveur):
@@ -1149,70 +1146,18 @@ def test_api_statistiques_situent_les_extremes(serveur):
 
 @pytest.mark.parametrize(
     "chemin",
-    ["/api/session/inconnu/data", "/api/compare?a=x&b=y", "/api/compare", "/api/inconnu", "/api/session/x/autre"],
+    [
+        "/api/session/inconnu/data",
+        "/api/compare?a=x&b=y",
+        "/api/compare",
+        "/api/inconnu",
+        "/api/session/x/autre",
+        "/api/session/20261107T100000Z/live",
+        "/api/session/20261107T100000Z/counts",
+    ],
 )
 def test_api_introuvable(serveur, chemin):
     assert get(serveur, chemin)[0] == 404
-
-
-def test_direct_envoie_les_nouvelles_lignes_puis_la_fin(tmp_path, defs):
-    db = session(
-        tmp_path / "20261107T120000Z.sqlite", defs, [(0.0, "rpm_can", 800.0), (0.0, "fuel_counter", 10.0)], ended=False
-    )
-    magasin = SessionStore(tmp_path, defs)
-    server = webserver.ThreadingHTTPServer(
-        ("127.0.0.1", 0), make_handler("dash", Dashboard(magasin, poll=0.05).routes(), Access())
-    )
-    server.daemon_threads = True
-    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
-    thread.start()
-    try:
-        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
-        conn.request("GET", "/api/session/20261107T120000Z/live?after=0")
-        response = conn.getresponse()
-        assert response.getheader("Content-Type").startswith("text/event-stream")
-        premiere = response.readline()
-        assert premiere.startswith(b"data: ")
-        lignes = json.loads(premiere[6:])
-        assert [s[1] for s in lignes["samples"]] == ["rpm_can", "fuel_counter"]
-        assert lignes["rowid"] == 2
-        response.readline()
-        db.add([Sample(T0 + 1.5, "fuel_counter", 12.0), Sample(T0 + 1.5, "speed_can", 30.0)], [])
-        db.commit()
-        suite = json.loads(response.readline()[6:])
-        noms = [s[1] for s in suite["samples"]]
-        assert "speed_can" in noms and RATE_SIGNAL in noms
-        response.readline()
-        db.close()
-        assert response.readline() == b"event: ended\n"
-        conn.close()
-    finally:
-        server.shutdown()
-        server.server_close()
-
-
-def test_direct_entretient_la_connexion_et_supporte_la_deconnexion(tmp_path, defs, monkeypatch):
-    db = session(tmp_path / "20261107T120000Z.sqlite", defs, [], ended=False)
-    magasin = SessionStore(tmp_path, defs)
-    horloge = iter(range(0, 10000, 10))
-    monkeypatch.setattr(sessions.time, "monotonic", lambda: float(next(horloge)))
-    server = webserver.ThreadingHTTPServer(
-        ("127.0.0.1", 0), make_handler("dash", Dashboard(magasin, poll=0.01).routes(), Access())
-    )
-    server.daemon_threads = True
-    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
-    thread.start()
-    try:
-        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
-        conn.request("GET", "/api/session/20261107T120000Z/live")
-        response = conn.getresponse()
-        assert response.readline().startswith(b":")
-        conn.close()
-        time.sleep(0.1)  # the server writes to a closed connection: it must stop without error
-    finally:
-        db.close()
-        server.shutdown()
-        server.server_close()
 
 
 # ---------------------------------------------------------------------- CLI ----
@@ -1385,23 +1330,27 @@ def test_trajet_recalcule_jamais_servi_depuis_l_ancien_cache(tmp_path, defs):
         thread.join(5)
 
 
-def test_trajet_en_direct_jamais_garde(tmp_path, defs, monkeypatch):
-    session(tmp_path / "20261107T100000Z.sqlite", defs, TRAJET, ended=False)
+def test_trajet_incomplet_relu_quand_il_change(tmp_path, defs, monkeypatch):
+    db = session(tmp_path / "20261107T100000Z.sqlite", defs, TRAJET[:10], ended=False)
     magasin = SessionStore(tmp_path, defs)
     info = magasin.find(SESSION_ID)
-    assert info["live"]
+    assert info["incomplete"] and magasin.finished_trips() == ()
+    assert not magasin._disk._path(info["file"], "info").exists()  # never stored on disk
     appels = compter_lectures(monkeypatch)
-    magasin.load_series(info)
-    magasin.load_series(info)
-    assert len(appels) == 2
     server = make_server(magasin, "127.0.0.1", 0)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
-        assert get_json(server, f"/api/session/{SESSION_ID}/data")["session"]["live"]
-        assert len(appels) == 3
+        avant = get_json(server, f"/api/session/{SESSION_ID}/data")
+        assert avant["session"]["incomplete"]
         get_json(server, f"/api/session/{SESSION_ID}/data")
-        assert len(appels) == 4
+        assert len(appels) == 1  # same version: read once
+        db.add([Sample(T0 + 200.0, "speed_can", 30.0)], [])
+        db.commit()
+        apres = get_json(server, f"/api/session/{SESSION_ID}/data")
+        assert apres["session"]["stamp"] != avant["session"]["stamp"] and len(appels) == 2
+        db.close(ended_utc="2026-11-07T10:05:00+00:00")
+        assert not get_json(server, f"/api/session/{SESSION_ID}/data")["session"]["incomplete"]
     finally:
         server.shutdown()
         server.server_close()
@@ -1488,14 +1437,6 @@ def test_pistes_sans_bibliotheque_et_dessinees_par_couches():
 
 
 # ------------------------------------------------------- monitor and themes ----
-
-
-def test_api_compteurs_de_la_liaison_comme_les_evenements(serveur):
-    """The live view follows misses and error frames without rereading all the samples."""
-    compteurs = get_json(serveur, "/api/session/20261107T100000Z/counts")
-    assert compteurs == get_json(serveur, "/api/session/20261107T100000Z/events")["counts"]
-    assert compteurs["miss"] == 2
-    assert get(serveur, "/api/session/inconnue/counts")[0] == 404
 
 
 def test_une_seule_piste_sur_telephone():

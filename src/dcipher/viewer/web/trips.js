@@ -2,14 +2,14 @@
 "use strict";
 
 /* ------------ trips ---------- */
-function isTrip(info) { return info.kind === "trip" || info.live; }
+function isTrip(info) { return info.kind === "trip"; }
 function plain(text) { return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase(); }
 const searchTexts = new Map(); // computed once per trip: search follows typing, even with thousands of trips
 function searchText(info) {
-  const key = `${info.id}:${info.samples}:${info.live}`;
+  const key = `${info.id}:${info.samples}:${info.incomplete}`;
   let text = searchTexts.get(key);
   if (text === undefined) {
-    const words = [tripDay(info), startOf(info).toLocaleDateString("en-GB"), tripHour(info), tripFacts(info), ECO_LABEL[info.eco] || "", info.live ? "live" : "", info.kind];
+    const words = [tripDay(info), startOf(info).toLocaleDateString("en-GB"), tripHour(info), tripFacts(info), ECO_LABEL[info.eco] || "", info.incomplete ? "incomplete" : "", info.kind];
     text = plain(words.join(" "));
     searchTexts.set(key, text);
   }
@@ -17,7 +17,7 @@ function searchText(info) {
 }
 function tripRow(info, selected, onPick) {
   const fact = (text, known) => el("span", { class: `fact ${known ? "" : "none"}`, text: known ? text : "–" });
-  const mode = info.live ? el("span", { class: "live-dot", text: "● live" }) : (ECO_LABEL[info.eco] || "");
+  const mode = info.incomplete ? el("span", { class: "incomplete", text: "incomplete", "data-tip": INCOMPLETE_TIP }) : (ECO_LABEL[info.eco] || "");
   const start = info.coolant_start === null || info.coolant_start === undefined ? "" : `coolant ${num(info.coolant_start, 0)} °C`;
   const lost = silencedText(info);
   const silenced = lost ? el("span", { class: "silenced", "data-tip": lost, "aria-label": lost }) : null;
@@ -110,15 +110,13 @@ function neighbours() {
   return { older: trips.find((s) => s.started < started) || null, newer: [...trips].reverse().find((s) => s.started > started) || null };
 }
 function paintTrip() {
-  const info = S.info && !S.info.live ? S.info : null;
+  const info = S.info;
   setText($("pickerlabel"), info ? tripName(info) : "No trip");
   setText($("pickerfacts"), info ? tripFacts(info) : "");
   const { older, newer } = neighbours();
   $("older").disabled = !older;
   $("newer").disabled = !newer;
-  const cut = $("interrupted");
-  setHidden(cut, !(info && info.interrupted));
-  cut.dataset.tip = "Recording interrupted";
+  setHidden($("incomplete"), !(info && info.incomplete));
   const lost = silencedText(info);
   setHidden($("silenced"), !lost);
   $("silenced").dataset.tip = lost;
@@ -129,8 +127,9 @@ async function refreshSessions() {
   S.meta = meta;
   S.measures = Object.fromEntries(meta.measures.map((m) => [m.id, m]));
   S.sessions = meta.sessions;
-  // A live trip changes constantly: its version is not part of the key, otherwise the cache would be emptied every 3 s.
-  const key = S.sessions.map((s) => `${s.id}:${s.live ? "live" : s.stamp}`).join();
+  // A trip being received changes with each chunk: its version is not part of the key, otherwise the cache would be
+  // emptied every 3 s. It is read again when opened again (never kept in the cache).
+  const key = S.sessions.map((s) => `${s.id}:${s.incomplete ? "incomplete" : s.stamp}`).join();
   if (key !== S.sessionsKey) {
     const known = !!S.sessionsKey;
     S.sessionsKey = key;
@@ -138,7 +137,6 @@ async function refreshSessions() {
     paintTrip();
     if (known && S.scope === "all") render(); // one trip more or less in the total
   }
-  return S.sessions.find((s) => s.live);
 }
 function remember(id, data) {
   S.cache.delete(id);
@@ -151,22 +149,21 @@ function prefetchNeighbours() {
   const idle = window.requestIdleCallback || ((callback) => setTimeout(callback, 200));
   const { older, newer } = neighbours();
   for (const info of [older, newer]) {
-    if (!info || info.live || S.cache.has(info.id)) continue;
+    if (!info || info.incomplete || S.cache.has(info.id)) continue;
     idle(() => api(sessionUrl(info.id)).then((data) => { if (!S.cache.has(info.id)) remember(info.id, data); }).catch(() => {}));
   }
 }
 async function loadSession(id) {
   const known = S.sessions.find((s) => s.id === id);
-  const cached = known && !known.live && S.cache.get(id); // already loaded and frozen: immediate reopening
+  const cached = known && !known.incomplete && S.cache.get(id); // already loaded and complete: immediate reopening
   if (cached) { remember(id, cached); return cached; }
   if (known) { $("pickerlabel").textContent = tripName(known); $("pickerfacts").textContent = tripFacts(known); }
   $("view").classList.add("waiting");
   const data = await api(sessionUrl(id));
-  if (!data.session.live) remember(id, data);
+  if (!data.session.incomplete) remember(id, data);
   return data;
 }
 async function openSession(id, opts = {}) {
-  closeStream();
   S.playing = false;
   S.sel = null;
   const mine = ++S.openCount; // a more recent click wins, whatever order the answers arrive in
@@ -183,20 +180,14 @@ async function openSession(id, opts = {}) {
   S.data = data.signals;
   S.catalog = data.catalog;
   S.t0 = data.t0;
-  S.rowid = data.last_rowid;
   S.duration = Math.max(...Object.values(S.data).map((s) => (s.t.length ? s.t[s.t.length - 1] : 0)), 0);
   S.version += 1;
   S.zoom = opts.zoom && opts.zoom[1] <= S.duration + 1 ? opts.zoom : null;
-  if (!opts.keepScope) S.scope = S.info.live ? "live" : "trip";
-  S.follow = S.scope === "live" && opts.t === undefined;
-  S.lastSampleAt = performance.now();
-  S.counts = null;
-  S.t = S.follow ? S.duration : 0;
+  if (!opts.keepScope) S.scope = "trip";
+  S.t = 0;
   if (opts.t !== undefined) S.t = clamp(opts.t, 0, S.duration);
   if (opts.sel) S.sel = opts.sel;
   paintTrip();
   render();
-  paintLink();
-  if (S.info.live) { openStream(); pollCounts(); }
-  else prefetchNeighbours();
+  prefetchNeighbours();
 }

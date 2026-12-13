@@ -1,4 +1,4 @@
-/* Sandero dashboard: live, recorded trip, all trips. Read-only.
+/* Sandero dashboard: recorded trip, all trips. Read-only.
    One quantity = one measure (S.meta.measures): its source is resolved according to what the session contains. */
 "use strict";
 
@@ -34,25 +34,16 @@ function goScope(scope) {
     render();
     return;
   }
-  if (scope === "live") {
-    const live = S.sessions.find((s) => s.live);
-    if (!live) return;
-    S.scope = "live";
-    if (S.page === "diag") S.page = S.lastPage;
-    if (S.info && S.info.id === live.id) { S.follow = true; S.playing = false; S.t = S.duration; S.zoom = null; render(); }
-    else openSession(live.id).catch(() => {});
-    return;
-  }
-  // Trip: the open one if it is finished, otherwise the last finished one; a second click opens the picker.
+  // Trip: the open one, otherwise the last one; a second click opens the picker.
   if (S.scope === "trip") { openTripPicker(); return; }
   S.scope = "trip";
-  if (S.info && !S.info.live) { render(); return; }
-  const last = S.sessions.find((s) => isTrip(s) && !s.live);
+  if (S.info) { render(); return; }
+  const last = S.sessions.find(isTrip);
   if (last) openSession(last.id).catch(() => {});
   else render();
 }
 function goPage(page) {
-  if (S.scope === "all") S.scope = S.info && S.info.live ? "live" : "trip";
+  if (S.scope === "all") S.scope = "trip";
   if (page !== "diag") S.lastPage = page;
   S.page = page === S.page && page === "diag" ? S.lastPage : page;
   render();
@@ -60,13 +51,6 @@ function goPage(page) {
 
 /* ------------ bottom bar ---------- */
 function setupFooter() {
-  for (const seconds of WINDOWS) {
-    $("windows").append(el("button", { type: "button", class: "chip num", "data-win": seconds, "aria-pressed": "false", text: `${seconds / 60} min`, "data-tip": `Show the last ${seconds / 60} min` }));
-  }
-  $("windows").addEventListener("click", (event) => {
-    const button = event.target.closest("[data-win]");
-    if (button) { S.win = Number(button.dataset.win); S.dirty = true; paintTransport(); }
-  });
   $("speed").addEventListener("click", () => {
     S.speed = SPEEDS[(SPEEDS.indexOf(S.speed) + 1) % SPEEDS.length];
     paintTransport();
@@ -118,7 +102,6 @@ function setupEvents() {
 async function start() {
   readColors();
   paintThemeButton();
-  setIcon($("scopelive"), "live");
   setIcon($("scopetrip"), "trips");
   setIcon($("scopeall"), "all");
   for (const [page, name] of [["dash", "speed"], ["meas", "grid"], ["stats", "stat"]]) setIcon(document.querySelector(`[data-page="${page}"]`), name);
@@ -132,19 +115,17 @@ async function start() {
   const hash = readHash();
   if (hash.page) { S.page = hash.page; if (hash.page !== "diag") S.lastPage = hash.page; }
   if (SPEEDS.includes(hash.v)) S.speed = hash.v;
-  const live = await refreshSessions();
+  await refreshSessions();
   const known = hash.s && S.sessions.find((s) => s.id === hash.s);
-  const first = S.sessions.find((s) => isTrip(s) && !s.live) || S.sessions.find((s) => s.samples);
-  const target = known ? known : live || first || null;
-  S.scope = hash.all ? "all" : target && target.live ? "live" : "trip";
+  const target = known || S.sessions.find(isTrip) || S.sessions.find((s) => s.samples) || null;
+  S.scope = hash.all ? "all" : "trip";
   if (target) await openSession(target.id, known ? { t: hash.t, sel: hash.sel, zoom: hash.zoom, keepScope: hash.all } : { keepScope: hash.all });
   else render();
-  if (hash.play && S.info && !S.info.live && S.scope === "trip") { S.playing = true; paintTransport(); }
+  if (hash.play && S.info && S.scope === "trip") { S.playing = true; paintTransport(); }
   S.lastFrame = performance.now();
   requestAnimationFrame(tick);
   const poll = () => { if (!document.hidden) refreshSessions().catch(() => {}); }; // background tab: nothing to update
   setInterval(poll, 3000);
-  setInterval(pollCounts, COUNTS_POLL_MS);
   document.addEventListener("visibilitychange", poll);
   document.body.dataset.ready = "1";
 }

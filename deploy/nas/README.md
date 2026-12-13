@@ -1,7 +1,7 @@
 # Deployment on the NAS: trip reception and dashboard
 
-TrueNAS Custom App `dcipher` (`compose.yaml`): two containers, `ingest` (reception from the board and laptop sync)
-and `dash` (dashboard). Diagram of the containers and mounts:
+TrueNAS Custom App `dcipher` (`compose.yaml`): two containers, `ingest` (reception from the board) and `dash`
+(dashboard). Diagram of the containers and mounts:
 [`docs/architecture.md`](../../docs/architecture.md#3-deployment-on-the-nas).
 
 ## Where the data lives
@@ -16,12 +16,11 @@ trips or trips derived from the board's archive): ~230 to 320 MB (mostly the `.l
 ├── src/               copy of the repository: the code that runs (no .venv nor .git)
 ├── config/
 │   ├── ingest-token   the board's token (32 characters at least)
-│   ├── laptop-token   the laptop's token for `dcipher sync` (32 characters at least, distinct from the board's)
 │   └── board.env      board settings served at /api/config (optional, `docs/protocols.md`): secrets, mode 600
 └── data/              only what cannot be replaced: to back up
-    ├── sessions/      <id>.bin (received from the board), <id>.log, <id>.sqlite; also the laptop's trips
+    ├── sessions/      <id>.bin (received from the board), <id>.log, <id>.sqlite; also earlier laptop trips
     ├── archive/       whole bus sent by the board, created on the first upload (`firmware/microsd.md`)
-    ├── bus/           splitting of the archive into trips (`docs/sync.md`)
+    ├── bus/           splitting of the archive into trips (`docs/reception.md`)
     ├── firmware/      dcipher.bin: signed image offered to the board over the air (`firmware/publish.sh`), optional
     └── status/        device.json (last status sent by the board), boots.jsonl (one line per board boot, reason
                        included), heap.jsonl (internal RAM, CPU load and upload outcome of each status), clock.json
@@ -38,7 +37,7 @@ system, `/tmp` in memory). Both run as 568 without any Linux capability (`cap_dr
 | Service | Listens on | Who reaches it |
 |---|---|---|
 | `dash` (dashboard) | `0.0.0.0:30130`; `--allow-from`: tailnet, LAN, the NAS, the reverse proxy's docker network; `--allowed-host`: the addresses and names listed in `compose.yaml` | through the NAS's Tailscale IP (filtered by ACLs), its local IP (LAN, no authentication) and nginx |
-| `ingest` (reception and sync) | `0.0.0.0:30131`; `--allow-from`: tailnet, the NAS; one token per client | the board through its tunnel, from any known Wi-Fi or the hotspot; the laptop through the NAS's Tailscale IP (`dcipher sync`); never the LAN |
+| `ingest` (reception) | `0.0.0.0:30131`; `--allow-from`: tailnet, the NAS; the board's token | the board through its tunnel, from any known Wi-Fi or the hotspot; never the LAN |
 
 Host network, like radarr/sonarr. Listens on every interface: startup does not depend on Tailscale. Served **from the
 NAS, on its Tailscale address** (no dedicated tailnet node or feature). No tailnet name (`*.ts.net`) in
@@ -54,8 +53,8 @@ That network is assigned by docker to the proxy app: recreating the app may chan
    DISCARD); `midclt call -j filesystem.setacl` with `uid`/`gid` 568 and the ACL of an existing app dataset
    (`filesystem.getacl`), **before** the `mkdir` because the new root belongs to root; `mkdir` of `src`, `config`,
    `data/sessions`. Job option: `-j`, not `-job`.
-2. Tokens: `config/ingest-token` (the board's, `INGEST_TOKEN` in `~/.config/voiture-ecu/board.env` on the laptop,
-   mode 600) and `config/laptop-token` (the sync's, `SYNC_TOKEN` in the same file), for example
+2. Token: `config/ingest-token` (the board's, `INGEST_TOKEN` in `~/.config/voiture-ecu/board.env` on the laptop,
+   mode 600), for example
    `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`, then a recursive
    `midclt call -j filesystem.chown` to 568: without it, the file belongs to `truenas_admin` and the containers (568)
    cannot read it. **Redo after every `rsync`** to the dataset. Same for `config/board.env` (board settings,
@@ -73,15 +72,14 @@ That network is assigned by docker to the proxy app: recreating the app may chan
 4. Application: `midclt call app.create` with `custom_app: true`, `app_name: dcipher` (TrueNAS and Docker refuse
    uppercase) and the content of `compose.yaml` (`custom_compose_config_string`). `pull_policy: never`: the image is
    local.
-5. Laptop trips: `dcipher sync` (`docs/sync.md`), correct owner and permissions without `chown`. By hand, without the
-   `-wal`/`-shm` files (the dashboard opens with `immutable` on the read-only mount and would ignore a WAL: check they
+5. Laptop trips, if one is wanted on the NAS: by hand, without the `-wal`/`-shm` files (the dashboard opens with `immutable` on the read-only mount and would ignore a WAL: check they
    are empty first):
    `rsync -a --chmod=D770,F660 --no-owner --no-group --exclude '*-wal' --exclude '*-shm' ~/.local/share/voiture-ecu/sessions/ nas:/mnt/apps/dCipher/data/sessions/`,
    then the `chown` from step 2.
-6. Checks: `curl http://<NAS Tailscale IP>:30131/api/health` from the tailnet (200; 403 from the LAN; 401 without a token on the other routes,
-   and with the board's token on `/api/sessions`), the dashboard from the tailnet and through nginx.
+6. Checks: `curl http://<NAS Tailscale IP>:30131/api/health` from the tailnet (200; 403 from the LAN; 401 without a token on the other routes),
+   the dashboard from the tailnet and through nginx.
 7. Backup: cloudsync task of `data/` to the remote storage, encrypted, daily. The tokens (`config/`) are not backed
-   up: they can be regenerated, then set on the board and in the laptop's `board.env` again.
+   up: they can be regenerated, then set on the board again.
 
 **Updating the code, without sudo**: the code and `definitions.yaml` are read from `/mnt/apps/dCipher/src`, mounted
 read-only (`PYTHONPATH=/src/src`); the containers run `python -m dcipher.cli`, the image only provides Python.

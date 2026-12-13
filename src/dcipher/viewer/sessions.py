@@ -12,7 +12,6 @@ import math
 import os
 import sqlite3
 import threading
-import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -52,9 +51,6 @@ from .timeseries import (
 )
 from .tripcache import TripCache
 
-LIVE_STALE_SECONDS = 20.0  # not written for this long: interrupted session, not live
-
-
 MAX_POINTS_PER_SIGNAL = 20000
 
 
@@ -90,7 +86,7 @@ def open_readonly(path: Path) -> sqlite3.Connection:
 
     A WAL database is read as immutable (no -wal nor -shm created next to it) when nothing can be pending in its WAL:
     folder not writable (NAS read-only mount, where SQLite could not create the -shm anyway), or no non-empty -wal
-    file (finished trip). A trip being recorded, or a database with a classic journal (live data received by the NAS),
+    file (finished trip). A trip being recorded, or a database with a classic journal (a trip the NAS is receiving),
     reads normally: locks work there. Sorting stays in memory: the NAS reception service has no writable /tmp.
     """
     frozen = _uses_wal(path) and (not os.access(path.parent, os.W_OK) or not _wal_in_use(path))
@@ -231,17 +227,16 @@ class SessionStore:
         stat = path.stat()
         wal = path.with_name(path.name + "-wal")
         wal_stat = wal.stat() if wal.exists() else None
-        written = max(stat.st_mtime, wal_stat.st_mtime if wal_stat else 0.0)
         key = (
             stat.st_mtime,
             stat.st_size + (wal_stat.st_size if wal_stat else 0),
         )  # reading a database touches the WAL's date
         cached = self._cache.get(path)
-        if cached is not None and cached[0] == key and not cached[1]["live"]:
+        if cached is not None and cached[0] == key:
             return cached[1]
         disk_key = f"{key[0]}-{key[1]}/{self._seen_key}"
         stored = self._disk.get(path.name, "info", disk_key)
-        if stored is not None:  # never a live trip: those are not stored
+        if stored is not None:  # never an incomplete trip: those are not stored
             info = self._with_context(path, stored)
             self._cache[path] = (key, info)
             return info
@@ -278,15 +273,14 @@ class SessionStore:
             "events": events,
             "t0": first if first is not None else parse_iso(row[0]),
             "t1": last if last is not None else parse_iso(row[0]),
-            "live": not ended and time.time() - written <= LIVE_STALE_SECONDS,
-            "interrupted": not ended and time.time() - written > LIVE_STALE_SECONDS,
+            "incomplete": not ended,  # being received, or a recording cut off before its end
             **summary,
             "kind": "trip" if summary["distance_km"] >= TRIP_MIN_KM else "stopped" if samples else "empty",
             "seen": seen,
             "silenced": silenced,
         }
         info["duration_s"] = max((info["t1"] or 0) - (info["t0"] or 0), 0)
-        if not info["live"]:
+        if not info["incomplete"]:
             self._disk.put(path.name, "info", disk_key, info)
         info = self._with_context(path, info)
         self._cache[path] = (key, info)
@@ -313,7 +307,7 @@ class SessionStore:
         return {name: status for name, status in self.defs.statuses().items() if status != UNSEEN or name not in seen}
 
     def list_sessions(self) -> list[dict[str, Any]]:
-        """Every trip of the folder, newest first, one version per id: live, else recomputed, else original."""
+        """Every trip of the folder, newest first, one version per id: incomplete, else recomputed, else original."""
         by_id: dict[str, list[dict[str, Any]]] = {}
         if not self.root.is_dir():
             return []
@@ -323,9 +317,9 @@ class SessionStore:
                 by_id.setdefault(info["id"], []).append(info)
         chosen = []
         for versions in by_id.values():
-            live = [v for v in versions if v["live"]]
+            incomplete = [v for v in versions if v["incomplete"]]
             redecoded = [v for v in versions if v["redecoded"]]
-            chosen.append(live[0] if live else redecoded[0] if redecoded else versions[0])
+            chosen.append(incomplete[0] if incomplete else redecoded[0] if redecoded else versions[0])
         return sorted(chosen, key=lambda s: s["started"] or "", reverse=True)
 
     def find(self, session_id: str) -> dict[str, Any] | None:
@@ -359,9 +353,7 @@ class SessionStore:
         return catalog
 
     def load_series(self, info: dict[str, Any]) -> dict[str, tuple[list[float], list[float]]]:
-        """The measures of a trip. Shared between requests once the trip is finished: do not modify."""
-        if info["live"]:
-            return self._read_series(info)
+        """The measures of a trip, shared between requests: do not modify."""
         key = (info["file"], info["stamp"])
         with self._series_lock:
             found = self._series.get(key)
@@ -395,13 +387,12 @@ class SessionStore:
         series = self.load_series(info)
         with open_readonly(self.path_of(info)) as db:
             catalog = self.signal_catalog(db)
-            last_rowid = db.execute("SELECT COALESCE(MAX(rowid), 0) FROM sample").fetchone()[0]
         t0 = info["t0"] or 0.0
         payload = {}
         for name, (ts, vs) in series.items():
             small_t, small_v = downsample(ts, vs, limit)
             payload[name] = {"t": [round(t - t0, 3) for t in small_t], "v": [round(v, 4) for v in small_v]}
-        return {"session": info, "t0": t0, "signals": payload, "catalog": catalog, "last_rowid": last_rowid}
+        return {"session": info, "t0": t0, "signals": payload, "catalog": catalog}
 
     def range_of(self, info: dict[str, Any], query: dict[str, list[str]]) -> tuple[float, float]:
         """Time range asked in `query` (`from`, `to` in s from the start), kept inside the trip."""
@@ -440,13 +431,6 @@ class SessionStore:
             "to": end - (info["t0"] or 0.0),
         }
 
-    def session_counts(self, info: dict[str, Any]) -> dict[str, int]:
-        """Event counters only (misses, refusals, error frames): light enough to follow live."""
-        original = self.root / f"{info['id']}.sqlite"
-        source = original if info["redecoded"] and original.exists() else self.path_of(info)
-        with open_readonly(source) as db:
-            return dict(db.execute("SELECT kind, COUNT(*) FROM event GROUP BY kind").fetchall())
-
     def session_events(self, info: dict[str, Any]) -> dict[str, Any]:
         """Events of a trip, with the poller's misses and refusals."""
         t0 = info["t0"] or 0.0
@@ -478,8 +462,8 @@ class SessionStore:
         }
 
     def finished_trips(self) -> tuple[dict[str, Any], ...]:
-        """What the All trips tab adds up: the trips (not stationary tests), except the live one."""
-        return tuple(s for s in self.list_sessions() if s["kind"] == "trip" and not s["live"])
+        """What the All trips tab adds up: the complete trips, not stationary tests."""
+        return tuple(s for s in self.list_sessions() if s["kind"] == "trip" and not s["incomplete"])
 
     def trip_totals(self, info: dict[str, Any]) -> dict[str, Any]:
         """The additive summary of a finished trip, computed once per file version."""
@@ -540,17 +524,6 @@ class SessionStore:
             raise RuntimeError(f"unreadable trips: {', '.join(failed)}")
         self.overall(trips)
         return len(trips)
-
-    def tail(
-        self, info: dict[str, Any], after: int, limit: int = 5000
-    ) -> tuple[list[tuple[int, float, str, float]], bool]:
-        """Samples written after rowid `after`, and whether the trip has ended."""
-        with open_readonly(self.path_of(info)) as db:
-            rows = db.execute(
-                "SELECT rowid, ts, signal, value FROM sample WHERE rowid > ? ORDER BY rowid LIMIT ?", (after, limit)
-            ).fetchall()
-            ended = db.execute("SELECT ended_utc FROM session").fetchone()[0]
-        return rows, bool(ended)
 
 
 def query_number(query: dict[str, list[str]], key: str, default: float) -> float:

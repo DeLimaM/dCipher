@@ -27,11 +27,8 @@ def read_token(path: Path) -> str:
 
 def cmd_ingest(args: argparse.Namespace) -> int:
     """`dcipher ingest`: the NAS reception service."""
-    board_token, laptop_token = read_token(args.token_file), read_token(args.laptop_token_file)
-    try:
-        access = token_access(board_token, laptop_token, networks(args.allow_from))
-    except ValueError as exc:
-        raise CliError(str(exc)) from None
+    board_token = read_token(args.token_file)
+    access = token_access(board_token, networks(args.allow_from))
     defs = load(args.defs)
     store = TripStore(args.root, defs)
     config = BoardConfigFile(args.board_config, board_token.encode())
@@ -54,10 +51,9 @@ def cmd_ingest(args: argparse.Namespace) -> int:
 
 def add_commands(sub: argparse._SubParsersAction) -> None:
     """Adds `ingest` to the `dcipher` command."""
-    g = sub.add_parser("ingest", help="receive the board's archive and the laptop's trips (no path to the bus)")
+    g = sub.add_parser("ingest", help="receive the board's archive (no path to the bus)")
     g.add_argument("--root", type=Path, required=True, help="folder holding archive/, bus/, sessions/, status/")
     g.add_argument("--token-file", type=Path, required=True, help="the board's token")
-    g.add_argument("--laptop-token-file", type=Path, required=True, help="the laptop's token (sync)")
     g.add_argument(
         "--allow-from",
         action="append",
