@@ -80,7 +80,7 @@ uint16_t tn_relay_follow(uint16_t used, uint16_t nas);
 
 #define TN_CRASH_REASON_SIZE 96u
 #define TN_CRASH_DEPTH 8u
-/* Crash kept across the restart (reset_info.c): cause given by ESP-IDF, call stack addresses. */
+/* Crash kept across the restart (board_sys.c, read by reset_info.c): cause given by ESP-IDF, call stack addresses. */
 typedef struct {
     char reason[TN_CRASH_REASON_SIZE];
     uint32_t pcs[TN_CRASH_DEPTH];

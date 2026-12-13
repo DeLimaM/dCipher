@@ -1,5 +1,5 @@
 /*
- * The part of MicroLink (the board's Tailscale client) that tailnet.c calls, with the real names, types and fields;
+ * The part of MicroLink (the board's Tailscale client) that board_tunnel.c calls, with the real names, types and fields;
  * implemented by sim_net.c over the simulated Wi-Fi.
  */
 #pragma once
