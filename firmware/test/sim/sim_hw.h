@@ -131,6 +131,8 @@ void sim_wifi_add(const char *ssid, const char *pass, int8_t rssi, uint64_t from
 /* The NAS refuses connections (service down) from `from_ms` to `to_ms` of world time. Several windows
  * allowed. */
 void sim_nas_down(uint64_t from_ms, uint64_t to_ms);
+/* A Wi-Fi scan started from `from_ms` to `to_ms` of world time fails (the driver's error). Several windows allowed. */
+void sim_scan_fail(uint64_t from_ms, uint64_t to_ms);
 /* The `nth` archive upload (from 1) loses its link after `bytes` of its body. */
 void sim_http_cut(uint32_t nth, uint32_t bytes);
 /* The NAS's clock follows the board's: before each request the world time (ms, u64 little-endian) is written to `path`,
@@ -140,7 +142,7 @@ void sim_nas_clock(const char *path);
 void sim_link_rate(uint32_t bytes_per_s);
 
 typedef struct {
-    uint32_t scans, joins, join_failures, drops, tunnels;
+    uint32_t scans, scan_failures, joins, join_failures, drops, tunnels;
     uint32_t requests, refused, cut; /* HTTP requests opened, refused (no link or NAS down), cut on purpose */
     uint32_t health, archive, poll, config, device, other; /* requests per route */
     uint32_t archive_bytes;                                 /* body bytes of the archive uploads that completed */
