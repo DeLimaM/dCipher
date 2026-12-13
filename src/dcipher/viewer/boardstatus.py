@@ -34,11 +34,13 @@ ALERTS = (
 )
 
 # Reason for the current boot (`reset`: esp_reset_reason name, "sleep" on wake-up by the battery voltage, "sleep_bus"
-# on wake-up by CAN bus activity, "settings" for the restart that applies the NAS settings, "host_left" for the restart
-# out of the bridge once the computer is gone): label, fault or not.
+# on wake-up by CAN bus activity, "sleep_scheduled" on the wake-up every 6 h asleep, "settings" for the restart that
+# applies the NAS settings, "host_left" for the restart out of the bridge once the computer is gone): label, fault
+# or not.
 RESETS = {
     "sleep": ("woke from sleep (battery voltage)", False),
     "sleep_bus": ("woke from sleep (CAN bus activity)", False),
+    "sleep_scheduled": ("woke from sleep (scheduled, every 6 h)", False),
     "poweron": ("power on", False),
     "sw": ("software restart", False),
     "settings": ("restart to apply the NAS settings", False),
@@ -245,6 +247,7 @@ def _facts(status: dict[str, Any], age: float | None) -> list[dict[str, Any]]:
         *([fact] if (fact := _heap_fact(status)) else []),
         *([fact] if (fact := _cpu_fact(status)) else []),
         {"label": "Mode", "value": str(status.get("mode", "–"))},
+        *([{"label": "Phase", "value": phase}] if isinstance(phase := status.get("phase"), str) and phase else []),
         _plan_fact(status),
         *([fact] if (fact := _config_fact(status)) else []),
         {

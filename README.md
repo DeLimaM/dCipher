@@ -82,7 +82,7 @@ CAN, ISO-TP, OBD-II, UDS on the bus; slcan, USB service commands and HTTP betwee
 | Splitting into trips, dating | `core/tripcut.py`; `core/tripstore.py`, `core/tripbuild.py` | `docs/sync.md` |
 | Board settings without a flash (networks, hotspot, polling off) | the NAS's `--board-config` file (`core/boardconfig.py`) | `firmware/standalone.md` |
 | Laptop and NAS sync | `sync/sync.py` (plan), `sync/nas.py` (client) | |
-| Firmware: CAN controller, recorder, upload, LED | `firmware/main/board_can.c` (the hardware: `board.h`), `auto_mode.c`, `auto_net.c`, `tn_led_rgb` in `components/tripcore/tripnet.c` | raise `PROJECT_VER` (`firmware/CMakeLists.txt`), then `firmware/publish.sh` (over the air) or `flash.sh`; `firmware/README.md` lists every file |
+| Firmware: CAN controller, recorder, upload, LED | `firmware/main/board_can.c` (the hardware: `board.h`), `auto_mode.c`, `auto_net.c`, the state machine (LED, sleep) in `components/tripcore/tripstate.c` | raise `PROJECT_VER` (`firmware/CMakeLists.txt`), then `firmware/publish.sh` (over the air) or `flash.sh`; `firmware/README.md` lists every file |
 | Deployment | `deploy/nas/`, `make deploy` | `deploy/nas/README.md` |
 
 ## Installation

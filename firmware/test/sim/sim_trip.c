@@ -14,6 +14,7 @@
  * Usage: sim_trip --replay FILE --state DIR [--out DIR] [--sd FILE] [--sd-mb N] [--sd-fail AT_S] [--flash FILE]
  *                 [--time-ms UNIX_MS]
  *                 [--version V] [--power-cut AT_S:OFF_S] [--battery AT_S:MV]... [--stall TASK:FROM_S:TO_S] [--tx-log FILE]
+ *                 [--end AT_S] [--poll]
  *                 [--head-unit ON_S:OFF_S [--reads FILE] | --laptop IN_S:OUT_S[:WVALUE] [--serial FILE] [--slcan AT_S:LINE]...]
  *                 [--nas URL --token TOKEN [--net SSID:PASS]... [--wifi SSID:PASS:RSSI:FROM_S:TO_S]...
  *                  [--nas-down FROM_S:TO_S]... [--cut NTH:BYTES] [--rate BYTES_PER_S] [--clock FILE]]
@@ -32,6 +33,9 @@
  * bridge and its answers kept in --serial FILE. --stall TASK:FROM_S:TO_S: that task gets no CPU over the window.
  * --battery AT_S:MV: the battery's voltage from AT_S on (12.6 V before the first step); repeated, in time order.
  * --tx-log FILE: frames the board transmits are accepted and kept there (sim_bus.c); without it, a transmission aborts.
+ * --poll: with --nas, the board is provisioned to poll the engine computer during captures (POLL=1).
+ * --end AT_S: the board sleeps on until then (scheduled wake-ups included), instead of the run ending as soon as
+ * nothing outside the board can wake it.
  *
  * Prints one line of key=value counters per boot, and at the end of the last one the archive's part of the board
  * status.
@@ -63,7 +67,7 @@
 
 typedef struct {
     const char *replay, *out, *sd, *flash, *nas, *token, *clock, *state, *version, *power_cut;
-    const char *head_unit, *reads, *laptop, *serial, *stall, *tx_log, *sd_fail;
+    const char *head_unit, *reads, *laptop, *serial, *stall, *tx_log, *sd_fail, *end;
     const char *slcan[MAX_REPEAT], *battery[MAX_REPEAT];
     size_t nslcan, nbattery;
     uint32_t sd_mb;
@@ -72,6 +76,7 @@ typedef struct {
     size_t nnet, nwifi, ndown;
     const char *cut;
     uint32_t rate;
+    bool poll;
 } args_t;
 
 void app_main(void); /* main.c */
@@ -90,7 +95,15 @@ static void repeat(const char **list, size_t *n, const char *v)
 static args_t parse_args(int argc, char **argv)
 {
     args_t a = {.sd_mb = 64, .version = "sim"};
-    for (int i = 1; i + 1 < argc; i += 2) {
+    for (int i = 1; i < argc; i += 2) {
+        if (strcmp(argv[i], "--poll") == 0) {
+            a.poll = true;
+            i--; /* no value */
+            continue;
+        }
+        if (i + 1 == argc) {
+            sim_fail("%s: value expected", argv[i]);
+        }
         const char *k = argv[i], *v = argv[i + 1];
         if (strcmp(k, "--replay") == 0) {
             a.replay = v;
@@ -140,6 +153,8 @@ static args_t parse_args(int argc, char **argv)
             repeat(a.battery, &a.nbattery, v);
         } else if (strcmp(k, "--stall") == 0) {
             a.stall = v;
+        } else if (strcmp(k, "--end") == 0) {
+            a.end = v;
         } else if (strcmp(k, "--tx-log") == 0) {
             a.tx_log = v;
         } else if (strcmp(k, "--rate") == 0) {
@@ -190,6 +205,9 @@ static void provision(const args_t *a)
     nvs_set_str(h, "token", a->token);
     nvs_set_str(h, "ts_key", "tskey-auth-sim");
     nvs_set_str(h, "ts_url", a->nas);
+    if (a->poll) {
+        nvs_set_u8(h, "poll", 1);
+    }
     nvs_commit(h);
     nvs_close(h);
 }
@@ -273,12 +291,18 @@ static void world(const args_t *a)
         }
         sim_power_cut(seconds_ms(at), seconds_ms(off));
     }
+    if (a->end != NULL) {
+        sim_boot_end_at(seconds_ms(a->end));
+    }
 }
 
-/* A boot that never sleeps is a fault: an interrupt source due BOOT_MAX_US after the boot. */
+/* A boot that never sleeps is a fault: an interrupt source due BOOT_MAX_US after the boot, none once asleep. */
 static uint64_t awake_limit_next(void *ctx)
 {
     (void)ctx;
+    if (sim_boot_stats().naps > 0) {
+        return UINT64_MAX;
+    }
     return sim_boot_world_us() + BOOT_MAX_US;
 }
 
@@ -310,6 +334,11 @@ static uint32_t drain(const char *out, uint32_t *chunks)
         (*chunks)++;
     }
     return total;
+}
+
+static const char *wake_name(tn_wake_t w)
+{
+    return w == TN_WAKE_VOLTAGE ? "voltage" : w == TN_WAKE_BUS ? "bus" : w == TN_WAKE_SCHEDULED ? "scheduled" : "none";
 }
 
 /* The counters of this boot. `end`: "asleep" (the run is over: the archive's status follows), "restart" or
@@ -358,7 +387,7 @@ static void report(const char *end)
            fakes.usb_key, fakes.usb_bridge, link.packets, link.lost_packets, link.queue_full, values.frames,
            values.records, medianav_key_in_use(), usb.mounts, usb.disconnects, usb.head_unit_reads, usb.vendor_acked,
            usb.vendor_stalled, usb.serial_in, usb.serial_out, bus.transmitted, net.first_scan_ms, net.first_request_ms,
-           sleep_mode_wake() == TN_WAKE_VOLTAGE ? "voltage" : sleep_mode_wake() == TN_WAKE_BUS ? "bus" : "none",
+           wake_name(sleep_mode_wake()),
            sim_battery_mv());
     if (last) {
         static char status[STATUS_SIZE];

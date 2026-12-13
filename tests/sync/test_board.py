@@ -190,6 +190,7 @@ def test_archive_en_panne_ou_pas_encore_prete():
     [
         ({"reset": "sleep"}, "woke from sleep (battery voltage)", False),
         ({"reset": "sleep_bus"}, "woke from sleep (CAN bus activity)", False),
+        ({"reset": "sleep_scheduled"}, "woke from sleep (scheduled, every 6 h)", False),
         ({"reset": "poweron"}, "power on", False),
         ({"reset": "settings"}, "restart to apply the NAS settings", False),
         ({"reset": "host_left"}, "restart after the computer left the bridge", False),
@@ -516,3 +517,9 @@ def test_direct_par_le_partage_de_connexion():
 
 def test_direct_perime_n_est_plus_affiche():
     assert summarize(etat(state="live"), NOW + 500)["state"] == "ok"
+
+
+def test_phase_of_the_state_machine_shown_when_sent():
+    assert faits(summarize(etat(phase="scheduled"), NOW))["Phase"] == {"label": "Phase", "value": "scheduled"}
+    assert "Phase" not in faits(summarize(etat(), NOW))  # a status without phase
+    assert "Phase" not in faits(summarize(etat(phase=3), NOW))

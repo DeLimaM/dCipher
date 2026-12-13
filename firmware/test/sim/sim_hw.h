@@ -63,6 +63,9 @@ _Noreturn void sim_power_cut_now(void);
 
 /* Battery voltage: a parked car's, 12.6 V, unless steps are scripted: `mv` from `world_ms` of world time on, steps in
  * time order. */
+/* The run ends at the first nap at or after this world time, rather than as soon as nothing but the board's own timer
+ * can wake it. */
+void sim_boot_end_at(uint64_t world_ms);
 void sim_battery_at(uint64_t world_ms, uint32_t mv);
 uint32_t sim_battery_mv(void);
 

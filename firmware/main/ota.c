@@ -21,6 +21,7 @@
 
 #include "board.h"
 #include "esp_attr.h"
+#include "machine.h"
 #include "psa/crypto.h"
 #include "tripota.h"
 
@@ -170,9 +171,11 @@ bool ota_check(ota_client_fn client_for, ota_continue_fn go_on)
     snprintf(s_attempt, sizeof(s_attempt), "%s", m.version);
     s_attempt_magic = ATTEMPT_MAGIC;
     bool stopped = false;
+    machine_updating(true); /* until the restart once installed */
     bool installed = download(client_for, go_on, &m, &stopped) && board_ota_boot_next();
     s_attempt_magic = 0;
     if (!installed) {
+        machine_updating(false);
         if (!stopped) {
             snprintf(s_failed, sizeof(s_failed), "%s", m.version); /* not tried again before a boot */
         }

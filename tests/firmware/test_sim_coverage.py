@@ -38,6 +38,7 @@ BUILT = {
     "board_tunnel.c",
     "board_usb.c",
     "cpu_load.c",
+    "machine.c",
     "main.c",
     "medianav_key.c",
     "nas_config.c",
@@ -45,7 +46,6 @@ BUILT = {
     "poll_plan.c",
     "reset_info.c",
     "sleep_mode.c",
-    "status_led.c",
     "usb_service.c",
 }
 

@@ -29,7 +29,7 @@
 #include "reset_info.h"
 #include "sleep_mode.h"
 #include "slcan.h"
-#include "status_led.h"
+#include "machine.h"
 #include "tripnet.h"
 #include "tripusb.h"
 
@@ -112,7 +112,7 @@ static void bridge_park(void)
     vTaskSuspend(s_host_task);
     vTaskSuspend(s_bus_task);
     board_can_close();
-    status_led_park();
+    machine_park();
 }
 
 /* ---------------------------------------------------------- Tasks ---- */
@@ -202,7 +202,7 @@ void app_main(void)
     };
     slcan_init(&s_slcan, &hal);
     usb_service_init(usb_write_service);
-    status_led_start(true);
+    machine_start(true);
 
     xTaskCreatePinnedToCore(bus_task, "bus", 4096, NULL, 6, &s_bus_task, 1);
     xTaskCreatePinnedToCore(host_task, "host", 4096, NULL, 5, &s_host_task, 0);

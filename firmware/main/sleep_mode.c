@@ -1,11 +1,14 @@
 /*
  * WiCAN Pro sleep. Hardware side ported from light_sleep_task (main/sleep_mode.c) and elm327_sleep (main/elm327.c) of
- * wican-fw v4.52p, © 2022 Meatpi Electronics (Ali Slim), GNU GPL v3 or later. The rule is in tripsleep.c.
+ * wican-fw v4.52p, © 2022 Meatpi Electronics (Ali Slim), GNU GPL v3 or later. The rule is the board's state machine
+ * (tst_step, tripstate.c), asleep that of tripsleep.c.
  *
  * Awake: voltage and bus activity (frames received) read every 3 s. Bus silent for 5 min, with no host on the USB:
  * the current mode tidies up, transceiver in standby, LED off, OBD chip asleep (STSLEEP0), then 2 s light sleeps in a
  * loop. Bus activity flagged by the transceiver (RXD low) wakes the light sleep at once: restart. Fallback, voltage
- * read again on each nap: above 13.2 V for 1 s, restart. A restart redoes everything from the start.
+ * read again on each nap: above 13.2 V for 1 s, restart. After 6 h asleep, restart on schedule (above 12.2 V): the
+ * network task looks for an update and sends what is left, then the board sleeps again as soon as it is done. A
+ * restart redoes everything from the start.
  *
  * OBD chip: its state pin is 1 when it sleeps (board.c). Read again on each light sleep wake-up, as in wican-fw:
  * found awake (its VCHG WAKE is active: a voltage change can wake it), it is put back to sleep, six times in a row at
@@ -24,13 +27,16 @@
 #include "esp_attr.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "machine.h"
 #include "tripsleep.h"
+#include "tripstate.h"
 
 #define REPORT_MAGIC 0x534C5033u /* "SLP3" */
 #define IDLE_MAGIC 0x49444C45u   /* "IDLE" */
 #define REASON_NONE 0u
 #define REASON_VOLTAGE 1u /* voltage back up */
 #define REASON_BUS 2u     /* bus activity flagged by the transceiver */
+#define REASON_SCHEDULED 3u /* TS_SCHEDULED_MS asleep */
 
 /* Report of the last sleep, read by XV after the restart: RTC memory survives a software reset, not a power cut
  * (arbitrary content on a cold boot, hence the magic value). */
@@ -64,6 +70,7 @@ static atomic_uint s_last_mv;
 static atomic_uint s_state;
 static atomic_bool s_force;
 static atomic_bool s_hold;
+static atomic_bool s_net_done;
 static bool s_started;
 
 static sleep_prepare_t s_prepare;
@@ -83,15 +90,17 @@ static void restart(uint8_t reason)
 static void sleep_task(void *arg)
 {
     (void)arg;
-    ts_t ts;
-    ts_init(&ts);
+    tst_t m;
+    tst_init(&m, sleep_mode_wake() == TN_WAKE_SCHEDULED);
+    const ts_t *ts = &m.sleep;
+    machine_scheduled(tst_scheduled(&m));
     uint32_t mv = 0;
     bool forced = false;
     uint32_t rx_seen = 0;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(TS_READ_PERIOD_MS));
         if (atomic_exchange(&s_force, false)) {
-            ts_force_sleep(&ts);
+            tst_force_sleep(&m);
             forced = true;
         }
         uint32_t rx = board_can_rx_count();
@@ -104,16 +113,24 @@ static void sleep_task(void *arg)
             continue;
         }
         atomic_store(&s_last_mv, mv);
-        ts_hold(&ts, atomic_load(&s_hold));
-        ts_action_t action = ts_step(&ts, mv, bus, s_host(), now_ms());
-        atomic_store(&s_state, (unsigned)ts.state);
+        tst_inputs_t in = {
+            .battery_mv = mv,
+            .bus = bus,
+            .host = s_host(),
+            .hold = atomic_load(&s_hold),
+            .net_done = atomic_load(&s_net_done),
+        };
+        ts_action_t action = tst_step(&m, &in, now_ms());
+        machine_scheduled(tst_scheduled(&m));
+        atomic_store(&s_state, (unsigned)ts->state);
         if (action == TS_ENTER_SLEEP) {
+            machine_asleep();
             break;
         }
         forced = false;
     }
 
-    s_report = (sleep_report_t){.magic = REPORT_MAGIC, .enter_mv = mv, .forced = forced, .guard = ts.guard};
+    s_report = (sleep_report_t){.magic = REPORT_MAGIC, .enter_mv = mv, .forced = forced, .guard = ts->guard};
     if (s_prepare != NULL) {
         s_prepare();
     }
@@ -123,7 +140,7 @@ static void sleep_task(void *arg)
     s_report.asleep_ms = (int16_t)board_obd_chip_sleep();
     board_obd_chip_last(s_report.rsp, sizeof(s_report.rsp));
     s_report.obd = board_obd_chip_asleep();
-    bool armed = ts_bus_wake(&ts, s_idle.count);
+    bool armed = ts_bus_wake(ts, s_idle.count);
     s_report.rxd_low = !board_can_wake_arm(armed);
     s_report.bus = armed;
     for (;;) {
@@ -136,12 +153,19 @@ static void sleep_task(void *arg)
         if (board_battery_mv(&mv)) {
             atomic_store(&s_last_mv, mv);
             s_report.wake_mv = mv;
-            if (ts_step(&ts, mv, false, false, now_ms()) == TS_WAKE) {
+            switch (ts_asleep_step(&m.sleep, mv, now_ms())) {
+            case TS_WAKE:
                 restart(REASON_VOLTAGE);
+                break;
+            case TS_WAKE_SCHEDULED:
+                restart(REASON_SCHEDULED);
+                break;
+            default:
+                break;
             }
-            atomic_store(&s_state, (unsigned)ts.state);
+            atomic_store(&s_state, (unsigned)ts->state);
         }
-        if (ts.state != TS_SLEEPING) {
+        if (ts->state != TS_SLEEPING) {
             continue; /* voltage back up: the restart follows, the chip waits */
         }
         switch (ts_chip_step(&chip, board_obd_chip_asleep())) {
@@ -169,9 +193,11 @@ void sleep_mode_start(sleep_prepare_t prepare, sleep_host_t host)
         s_previous = s_report;
     }
     s_report.magic = 0;
-    /* Woken by the bus: counted until a frame arrives (sleep_task); any other boot starts the count over. */
-    bool bus_wake = s_previous.magic == REPORT_MAGIC && s_previous.reason == REASON_BUS;
-    s_idle.count = bus_wake && s_idle.magic == IDLE_MAGIC ? s_idle.count + 1 : 0;
+    /* Woken by the bus: counted until a frame arrives (sleep_task); a scheduled wake-up keeps the count, any other
+     * boot starts it over. */
+    bool woke = s_previous.magic == REPORT_MAGIC && s_idle.magic == IDLE_MAGIC;
+    bool bus_wake = woke && s_previous.reason == REASON_BUS, kept = woke && s_previous.reason == REASON_SCHEDULED;
+    s_idle.count = bus_wake ? s_idle.count + 1 : kept ? s_idle.count : 0;
     s_idle.magic = IDLE_MAGIC;
     s_prepare = prepare;
     s_host = host;
@@ -208,7 +234,16 @@ tn_wake_t sleep_mode_wake(void)
     if (r->magic != REPORT_MAGIC) {
         return TN_WAKE_NONE;
     }
-    return r->reason == REASON_VOLTAGE ? TN_WAKE_VOLTAGE : r->reason == REASON_BUS ? TN_WAKE_BUS : TN_WAKE_NONE;
+    switch (r->reason) {
+    case REASON_VOLTAGE:
+        return TN_WAKE_VOLTAGE;
+    case REASON_BUS:
+        return TN_WAKE_BUS;
+    case REASON_SCHEDULED:
+        return TN_WAKE_SCHEDULED;
+    default:
+        return TN_WAKE_NONE;
+    }
 }
 
 void sleep_mode_force(void)
@@ -219,6 +254,11 @@ void sleep_mode_force(void)
 void sleep_mode_hold(bool hold)
 {
     atomic_store(&s_hold, hold);
+}
+
+void sleep_mode_net_done(void)
+{
+    atomic_store(&s_net_done, true);
 }
 
 size_t sleep_mode_report(char *out, size_t size)
