@@ -263,6 +263,44 @@ def test_chaque_demarrage_de_la_carte_garde_dans_l_historique(serveur, tmp_path)
     assert len(boots.read_text().splitlines()) == 3
 
 
+def fiche(seq, boot, slept="awake", **champs):
+    """A wake-up record as the board sends it (tripwake.h)."""
+    return {"seq": seq, "boot": boot, "reset": "sleep_bus", "woke": "bus", "naps": 100, "slept": slept, **champs}
+
+
+def test_fiches_de_reveil_gardees_une_fois_par_demarrage(serveur, tmp_path):
+    """A boot's record comes while it is awake, then complete from the next boot: one line, the complete one."""
+    wakes = tmp_path / "data" / "status" / "wakes.jsonl"
+    hors_reseau = fiche(4, 40, "bus_silent", net="no_network")
+    etat = {"boot": 41, "wakes": [hors_reseau, fiche(5, 41)], "wakes_dropped": 0}
+    assert call(serveur, "POST", "/api/device", json.dumps(etat).encode()) == (200, {"ok": True, "wakes_ack": 5})
+    device = json.loads((tmp_path / "data" / "status" / "device.json").read_text())
+    assert "wakes" not in device and device["wakes_dropped"] == 0  # the records live in wakes.jsonl only
+    lignes = [json.loads(x) for x in wakes.read_text().splitlines()]
+    assert [(x["boot"], x["slept"]) for x in lignes] == [(40, "bus_silent"), (41, "awake")]
+    assert lignes[0]["first_received"] == lignes[0]["received"] and lignes[0]["net"] == "no_network"
+    avant = wakes.read_text()
+    assert call(serveur, "POST", "/api/device", json.dumps(etat).encode())[1]["wakes_ack"] == 5
+    assert wakes.read_text() == avant  # nothing new: not rewritten
+    # Next boot: record 41 complete; a late awake copy of 40 does not replace its complete one.
+    suite = {"boot": 42, "wakes": [fiche(4, 40), fiche(5, 41, "scheduled_done", awake_ms=12000), fiche(6, 42)]}
+    assert call(serveur, "POST", "/api/device", json.dumps(suite).encode())[1]["wakes_ack"] == 6
+    lignes = [json.loads(x) for x in wakes.read_text().splitlines()]
+    assert [(x["boot"], x["slept"]) for x in lignes] == [(40, "bus_silent"), (41, "scheduled_done"), (42, "awake")]
+    assert lignes[1]["first_received"] == lignes[0]["first_received"]
+
+
+def test_fiches_de_reveil_invalides_ignorees(serveur, tmp_path):
+    wakes = tmp_path / "data" / "status" / "wakes.jsonl"
+    for etat in ({"boot": 1}, {"boot": 1, "wakes": "x"}, {"boot": 1, "wakes": [1, {"seq": True, "boot": 1}]}):
+        assert call(serveur, "POST", "/api/device", json.dumps(etat).encode()) == (200, {"ok": True})
+    assert not wakes.exists()
+    wakes.write_text('{abîmé\n{"boot": -1}\n' + json.dumps({"boot": 9, "seq": 1, "slept": "forced"}) + "\n")
+    etat = {"boot": 10, "wakes": [{"seq": 2, "boot": 10, "slept": "awake"}]}
+    assert call(serveur, "POST", "/api/device", json.dumps(etat).encode())[1]["wakes_ack"] == 2
+    assert [json.loads(x)["boot"] for x in wakes.read_text().splitlines()] == [9, 10]  # unreadable lines dropped
+
+
 def test_chaque_releve_de_memoire_garde_dans_l_historique(serveur, tmp_path):
     """One line per status with `heap`: the low points of a connection survive the following statuses."""
     heap = {"internal_free": 40531, "internal_min": 404, "largest": 9000, "link_min": 404, "refused": 0}

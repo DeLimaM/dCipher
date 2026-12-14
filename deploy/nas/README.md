@@ -23,7 +23,8 @@ trips or trips derived from the board's archive): ~230 to 320 MB (mostly the `.l
     ├── bus/           splitting of the archive into trips (`docs/reception.md`)
     ├── firmware/      dcipher.bin: signed image offered to the board over the air (`firmware/publish.sh`), optional
     └── status/        device.json (last status sent by the board), boots.jsonl (one line per board boot, reason
-                       included), heap.jsonl (internal RAM, CPU load and upload outcome of each status), clock.json
+                       included), heap.jsonl (internal RAM, CPU load and upload outcome of each status), wakes.jsonl
+                       (one line per wake-up, sent by the board with the next contact), clock.json
                        (minute counter calibration)
 ```
 
