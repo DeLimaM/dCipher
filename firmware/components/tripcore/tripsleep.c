@@ -12,10 +12,12 @@ void ts_init(ts_t *s)
     s->state = TS_NORMAL;
 }
 
-void ts_enter_sleep(ts_t *s, uint32_t battery_mv, bool guard, uint64_t now_ms)
+void ts_enter_sleep(ts_t *s, uint32_t battery_mv, ts_why_t why, uint64_t now_ms)
 {
     s->state = TS_SLEEPING;
-    s->guard = guard;
+    s->why = why;
+    s->guard = why == TS_WHY_GUARD;
+    s->held = false;
     s->armed = battery_mv < TS_WAKE_MV;
     s->asleep_ms = now_ms;
 }
@@ -24,8 +26,11 @@ ts_action_t ts_asleep_step(ts_t *s, uint32_t battery_mv, uint64_t now_ms)
 {
     switch (s->state) {
     case TS_SLEEPING:
-        if (!s->guard && now_ms - s->asleep_ms >= TS_SCHEDULED_MS && battery_mv >= TS_SCHEDULED_MIN_MV) {
-            return TS_WAKE_SCHEDULED;
+        if (!s->guard && now_ms - s->asleep_ms >= TS_SCHEDULED_MS) {
+            if (battery_mv >= TS_SCHEDULED_MIN_MV) {
+                return TS_WAKE_SCHEDULED;
+            }
+            s->held = true;
         }
         if (battery_mv < TS_WAKE_MV) {
             s->armed = true;

@@ -256,8 +256,9 @@ class Ingest:
             status = None
         if not isinstance(status, dict):
             raise HttpError(HTTPStatus.BAD_REQUEST, "JSON object expected")
-        self.store.save_status(status)
-        return json_response({"ok": True})
+        ack = self.store.save_status(status)
+        # The board keeps its wake-up records until it sees this (tripwake.h).
+        return json_response({"ok": True} if ack is None else {"ok": True, "wakes_ack": ack})
 
 
 def prepare_forever(

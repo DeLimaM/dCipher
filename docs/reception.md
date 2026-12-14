@@ -103,6 +103,13 @@ still unseen 10 min after its window is counted as without contact (a trip, a kn
 12.2 V, the battery guard) and the next one is shown, each such wake-up widening
 the window by 5 min (it may stay awake that long). No wake-up during a capture, on the bridge or during an update. The
 times travel as Unix seconds in the fact's `times`, which `board.js` puts in local time at `{at}` and `{until}`.
+The wake-up records a status carries (`wakes`, tripwake.h) go to `status/wakes.jsonl`, one line per boot in the order
+the NAS first heard of it (`first_received`, `received` of its last change): a boot's record comes while it is awake,
+then complete from the next boot, and the complete one is kept (`slept` other than `awake`). The answer to the status
+gives the highest `seq` received (`wakes_ack`): the board drops the records up to it, except the current boot's. A boot
+that never reached the NAS (a trip that ends away from home, a scheduled wake-up without network) is known from the
+next contact, with the sleep before it (`naps`: 2 s naps, `min_mv`, `held`) and how its last network pass ended
+(`net`).
 Each new `boot` appends a line to `status/boots.jsonl` (`received`, `boot`,
 `uptime_ms`, `reset`, `crash`, `sleep`, `firmware`): the reason for a restart on the road stays readable after the
 next wake-up. Each status with `heap` appends a line to `status/heap.jsonl` (`received`, `boot`, `uptime_ms`, `reset`,

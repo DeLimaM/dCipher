@@ -400,7 +400,7 @@ One database per session, written in WAL mode. The `sample_signal_ts (signal, ts
     ├── sessions/
     ├── archive/         whole bus sent by the board
     ├── bus/             splitting of the archive into trips
-    └── status/          device.json, boots.jsonl, heap.jsonl, clock.json
+    └── status/          device.json, boots.jsonl, heap.jsonl, wakes.jsonl, clock.json
 ```
 
 ## 10. Dashboard server

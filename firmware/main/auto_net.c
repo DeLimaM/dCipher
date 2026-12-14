@@ -27,6 +27,7 @@
 #include "tcarchive.h"
 #include "tripcore.h"
 #include "tripheap.h"
+#include "wake_log.h"
 
 #define WIFI_TIMEOUT_MS 15000
 #define NET_TICK_MS 1000u
@@ -330,7 +331,7 @@ static bool settings_restart_due(void)
 static void post_status(const char *progress)
 {
     /* In PSRAM: only this task touches them, never with the flash cache off. */
-    static EXT_RAM_BSS_ATTR char body[3840], archive[640], reset[256], ota[160], key[448], sleep[192], heap[256],
+    static EXT_RAM_BSS_ATTR char body[6144], reply[128], archive[640], reset[256], ota[160], key[448], sleep[192], heap[256],
         cpu[512], ssid[TN_SSID_JSON_SIZE];
     archive_status_json(archive, sizeof(archive));
     if (reset_info_json(reset, sizeof(reset)) == 0) {
@@ -354,6 +355,7 @@ static void post_status(const char *progress)
     th_json(heap, sizeof(heap), &s_heap, &mem);
     cpu_load_status_json(cpu, sizeof(cpu));
     tn_ssid_json(ssid, sizeof(ssid), s_ssid);
+    wake_log_awake(am_stats.captures, am_now_ms());
     int rssi = board_wifi_rssi();
     int n = snprintf(body, sizeof(body),
                      "{\"firmware\":\"%s\",\"defs\":\"%s\",\"plan\":{\"etag\":\"%s\",\"source\":\"%s\"},"
@@ -364,7 +366,7 @@ static void post_status(const char *progress)
                      ",\"unsent\":%" PRIu32 ",\"pauses\":%" PRIu32 "},\"archive_lost\":%" PRIu32 ",\"archive_uploads_ok\":%" PRIu32
                      ",\"archive_uploads_failed\":%" PRIu32
                      "%s%s%s%s%s%s%s"
-                     ",\"rssi\":%d,\"ssid\":%s,\"relay\":%u,\"time_known\":%s,\"last_error\":\"%s\"%s}",
+                     ",\"rssi\":%d,\"ssid\":%s,\"relay\":%u,\"time_known\":%s,\"last_error\":\"%s\"%s",
                      FW_VERSION, s_plan_version, s_plan_etag, s_plan_from_nas ? "nas" : "firmware", am_cfg.config_etag,
                      s_config_stored, am_boot_id,
                      am_now_ms(), am_cfg.poll ? "poll" : "listen", tst_name(machine_state()), am_stats.frames,
@@ -372,15 +374,26 @@ static void post_status(const char *progress)
                      am_poll.timeouts, am_poll.refused, am_poll.unsent, am_poll.pauses, am_stats.archive_lost, am_stats.archive_ok, am_stats.archive_fail,
                      archive, reset, ota, key, sleep, heap, cpu, rssi, ssid, (unsigned)board_tunnel_relay(),
                      atomic_load(&am_time_known) ? "true" : "false", am_stats.last_error, progress);
+    if (n < 0 || (size_t)n >= sizeof(body) - 1) {
+        am_note_error("status too long");
+        return;
+    }
+    /* The wake-up records last, in the room left before the closing brace: as many as fit, the next status carries
+     * the others. */
+    size_t len = (size_t)n + wake_log_json(body + n, sizeof(body) - (size_t)n - 1);
+    body[len++] = '}';
+    body[len] = '\0';
     board_http_t *c = client_for("/api/device", BOARD_HTTP_POST);
     if (c == NULL) {
         return;
     }
-    int status = board_http_post(c, "application/json", body, n < (int)sizeof(body) ? (size_t)n : sizeof(body) - 1);
+    reply[0] = '\0';
+    int status = board_http_post(c, "application/json", body, len, reply, sizeof(reply));
     if (status != BOARD_HTTP_NOT_REACHED) {
         s_status_posted = true;
         if (status == 200) {
             ota_confirm(); /* the NAS accepted the token: this image works */
+            wake_log_ack(reply);
         }
     }
 }
@@ -446,9 +459,9 @@ static bool drain(bool image_waiting)
     return true; /* link lost or a capture started: the archive waits for the next link */
 }
 
-/* One connection, to a network of the list, then through Tailscale. False if the network, the tunnel or the NAS
- * failed. */
-static bool link_session(const auto_network_t *net)
+/* One connection, to a network of the list, then through Tailscale: TW_NET_OK, or the step that failed (network,
+ * tunnel, NAS, upload). A capture that stops the session is not a failure. */
+static tw_net_t link_session(const auto_network_t *net)
 {
     /* Internal RAM watched over the whole connection, from the Wi-Fi association to the disconnection. */
     th_link_start(&s_heap, board_ram_internal().min);
@@ -456,27 +469,28 @@ static bool link_session(const auto_network_t *net)
     s_ssid = net->ssid;
     cpu_load_set_link(true);
     /* Each step only if no capture started during the one before: a capture stops the session, not as a failure. */
-    bool ok = board_wifi_connect(net->ssid, net->pass, WIFI_TIMEOUT_MS);
-    if (!ok) {
+    tw_net_t outcome = TW_NET_OK;
+    if (!board_wifi_connect(net->ssid, net->pass, WIFI_TIMEOUT_MS)) {
+        outcome = TW_NET_WIFI_FAILED;
         am_note_error("Wi-Fi unreachable");
     }
-    if (ok && net_allowed_now() && !(ok = board_tunnel_start(am_cfg.ts_key, am_cfg.ts_url, TAILNET_TIMEOUT_MS))) {
+    if (outcome == TW_NET_OK && net_allowed_now() &&
+        !board_tunnel_start(am_cfg.ts_key, am_cfg.ts_url, TAILNET_TIMEOUT_MS)) {
+        outcome = TW_NET_TUNNEL_FAILED;
         am_note_error(board_tunnel_error());
     }
     s_gate_refused = false;
-    if (ok && net_allowed_now() && !sync_time()) {
-        ok = s_gate_refused; /* a capture started: not a failure */
-        if (!ok) {
-            am_note_error("NAS unreachable");
-        }
+    if (outcome == TW_NET_OK && net_allowed_now() && !sync_time() && !s_gate_refused) { /* refused: a capture */
+        outcome = TW_NET_NAS_FAILED;
+        am_note_error("NAS unreachable");
     }
-    if (ok && net_allowed_now()) {
+    if (outcome == TW_NET_OK && net_allowed_now()) {
         fetch_plan();
         fetch_config();
         /* An image to install holds sleep back while this link lasts, as do sectors left to send (tst_hold_session). */
         bool image_waiting = ota_peek(client_for);
-        if (!settings_restart_due()) {
-            ok = drain(image_waiting);
+        if (!settings_restart_due() && !drain(image_waiting)) {
+            outcome = TW_NET_UPLOAD_FAILED;
         }
     }
     /* The hold is not released here: the network task sets it again at its next tick (tst_hold_between), and a
@@ -486,7 +500,7 @@ static bool link_session(const auto_network_t *net)
     th_link_end(&s_heap, board_ram_internal().min);
     board_ram_watch(false);
     cpu_load_set_link(false);
-    return ok;
+    return outcome;
 }
 
 /* A pass of the network task is over (`over`: a scan found no network, or a session ended), unless a restart waits
@@ -515,6 +529,7 @@ static void net_task(void *arg)
         am_note_error("no memory for the upload");
     }
     if (!configured) {
+        wake_log_net(TW_NET_NOT_CONFIGURED);
         sleep_mode_net_done(true); /* no network to join: nothing for a scheduled wake-up to do */
     }
     for (;;) {
@@ -529,6 +544,7 @@ static void net_task(void *arg)
         }
         uint64_t t = am_now_ms();
         if (atomic_exchange(&am_capture_closed, false)) {
+            wake_log_awake(am_stats.captures, t); /* even if no status follows: the trip may end away from home */
             tn_scan_request(&net);
             s_reached = false; /* a new stop: networks found before it say nothing about this one */
         }
@@ -557,6 +573,9 @@ static void net_task(void *arg)
         tn_scan_done(&net, am_now_ms());
         if (best < 0 || !net_allowed_now()) { /* or a capture started during the scan */
             cpu_load_set_link(false);
+            if (best < 0) {
+                wake_log_net(best == SCAN_NONE ? TW_NET_NO_NETWORK : TW_NET_SCAN_FAILED);
+            }
             /* A failed scan says nothing about the networks in reach: the next one comes after TN_SCAN_INTERVAL_MS
              * (the status is still due), and the bus-silence rule bounds the wake-up if none succeeds. */
             pass_done(best == SCAN_NONE);
@@ -565,7 +584,9 @@ static void net_task(void *arg)
         /* Held from the start of the session, as during the upload (drain): association and tunnel setup take up to
          * a minute. */
         sleep_mode_hold(tst_hold_session(false, archive_waiting(am_now_ms())));
-        bool ok = link_session(s_links[best]);
+        tw_net_t outcome = link_session(s_links[best]);
+        wake_log_net(outcome);
+        bool ok = outcome == TW_NET_OK;
         machine_send_failed(!ok);
         if (ok) {
             status_due = tn_status_still_due(status_due, s_status_posted);

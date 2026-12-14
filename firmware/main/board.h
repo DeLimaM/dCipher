@@ -202,8 +202,9 @@ bool board_http_get_ok(board_http_t *h, char *out, size_t size);
 /* PUT of `body` in one write: the HTTP status and the start of the answer in `reply` (NUL-terminated by the caller),
  * or the step that failed (BOARD_HTTP_NOT_REACHED, _BODY_CUT, _NO_ANSWER). Ends the request. */
 int board_http_put(board_http_t *h, const void *body, size_t len, char *reply, size_t size);
-/* POST of `body`: the HTTP status, BOARD_HTTP_NOT_REACHED if the request did not complete. Ends the request. */
-int board_http_post(board_http_t *h, const char *content_type, const char *body, size_t len);
+/* POST of `body`: the HTTP status, BOARD_HTTP_NOT_REACHED if the request did not complete; the start of the answer
+ * in `reply` (`size` bytes at most, terminator included). Ends the request. */
+int board_http_post(board_http_t *h, const char *content_type, const char *body, size_t len, char *reply, size_t size);
 /* GET to read as it comes: the body's length from the headers, -1 if the NAS was not reached. Then board_http_status,
  * board_http_read (bytes read, <= 0: no more), and board_http_end in every case. */
 int64_t board_http_stream(board_http_t *h);

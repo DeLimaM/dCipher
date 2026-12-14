@@ -77,3 +77,8 @@ size_t reset_info_json(char *out, size_t size)
 {
     return tn_reset_json(out, size, s_reset, s_has_crash ? &s_crash : NULL);
 }
+
+const char *reset_info_name(void)
+{
+    return s_reset;
+}

@@ -30,8 +30,9 @@
 #include "machine.h"
 #include "tripsleep.h"
 #include "tripstate.h"
+#include "wake_log.h"
 
-#define REPORT_MAGIC 0x534C5033u /* "SLP3" */
+#define REPORT_MAGIC 0x534C5034u /* "SLP4" */
 #define IDLE_MAGIC 0x49444C45u   /* "IDLE" */
 #define REASON_NONE 0u
 #define REASON_VOLTAGE 1u /* voltage back up */
@@ -54,6 +55,8 @@ typedef struct {
     uint8_t bus;       /* wake-up on bus activity armed (not after the battery guard, nor after woken for nothing) */
     uint8_t rxd_low;   /* RXD already low once in standby: the first nap ends at once */
     uint8_t guard;     /* sleep from the battery guard */
+    uint8_t held;      /* the scheduled wake-up was due, held back by the battery (ts_t.held) */
+    uint32_t min_mv;   /* lowest voltage read asleep */
     char rsp[20];      /* answer to the first STSLEEP0 */
 } sleep_report_t;
 
@@ -124,13 +127,15 @@ static void sleep_task(void *arg)
         machine_scheduled(tst_scheduled(&m));
         atomic_store(&s_state, (unsigned)ts->state);
         if (action == TS_ENTER_SLEEP) {
+            wake_log_slept(ts->why, now_ms());
             machine_asleep();
             break;
         }
         forced = false;
     }
 
-    s_report = (sleep_report_t){.magic = REPORT_MAGIC, .enter_mv = mv, .forced = forced, .guard = ts->guard};
+    s_report = (sleep_report_t){
+        .magic = REPORT_MAGIC, .enter_mv = mv, .forced = forced, .guard = ts->guard, .min_mv = mv};
     if (s_prepare != NULL) {
         s_prepare();
     }
@@ -153,7 +158,12 @@ static void sleep_task(void *arg)
         if (board_battery_mv(&mv)) {
             atomic_store(&s_last_mv, mv);
             s_report.wake_mv = mv;
-            switch (ts_asleep_step(&m.sleep, mv, now_ms())) {
+            if (mv < s_report.min_mv) {
+                s_report.min_mv = mv;
+            }
+            ts_action_t woken = ts_asleep_step(&m.sleep, mv, now_ms());
+            s_report.held = ts->held;
+            switch (woken) {
             case TS_WAKE:
                 restart(REASON_VOLTAGE);
                 break;
@@ -225,6 +235,21 @@ size_t sleep_mode_status_json(char *out, size_t size)
         out[0] = '\0';
     }
     return n;
+}
+
+void sleep_mode_fill_wake(tw_record_t *r)
+{
+    /* Before sleep_mode_start, the report is still in s_report; after, in s_previous (s_report reset). */
+    const sleep_report_t *p = s_previous.magic == REPORT_MAGIC ? &s_previous : &s_report;
+    if (p->magic != REPORT_MAGIC) {
+        return; /* power cut or first boot: no sleep before this boot */
+    }
+    r->woke = p->reason;
+    r->naps = p->naps;
+    r->enter_mv = (uint16_t)p->enter_mv;
+    r->wake_mv = (uint16_t)p->wake_mv;
+    r->min_mv = (uint16_t)p->min_mv;
+    r->held = p->held;
 }
 
 tn_wake_t sleep_mode_wake(void)

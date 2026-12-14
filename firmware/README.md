@@ -14,7 +14,7 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 | File | Role |
 |---|---|
 | `components/slcan/` | slcan protocol + read-only guard, plain C without ESP-IDF |
-| `components/tripcore/` | Captures and polling list (`tripcore`), the board's state machine: LED, sleep decision (`tripstate`), network decisions (`tripnet`), sleep (`tripsleep`), ring archive (`tcarchive`), settings from the NAS (`tripconf`), updates over the air (`tripota`), internal RAM report (`tripheap`), the native USB's use: key or bridge (`tripusb`), plain C |
+| `components/tripcore/` | Captures and polling list (`tripcore`), the board's state machine: LED, sleep decision (`tripstate`), network decisions (`tripnet`), sleep (`tripsleep`), ring archive (`tcarchive`), settings from the NAS (`tripconf`), updates over the air (`tripota`), internal RAM report (`tripheap`), the native USB's use: key or bridge (`tripusb`), log of the wake-ups (`tripwake`), plain C |
 | `components/livecore/` | Live decoding for the MediaNav dashboard: table drawn from `definitions.yaml` and the catalogue (`core/livetable.py`, served by `GET /api/decode`, fallback `live_table.h`), frames decoded with the NAS decoder's meaning, shown values as the catalogue gives them and the packet that carries them (sized for ESP-NOW v2); plain C, tested against the NAS decoder by `tests/core/test_livetable.py`; run by the MediaNav key (`../medianav/key/`), in this firmware and in the Waveshare board's |
 | `components/buslink/` | The raw bus to the MediaNav key: packet format, the board's sender, the key's receiver; plain C |
 | `main/board.h` | **The hardware layer's interface**, the only way the rest of `main/` reaches the hardware, by domain: board (pins, transceiver standby, LED, OBD chip, battery voltage, USB switch), settings memory, clock and system, memory, CPU load, CAN bus, archive storage, network, firmware update, USB serial port. Checked by `tests/firmware/test_hardware_layer.py`: outside the `board*` files, no ESP-IDF header but FreeRTOS, `esp_attr.h` and `psa/crypto.h` |
@@ -29,6 +29,7 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 | `main/medianav_key.{h,c}` | The MediaNav key served on the native USB (component `key`, `../medianav/key/`): every frame received, from the recording task straight to the key's queue; the laptop's request for the bridge; whether the head unit uses the key (no network, no sleep then); its status field ([`../docs/protocols.md`](../docs/protocols.md#13-http-reception)) |
 | `main/machine.c`, `components/tripcore/tripstate.c` | The board's state machine: its state (`phase` in the status), the status LED (`led.md`), the decision to sleep (`sleep.md`) |
 | `main/sleep_mode.c`, `components/tripcore/tripsleep.c` | Sleep, based on wican-fw (GPL-3.0): `sleep.md` |
+| `main/wake_log.c`, `components/tripcore/tripwake.c` | Log of the wake-ups, kept in RTC memory until the NAS stores it (`docs/reception.md`) |
 | `main/archive.c`, `components/tripcore/tcarchive.c` | Whole-bus archive: microSD, otherwise internal memory (`microsd.md`) |
 | `main/poll_plan.c` | Polling list received from the NAS, kept in NVS (`standalone.md`) |
 | `main/nas_config.c` | Settings received from the NAS (networks, hotspot, Tailscale, polling off), kept in NVS (`standalone.md`) |

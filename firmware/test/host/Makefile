@@ -16,6 +16,7 @@ CONF := ../../components/tripcore/tripconf.c
 OTA := ../../components/tripcore/tripota.c
 HEAP := ../../components/tripcore/tripheap.c
 CPU := ../../components/tripcore/tripcpu.c
+WAKE := ../../components/tripcore/tripwake.c
 LIVE := ../../components/livecore/livecore.c
 LINK := ../../components/buslink/buslink.c
 KEY := ../../../medianav/key/core
@@ -33,7 +34,7 @@ endef
 
 .PHONY: test clean build-dir
 test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive $(BUILD)/test_tripconf $(BUILD)/test_tripota \
-      $(BUILD)/test_tripheap $(BUILD)/test_tripcpu $(BUILD)/test_livecore $(BUILD)/test_buslink $(BUILD)/test_keylive
+      $(BUILD)/test_tripheap $(BUILD)/test_tripcpu $(BUILD)/test_tripwake $(BUILD)/test_livecore $(BUILD)/test_buslink $(BUILD)/test_keylive
 	cd $(BUILD) && ./test_slcan
 	$(call cover,test_slcan-slcan.gcda,slcan.c)
 	cd $(BUILD) && ./test_tripcore
@@ -52,6 +53,8 @@ test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive $(BUILD
 	$(call cover,test_tripheap-tripheap.gcda,tripheap.c)
 	cd $(BUILD) && ./test_tripcpu
 	$(call cover,test_tripcpu-tripcpu.gcda,tripcpu.c)
+	cd $(BUILD) && ./test_tripwake
+	$(call cover,test_tripwake-tripwake.gcda,tripwake.c)
 	cd $(BUILD) && ./test_livecore
 	$(call cover,test_livecore-livecore.gcda,livecore.c)
 	cd $(BUILD) && ./test_buslink
@@ -85,6 +88,12 @@ $(BUILD)/test_tripcpu: test_tripcpu.c $(CPU) ../../components/tripcore/include/t
 	mkdir -p $(BUILD)
 	rm -f $(BUILD)/test_tripcpu-*.gcda
 	cd $(BUILD) && $(CC) $(CFLAGS) $(abspath $(CPU)) $(abspath test_tripcpu.c) -o test_tripcpu
+
+$(BUILD)/test_tripwake: test_tripwake.c $(WAKE) ../../components/tripcore/include/tripwake.h \
+                        ../../components/tripcore/include/tripsleep.h
+	mkdir -p $(BUILD)
+	rm -f $(BUILD)/test_tripwake-*.gcda
+	cd $(BUILD) && $(CC) $(CFLAGS) $(abspath $(WAKE)) $(abspath test_tripwake.c) -o test_tripwake
 
 $(BUILD)/test_livecore: test_livecore.c $(LIVE) ../../components/livecore/include/livecore.h \
                          ../../components/livecore/include/live_table.h

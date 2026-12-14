@@ -558,6 +558,7 @@ static void test_sleep_states(void)
     tst_init(&s, false); /* XS: sleep right away, computer plugged in, bus talking or engine running */
     tst_force_sleep(&s);
     CHECK(step(&s, 12600, false, true, 0) == TS_ENTER_SLEEP && s.sleep.state == TS_SLEEPING && !s.sleep.forced);
+    CHECK(s.sleep.why == TS_WHY_FORCED);
     tst_init(&s, false);
     tst_force_sleep(&s);
     CHECK(step(&s, 14400, true, false, 0) == TS_ENTER_SLEEP && !s.sleep.armed && !s.sleep.guard);
@@ -823,17 +824,19 @@ static void test_scheduled_wake(void)
     /* Asleep: after TS_SCHEDULED_MS, wake up on schedule, above TS_SCHEDULED_MIN_MV only. */
     tst_init(&s, false);
     CHECK(step(&s, 12600, false, false, 0) == TS_NONE);
-    CHECK(step(&s, 12600, false, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP);
+    CHECK(step(&s, 12600, false, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && s.sleep.why == TS_WHY_SILENCE);
     const uint64_t slept = TS_SLEEP_DELAY_MS;
-    CHECK(step(&s, 12600, false, false, slept + TS_SCHEDULED_MS - 1) == TS_NONE);
-    CHECK(step(&s, 12600, false, false, slept + TS_SCHEDULED_MS) == TS_WAKE_SCHEDULED);
+    CHECK(step(&s, 12600, false, false, slept + TS_SCHEDULED_MS - 1) == TS_NONE && !s.sleep.held);
+    CHECK(step(&s, 12600, false, false, slept + TS_SCHEDULED_MS) == TS_WAKE_SCHEDULED && !s.sleep.held);
     CHECK(step(&s, TS_SCHEDULED_MIN_MV - 1, false, false, slept + TS_SCHEDULED_MS) == TS_NONE); /* battery too low */
+    CHECK(s.sleep.held); /* reported by the next boot */
     CHECK(step(&s, TS_SCHEDULED_MIN_MV, false, false, slept + 2 * TS_SCHEDULED_MS) == TS_WAKE_SCHEDULED);
     /* Not after the battery guard. */
     tst_init(&s, false);
     CHECK(step(&s, 11000, true, false, 0) == TS_NONE);
     CHECK(step(&s, 11000, true, false, TS_SLEEP_DELAY_MS) == TS_ENTER_SLEEP && s.sleep.guard);
-    CHECK(step(&s, 12600, false, false, TS_SLEEP_DELAY_MS + 2 * TS_SCHEDULED_MS) == TS_NONE);
+    CHECK(s.sleep.why == TS_WHY_GUARD && !s.sleep.held);
+    CHECK(step(&s, 12600, false, false, TS_SLEEP_DELAY_MS + 2 * TS_SCHEDULED_MS) == TS_NONE && !s.sleep.held);
 
     ts_t awake; /* the asleep rule does nothing awake */
     ts_init(&awake);
@@ -844,7 +847,7 @@ static void test_scheduled_wake(void)
     CHECK(tst_scheduled(&s));
     CHECK(sched(&s, 12600, false, false, false, false, 0) == TS_NONE);
     CHECK(sched(&s, 12600, false, false, true, true, 30000) == TS_NONE); /* sectors left to send: held */
-    CHECK(sched(&s, 12600, false, false, false, true, 33000) == TS_ENTER_SLEEP && !s.sleep.guard);
+    CHECK(sched(&s, 12600, false, false, false, true, 33000) == TS_ENTER_SLEEP && !s.sleep.guard && s.sleep.why == TS_WHY_DONE);
     tst_init(&s, true); /* a host on the USB: it stays awake */
     CHECK(sched(&s, 12600, false, true, false, true, 3000) == TS_NONE && tst_scheduled(&s));
     tst_init(&s, true); /* the bus talks: an ordinary wake-up from then on, the usual delay */

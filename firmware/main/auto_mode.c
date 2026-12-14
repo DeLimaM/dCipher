@@ -35,6 +35,7 @@
 #include "tcarchive.h"
 #include "tripcore.h"
 #include "tripusb.h"
+#include "wake_log.h"
 
 /* Above all MicroLink tasks (7 at most), two of which run on the same core: their cryptography would freeze the
  * recorder. */
@@ -376,6 +377,7 @@ void auto_mode_start(const auto_config_t *cfg)
 {
     am_cfg = *cfg;
     am_boot_id = board_random();
+    wake_log_open(am_boot_id, reset_info_name()); /* before the network task, which reports it */
     medianav_key_start(); /* first: the head unit sees the key as early as possible */
     psa_crypto_init();
     machine_start(false);
