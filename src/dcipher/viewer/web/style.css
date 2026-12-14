@@ -72,7 +72,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--ink); 
 
 /* ---------------- top bar ---------- */
 .topbar { display: flex; align-items: center; gap: .9em; padding: .7em 1em; border-bottom: 1px solid var(--line); flex: none; min-width: 0; }
-.brand { font-weight: 600; font-size: 1.2rem; letter-spacing: -.02em; margin-right: .3em; }
+.brand { display: inline-flex; align-items: center; gap: .3em; font-weight: 600; font-size: 1.2rem; letter-spacing: -.02em; margin-right: .3em; }
+.brand .logo { width: 1.45em; height: 1.45em; flex: none; --logo: #e8590c; /* the needle, same in both themes */ }
 .scope { display: inline-flex; background: var(--surface); border: 1px solid var(--line); border-radius: .7em; padding: .2em; gap: .15em; flex: none; }
 .scope button { width: 2.6em; height: 2.3em; border-radius: .5em; display: inline-flex; align-items: center; justify-content: center; color: var(--ink2); position: relative; }
 .scope button[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }

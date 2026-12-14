@@ -1063,6 +1063,16 @@ def test_interface_sans_ressource_externe():
         assert "http://" not in texte and "https://" not in texte
 
 
+def test_logo_dans_l_en_tete_et_en_icone_d_onglet(serveur):
+    """The rev counter: needle in the accent, the rest in the ink of the theme (of the browser for the tab icon)."""
+    page = (webserver.STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert '<link rel="icon" href="/logo.svg" type="image/svg+xml">' in page
+    assert '<span class="brand"><svg class="logo"' in page
+    status, corps, kind = get(serveur, "/logo.svg")
+    assert (status, kind) == (200, "image/svg+xml")
+    assert corps.startswith(b"<svg") and b"prefers-color-scheme:dark" in corps
+
+
 def test_chaque_script_de_la_page_est_servi():
     page = (webserver.STATIC_DIR / "index.html").read_text(encoding="utf-8")
     chemins = re.findall(r'<script src="([^"]+)"', page)

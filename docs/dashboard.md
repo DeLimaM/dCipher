@@ -13,7 +13,8 @@ received by the NAS, or a recording cut off before its end, shows the **incomple
 
 - **English UI, icons first**: every button, key figure or measurement carries an icon (`ICONS`,
   `MEASURE_ICON` in `base.js`); the explanation sits in a tooltip, never as a sentence on the page.
-- **Header**: the **scope** (Trips, one recorded trip, a second click opens the selector; All trips), the open trip with ‹ › for its neighbours, the **pages** (`PAGES` in `base.js`): Dashboard,
+- **Header**: the logo (a rev counter forming the d, needle in orange, `logo.svg` also the tab icon) and the name,
+  hidden on narrow or short screens; the **scope** (Trips, one recorded trip, a second click opens the selector; All trips), the open trip with ‹ › for its neighbours, the **pages** (`PAGES` in `base.js`): Dashboard,
   Measures, Stats; on the right the link (throughput, opens Diagnostics), the recording board (NAS only) and the theme.
 - **Bottom bar** (trip scope): play, clock, replay speed (×0.25 to ×32, one click moves to the next), and the
   trip **overview**: drag = zoom (2 s at least), click outside the zoom = recentre it, double-click = whole trip.
