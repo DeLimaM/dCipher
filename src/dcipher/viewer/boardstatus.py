@@ -34,21 +34,23 @@ SCHEDULED_MIN_MV = 12200  # TS_SCHEDULED_MIN_MV: no scheduled wake-up below it
 LOW_BATTERY_MV = SCHEDULED_MIN_MV + 200  # last voltage read this close: the wake-up may not come
 # A scheduled wake-up reports within seconds; one that does not within this delay is counted as unseen.
 UNSEEN_AFTER_SECONDS = 10 * MINUTE
-WAKE_LABEL = "Next scheduled wake-up"
+WAKE_LABEL = "Next wake-up"
 # Phases with no sleep ahead to count from.
 NO_WAKE = {
-    "capture": "6 h after the bus falls silent for 5 min",
-    "bridge": "none while a computer is on the USB",
-    "updating": "after the restart on the update",
+    "capture": "6 h after the trip",
+    "bridge": "none, computer on the USB",
+    "updating": "after the update restart",
 }
 STORES = {"sd": "SD card", "flash": "internal flash", "none": "none"}
+# Sections of the details, in display order.
+LINK, ARCHIVE, BUS, BOARD, FIRMWARE = "Link", "Archive", "Bus", "Board", "Firmware"
 # By severity: the first one present gives the alert its name. (block, field): block None for the root.
 ALERTS = (
-    (("archive", "write_errors"), "archive write errors", "Archive write errors"),
-    (("archive", "overwritten"), "unsent data overwritten", "Sectors overwritten unsent"),
-    ((None, "archive_lost"), "records lost", "Records lost"),
-    ((None, "bus_off"), "CAN bus-off", "Bus-off events"),
-    ((None, "rx_dropped"), "frames dropped", "Dropped frames"),
+    (("archive", "write_errors"), "archive write errors", ARCHIVE, "Write errors"),
+    (("archive", "overwritten"), "unsent data overwritten", ARCHIVE, "Overwritten before upload"),
+    ((None, "archive_lost"), "records lost", ARCHIVE, "Records lost"),
+    ((None, "bus_off"), "CAN bus-off", BUS, "Bus-off events"),
+    ((None, "rx_dropped"), "frames dropped", BUS, "Dropped frames"),
 )
 
 # Reason for the current boot (`reset`: esp_reset_reason name, "sleep" on wake-up by the battery voltage, "sleep_bus"
@@ -56,9 +58,9 @@ ALERTS = (
 # applies the NAS settings, "host_left" for the restart out of the bridge once the computer is gone): label, fault
 # or not.
 RESETS = {
-    "sleep": ("woke from sleep (battery voltage)", False),
-    "sleep_bus": ("woke from sleep (CAN bus activity)", False),
-    "sleep_scheduled": ("woke from sleep (scheduled, every 6 h)", False),
+    "sleep": ("wake-up, battery voltage", False),
+    "sleep_bus": ("wake-up, CAN bus", False),
+    "sleep_scheduled": ("wake-up, scheduled", False),
     "poweron": ("power on", False),
     "sw": ("software restart", False),
     "settings": ("restart to apply the NAS settings", False),
@@ -129,18 +131,27 @@ def in_text(seconds: float) -> str:
     return f"in {minutes // 60} h {minutes % 60:02d} min"
 
 
-def _wake_fact(status: dict[str, Any], now: float) -> dict[str, Any] | None:
+def _fact(group: str, label: str, value: str, **extra: Any) -> dict[str, Any]:
+    """One line of the details: its section, its name, its value (a number with its unit when it is one)."""
+    return {"group": group, "label": label, "value": value, **extra}
+
+
+def _number(value: int) -> str:
+    return f"{value:,}"
+
+
+def _wake_facts(status: dict[str, Any], now: float) -> list[dict[str, Any]]:
     """Next scheduled wake-up, from the last status: `times` holds the instants (Unix seconds) that the interface puts
-    in `value` at `{at}` and `{until}`, in local time. None for a firmware that does not send its phase."""
+    in `value` at `{at}` and `{until}`, in local time. Nothing for a firmware that does not send its phase."""
     phase = status.get("phase")
     if not isinstance(phase, str) or not phase:
-        return None
+        return []
     if phase in NO_WAKE:
-        return {"label": WAKE_LABEL, "value": NO_WAKE[phase]}
+        return [_fact(LINK, WAKE_LABEL, NO_WAKE[phase])]
     try:
         received = datetime.fromisoformat(status["received"]).timestamp()
     except (KeyError, TypeError, ValueError):
-        return None
+        return []
     # On a scheduled wake-up with nothing left to send, the board falls asleep right after its status. Otherwise the
     # bus fell silent before the status (a capture stops any connection), so sleep comes at most SLEEP_DELAY_SECONDS
     # after it, HOLD_MAX_SECONDS more while data waits for the NAS.
@@ -155,18 +166,17 @@ def _wake_fact(status: dict[str, Any], now: float) -> dict[str, Any] | None:
     unseen = max(0, math.ceil(late / (SCHEDULED_SECONDS + SLEEP_DELAY_SECONDS)))
     at = first + unseen * SCHEDULED_SECONDS
     until = at + spread + unseen * SLEEP_DELAY_SECONDS
-    when = "around {at}" if until == at else "between {at} and {until}"
-    value = f"{when} ({in_text(at - now)}), then every 6 h"
+    when = "{at}" if until == at else "{at} – {until}"
+    times = {"at": at} if until == at else {"at": at, "until": until}
+    facts = [_fact(LINK, WAKE_LABEL, f"{when} ({in_text(at - now)})", times=times, tip="then every 6 h")]
     if unseen:
-        value += (
-            f"; {unseen} expected wake-up{'s' if unseen > 1 else ''} without contact "
-            f"(a trip, a known Wi-Fi out of reach, battery below {SCHEDULED_MIN_MV / 1000:.1f} V or the battery guard)"
-        )
+        why = f"a trip, a known Wi-Fi out of reach, battery below {SCHEDULED_MIN_MV / 1000:.1f} V or the battery guard"
+        facts.append(_fact(LINK, "Wake-ups without contact", str(unseen), tip=why))
     mv = _block(status, "sleep").get("wake_mv")
     if phase == "scheduled" and type(mv) is int and mv < LOW_BATTERY_MV:
-        value += f"; battery at {mv / 1000:.1f} V, none below {SCHEDULED_MIN_MV / 1000:.1f} V"
-    times = {"at": at} if until == at else {"at": at, "until": until}
-    return {"label": WAKE_LABEL, "value": value, "times": times}
+        tip = f"no scheduled wake-up below {SCHEDULED_MIN_MV / 1000:.1f} V"
+        facts.append(_fact(LINK, "Battery at wake-up", f"{mv / 1000:.1f} V", tip=tip))
+    return facts
 
 
 def _archive_failed(archive: dict[str, Any]) -> bool:
@@ -182,7 +192,7 @@ def _state(status: dict[str, Any], age: float | None) -> tuple[str, str]:
     archive = _block(status, "archive")
     if _archive_failed(archive):
         return ALERT, "Board: archive failed"
-    for (block, key), short, _ in ALERTS:
+    for (block, key), short, _, _ in ALERTS:
         if _count(_block(status, block), key):
             return ALERT, f"Board: {short}"
     unsent = _count(archive, "unsent")
@@ -191,27 +201,25 @@ def _state(status: dict[str, Any], age: float | None) -> tuple[str, str]:
     return OK, "Board: all sent"
 
 
-def _store_fact(archive: dict[str, Any]) -> dict[str, Any]:
+def _store_facts(archive: dict[str, Any]) -> list[dict[str, Any]]:
     store = str(archive.get("store", "–"))
     value = STORES.get(store, store)
-    size = _count(archive, "card_mb")
-    if store == "sd" and size:
-        value += f", {size / 1024:.1f} GB"
     sd = archive.get("sd")
     if store != "sd" and sd not in (None, "none"):  # fallback to internal memory: say why
         value += f" (SD card {sd})"
     if archive.get("state") not in (None, "ready"):
         value += f", {archive['state']}"
-    return {"label": "Archive", "value": value, "alert": _archive_failed(archive)}
+    facts = [_fact(ARCHIVE, "Storage", value, alert=_archive_failed(archive))]
+    size = _count(archive, "card_mb")
+    if store == "sd" and size:
+        facts.append(_fact(ARCHIVE, "Card size", f"{size / 1024:.1f} GB"))
+    return facts
 
 
-def _plan_fact(status: dict[str, Any]) -> dict[str, Any]:
-    plan = _block(status, "plan")
-    source = plan.get("source")
-    value = str(status.get("defs", "–"))
-    if source:
-        value += f" (from {'the NAS' if source == 'nas' else 'the firmware'})"
-    return {"label": "Poll list", "value": value}
+def _source(source: Any) -> str:
+    if not source:
+        return ""
+    return " (NAS)" if source == "nas" else " (firmware)"
 
 
 def _config_fact(status: dict[str, Any]) -> dict[str, Any] | None:
@@ -219,39 +227,41 @@ def _config_fact(status: dict[str, Any]) -> dict[str, Any] | None:
     if not config:
         return None  # firmware without NAS settings
     applied, stored = config.get("applied"), config.get("stored")
-    value = f"from the NAS ({applied})" if applied else "provisioning only"
+    value = f"{applied} (NAS)" if applied else "provisioning only"
     if stored and stored != applied:
         value += f", {stored} at next restart"
-    return {"label": "Board settings", "value": value}
+    return _fact(FIRMWARE, "Settings", value)
 
 
 def _reset_facts(status: dict[str, Any]) -> list[dict[str, Any]]:
     reset = status.get("reset")
     if not isinstance(reset, str):
-        return [{"label": "Last restart", "value": "–"}]
+        return [_fact(BOARD, "Last restart", "–")]
     text, fault = RESETS.get(reset, (reset, False))
     crash = _block(status, "crash")
     reason = crash.get("reason")
     if isinstance(reason, str) and reason:
         text += f": {reason}"
-    facts = [{"label": "Last restart", "value": text, "alert": fault}]
+    facts = [_fact(BOARD, "Last restart", text, alert=fault)]
     backtrace = crash.get("backtrace")
     if isinstance(backtrace, list) and backtrace:
-        facts.append({"label": "Crash backtrace", "value": " ".join(str(pc) for pc in backtrace)})
+        facts.append(_fact(BOARD, "Crash backtrace", " ".join(str(pc) for pc in backtrace)))
     return facts
 
 
-def _heap_fact(status: dict[str, Any]) -> dict[str, Any] | None:
-    """Internal RAM of the board: free now, lowest since boot, refused allocations (an alert). None for a firmware that
-    does not send it."""
+def _heap_facts(status: dict[str, Any]) -> list[dict[str, Any]]:
+    """Internal RAM of the board: free now, lowest since boot, refused allocations (an alert). Nothing for a firmware
+    that does not send it."""
     heap = _block(status, "heap")
     if "internal_free" not in heap:
-        return None
-    value = f"{_count(heap, 'internal_free') // 1024} KiB, {_count(heap, 'internal_min') // 1024} KiB at least"
-    refused = _count(heap, "refused")
-    if refused:
-        value += f", {refused} allocation{'s' if refused > 1 else ''} refused"
-    return {"label": "Internal RAM free", "value": value, "alert": refused > 0}
+        return []
+    facts = [
+        _fact(BOARD, "RAM free", f"{_count(heap, 'internal_free') // 1024} KiB"),
+        _fact(BOARD, "RAM free, lowest", f"{_count(heap, 'internal_min') // 1024} KiB"),
+    ]
+    if refused := _count(heap, "refused"):
+        facts.append(_fact(BOARD, "Allocations refused", str(refused), alert=True))
+    return facts
 
 
 def _percent_pair(value: Any) -> str:
@@ -261,21 +271,25 @@ def _percent_pair(value: Any) -> str:
     return f"{value[0] / 10:.0f} / {value[1] / 10:.0f} %"
 
 
-def _cpu_fact(status: dict[str, Any]) -> dict[str, Any] | None:
-    """CPU load of each core since boot, by phase: mean and busiest second. None for a firmware that does not send
-    it."""
+def _cpu_facts(status: dict[str, Any]) -> list[dict[str, Any]]:
+    """CPU load of each core since boot, by phase: mean and busiest second. Nothing for a firmware that does not
+    send it."""
     cpu = status.get("cpu")
     if not isinstance(cpu, dict):
-        return None
-    parts = []
+        return []
+    facts = []
     for phase in ("capture", "link"):
-        block = _block(cpu, phase)
-        if block:
-            parts.append(
-                f"{phase} {_percent_pair(block.get('load_permille'))} mean, "
-                f"{_percent_pair(block.get('peak_permille'))} busiest second"
-            )
-    return {"label": "CPU load, core 0 / 1", "value": "; ".join(parts) or "–"}
+        if block := _block(cpu, phase):
+            facts += [
+                _fact(BOARD, f"CPU {phase}, mean", _percent_pair(block.get("load_permille")), tip="core 0 / core 1"),
+                _fact(
+                    BOARD,
+                    f"CPU {phase}, peak",
+                    _percent_pair(block.get("peak_permille")),
+                    tip="busiest second, core 0 / core 1",
+                ),
+            ]
+    return facts
 
 
 def _update_fact(status: dict[str, Any]) -> dict[str, Any] | None:
@@ -292,55 +306,60 @@ def _update_fact(status: dict[str, Any]) -> dict[str, Any] | None:
     rolled_back = isinstance(rejected, str) and bool(rejected)
     if rolled_back:
         parts.append(f"{rejected} rolled back")
-    return {"label": "Firmware update", "value": ", ".join(parts), "alert": rolled_back}
+    return _fact(FIRMWARE, "Update", ", ".join(parts), alert=rolled_back)
 
 
-def _poll_fact(poll: dict[str, Any]) -> dict[str, Any]:
+def _poll_facts(poll: dict[str, Any]) -> list[dict[str, Any]]:
     """Polling since the board started: answers, silences, and what only happens on a fault (requests that had
     answered put on pause, requests the CAN driver refused)."""
-    parts = [f"{_count(poll, 'answers')} of {_count(poll, 'requests')}", f"{_count(poll, 'timeouts')} timeouts"]
-    parts += [
-        f"{count} {label}"
-        for key, label in (("pauses", "paused"), ("unsent", "not sent"))
-        if (count := _count(poll, key))
+    facts = [
+        _fact(BUS, "Poll answers", f"{_number(_count(poll, 'answers'))} / {_number(_count(poll, 'requests'))}"),
+        _fact(BUS, "Poll timeouts", _number(_count(poll, "timeouts"))),
     ]
-    return {"label": "Poll answers", "value": ", ".join(parts)}
+    for key, label in (("pauses", "Polls paused"), ("unsent", "Polls not sent")):
+        if count := _count(poll, key):
+            facts.append(_fact(BUS, label, _number(count)))
+    return facts
+
+
+def _alert_facts(status: dict[str, Any], group: str) -> list[dict[str, Any]]:
+    facts = []
+    for (block, key), _, section, label in ALERTS:
+        if section == group:
+            count = _count(_block(status, block), key)
+            facts.append(_fact(group, label, _number(count), alert=count > 0))
+    return facts
 
 
 def _facts(status: dict[str, Any], age: float | None, now: float) -> list[dict[str, Any]]:
     archive = _block(status, "archive")
-    poll = _block(status, "poll")
-    facts: list[dict[str, Any]] = [{"label": "Last contact", "value": age_text(age)}]
-    if fact := _wake_fact(status, now):
-        facts.append(fact)
-    if archive:
-        facts.append(_store_fact(archive))
-    facts += [
-        {"label": "Waiting for the NAS", "value": f"{_mb(_count(archive, 'unsent'))} MB"},
-        {
-            "label": "Uploads since start",
-            "value": f"{_count(status, 'archive_uploads_ok')} ok, {_count(status, 'archive_uploads_failed')} failed",
-        },
-        {"label": "Captures since start", "value": str(_count(status, "captures"))},
-        {"label": "Frames received", "value": str(_count(status, "frames"))},
-        {"label": "Wi-Fi signal", "value": f"{status['rssi']} dBm" if _count(status, "rssi") else "–"},
-        *([fact] if (fact := _heap_fact(status)) else []),
-        *([fact] if (fact := _cpu_fact(status)) else []),
-        {"label": "Mode", "value": str(status.get("mode", "–"))},
-        *([{"label": "Phase", "value": phase}] if isinstance(phase := status.get("phase"), str) and phase else []),
-        _plan_fact(status),
+    phase = status.get("phase")
+    rssi = status.get("rssi")
+    plan_source = _block(status, "plan").get("source")
+    return [
+        _fact(LINK, "Last contact", age_text(age)),
+        *_wake_facts(status, now),
+        _fact(LINK, "Wi-Fi signal", f"{rssi} dBm" if _count(status, "rssi") else "–"),
+        _fact(LINK, "Uploads", _number(_count(status, "archive_uploads_ok"))),
+        _fact(LINK, "Uploads failed", _number(_count(status, "archive_uploads_failed"))),
+        *(_store_facts(archive) if archive else []),
+        _fact(ARCHIVE, "Waiting for the NAS", f"{_mb(_count(archive, 'unsent'))} MB"),
+        *_alert_facts(status, ARCHIVE),
+        _fact(BUS, "Mode", str(status.get("mode", "–"))),
+        *([_fact(BUS, "Phase", phase)] if isinstance(phase, str) and phase else []),
+        _fact(BUS, "Captures", _number(_count(status, "captures"))),
+        _fact(BUS, "Frames", _number(_count(status, "frames"))),
+        *_alert_facts(status, BUS),
+        *_poll_facts(_block(status, "poll")),
+        *_heap_facts(status),
+        *_cpu_facts(status),
+        *_reset_facts(status),
+        _fact(BOARD, "Last error", str(status.get("last_error") or "none")),
+        _fact(FIRMWARE, "Version", str(status.get("firmware", "–"))),
+        *([fact] if (fact := _update_fact(status)) else []),
+        _fact(FIRMWARE, "Poll list", f"{status.get('defs', '–')}{_source(plan_source)}"),
         *([fact] if (fact := _config_fact(status)) else []),
-        _poll_fact(poll),
     ]
-    for (block, key), _, label in ALERTS:
-        count = _count(_block(status, block), key)
-        facts.append({"label": label, "value": str(count), "alert": count > 0})
-    facts.append({"label": "Last error", "value": str(status.get("last_error") or "none")})
-    facts += _reset_facts(status)
-    facts.append({"label": "Firmware", "value": str(status.get("firmware", "–"))})
-    if fact := _update_fact(status):
-        facts.append(fact)
-    return facts
 
 
 def summarize(status: dict[str, Any] | None, now: float) -> dict[str, Any]:

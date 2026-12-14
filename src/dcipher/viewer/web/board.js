@@ -5,14 +5,22 @@
 const BOARD_POLL_MS = 10000;
 let boardSummary = null;
 
-function renderBoardDialog() {
-  const facts = el("dl", { class: "board-facts" });
+/* One section per group of facts, in the order the server gives them: name, then value. */
+function boardSections() {
+  const sections = new Map();
   for (const fact of boardSummary.facts) {
-    facts.append(el("dt", { text: fact.label }), el("dd", { text: factText(fact), class: fact.alert ? "alert" : undefined }));
+    if (!sections.has(fact.group)) sections.set(fact.group, el("dl", { class: "board-facts" }));
+    sections.get(fact.group).append(
+      el("dt", { text: fact.label, title: fact.tip }),
+      el("dd", { text: factText(fact), ...(fact.alert ? { class: "alert" } : {}) }));
   }
+  return el("div", { class: "board-sections" },
+    ...[...sections].map(([group, facts]) => el("section", {}, el("h3", { text: group }), facts)));
+}
+function renderBoardDialog() {
   $("boardbody").replaceChildren(
     el("div", { class: "board-head" }, el("span", { class: `board-dot ${boardSummary.state}` }), el("h2", { text: boardSummary.label })),
-    boardSummary.facts.length ? facts : el("p", { class: "muted", text: "The board has not sent anything yet." }),
+    boardSummary.facts.length ? boardSections() : el("p", { class: "muted", text: "The board has not sent anything yet." }),
     el("div", { class: "board-actions" }, el("button", { type: "button", text: "Close", onclick: () => $("boarddialog").close() })),
   );
 }

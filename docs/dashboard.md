@@ -64,19 +64,15 @@ received by the NAS, or a recording cut off before its end, shows the **incomple
   window and the change over it in the corner (odometer, tank, oil change, trip, soot); `cloud` for noisy signals,
   samples as dots and their median (instant consumption, A/C pressure). Fuel flow and instant consumption come
   first from the broadcast 66A counter (`CounterFlow`): its rate over 2 s, dated at the middle of the window, and that
-  rate over the mean speed of the same window, none below 5 km/h; the polled injected quantity only for trips without
-  the counter. The MediaNav board computes the same two series live (`Flow` in `core/livetable.py`). Warning, critical and low thresholds of the
+  rate over the mean speed of the same window, none below 5 km/h. The injected quantity comes from the same rate over
+  the mean engine speed of the window (rpm / 30 injections a second, diesel at 0.83 kg/L), none below 300 rpm; the
+  polled quantities only for trips without the counter. The MediaNav board computes the flow and the consumption live (`Flow` in `core/livetable.py`). Warning, critical and low thresholds of the
   catalogue show as hatched zones. The same forms apply to a Dashboard track holding a single measurement. The page scrolls inside the view. Last, the **States**
   section, one text chip per state (gear, pedal switches, lights, doors, A/C...), led by a large icon over both lines:
   the Sandero 2 cluster telltale when there is one (lights, indicators, (!) handbrake, ABS, seatbelt, low fuel,
   engine, preheating, oil, coolant, battery, airbag, ESC, particulate filter, SERVICE / STOP as the framed trace),
   otherwise the usual pictogram. A chip whose value stands out (pressed, open, on, `on` in the catalogue) gets a darker
   border, a darker icon and a "●" before the text; a value without a label shows "–"; the full name is in the tooltip.
-  Below, the **Timeline**: every state present in the trip on one time axis, one row each, like a timing diagram.
-  A two-value state is a square wave, high and lightly filled while it stands out; a state with more values shows
-  bus segments labelled when they fit (gear shift indicator, engine status, indicators, fan), its rest value
-  ("Off", "None") as a low line. Warning lamps are drawn in the alert colour. Click = go to that moment, drag =
-  select, as on the tracks.
 - **Stats**: key figures, then the **trip in time**: one bar per run of the same phase (`phase_runs`), moving,
   idling (stopped, engine running), injection cut (hatched, takes priority over moving) and engine off (low line);
   seconds without speed or rpm stay empty. Idling runs of 30 s or more carry their length. Click = that moment on
@@ -115,8 +111,8 @@ received by the NAS, or a recording cut off before its end, shows the **incomple
   Pressures in bar; intake and setpoint **relative** to atmosphere, 0 at idle. Close quantities serve as last sources
   (displayed speed after wheel speed, ECU voltage after BCM battery voltage). Raw signals and refuted ones (`DIAGNOSTIC_ONLY`) only show in
   Diagnostics; an added signal must be placed in one of the two (checked by `test_dash.py`). `status:` in
-  `definitions.yaml` shows a badge. `unseen` (a field of Renault's list not yet seen filled) goes by itself: as soon as
-  one session, trip or stationary test, shows the signal taking two valid raw values (`VALID_RAW`, from the `valid`
+  `definitions.yaml` shows a badge. `unseen` (a field of Renault's list not yet seen filled) shows on Diagnostics only,
+  and goes by itself: as soon as one session, trip or stationary test, shows the signal taking two valid raw values (`VALID_RAW`, from the `valid`
   of its state measure), every page drops the badge. Cached responses carry the statuses in their key.
 - **Source options**: `k` factor, then `b` offset; `valid` lists the only raw values kept (Renault two-bit switches:
   0 = unavailable, 3 = invalid), `skip` the raw values to leave aside (0x5DA coolant byte at 0xFF, 215 °C); both are

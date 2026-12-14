@@ -235,6 +235,11 @@ function indexAt(xs, t) {
 function hasSignal(name) { return !!(S.data[name] && S.data[name].t.length); }
 function isOnChange(name) { return String((S.catalog[name] || {}).source || "").startsWith("can:"); }
 function statusOf(name) { return (S.catalog[name] || {}).status || ""; }
+/* The status a measure shows outside Diagnostics: `unseen` is told on Diagnostics only. */
+function measureStatus(name) {
+  const status = statusOf(name);
+  return status === "unseen" ? "" : status;
+}
 function valueAt(name, t) {
   const series = S.data[name];
   if (!series || !series.t.length) return null;
@@ -357,7 +362,7 @@ function titleOf(id) {
   const m = S.measures[id];
   if (!m) return id;
   const line = resolve(id);
-  const status = line && statusOf(line.s);
+  const status = line && measureStatus(line.s);
   return `${m.title}${m.unit ? ` (${m.unit})` : ""}${status ? ` · ${STATUS_LABEL[status] || status}` : ""}${line ? "" : " · no signal"}`;
 }
 function fmt(id, value) { return num(value, (S.measures[id] || {}).digits ?? 1); }

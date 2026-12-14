@@ -31,7 +31,7 @@ from dcipher.viewer.distributions import (
     profile_from_bins,
     speed_profile,
 )
-from dcipher.viewer.measures import COUNTER_L100_SIGNAL, RATE_SIGNAL
+from dcipher.viewer.measures import COUNTER_L100_SIGNAL, COUNTER_QTY_SIGNAL, RATE_SIGNAL
 from dcipher.viewer.sessions import SessionStore
 from dcipher.viewer.timeseries import (
     HOLD_CAP_SECONDS,
@@ -253,6 +253,53 @@ def test_la_vitesse_trop_ancienne_est_oubliee():
     flow.feed(40.0, "fuel_counter", 0.0)
     out = flow.feed(41.0, "fuel_counter", 10.0)
     assert [sig for sig, _, _ in out] == [RATE_SIGNAL, COUNTER_L100_SIGNAL]
+
+
+def test_quantite_injectee_du_compteur_rapportee_au_regime_moyen_de_la_fenetre():
+    """10 counts/s = 0.8 mL/s = 664 mg/s; at 1500 rpm, 50 injections a second: 13.28 mg per stroke."""
+    flow = CounterFlow()
+    out = []
+    for i in range(31):
+        t = i * 0.1
+        flow.feed(t, "rpm_can", 1000.0 if t < 1.5 else 2000.0)
+        out += flow.feed(t, "fuel_counter", float(i))
+    qty = [(t, v) for sig, t, v in out if sig == COUNTER_QTY_SIGNAL]
+    assert len(qty) == 3
+    # The last point covers 0.5 to 2.5 s: 10 engine speeds at 1000 rpm, 11 at 2000.
+    assert qty[-1][1] == pytest.approx(10 * 1992 / ((10 * 1000 + 11 * 2000) / 21))
+    assert pytest.approx(13.28) == measures.COUNTER_MG_PER_STROKE * 10 / 1500
+
+
+def test_quantite_injectee_du_compteur_egale_l_inverse_du_debit_injecte():
+    """The same flow read both ways: fuel_inj_lh of definitions.yaml from the quantity gives the counter flow back."""
+    cps, rpm = 7.0, 1800.0
+    qty = cps * measures.COUNTER_MG_PER_STROKE / rpm
+    assert qty * rpm * 120 / 1000000 / 0.83 == pytest.approx(cps * measures.COUNTER_LH_PER_CPS)
+
+
+def test_pas_de_quantite_injectee_du_compteur_moteur_arrete_ni_sans_regime():
+    arrete, sans_regime = CounterFlow(), CounterFlow()
+    out_arrete, out_sans = [], []
+    for i in range(31):
+        arrete.feed(i * 0.1, "rpm_can", 0.0)
+        out_arrete += arrete.feed(i * 0.1, "fuel_counter", float(i))
+        out_sans += sans_regime.feed(i * 0.1, "fuel_counter", float(i))
+    for out in (out_arrete, out_sans):
+        assert {sig for sig, _, _ in out} == {RATE_SIGNAL}
+
+
+def test_le_regime_trop_ancien_est_oublie():
+    flow = CounterFlow()
+    assert flow.feed(0.0, "coolant_can", 90.0) == []  # neither counter, speed nor engine speed
+    flow.feed(0.0, "rpm_can", 900.0)
+    flow.feed(40.0, "rpm_can", 900.0)
+    flow.feed(40.0, "fuel_counter", 0.0)
+    out = flow.feed(41.0, "fuel_counter", 10.0)
+    assert [sig for sig, _, _ in out] == [RATE_SIGNAL, COUNTER_QTY_SIGNAL]
+
+
+def test_quantite_injectee_du_compteur_d_abord_au_catalogue():
+    assert [src["s"] for src in measures.MEASURE_BY_ID["fuel_qty"]["sources"]] == [COUNTER_QTY_SIGNAL, "fuel_qty_mg"]
 
 
 def test_series_calculees_d_un_trajet():
@@ -744,7 +791,8 @@ def test_chaque_signal_a_sa_place_dans_l_interface(defs):
     tous = {x.name for x in (*defs.signals, *defs.derived, *defs.broadcast)}
     sources = {src["s"] for m in measures.MEASURES for src in m["sources"]}
     assert tous - sources - measures.DIAGNOSTIC_ONLY == set()
-    assert tous >= measures.DIAGNOSTIC_ONLY and (sources - {measures.RATE_SIGNAL, measures.COUNTER_L100_SIGNAL}) <= tous
+    computed = {entry["name"] for entry in measures.COMPUTED_LABELS}
+    assert tous >= measures.DIAGNOSTIC_ONLY and (sources - computed) <= tous
 
 
 def test_chaque_mesure_a_un_type_connu_et_une_echelle_valide():
@@ -1601,14 +1649,11 @@ def test_voyants_du_combine_dessines_et_relies_au_catalogue():
     assert "ECO</text>" in base and 'kpi("leaf", ' in (webserver.STATIC_DIR / "stats.js").read_text(encoding="utf-8")
 
 
-def test_pas_de_couloirs_sous_le_combine_et_alertes_du_chronogramme_au_catalogue():
+def test_pas_de_couloirs_sous_le_combine():
     """The telltales show on the cluster only: no lanes of accessories on the Dashboard's time axis."""
     dash = (webserver.STATIC_DIR / "dash.js").read_text(encoding="utf-8")
     cluster = (webserver.STATIC_DIR / "cluster.js").read_text(encoding="utf-8")
     assert "LANES" not in cluster and "lanes" not in dash
-    plot = (webserver.STATIC_DIR / "plot.js").read_text(encoding="utf-8")
-    for ident in re.findall(r'"(\w+)"', re.search(r"const WARNING_LAMPS = \[(.*?)\];", plot).group(1)):
-        assert ident in measures.MEASURE_BY_ID, ident
 
 
 def test_compte_tours_jusqu_a_7000_sans_zone_rouge():
@@ -1654,18 +1699,11 @@ def test_formes_des_mesures():
         assert f'"{forme}"' in trace, forme
 
 
-def test_chronogramme_des_etats_sur_la_page_measures():
-    """Measures ends with the timeline of the states: drawn by DRAW, click and drag like the tracks."""
-    dash = (webserver.STATIC_DIR / "dash.js").read_text(encoding="utf-8")
-    assert "...sections, timeline()" in dash and '"data-k": "chrono"' in dash
-    assert "chrono: drawChrono" in (webserver.STATIC_DIR / "gauges.js").read_text(encoding="utf-8")
-    pointeur = (webserver.STATIC_DIR / "pointer.js").read_text(encoding="utf-8")
-    assert '"chrono"' in re.search(r"const DRAGGABLE = (.*)", pointeur).group(1)
-    # The rest values drawn as a low line are labels of the catalogue.
-    trace = (webserver.STATIC_DIR / "plot.js").read_text(encoding="utf-8")
-    repos = re.findall(r'"(\w+)"', re.search(r"const CHRONO_REST = \[(.*?)\]", trace).group(1))
-    etiquettes = {t for m in measures.MEASURES if m.get("state") for t in m["labels"].values()}
-    assert repos and set(repos) <= etiquettes
+def test_pas_de_chronogramme_des_etats_sur_la_page_measures():
+    """Measures ends with its sections: the timeline of the states, unreadable, is gone with its drawing."""
+    web = "".join(p.read_text(encoding="utf-8") for p in webserver.STATIC_DIR.glob("*.[jc]s*"))
+    assert "chrono" not in web.lower() and "Timeline" not in web
+    assert "...sections));" in (webserver.STATIC_DIR / "dash.js").read_text(encoding="utf-8")
 
 
 def test_forme_d_une_plage():

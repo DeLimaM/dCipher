@@ -20,6 +20,16 @@ COUNTER_ML_PER_COUNT = 0.080  # 66A FuelConsumption: 80 mm³ per count in Renaul
 COUNTER_LH_PER_CPS = COUNTER_ML_PER_COUNT * 3.6
 
 
+COUNTER_QTY_SIGNAL = "fuel_counter_mg"
+
+
+DIESEL_MG_PER_ML = 830.0  # 0.83 kg/L, as in the injected-flow formulas of definitions.yaml
+
+
+# 4 cylinders, 4 strokes: one injection per cylinder every two turns, rpm / 30 injections a second.
+COUNTER_MG_PER_STROKE = COUNTER_ML_PER_COUNT * DIESEL_MG_PER_ML * 30
+
+
 RATE_LABEL = {"name": RATE_SIGNAL, "label": "Fuel counter rate", "unit": "counts/s", "source": "computed"}
 
 
@@ -29,6 +39,18 @@ COUNTER_L100_LABEL = {
     "unit": "L/100km",
     "source": "computed",
 }
+
+
+COUNTER_QTY_LABEL = {
+    "name": COUNTER_QTY_SIGNAL,
+    "label": "Injected quantity from the fuel counter",
+    "unit": "mg/stroke",
+    "source": "computed",
+}
+
+
+# Computed by the dashboard from the fuel counter: in no definition, listed in each trip's catalogue.
+COMPUTED_LABELS = (RATE_LABEL, COUNTER_L100_LABEL, COUNTER_QTY_LABEL)
 
 
 SWITCH_VALUES = (1, 2)  # Renault two-bit switch: 1 = no, 2 = yes
@@ -392,7 +414,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "unit": "mg/stroke",
         "digits": 1,
         "range": (0, 45),
-        "sources": [{"s": "fuel_qty_mg"}],
+        "sources": [{"s": COUNTER_QTY_SIGNAL}, {"s": "fuel_qty_mg"}],
     },
     {
         "id": "coolant",

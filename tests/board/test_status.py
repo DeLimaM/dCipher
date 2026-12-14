@@ -46,19 +46,14 @@ def repere(delai, unix_ms):
 
 
 def test_memoire_interne():
-    resume = summarize(etat(heap={"internal_free": 81920, "internal_min": 52000}), NOW)
-    assert faits(resume)["Internal RAM free"]["value"] == "80 KiB, 50 KiB at least"
-    assert faits(resume)["Internal RAM free"]["alert"] is False
-    refus = summarize(etat(heap={"internal_free": 40960, "internal_min": 404, "refused": 1}), NOW)
-    assert faits(refus)["Internal RAM free"] == {
-        "label": "Internal RAM free",
-        "value": "40 KiB, 0 KiB at least, 1 allocation refused",
-        "alert": True,
-    }
-    refus = summarize(etat(heap={"internal_free": 40960, "internal_min": 404, "refused": 3}), NOW)
-    assert faits(refus)["Internal RAM free"]["value"].endswith(", 3 allocations refused")
-    assert "Internal RAM free" not in faits(summarize(etat(), NOW))
-    assert "Internal RAM free" not in faits(summarize(etat(heap="x"), NOW))
+    resume = faits(summarize(etat(heap={"internal_free": 81920, "internal_min": 52000}), NOW))
+    assert resume["RAM free"] == {"group": "Board", "label": "RAM free", "value": "80 KiB"}
+    assert resume["RAM free, lowest"]["value"] == "50 KiB" and "Allocations refused" not in resume
+    refus = faits(summarize(etat(heap={"internal_free": 40960, "internal_min": 404, "refused": 3}), NOW))
+    assert refus["RAM free, lowest"]["value"] == "0 KiB"
+    assert refus["Allocations refused"]["value"] == "3" and refus["Allocations refused"]["alert"] is True
+    assert "RAM free" not in faits(summarize(etat(), NOW))
+    assert "RAM free" not in faits(summarize(etat(heap="x"), NOW))
 
 
 def test_charge_du_processeur():
@@ -66,15 +61,19 @@ def test_charge_du_processeur():
         "capture": {"seconds": 300, "load_permille": [123, 31], "peak_permille": [456, 88], "frames_per_s": 1180},
         "link": {"seconds": 60, "load_permille": [400, 50], "peak_permille": [905, 120]},
     }
-    assert faits(summarize(etat(cpu=cpu), NOW))["CPU load, core 0 / 1"] == {
-        "label": "CPU load, core 0 / 1",
-        "value": "capture 12 / 3 % mean, 46 / 9 % busiest second; link 40 / 5 % mean, 90 / 12 % busiest second",
+    charge = faits(summarize(etat(cpu=cpu), NOW))
+    assert charge["CPU capture, mean"] == {
+        "group": "Board",
+        "label": "CPU capture, mean",
+        "value": "12 / 3 %",
+        "tip": "core 0 / core 1",
     }
-    seul = summarize(etat(cpu={"link": {"load_permille": [1000, "x"], "peak_permille": [True, 0]}}), NOW)
-    assert faits(seul)["CPU load, core 0 / 1"]["value"] == "link – mean, – busiest second"
-    assert faits(summarize(etat(cpu={}), NOW))["CPU load, core 0 / 1"]["value"] == "–"
-    assert "CPU load, core 0 / 1" not in faits(summarize(etat(), NOW))
-    assert "CPU load, core 0 / 1" not in faits(summarize(etat(cpu="x"), NOW))
+    assert charge["CPU capture, peak"]["value"] == "46 / 9 %" and "busiest second" in charge["CPU capture, peak"]["tip"]
+    assert charge["CPU link, mean"]["value"] == "40 / 5 %" and charge["CPU link, peak"]["value"] == "90 / 12 %"
+    seul = faits(summarize(etat(cpu={"link": {"load_permille": [1000, "x"], "peak_permille": [True, 0]}}), NOW))
+    assert seul["CPU link, mean"]["value"] == seul["CPU link, peak"]["value"] == "–" and "CPU capture, mean" not in seul
+    for sans in ({}, "x", None):
+        assert not any(k.startswith("CPU") for k in faits(summarize(etat(cpu=sans), NOW)))
 
 
 def test_jamais_de_contact():
@@ -99,31 +98,44 @@ def test_tout_est_envoye():
     )
     assert (resume["state"], resume["label"], resume["age"]) == ("ok", "Board: all sent", "12 min ago")
     valeurs = {k: f["value"] for k, f in faits(resume).items()}
-    assert valeurs["Archive"] == "SD card, 29.7 GB" and valeurs["Waiting for the NAS"] == "0.0 MB"
-    assert valeurs["Wi-Fi signal"] == "-41 dBm" and valeurs["Uploads since start"] == "2 ok, 0 failed"
-    assert valeurs["Captures since start"] == "3" and valeurs["Frames received"] == "120000"
-    assert valeurs["Poll list"] == "2026-11-11.1 (from the NAS)" and valeurs["Poll answers"] == "38 of 40, 2 timeouts"
-    assert valeurs["Firmware"] == "auto-20-wican" and valeurs["Last error"] == "none"
+    assert valeurs["Storage"] == "SD card" and valeurs["Card size"] == "29.7 GB"
+    assert valeurs["Waiting for the NAS"] == "0.0 MB" and valeurs["Wi-Fi signal"] == "-41 dBm"
+    assert valeurs["Uploads"] == "2" and valeurs["Uploads failed"] == "0"
+    assert valeurs["Captures"] == "3" and valeurs["Frames"] == "120,000"
+    assert valeurs["Poll list"] == "2026-11-11.1 (NAS)" and valeurs["Poll answers"] == "38 / 40"
+    assert valeurs["Poll timeouts"] == "2" and "Polls paused" not in valeurs and "Polls not sent" not in valeurs
+    assert valeurs["Version"] == "auto-20-wican" and valeurs["Last error"] == "none"
     assert not any(f.get("alert") for f in resume["facts"])
     # what only happens on a fault: requests that had answered put on pause, requests the CAN driver refused
-    fautes = summarize(etat(poll={"requests": 40, "answers": 30, "timeouts": 10, "unsent": 4, "pauses": 6}), NOW)
-    assert faits(fautes)["Poll answers"]["value"] == "30 of 40, 10 timeouts, 6 paused, 4 not sent"
+    fautes = faits(summarize(etat(poll={"requests": 40, "answers": 30, "timeouts": 10, "unsent": 4, "pauses": 6}), NOW))
+    assert (fautes["Polls paused"]["value"], fautes["Polls not sent"]["value"]) == ("6", "4")
+
+
+def test_lignes_rangees_par_section_dans_l_ordre_d_affichage():
+    """Each line names its section; a section's lines follow each other, sections in the order of the details."""
+    resume = summarize(
+        etat(archive=archive(), phase="idle", heap={"internal_free": 1024, "internal_min": 0}, ota={"last": "current"}),
+        NOW,
+    )
+    groupes = [f["group"] for f in resume["facts"]]
+    assert list(dict.fromkeys(groupes)) == ["Link", "Archive", "Bus", "Board", "Firmware"]
+    assert groupes == sorted(groupes, key=["Link", "Archive", "Bus", "Board", "Firmware"].index)
 
 
 def test_liste_d_interrogation_de_secours():
     resume = summarize(etat(defs="2026-11-11.1", plan={"source": "firmware"}), NOW)
-    assert faits(resume)["Poll list"]["value"] == "2026-11-11.1 (from the firmware)"
+    assert faits(resume)["Poll list"] == {"group": "Firmware", "label": "Poll list", "value": "2026-11-11.1 (firmware)"}
     assert faits(summarize(etat(), NOW))["Poll list"]["value"] == "–"
 
 
 def test_reglages_du_nas():
     def valeur(config):
-        return faits(summarize(etat(config=config), NOW)).get("Board settings", {}).get("value")
+        return faits(summarize(etat(config=config), NOW)).get("Settings", {}).get("value")
 
     assert valeur({"applied": "", "stored": ""}) == "provisioning only"
     assert valeur({"applied": "", "stored": "aaaa"}) == "provisioning only, aaaa at next restart"
-    assert valeur({"applied": "aaaa", "stored": "aaaa"}) == "from the NAS (aaaa)"
-    assert valeur({"applied": "aaaa", "stored": "bbbb"}) == "from the NAS (aaaa), bbbb at next restart"
+    assert valeur({"applied": "aaaa", "stored": "aaaa"}) == "aaaa (NAS)"
+    assert valeur({"applied": "aaaa", "stored": "bbbb"}) == "aaaa (NAS), bbbb at next restart"
     assert valeur(None) is None  # older firmware: no line
 
 
@@ -150,8 +162,8 @@ def test_envoi_coupe_ne_reste_pas_affiche_en_cours():
 @pytest.mark.parametrize(
     ("champs", "texte", "libelle"),
     [
-        ({"archive": archive(write_errors=2)}, "archive write errors", "Archive write errors"),
-        ({"archive": archive(overwritten=2)}, "unsent data overwritten", "Sectors overwritten unsent"),
+        ({"archive": archive(write_errors=2)}, "archive write errors", "Write errors"),
+        ({"archive": archive(overwritten=2)}, "unsent data overwritten", "Overwritten before upload"),
         ({"archive_lost": 2}, "records lost", "Records lost"),
         ({"bus_off": 2}, "CAN bus-off", "Bus-off events"),
         ({"rx_dropped": 2}, "frames dropped", "Dropped frames"),
@@ -173,29 +185,35 @@ def test_ancienne_erreur_sans_consequence_n_alerte_pas():
 
 
 def test_archive_en_memoire_interne():
-    resume = summarize(etat(archive=archive(store="flash", sd="absent", card_mb=0)), NOW)
-    assert faits(resume)["Archive"] == {"label": "Archive", "value": "internal flash (SD card absent)", "alert": False}
+    resume = faits(summarize(etat(archive=archive(store="flash", sd="absent", card_mb=0)), NOW))
+    assert resume["Storage"] == {
+        "group": "Archive",
+        "label": "Storage",
+        "value": "internal flash (SD card absent)",
+        "alert": False,
+    }
+    assert "Card size" not in resume
     sans_lecteur = summarize(etat(archive=archive(store="flash", sd="none")), NOW)
-    assert faits(sans_lecteur)["Archive"]["value"] == "internal flash"
+    assert faits(sans_lecteur)["Storage"]["value"] == "internal flash"
 
 
 def test_archive_en_panne_ou_pas_encore_prete():
     panne = summarize(etat(archive=archive(state="failed", store="none", sd="failed", write_errors=3)), NOW)
     assert (panne["state"], panne["label"]) == ("alert", "Board: archive failed")
-    assert faits(panne)["Archive"] == {"label": "Archive", "value": "none (SD card failed), failed", "alert": True}
+    assert faits(panne)["Storage"]["value"] == "none (SD card failed), failed" and faits(panne)["Storage"]["alert"]
     demarrage = summarize(etat(archive={"state": "starting", "store": "none", "sd": "idle"}), NOW)
-    assert demarrage["state"] == "ok" and faits(demarrage)["Archive"]["value"] == "none (SD card idle), starting"
+    assert demarrage["state"] == "ok" and faits(demarrage)["Storage"]["value"] == "none (SD card idle), starting"
     inconnue = summarize(etat(archive={"store": "tape"}), NOW)
-    assert faits(inconnue)["Archive"]["value"] == "tape"
-    assert "Archive" not in faits(summarize(etat(archive="x"), NOW))
+    assert faits(inconnue)["Storage"]["value"] == "tape"
+    assert "Storage" not in faits(summarize(etat(archive="x"), NOW))
 
 
 @pytest.mark.parametrize(
     ("champs", "valeur", "panne"),
     [
-        ({"reset": "sleep"}, "woke from sleep (battery voltage)", False),
-        ({"reset": "sleep_bus"}, "woke from sleep (CAN bus activity)", False),
-        ({"reset": "sleep_scheduled"}, "woke from sleep (scheduled, every 6 h)", False),
+        ({"reset": "sleep"}, "wake-up, battery voltage", False),
+        ({"reset": "sleep_bus"}, "wake-up, CAN bus", False),
+        ({"reset": "sleep_scheduled"}, "wake-up, scheduled", False),
         ({"reset": "poweron"}, "power on", False),
         ({"reset": "settings"}, "restart to apply the NAS settings", False),
         ({"reset": "host_left"}, "restart after the computer left the bridge", False),
@@ -218,7 +236,11 @@ TRIPSLEEP = Path(__file__).resolve().parents[2] / "firmware/components/tripcore/
 
 
 def reveil(now=NOW, **champs):
-    return faits(summarize(etat(**champs), now)).get("Next scheduled wake-up")
+    return faits(summarize(etat(**champs), now)).get("Next wake-up")
+
+
+def sans_contact(now=NOW, **champs):
+    return faits(summarize(etat(**champs), now)).get("Wake-ups without contact")
 
 
 def test_constantes_de_la_veille_suivent_le_firmware():
@@ -237,16 +259,19 @@ def test_constantes_de_la_veille_suivent_le_firmware():
 def test_reveil_apres_un_reveil_programme():
     fait = reveil(phase="scheduled", sleep={"wake_mv": 12600})
     assert fait == {
-        "label": "Next scheduled wake-up",
-        "value": "around {at} (in 6 h 00 min), then every 6 h",
+        "group": "Link",
+        "label": "Next wake-up",
+        "value": "{at} (in 6 h 00 min)",
         "times": {"at": NOW + SIX_H},
+        "tip": "then every 6 h",
     }
-    assert reveil(NOW + SIX_H - 420, phase="scheduled")["value"].startswith("around {at} (in 7 min)")
+    assert reveil(NOW + SIX_H - 420, phase="scheduled")["value"] == "{at} (in 7 min)"
+    assert sans_contact(phase="scheduled") is None
 
 
 def test_reveil_apres_un_trajet():
     fait = reveil(NOW + 3600, phase="idle", sleep={"wake_mv": 11900})
-    assert fait["value"] == "between {at} and {until} (in 5 h 00 min), then every 6 h"
+    assert fait["value"] == "{at} – {until} (in 5 h 00 min)"
     assert fait["times"] == {"at": NOW + SIX_H, "until": NOW + SIX_H + 300}
 
 
@@ -258,46 +283,54 @@ def test_reveil_avec_des_donnees_en_attente():
 
 def test_reveil_attendu_sans_contact():
     pendant = reveil(NOW + SIX_H + 300, phase="scheduled")
-    assert pendant["value"].startswith("around {at} (due now)")
+    assert pendant["value"] == "{at} (due now)" and sans_contact(NOW + SIX_H + 300, phase="scheduled") is None
     un = reveil(NOW + SIX_H + 601, phase="scheduled")
     assert un["times"] == {"at": NOW + 2 * SIX_H, "until": NOW + 2 * SIX_H + 300}
-    assert un["value"] == (
-        "between {at} and {until} (in 5 h 49 min), then every 6 h; 1 expected wake-up without contact "
-        "(a trip, a known Wi-Fi out of reach, battery below 12.2 V or the battery guard)"
-    )
+    assert un["value"] == "{at} – {until} (in 5 h 49 min)"
+    assert sans_contact(NOW + SIX_H + 601, phase="scheduled") == {
+        "group": "Link",
+        "label": "Wake-ups without contact",
+        "value": "1",
+        "tip": "a trip, a known Wi-Fi out of reach, battery below 12.2 V or the battery guard",
+    }
     limite = reveil(NOW + 2 * SIX_H + 900, phase="idle")  # the second one may still come until + 20 min
     assert limite["times"] == {"at": NOW + 2 * SIX_H, "until": NOW + 2 * SIX_H + 600}
-    assert limite["value"].startswith("between {at} and {until} (due now)")
+    assert limite["value"] == "{at} – {until} (due now)"
     deux = reveil(NOW + 2 * SIX_H + 1500, phase="idle")
     assert deux["times"] == {"at": NOW + 3 * SIX_H, "until": NOW + 3 * SIX_H + 900}
-    assert "; 2 expected wake-ups without contact" in deux["value"]
+    assert sans_contact(NOW + 2 * SIX_H + 1500, phase="idle")["value"] == "2"
 
 
 def test_reveil_batterie_basse():
-    assert reveil(phase="scheduled", sleep={"wake_mv": 12300})["value"].endswith(
-        "; battery at 12.3 V, none below 12.2 V"
-    )
-    assert "battery" not in reveil(phase="scheduled", sleep={"wake_mv": 12400})["value"]
-    assert "battery" not in reveil(phase="scheduled", sleep={"wake_mv": "x"})["value"]
+    def batterie(mv):
+        return faits(summarize(etat(phase="scheduled", sleep={"wake_mv": mv}), NOW)).get("Battery at wake-up")
+
+    assert batterie(12300) == {
+        "group": "Link",
+        "label": "Battery at wake-up",
+        "value": "12.3 V",
+        "tip": "no scheduled wake-up below 12.2 V",
+    }
+    assert batterie(12400) is None and batterie("x") is None
 
 
 @pytest.mark.parametrize(
     ("phase", "valeur"),
     [
-        ("capture", "6 h after the bus falls silent for 5 min"),
-        ("bridge", "none while a computer is on the USB"),
-        ("updating", "after the restart on the update"),
+        ("capture", "6 h after the trip"),
+        ("bridge", "none, computer on the USB"),
+        ("updating", "after the update restart"),
     ],
 )
 def test_pas_de_reveil_a_compter(phase, valeur):
-    assert reveil(phase=phase) == {"label": "Next scheduled wake-up", "value": valeur}
+    assert reveil(phase=phase) == {"group": "Link", "label": "Next wake-up", "value": valeur}
 
 
 def test_pas_de_reveil_sans_phase_ni_date():
     assert reveil() is None
     assert reveil(phase="") is None
-    assert faits(summarize({"phase": "idle"}, NOW)).get("Next scheduled wake-up") is None
-    assert faits(summarize({"phase": "idle", "received": "hier"}, NOW)).get("Next scheduled wake-up") is None
+    assert faits(summarize({"phase": "idle"}, NOW)).get("Next wake-up") is None
+    assert faits(summarize({"phase": "idle", "received": "hier"}, NOW)).get("Next wake-up") is None
 
 
 def test_delai_en_mots():
@@ -339,18 +372,18 @@ def test_pile_d_appels_du_plantage():
     ],
 )
 def test_mise_a_jour_du_firmware(ota, valeur, alerte):
-    fait = faits(summarize(etat(ota=ota), NOW))["Firmware update"]
+    fait = faits(summarize(etat(ota=ota), NOW))["Update"]
     assert (fait["value"], fait["alert"]) == (valeur, alerte)
 
 
 def test_firmware_sans_mise_a_jour_a_distance():
-    assert "Firmware update" not in faits(summarize(etat(), NOW))
+    assert "Update" not in faits(summarize(etat(), NOW))
 
 
 def test_champs_absents_ou_faux():
     resume = summarize({"archive": {"unsent": "x"}, "rssi": "y", "captures": True, "received": 12}, NOW)
     assert resume["state"] == "ok" and resume["age"] == "unknown"
-    assert faits(resume)["Wi-Fi signal"]["value"] == "–" and faits(resume)["Captures since start"]["value"] == "0"
+    assert faits(resume)["Wi-Fi signal"]["value"] == "–" and faits(resume)["Captures"]["value"] == "0"
 
 
 @pytest.mark.parametrize(
@@ -620,6 +653,7 @@ def test_un_etat_inconnu_ne_change_pas_le_resume():
 
 
 def test_phase_of_the_state_machine_shown_when_sent():
-    assert faits(summarize(etat(phase="scheduled"), NOW))["Phase"] == {"label": "Phase", "value": "scheduled"}
+    phase = faits(summarize(etat(phase="scheduled"), NOW))["Phase"]
+    assert phase == {"group": "Bus", "label": "Phase", "value": "scheduled"}
     assert "Phase" not in faits(summarize(etat(), NOW))  # a status without phase
     assert "Phase" not in faits(summarize(etat(phase=3), NOW))
