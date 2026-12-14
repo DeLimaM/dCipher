@@ -78,3 +78,29 @@ def test_scheduled_wake_held_back_by_the_battery_is_reported(sim_trip, tmp_path)
     woken = lines[1]
     assert woken["woke"] == "scheduled" and woken["held"] and woken["min_mv"] == 12100 and woken["wake_mv"] == 12600
     assert woken["naps"] > SCHEDULED_S // 2  # asleep past the 6 h mark
+
+
+RING = 24  # TW_RING
+
+
+def test_more_boots_away_than_the_ring_holds(sim_trip, tmp_path):
+    """26 trips away from home, then back: the last RING records reach the NAS over several statuses, the older ones
+    are counted as dropped, and the NAS keeps what it had of them."""
+    away = 26
+    starts = [AWAY_FROM_S + 1200 * (k + 1) for k in range(away)]
+    back = starts[-1] + 1200
+    frames = [*FRAMES, *(f for s in starts for f in later_trip(s)), *later_trip(back)]
+    around = [Wifi(*HOME, to_s=AWAY_FROM_S), Wifi(*HOME, from_s=back + 30)]
+    with local_nas(tmp_path / "nas") as nas:
+        result = run_net(
+            sim_trip, tmp_path / "board", frames, nas, around=around, options=run_end(back + 1800), max_boots=away + 4
+        )
+        lines = wakes(nas)
+    total = 1 + away + 1
+    assert len(result.boots) == total
+    kept = list(range(total - RING + 1, total + 1))
+    assert [w["seq"] for w in lines] == [1, *kept]  # the first boot's record came while it was awake, at home
+    assert lines[0]["slept"] == "awake"  # its complete version was overwritten before any contact
+    assert all(w["net"] == "no_network" and w["captures"] >= 1 for w in lines[1:-1])
+    dropped = total - RING  # overwritten before the NAS stored their final version: the first boot's included
+    assert result.device is not None and result.device["wakes_dropped"] == dropped

@@ -83,10 +83,12 @@ def simulate(
     *,
     sd: bool = True,
     per_boot: BootOptions | None = None,
+    max_boots: int = MAX_BOOTS,
 ) -> list[str]:
     """One run in `work`: the bus replayed, the flash, the card and the board's state as files there. The program is
     started again after each restart or power cut, as the board boots again, until it sleeps with nothing left to wake
-    it. `per_boot(n)`: options added to boot n (from 0). The output lines of every boot, in order."""
+    it, `max_boots` times at most. `per_boot(n)`: options added to boot n (from 0). The output lines of every boot, in
+    order."""
     work.mkdir(parents=True, exist_ok=True)
     write_replay(work / "replay.bin", frames)
     command = [str(sim), "--replay", str(work / "replay.bin"), "--flash", str(work / "flash.img")]
@@ -94,14 +96,14 @@ def simulate(
     if sd:
         command += ["--sd", str(work / "sd.img"), "--sd-mb", "64"]
     lines: list[str] = []
-    for boot in range(MAX_BOOTS):
+    for boot in range(max_boots):
         extra = list(per_boot(boot)) if per_boot is not None else []
         done = subprocess.run(command + extra, capture_output=True, text=True, timeout=TIMEOUT_S, check=False)
         lines += done.stdout.splitlines()
         if done.returncode == 0:
             return lines
         assert done.returncode in (EXIT_RESTART, EXIT_POWER_CUT), done.stderr
-    raise AssertionError(f"still booting after {MAX_BOOTS} boots")
+    raise AssertionError(f"still booting after {max_boots} boots")
 
 
 def counters_of(line: str) -> dict[str, str]:
@@ -274,6 +276,7 @@ def run_net(
     rate: int | None = None,
     options: Sequence[str] = (),
     per_boot: BootOptions | None = None,
+    max_boots: int = MAX_BOOTS,
 ) -> NetRun:
     """A run whose board is provisioned with the `known` networks and uploads to `nas` through the networks `around`
     it. `nas_down`: windows (s of world time) where the NAS refuses connections; `cut`: (nth archive upload, body bytes
@@ -290,7 +293,7 @@ def run_net(
         options += ["--cut", f"{cut[0]}:{cut[1]}"]
     if rate is not None:
         options += ["--rate", str(rate)]
-    lines = simulate(sim, work, frames, options, per_boot=per_boot)
+    lines = simulate(sim, work, frames, options, per_boot=per_boot, max_boots=max_boots)
     nas.server.cutting.settle(nas.clock.time() + SETTLE_SECONDS + 1)  # the captures went silent: published
     nas.server.cutting.join()
     files = [p.read_bytes() for p in bins(nas.store)]
