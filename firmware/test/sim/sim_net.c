@@ -597,8 +597,6 @@ struct esp_http_client {
     esp_http_client_method_t method;
     char headers[MAX_HEADERS][160];
     size_t nheaders;
-    const char *post;
-    int post_len;
     int fd;
     bool archive;  /* PUT /api/archive */
     uint32_t nth;  /* its rank among the archive uploads */
@@ -642,13 +640,6 @@ esp_err_t esp_http_client_set_timeout_ms(esp_http_client_handle_t c, int timeout
 {
     (void)c;
     (void)timeout_ms;
-    return ESP_OK;
-}
-
-esp_err_t esp_http_client_set_post_field(esp_http_client_handle_t c, const char *data, int len)
-{
-    c->post = data;
-    c->post_len = len;
     return ESP_OK;
 }
 
@@ -810,21 +801,6 @@ int esp_http_client_read(esp_http_client_handle_t c, char *buffer, int len)
     memcpy(buffer, c->body + c->body_pos, n);
     c->body_pos += n;
     return (int)n;
-}
-
-esp_err_t esp_http_client_perform(esp_http_client_handle_t c)
-{
-    int len = c->post != NULL ? c->post_len : 0;
-    if (esp_http_client_open(c, len) != ESP_OK) {
-        return ESP_FAIL;
-    }
-    if (len > 0 && esp_http_client_write(c, c->post, len) != len) {
-        drop_socket(c);
-        return ESP_FAIL;
-    }
-    esp_err_t err = esp_http_client_fetch_headers(c) >= 0 ? ESP_OK : ESP_FAIL;
-    drop_socket(c);
-    return err;
 }
 
 esp_err_t esp_http_client_close(esp_http_client_handle_t c)

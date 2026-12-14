@@ -15,3 +15,5 @@ void reset_info_mark_update(void);
 const char *reset_info_settings_etag(void);
 /* JSON fields `,"reset":…[,"crash":{…}]` (tn_reset_json); 0 if `size` is not enough. */
 size_t reset_info_json(char *out, size_t size);
+/* Name of the reason for the current boot, as in the status (`reset`). */
+const char *reset_info_name(void);

@@ -39,6 +39,9 @@
 typedef enum { TS_NORMAL, TS_QUIET, TS_SLEEPING, TS_WAKE_PENDING } ts_state_t;
 typedef enum { TS_NONE, TS_ENTER_SLEEP, TS_WAKE, TS_WAKE_SCHEDULED } ts_action_t;
 
+/* Why the board went to sleep (tripwake.h); TS_WHY_AWAKE before it does. */
+typedef enum { TS_WHY_AWAKE, TS_WHY_SILENCE, TS_WHY_DONE, TS_WHY_GUARD, TS_WHY_FORCED, TS_WHY_COUNT } ts_why_t;
+
 typedef enum { TS_CHIP_KEEP, TS_CHIP_RETRY, TS_CHIP_GIVE_UP } ts_chip_action_t;
 
 typedef struct {
@@ -51,6 +54,8 @@ typedef struct {
     bool hold;
     bool guard;   /* this sleep comes from the battery guard */
     bool armed;   /* voltage wake-up allowed: seen below TS_WAKE_MV during this sleep */
+    bool held;    /* this sleep: the scheduled wake-up was due, held back by a battery below TS_SCHEDULED_MIN_MV */
+    ts_why_t why; /* why this sleep started */
 } ts_t;
 
 /* Monitoring of the OBD chip during sleep; zero at the start. */
@@ -60,9 +65,9 @@ typedef struct {
 } ts_chip_t;
 
 void ts_init(ts_t *s);
-/* Sleep starts now (TS_SLEEPING): `guard` if the battery guard decided it; the voltage wake-up is armed if the battery is
- * already below TS_WAKE_MV. */
-void ts_enter_sleep(ts_t *s, uint32_t battery_mv, bool guard, uint64_t now_ms);
+/* Sleep starts now (TS_SLEEPING), for `why` (TS_WHY_GUARD: the battery guard decided it); the voltage wake-up is armed
+ * if the battery is already below TS_WAKE_MV. */
+void ts_enter_sleep(ts_t *s, uint32_t battery_mv, ts_why_t why, uint64_t now_ms);
 /* One reading asleep, on each nap: TS_WAKE as long as the voltage holds after its confirmation, TS_WAKE_SCHEDULED once
  * TS_SCHEDULED_MS have passed asleep with the battery at TS_SCHEDULED_MIN_MV or above, not after the battery guard
  * (the caller restarts); TS_NONE otherwise, and in an awake state. */

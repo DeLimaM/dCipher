@@ -101,9 +101,9 @@ bool tst_hold_between(uint32_t unsent, bool reached)
     return unsent > 0 && reached;
 }
 
-static ts_action_t enter_sleep(tst_t *m, uint32_t battery_mv, bool guard, uint64_t now_ms)
+static ts_action_t enter_sleep(tst_t *m, uint32_t battery_mv, ts_why_t why, uint64_t now_ms)
 {
-    ts_enter_sleep(&m->sleep, battery_mv, guard, now_ms);
+    ts_enter_sleep(&m->sleep, battery_mv, why, now_ms);
     return TS_ENTER_SLEEP;
 }
 
@@ -117,7 +117,7 @@ static ts_action_t awake_step(tst_t *m, const tst_inputs_t *in, uint64_t now_ms)
         m->scheduled = false; /* the car woke up meanwhile: an ordinary wake-up from now on */
     }
     if (forced) {
-        return enter_sleep(m, in->battery_mv, false, now_ms);
+        return enter_sleep(m, in->battery_mv, TS_WHY_FORCED, now_ms);
     }
     if (in->battery_mv >= TS_GUARD_MV) {
         s->low = false;
@@ -125,7 +125,7 @@ static ts_action_t awake_step(tst_t *m, const tst_inputs_t *in, uint64_t now_ms)
         s->low = true;
         s->low_since_ms = now_ms;
     } else if (now_ms - s->low_since_ms >= TS_SLEEP_DELAY_MS) {
-        return enter_sleep(m, in->battery_mv, true, now_ms); /* host or not: the battery first */
+        return enter_sleep(m, in->battery_mv, TS_WHY_GUARD, now_ms); /* host or not: the battery first */
     }
     if (in->host) {
         s->state = TS_NORMAL; /* a host on the USB: the bus delay starts over when it leaves */
@@ -136,7 +136,7 @@ static ts_action_t awake_step(tst_t *m, const tst_inputs_t *in, uint64_t now_ms)
         return TS_NONE;
     }
     if (m->scheduled && in->net_done && !in->hold) {
-        return enter_sleep(m, in->battery_mv, false, now_ms); /* nothing left to do on this wake-up */
+        return enter_sleep(m, in->battery_mv, TS_WHY_DONE, now_ms); /* nothing left to do on this wake-up */
     }
     if (s->state == TS_NORMAL) {
         s->state = TS_QUIET;
@@ -145,7 +145,7 @@ static ts_action_t awake_step(tst_t *m, const tst_inputs_t *in, uint64_t now_ms)
     }
     uint64_t quiet_ms = now_ms - s->since_ms;
     if (quiet_ms >= TS_SLEEP_DELAY_MS && !(in->hold && quiet_ms < (uint64_t)TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS)) {
-        return enter_sleep(m, in->battery_mv, false, now_ms);
+        return enter_sleep(m, in->battery_mv, TS_WHY_SILENCE, now_ms);
     }
     return TS_NONE;
 }

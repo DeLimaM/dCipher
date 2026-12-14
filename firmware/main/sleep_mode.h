@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 #include "tripnet.h"
+#include "tripwake.h"
 
 /* Before sleep, the current mode tidies up (recorder: capture written to the archive, CAN closed, Wi-Fi off;
  * bridge: tasks stopped, CAN closed). Called once, from the sleep task. */
@@ -27,6 +28,9 @@ void sleep_mode_hold(bool hold);
 void sleep_mode_net_done(bool done);
 /* XV: "XV <mV> <state>" then the report of the previous sleep, kept in RTC memory across the restart. */
 size_t sleep_mode_report(char *out, size_t size);
+/* The sleep this boot comes out of, in a wake-up record (reason, naps, voltages, scheduled wake-up held back);
+ * nothing set if there is none. Same answer before and after sleep_mode_start. */
+void sleep_mode_fill_wake(tw_record_t *r);
 /* What ended the sleep this boot comes out of (TN_WAKE_NONE: not a wake-up); same answer before and after
  * sleep_mode_start. */
 tn_wake_t sleep_mode_wake(void);

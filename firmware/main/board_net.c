@@ -200,13 +200,19 @@ int board_http_put(board_http_t *h, const void *body, size_t len, char *reply, s
     return status;
 }
 
-int board_http_post(board_http_t *h, const char *content_type, const char *body, size_t len)
+int board_http_post(board_http_t *h, const char *content_type, const char *body, size_t len, char *reply, size_t size)
 {
     esp_http_client_handle_t c = client(h);
     esp_http_client_set_header(c, "Content-Type", content_type);
-    esp_http_client_set_post_field(c, body, (int)len);
-    int status = esp_http_client_perform(c) == ESP_OK ? esp_http_client_get_status_code(c) : BOARD_HTTP_NOT_REACHED;
-    esp_http_client_cleanup(c);
+    int status = BOARD_HTTP_NOT_REACHED;
+    reply[0] = '\0';
+    if (esp_http_client_open(c, (int)len) == ESP_OK && esp_http_client_write(c, body, (int)len) == (int)len &&
+        esp_http_client_fetch_headers(c) >= 0) {
+        status = esp_http_client_get_status_code(c);
+        int got = esp_http_client_read(c, reply, (int)size - 1);
+        reply[got > 0 ? got : 0] = '\0';
+    }
+    end(h);
     return status;
 }
 

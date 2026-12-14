@@ -47,6 +47,7 @@ BUILT = {
     "reset_info.c",
     "sleep_mode.c",
     "usb_service.c",
+    "wake_log.c",
 }
 
 
