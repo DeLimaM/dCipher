@@ -64,9 +64,9 @@ received by the NAS, or a recording cut off before its end, shows the **incomple
   window and the change over it in the corner (odometer, tank, oil change, trip, soot); `cloud` for noisy signals,
   samples as dots and their median (instant consumption, A/C pressure). Fuel flow and instant consumption come
   first from the broadcast 66A counter (`CounterFlow`): its rate over 2 s, dated at the middle of the window, and that
-  rate over the mean speed of the same window, none below 5 km/h. The injected quantity comes from the same rate over
-  the mean engine speed of the window (rpm / 30 injections a second, diesel at 0.83 kg/L), none below 300 rpm; the
-  polled quantities only for trips without the counter. The MediaNav board computes the flow and the consumption live (`Flow` in `core/livetable.py`). Warning, critical and low thresholds of the
+  rate over the mean speed of the same window, none below 5 km/h; the polled quantities only for trips without the
+  counter. The injected quantity is the ECU's reading where a trip polled it, otherwise the same counter rate over the
+  mean engine speed of the window (rpm / 30 injections a second, diesel at 0.83 kg/L), none below 300 rpm. The MediaNav board computes the flow and the consumption live (`Flow` in `core/livetable.py`). Warning, critical and low thresholds of the
   catalogue show as hatched zones. The same forms apply to a Dashboard track holding a single measurement. The page scrolls inside the view. Last, the **States**
   section, one text chip per state (gear, pedal switches, lights, doors, A/C...), led by a large icon over both lines:
   the Sandero 2 cluster telltale when there is one (lights, indicators, (!) handbrake, ABS, seatbelt, low fuel,

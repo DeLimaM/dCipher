@@ -62,13 +62,10 @@ def test_charge_du_processeur():
         "link": {"seconds": 60, "load_permille": [400, 50], "peak_permille": [905, 120]},
     }
     charge = faits(summarize(etat(cpu=cpu), NOW))
-    assert charge["CPU capture, mean"] == {
-        "group": "Board",
-        "label": "CPU capture, mean",
-        "value": "12 / 3 %",
-        "tip": "core 0 / core 1",
-    }
-    assert charge["CPU capture, peak"]["value"] == "46 / 9 %" and "busiest second" in charge["CPU capture, peak"]["tip"]
+    assert charge["CPU capture, mean"] == {"group": "Board", "label": "CPU capture, mean", "value": "12 / 3 %"}
+    assert charge["CPU capture, peak"]["value"] == "46 / 9 %" and "tip" not in charge["CPU capture, peak"]
+    # the explanation once, under the last CPU line
+    assert charge["CPU link, peak"]["tip"] == "CPU: core 0 / core 1; peak: busiest second"
     assert charge["CPU link, mean"]["value"] == "40 / 5 %" and charge["CPU link, peak"]["value"] == "90 / 12 %"
     seul = faits(summarize(etat(cpu={"link": {"load_permille": [1000, "x"], "peak_permille": [True, 0]}}), NOW))
     assert seul["CPU link, mean"]["value"] == seul["CPU link, peak"]["value"] == "–" and "CPU capture, mean" not in seul
@@ -263,7 +260,6 @@ def test_reveil_apres_un_reveil_programme():
         "label": "Next wake-up",
         "value": "{at} (in 6 h 00 min)",
         "times": {"at": NOW + SIX_H},
-        "tip": "then every 6 h",
     }
     assert reveil(NOW + SIX_H - 420, phase="scheduled")["value"] == "{at} (in 7 min)"
     assert sans_contact(phase="scheduled") is None

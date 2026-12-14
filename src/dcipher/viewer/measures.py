@@ -414,7 +414,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "unit": "mg/stroke",
         "digits": 1,
         "range": (0, 45),
-        "sources": [{"s": COUNTER_QTY_SIGNAL}, {"s": "fuel_qty_mg"}],
+        "sources": [{"s": "fuel_qty_mg"}, {"s": COUNTER_QTY_SIGNAL}],
     },
     {
         "id": "coolant",

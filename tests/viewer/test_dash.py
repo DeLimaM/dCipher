@@ -298,8 +298,9 @@ def test_le_regime_trop_ancien_est_oublie():
     assert [sig for sig, _, _ in out] == [RATE_SIGNAL, COUNTER_QTY_SIGNAL]
 
 
-def test_quantite_injectee_du_compteur_d_abord_au_catalogue():
-    assert [src["s"] for src in measures.MEASURE_BY_ID["fuel_qty"]["sources"]] == [COUNTER_QTY_SIGNAL, "fuel_qty_mg"]
+def test_quantite_injectee_du_calculateur_d_abord_puis_du_compteur():
+    """Trips that polled the ECU keep its reading, sample by sample; the others get the counter's."""
+    assert [src["s"] for src in measures.MEASURE_BY_ID["fuel_qty"]["sources"]] == ["fuel_qty_mg", COUNTER_QTY_SIGNAL]
 
 
 def test_series_calculees_d_un_trajet():
@@ -1700,9 +1701,9 @@ def test_formes_des_mesures():
 
 
 def test_pas_de_chronogramme_des_etats_sur_la_page_measures():
-    """Measures ends with its sections: the timeline of the states, unreadable, is gone with its drawing."""
+    """Measures ends with its sections, no timeline of the states below them."""
     web = "".join(p.read_text(encoding="utf-8") for p in webserver.STATIC_DIR.glob("*.[jc]s*"))
-    assert "chrono" not in web.lower() and "Timeline" not in web
+    assert "chrono" not in web.lower() and "timeline" not in web.lower() and "drawTimeLayers" not in web
     assert "...sections));" in (webserver.STATIC_DIR / "dash.js").read_text(encoding="utf-8")
 
 

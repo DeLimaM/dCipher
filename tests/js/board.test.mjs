@@ -29,12 +29,12 @@ const context = vm.createContext({
 for (const name of ["base.js", "board.js"]) vm.runInContext(readFileSync(new URL(name, web), "utf8"), context, { filename: name });
 const run = (expression) => vm.runInContext(expression, context);
 
-test("renderBoardDialog: one titled section per group, name then value, tip as title, alert in red", () => {
+test("renderBoardDialog: one titled section per group, name then value, tip as text under them, alert in red", () => {
   run("boardSummary = " + JSON.stringify({
     state: "ok", label: "Board: all sent", age: "1 h ago",
     facts: [
       { group: "Link", label: "Last contact", value: "1 h ago" },
-      { group: "Link", label: "Next wake-up", value: "{at} (in 6 h 00 min)", times: { at: 0 }, tip: "then every 6 h" },
+      { group: "Link", label: "Next wake-up", value: "{at} (in 6 h 00 min)", times: { at: 0 }, tip: "battery guard" },
       { group: "Archive", label: "Write errors", value: "2", alert: true },
     ],
   }));
@@ -43,11 +43,10 @@ test("renderBoardDialog: one titled section per group, name then value, tip as t
   const sections = body.all("section");
   assert.deepEqual(sections.map((s) => s.all("h3")[0].textContent), ["Link", "Archive"]);
   const [link, archive] = sections.map((s) => s.all("dl")[0]);
-  assert.deepEqual(link.children.map((n) => n.tag), ["dt", "dd", "dt", "dd"]);
+  assert.deepEqual(link.children.map((n) => n.tag), ["dt", "dd", "dt", "dd", "dd"]);
   assert.equal(link.children[0].textContent, "Last contact");
-  assert.equal(link.children[2].attributes.title, "then every 6 h");
-  assert.equal(link.children[0].attributes.title, undefined);
   assert.match(link.children[3].textContent, /^\d{2}:\d{2} \(in 6 h 00 min\)$/);
+  assert.deepEqual([link.children[4].className, link.children[4].textContent], ["board-note", "battery guard"]);
   assert.equal(archive.children[1].className, "alert");
   assert.equal(link.children[1].className, "");
 });

@@ -168,7 +168,7 @@ def _wake_facts(status: dict[str, Any], now: float) -> list[dict[str, Any]]:
     until = at + spread + unseen * SLEEP_DELAY_SECONDS
     when = "{at}" if until == at else "{at} – {until}"
     times = {"at": at} if until == at else {"at": at, "until": until}
-    facts = [_fact(LINK, WAKE_LABEL, f"{when} ({in_text(at - now)})", times=times, tip="then every 6 h")]
+    facts = [_fact(LINK, WAKE_LABEL, f"{when} ({in_text(at - now)})", times=times)]
     if unseen:
         why = f"a trip, a known Wi-Fi out of reach, battery below {SCHEDULED_MIN_MV / 1000:.1f} V or the battery guard"
         facts.append(_fact(LINK, "Wake-ups without contact", str(unseen), tip=why))
@@ -281,14 +281,11 @@ def _cpu_facts(status: dict[str, Any]) -> list[dict[str, Any]]:
     for phase in ("capture", "link"):
         if block := _block(cpu, phase):
             facts += [
-                _fact(BOARD, f"CPU {phase}, mean", _percent_pair(block.get("load_permille")), tip="core 0 / core 1"),
-                _fact(
-                    BOARD,
-                    f"CPU {phase}, peak",
-                    _percent_pair(block.get("peak_permille")),
-                    tip="busiest second, core 0 / core 1",
-                ),
+                _fact(BOARD, f"CPU {phase}, mean", _percent_pair(block.get("load_permille"))),
+                _fact(BOARD, f"CPU {phase}, peak", _percent_pair(block.get("peak_permille"))),
             ]
+    if facts:
+        facts[-1]["tip"] = "CPU: core 0 / core 1; peak: busiest second"
     return facts
 
 

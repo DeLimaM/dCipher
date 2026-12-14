@@ -5,14 +5,16 @@
 const BOARD_POLL_MS = 10000;
 let boardSummary = null;
 
-/* One section per group of facts, in the order the server gives them: name, then value. */
+/* One section per group of facts, in the order the server gives them: name, then value, then the tip under them
+   (shown as text: a phone has no hover). */
 function boardSections() {
   const sections = new Map();
   for (const fact of boardSummary.facts) {
     if (!sections.has(fact.group)) sections.set(fact.group, el("dl", { class: "board-facts" }));
     sections.get(fact.group).append(
-      el("dt", { text: fact.label, title: fact.tip }),
-      el("dd", { text: factText(fact), ...(fact.alert ? { class: "alert" } : {}) }));
+      el("dt", { text: fact.label }),
+      el("dd", { text: factText(fact), ...(fact.alert ? { class: "alert" } : {}) }),
+      ...(fact.tip ? [el("dd", { class: "board-note", text: fact.tip })] : []));
   }
   return el("div", { class: "board-sections" },
     ...[...sections].map(([group, facts]) => el("section", {}, el("h3", { text: group }), facts)));
