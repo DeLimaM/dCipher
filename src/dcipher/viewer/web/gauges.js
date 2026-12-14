@@ -201,5 +201,5 @@ function drawGgCloud(canvas) {
 const DRAW = {
   strip: drawStrip, card: drawStrip, g: drawG, mini: drawOverview, heat: drawHeat,
   dial: drawDial, boost: drawBoost, coolant: drawCoolant, battery: drawBattery, fuel: drawFuel,
-  bipolar: drawBipolar, chrono: drawChrono, ggc: drawGgCloud,
+  bipolar: drawBipolar, ggc: drawGgCloud,
 };

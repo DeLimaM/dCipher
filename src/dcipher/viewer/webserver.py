@@ -56,6 +56,7 @@ STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     **{f"/{name}.js": (f"{name}.js", "text/javascript; charset=utf-8") for name in SCRIPTS},
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/logo.svg": ("logo.svg", "image/svg+xml"),
     **{f"/{name}.woff2": (f"{name}.woff2", "font/woff2") for name in FONTS},
 }
 

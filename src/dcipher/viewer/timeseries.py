@@ -12,6 +12,8 @@ from typing import Any
 from .measures import (
     COUNTER_L100_SIGNAL,
     COUNTER_LH_PER_CPS,
+    COUNTER_MG_PER_STROKE,
+    COUNTER_QTY_SIGNAL,
     MEASURE_BY_ID,
     MEASURES,
     RATE_SIGNAL,
@@ -120,39 +122,49 @@ class CounterRate:
 
 
 class CounterFlow:
-    """Fuel counter and vehicle speed, read in time order, into the counter rate and the consumption it gives.
+    """Fuel counter, vehicle speed and engine speed, read in time order, into the counter rate and what it gives.
 
-    The consumption is the rate over the mean speed of the same window, left out below MIN_KMH: standing still,
-    litres per 100 km mean nothing.
+    Over the window of each rate point: the consumption is the rate over the mean speed, left out below MIN_KMH
+    (standing still, litres per 100 km mean nothing); the injected quantity is the rate over the mean engine speed,
+    left out below MIN_RPM (engine stopped, no injection to share it out).
     """
 
     MIN_KMH = 5.0
-    SPEEDS_KEPT_S = 30.0
+    MIN_RPM = 300.0
+    KEPT_S = 30.0
+    INPUTS = ("fuel_counter", "speed_can", "rpm_can")
 
     def __init__(self) -> None:
         self._rate = CounterRate()
         self._speeds: deque[tuple[float, float]] = deque()
+        self._rpms: deque[tuple[float, float]] = deque()
 
     def feed(self, ts: float, name: str, value: float) -> list[tuple[str, float, float]]:
         """Computed points (signal, time, value) completed by one sample of any signal."""
-        if name == "speed_can":
-            self._speeds.append((ts, value))
-            while ts - self._speeds[0][0] > self.SPEEDS_KEPT_S:
-                self._speeds.popleft()
+        if name in ("speed_can", "rpm_can"):
+            kept = self._speeds if name == "speed_can" else self._rpms
+            kept.append((ts, value))
+            while ts - kept[0][0] > self.KEPT_S:
+                kept.popleft()
             return []
         if name != "fuel_counter":
             return []
         out: list[tuple[str, float, float]] = []
         for t, cps in self._rate.feed(ts, value):
             out.append((RATE_SIGNAL, t, cps))
-            speed = self._mean_speed(t - CounterRate.WINDOW / 2, t + CounterRate.WINDOW / 2)
+            start, end = t - CounterRate.WINDOW / 2, t + CounterRate.WINDOW / 2
+            speed = _window_mean(self._speeds, start, end)
             if speed is not None and speed >= self.MIN_KMH:
                 out.append((COUNTER_L100_SIGNAL, t, cps * COUNTER_LH_PER_CPS * 100 / speed))
+            rpm = _window_mean(self._rpms, start, end)
+            if rpm is not None and rpm >= self.MIN_RPM:
+                out.append((COUNTER_QTY_SIGNAL, t, cps * COUNTER_MG_PER_STROKE / rpm))
         return out
 
-    def _mean_speed(self, start: float, end: float) -> float | None:
-        values = [v for t, v in self._speeds if start <= t <= end]
-        return sum(values) / len(values) if values else None
+
+def _window_mean(kept: deque[tuple[float, float]], start: float, end: float) -> float | None:
+    values = [v for t, v in kept if start <= t <= end]
+    return sum(values) / len(values) if values else None
 
 
 def counter_series(rows: Iterable[tuple[float, str, float]]) -> dict[str, tuple[list[float], list[float]]]:

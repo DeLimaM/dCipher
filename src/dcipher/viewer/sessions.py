@@ -33,15 +33,13 @@ from .distributions import (
     speed_profile,
 )
 from .measures import (
-    COUNTER_L100_LABEL,
-    COUNTER_L100_SIGNAL,
+    COMPUTED_LABELS,
     COUNTER_ML_PER_COUNT,
-    RATE_LABEL,
-    RATE_SIGNAL,
     VALID_RAW,
 )
 from .timeseries import (
     HOLD_CAP_SECONDS,
+    CounterFlow,
     counter_series,
     counter_total,
     downsample,
@@ -345,8 +343,7 @@ class SessionStore:
             }
             for name, label, unit, source in db.execute("SELECT name, label, unit, source FROM signal")
         }
-        catalog[RATE_SIGNAL] = dict(RATE_LABEL)
-        catalog[COUNTER_L100_SIGNAL] = dict(COUNTER_L100_LABEL)
+        catalog.update((entry["name"], dict(entry)) for entry in COMPUTED_LABELS)
         statuses = self.statuses() if statuses is None else statuses
         for name, entry in catalog.items():
             entry["status"] = statuses.get(name, "")
@@ -377,7 +374,7 @@ class SessionStore:
                     entry = series[name] = ([], [])
                 entry[0].append(ts)
                 entry[1].append(value)
-                if name in ("fuel_counter", "speed_can"):
+                if name in CounterFlow.INPUTS:
                     flow_rows.append((ts, name, value))
         series.update(counter_series(flow_rows))
         return series

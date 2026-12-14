@@ -225,7 +225,7 @@ function renderDash(view) {
 /* A measure: its icon when it has one, its name in full, its badge. */
 function groupCard(id) {
   const measure = S.measures[id];
-  const status = statusOf((resolve(id) || {}).s);
+  const status = measureStatus((resolve(id) || {}).s);
   const tag = status ? el("span", { class: "tag", text: STATUS_LABEL[status] || status }) : null;
   const mark = MEASURE_ICON[id] ? el("span", { class: "mi" }, icon(MEASURE_ICON[id])) : null;
   if (measure.state) {
@@ -251,14 +251,5 @@ function renderMeas(view) {
   const sections = [...groups].map(([name, ids]) => el("section", { class: "msec" },
     el("h4", { text: name }),
     el("div", { class: ids.every((id) => S.measures[id].state) ? "states" : "meas sub" }, ...ids.map(groupCard))));
-  view.append(el("div", { class: "measpage" }, ...sections, timeline()));
-}
-/* Every state of the trip on the time axis: click = go to that moment, drag = select. */
-function timeline() {
-  const rows = chronoIds().length;
-  if (!rows) return null;
-  return el("section", { class: "msec" },
-    el("h4", { text: "Timeline" }),
-    el("div", { class: "card chrono" },
-      el("canvas", { "data-k": "chrono", style: `height: ${(rows * CHRONO_ROW + 0.6).toFixed(2)}rem` })));
+  view.append(el("div", { class: "measpage" }, ...sections));
 }

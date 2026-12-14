@@ -88,7 +88,9 @@ over USB: they go to the NAS over the network.
 ## Board status on the dashboard
 
 "Board" button in the header, on the NAS only (`--board-status`, `/api/board`; absent without this option); a click
-opens the details. `boardstatus.py` decides everything, `board.js` displays it (refreshed every 10 s). By priority:
+opens the details. `boardstatus.py` decides everything, `board.js` displays it (refreshed every 10 s): one line per
+fact, a name and its value (a number with its unit where there is one), in sections (Link, Archive, Bus, Board,
+Firmware, the fact's `group`), a fact's `tip` as the tooltip of its name. By priority:
 catch-up in progress, alert (archive failure, write errors, sectors overwritten before upload, lost records,
 bus-off, lost frames), sectors waiting, everything sent. `last_error` alone does not raise an alert: the board keeps its
 last error even after a successful upload. During a catch-up, the board sends `state: "uploading"`, `upload_done`,
@@ -123,8 +125,8 @@ after the next one.
 ## Listen-only fallback, access
 
 Listen-only, PIDs are missing: speed, engine speed, torque, pedal, coolant and ambient temperature come from the
-broadcast frames in every mode (no PID duplicates them), so only the polled-only quantities (boost, rail, air flow,
-injected fuel, soot) stay empty.
+broadcast frames in every mode (no PID duplicates them), and so does the injected quantity, computed from the fuel
+counter; only the polled-only quantities (boost, rail, air flow, soot) stay empty.
 Dashboard on another address: `--allowed-host` restricts the accepted names (`Host` header), `--allow-from` the
 client networks (source address); on a non-writable folder, databases are
 opened with `immutable=1`.

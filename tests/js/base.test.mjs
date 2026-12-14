@@ -128,6 +128,21 @@ test("rangeStats: min, median, mean and max over the range, first source present
   assert.equal(rangeStats("unknown", 0, 3), null);
 });
 
+test("titleOf and measureStatus: not seen yet is left to Diagnostics, the other statuses stay", () => {
+  const titleOf = run("titleOf"), measureStatus = run("measureStatus");
+  S.measures = {
+    door: { title: "Passenger door", unit: "", sources: [{ s: "passenger_door" }] },
+    soot: { title: "DPF soot mass", unit: "g", sources: [{ s: "soot_g" }] },
+  };
+  S.data = { passenger_door: { t: [0], v: [1] }, soot_g: { t: [0], v: [3] } };
+  S.catalog = { passenger_door: { status: "unseen" }, soot_g: { status: "unverified" } };
+  S.version += 1;
+  assert.equal(measureStatus("passenger_door"), "");
+  assert.equal(measureStatus("soot_g"), "unverified");
+  assert.equal(titleOf("door"), "Passenger door");
+  assert.equal(titleOf("soot"), "DPF soot mass (g) · unverified");
+});
+
 test("isLit: a state stands out when its value is one of the measure's on values", () => {
   const isLit = run("isLit");
   S.measures = { lamp: { sources: [{ s: "mil", valid: [0, 3] }], on: [3] } };
