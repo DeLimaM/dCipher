@@ -23,12 +23,12 @@ import pytest
 from simbuild import SIM_BUILD
 from tripdata import BOARD_TOKEN, bins, bus_store, ingest_server
 
-from dcipher.core import web
 from dcipher.core.archive import ArchiveStore
 from dcipher.core.captures import SETTLE_SECONDS
 from dcipher.core.tripfile import Trip, parse_trip
 from dcipher.core.tripstore import TripStore
 from dcipher.server import ingest
+from dcipher.web.http import service_handler
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = SIM_BUILD
@@ -230,7 +230,7 @@ def local_nas(root: Path) -> Iterator[LocalNas]:
     clock = BoardClock(root / "clock")
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(ingest, "time", clock)
-        mp.setattr(web, "time", clock)
+        mp.setattr(service_handler, "time", clock)
         store = bus_store(root)
         with ingest_server(store, log=log.append) as server:
             yield LocalNas(store, server, log, clock)

@@ -12,9 +12,9 @@ from .core.cli_support import DEFAULT_DEFS, DEFAULT_OUT, CliError
 from .core.definitions import DefinitionError, load
 from .core.frames import FrameRecorder, print_frame_counts
 from .core.storage import SessionDb, read_raw, utc_iso
-from .core.web import networks
 from .viewer.sessions import SessionStore
 from .viewer.webserver import STATIC_DIR, make_server
+from .web.http.access import Access
 
 # Each module declares its commands. Without python-can (NAS), the bus commands are simply missing.
 COMMAND_MODULES = ("dcipher.logger.commands", "dcipher.server.commands", "dcipher.board.commands")
@@ -61,7 +61,7 @@ def cmd_dash(args: argparse.Namespace) -> int:
         args.port,
         tuple(args.allowed_host),
         board_status=args.board_status,
-        allow_from=networks(args.allow_from),
+        allow_from=Access.parse_networks(args.allow_from),
     )
     print(f"dashboard: http://{args.host}:{server.server_address[1]}/ (read-only, Ctrl-C to stop)")
     print(f"sessions: {args.out}")

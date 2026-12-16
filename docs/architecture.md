@@ -169,7 +169,7 @@ flowchart LR
     TS --> CHECKA
 ```
 
-Both services share `core/web.py`: declarative routes, source address filter, `Host` filter, token scopes, JSON
+Both services share `web/http/`: declarative routes, source address filter, `Host` filter, token scopes, JSON
 errors, ETag and gzip. `GET /api/health` is the only `ingest` route without a token: the board reads the time from it.
 `ingest` accepts the tailnet and the NAS itself only: the board always comes through its tunnel; its token opens every
 other route. No route reads or writes the session files. The dashboard has no

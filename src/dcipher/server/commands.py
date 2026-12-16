@@ -9,9 +9,9 @@ from ..core.boardconfig import BoardConfigFile
 from ..core.cli_support import DEFAULT_DEFS, CliError
 from ..core.definitions import load
 from ..core.tripstore import TripStore
-from ..core.web import networks
 from ..viewer.answers import TripAnswers
 from ..viewer.sessions import SessionStore
+from ..web.http.access import Access
 from .ingest import Preparing, make_ingest_server, token_access
 
 MIN_TOKEN_LENGTH = 32
@@ -28,7 +28,7 @@ def read_token(path: Path) -> str:
 def cmd_ingest(args: argparse.Namespace) -> int:
     """`dcipher ingest`: the NAS reception service."""
     board_token = read_token(args.token_file)
-    access = token_access(board_token, networks(args.allow_from))
+    access = token_access(board_token, Access.parse_networks(args.allow_from))
     defs = load(args.defs)
     store = TripStore(args.root, defs)
     config = BoardConfigFile(args.board_config, board_token.encode())

@@ -416,7 +416,7 @@ def test_http_heure_de_reception_prise_avant_le_corps(serveur, monkeypatch):
 
         monotonic = staticmethod(lambda: 0.0)
 
-    monkeypatch.setattr("dcipher.core.web.time", Horloge)
+    monkeypatch.setattr("dcipher.web.http.service_handler.time", Horloge)
     raw, _ = sectors(capture(moteur(0) + moteur(100), start=1000), 1)
     sha = hashlib.sha256(raw).hexdigest()
     count = len(raw) // SECTOR_SIZE

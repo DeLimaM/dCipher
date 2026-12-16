@@ -21,17 +21,14 @@ ALLOWED = {
     "infrastructure": {"domain", "application", "infrastructure"},
     "web": {"domain", "application", "web"},
 }
-# Modules outside the layers that still share code with them: these imports only.
-BRIDGES = {
-    "web": {"dcipher.core.web"},
-    "server": {"dcipher.application", "dcipher.infrastructure", "dcipher.web"},
-    "viewer": {"dcipher.application", "dcipher.infrastructure", "dcipher.web"},
-}
 LAYERS = ("domain", "application", "infrastructure", "web")
+# The code outside the layers uses them, never the other way round.
+OUTSIDE = ("core", "logger", "viewer", "server", "board")
 # Libraries reserved for one module: this is where the rule "only logger reaches the bus" becomes checkable.
 RESERVED = {"can": {"logger"}, "serial": {"board"}}
 # Among the layers: files and databases belong to `infrastructure`, the HTTP server to `web`.
 LAYER_RESERVED = {"sqlite3": "infrastructure", "yaml": "infrastructure", "http.server": "web"}
+HTTP_SERVER_FOLDER = "web/http/"  # the only one of `web` that knows the HTTP server
 FILE_ACCESS = {"open", "read_text", "write_text", "read_bytes", "write_bytes"}
 # Content received from the network: the only untyped dictionary of the inner layers.
 UNTYPED_ALLOWED = {"domain/board/status_block.py"}
@@ -65,8 +62,7 @@ def imports_of(path, package):
 def permitted(module, package):
     """True if `package` may import `module` of dcipher."""
     target = internal_package(module)
-    bridged = any(module == bridge or module.startswith(f"{bridge}.") for bridge in BRIDGES.get(package, ()))
-    return target is None or target in ALLOWED[package] or bridged
+    return target is None or target in ALLOWED[package] or (package in OUTSIDE and target in LAYERS)
 
 
 def layer_files():
@@ -144,6 +140,8 @@ def test_fichiers_bases_et_serveur_http_chacun_dans_sa_couche():
         for module, line in imports_of(path, layer):
             if LAYER_RESERVED.get(module, layer) != layer:
                 fautes.append(f"{path.relative_to(SRC)}:{line} → {module}")
+            if module == "http.server" and not str(path.relative_to(SRC)).startswith(HTTP_SERVER_FOLDER):
+                fautes.append(f"{path.relative_to(SRC)}:{line} → {module}")
         if layer != "infrastructure":
             fautes += [f"{path.relative_to(SRC)}:{line} → file access" for line in file_accesses(path)]
     assert not fautes, fautes
@@ -166,11 +164,9 @@ def test_pas_de_dictionnaire_anonyme_dans_les_regles_ni_les_actions():
         ("infrastructure", "dcipher.web.reception.device_controller", False),
         ("web", "dcipher.infrastructure.board.wake_journal", False),
         ("web", "dcipher.domain.board.board_status", True),
-        ("web", "dcipher.core.web", True),
-        ("web", "dcipher.core.webserver", False),
+        ("web", "dcipher.web.http.route", True),
         ("web", "dcipher.core.tripstore", False),
-        ("domain", "dcipher.core.web", False),
-        ("core", "dcipher.domain.board.board_status", False),
+        ("domain", "dcipher.core.decoder", False),
         ("domain", "json", True),
     ],
 )

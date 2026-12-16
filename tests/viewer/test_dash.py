@@ -18,7 +18,6 @@ from dcipher import cli
 from dcipher.core.decoder import Event, Sample
 from dcipher.core.definitions import load
 from dcipher.core.storage import SessionDb
-from dcipher.core.web import Response, cacheable, networks
 from dcipher.viewer import distributions, measures, sessions, tripdb, webserver
 from dcipher.viewer.analysis import AllTrips, Span, TripTotals
 from dcipher.viewer.distributions import Bands, EngineMap, GGCloud, SpeedProfile
@@ -27,7 +26,10 @@ from dcipher.viewer.measures import COUNTER_L100_SIGNAL, COUNTER_QTY_SIGNAL, RAT
 from dcipher.viewer.sessions import SessionStore
 from dcipher.viewer.timeseries import HOLD_CAP_SECONDS, HeldValues, TripSeries, ValueBins
 from dcipher.viewer.tripdb import TripDatabase
-from dcipher.viewer.webserver import ResponseCache, make_server
+from dcipher.viewer.webserver import make_server
+from dcipher.web.http.access import Access
+from dcipher.web.http.response import Response
+from dcipher.web.http.response_cache import ResponseCache
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
 T0 = 1_000_000.0
@@ -1492,7 +1494,7 @@ def test_calcul_concurrent_ne_fausse_pas_la_taille():
 
 def test_seule_la_forme_compressee_reste_en_memoire():
     cache = ResponseCache()
-    gardee = cache.fetch(("a",), lambda: cacheable(b"x" * 5000, "text/plain", 6))
+    gardee = cache.fetch(("a",), lambda: Response.hashed(b"x" * 5000, "text/plain", 6))
     assert gardee.body == b"" and cache.size == len(gardee.gz) < 5000
 
 
@@ -1505,12 +1507,16 @@ def test_fichier_statique_relu_s_il_change(serveur, tmp_path, monkeypatch):
 
 
 def test_gros_fichier_compresse_une_fois():
-    charge = cacheable(b"a" * 5000, "text/plain", 6)
+    charge = Response.hashed(b"a" * 5000, "text/plain", 6)
     assert charge.gz is not None and len(charge.gz) < 5000
-    assert webserver.response_size(charge) == 5000 + len(charge.gz)
-    assert cacheable(b"a" * 5000, "text/plain", None).gz is None
-    assert cacheable(b"a" * 10, "text/plain", 6).gz is None
-    assert cacheable(b"a", "x", 6).etag == cacheable(b"a", "x", None).etag != cacheable(b"b", "x", 6).etag
+    assert charge.size() == 5000 + len(charge.gz)
+    assert Response.hashed(b"a" * 5000, "text/plain", None).gz is None
+    assert Response.hashed(b"a" * 10, "text/plain", 6).gz is None
+    assert (
+        Response.hashed(b"a", "x", 6).etag
+        == Response.hashed(b"a", "x", None).etag
+        != Response.hashed(b"b", "x", 6).etag
+    )
 
 
 def test_pistes_sans_bibliotheque_et_dessinees_par_couches():
@@ -1647,7 +1653,7 @@ def test_health_reports_the_build(serveur):
 
 
 def test_client_hors_des_reseaux_permis_refuse_et_journalise(store, capsys):
-    server = make_server(store, "0.0.0.0", 0, allow_from=networks(["100.64.0.0/10"]))
+    server = make_server(store, "0.0.0.0", 0, allow_from=Access.parse_networks(["100.64.0.0/10"]))
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:

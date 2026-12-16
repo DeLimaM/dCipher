@@ -1,13 +1,11 @@
 """The dashboard HTTP server: interface files, JSON API, response cache. Read-only.
 
-Routes and access control come from `core/web.py`.
+Routes and access control come from `web/http/`.
 """
 
 from __future__ import annotations
 
 import re
-import threading
-from collections import OrderedDict
 from collections.abc import Callable
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
@@ -16,21 +14,16 @@ from typing import Any
 
 from .. import build_id
 from ..application.board.show_board_status import ShowBoardStatus
-from ..core.web import (
-    REVALIDATED,
-    Access,
-    HttpError,
-    Network,
-    Request,
-    Response,
-    Route,
-    cacheable,
-    make_handler,
-    revalidated_json,
-)
 from ..infrastructure.board.device_status_file import DeviceStatusFile
 from ..web.dashboard.board.board_controller import BoardController
 from ..web.dashboard.board.board_presenter import BoardPresenter
+from ..web.http.access import Access, Network
+from ..web.http.http_error import HttpError
+from ..web.http.request import Request
+from ..web.http.response import Response
+from ..web.http.response_cache import ResponseCache
+from ..web.http.route import Route
+from ..web.http.service_handler import ServiceHandler
 from .answers import TripAnswers
 from .measures import MEASURES
 from .sessions import SessionStore
@@ -67,52 +60,7 @@ STATIC_FILES = {
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 
 
-MAX_CACHED_RESPONSE_BYTES = 128_000_000
-
-
 GZIP_LEVEL_STORED = 6  # compressed only once, then served again
-
-
-def response_size(response: Response) -> int:
-    """Bytes held by a cached response: body and compressed body."""
-    return len(response.body) + len(response.gz or b"")
-
-
-class ResponseCache:
-    """Responses already computed, the least recently served removed first.
-
-    A finished trip no longer changes: recomputing it on each opening cost 300 ms on the NAS. Keys contain the file
-    version and the statuses, so a recomputed trip (`redecode --overwrite`) or a lifted badge never finds its old
-    response there.
-    """
-
-    def __init__(self, max_bytes: int = MAX_CACHED_RESPONSE_BYTES) -> None:
-        self.max_bytes = max_bytes
-        self.size = 0
-        self._entries: OrderedDict[tuple[Any, ...], Response] = OrderedDict()
-        self._lock = threading.Lock()
-
-    def fetch(self, key: tuple[Any, ...], compute: Callable[[], Response]) -> Response:
-        """The response stored under `key`, computed by `compute` if missing; only its compressed body is kept."""
-        with self._lock:
-            found = self._entries.get(key)
-            if found is not None:
-                self._entries.move_to_end(key)
-                return found
-        # Outside the lock: other requests do not wait for it.
-        response = compute()
-        if response.gz is not None:
-            response.body = b""
-        response.headers.update(REVALIDATED)
-        with self._lock:
-            previous = self._entries.pop(key, None)
-            self.size -= response_size(previous) if previous else 0
-            self._entries[key] = response
-            self.size += response_size(response)
-            while self.size > self.max_bytes:
-                _, oldest = self._entries.popitem(last=False)
-                self.size -= response_size(oldest)
-        return response
 
 
 class Dashboard:
@@ -132,7 +80,7 @@ class Dashboard:
         board = [Route("GET", "/api/board", self.board.get)] if self.board is not None else []
         return [
             *static,
-            Route("GET", "/api/health", lambda r: revalidated_json(r, {"ok": True, "build": build_id()})),
+            Route("GET", "/api/health", lambda r: Response.revalidated_json(r, {"ok": True, "build": build_id()})),
             Route("GET", "/api/sessions", self.sessions),
             Route("GET", "/api/overall", self.overall),
             *board,
@@ -146,14 +94,14 @@ class Dashboard:
         stat = path.stat()
         return self.responses.fetch(
             ("static", name, stat.st_mtime_ns, stat.st_size),
-            lambda: cacheable(path.read_bytes(), content_type, GZIP_LEVEL_STORED),
+            lambda: Response.hashed(path.read_bytes(), content_type, GZIP_LEVEL_STORED),
         )
 
     def sessions(self, request: Request) -> Response:
         """GET /api/sessions: every trip, definitions version and measures."""
         defs = self.store.defs
         value = {"sessions": self.store.list_sessions(), "defs_version": defs.version if defs else None}
-        return revalidated_json(request, {**value, "measures": MEASURES})
+        return Response.revalidated_json(request, {**value, "measures": MEASURES})
 
     def overall(self, _: Request) -> Response:
         """GET /api/overall: All trips totals."""
@@ -204,7 +152,7 @@ def make_server(
     if extra_hosts:
         allowed |= {host, *extra_hosts}
     access = Access(networks=allow_from, hosts=frozenset(allowed))
-    handler = make_handler("dash", Dashboard(store, board_status).routes(), access, _log)
+    handler = ServiceHandler.serving("dash", Dashboard(store, board_status).routes(), access, _log)
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
     return server

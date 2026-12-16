@@ -28,24 +28,18 @@ from ..core.firmware import IMAGE_NAME, FirmwareFile, FirmwareImage
 from ..core.livetable import LiveTableError, live_table_text
 from ..core.pollplan import PollPlanError, poll_plan, poll_plan_text
 from ..core.tripstore import SHA256_HEX, TripStore
-from ..core.web import (
-    BINARY_TYPE,
-    TEXT_TYPE,
-    Access,
-    HttpError,
-    Network,
-    Request,
-    Response,
-    Route,
-    json_response,
-    make_handler,
-)
 from ..infrastructure.board.boot_journal import BootJournal
 from ..infrastructure.board.device_status_file import DeviceStatusFile
 from ..infrastructure.board.heap_journal import HeapJournal
 from ..infrastructure.board.wake_journal import WakeJournal
 from ..viewer.answers import TripAnswers
 from ..viewer.livekeys import DashboardTable
+from ..web.http.access import Access, Network
+from ..web.http.http_error import HttpError
+from ..web.http.request import Request
+from ..web.http.response import BINARY_TYPE, Response
+from ..web.http.route import Route
+from ..web.http.service_handler import ServiceHandler
 from ..web.reception.device_controller import DeviceController
 
 BOARD = "board"
@@ -69,10 +63,6 @@ def _sha256_arg(request: Request, name: str = "sha256") -> str:
     if not SHA256_HEX.match(value):
         raise HttpError(HTTPStatus.BAD_REQUEST, f"{name}: 64 hex digits required")
     return value
-
-
-def _text(body: str, etag: str, headers: dict[str, str] | None = None) -> Response:
-    return Response(body.encode(), content_type=TEXT_TYPE, etag=etag, headers=headers or {})
 
 
 class Cutting:
@@ -175,7 +165,7 @@ class Ingest:
         # The board's clock comes from here.
         now_ms = int(time.time() * 1000)
         clock = self.store.clock_offset()
-        return json_response({"ok": True, "build": build_id(), "now_ms": now_ms, "clock_offset_s": clock})
+        return Response.json({"ok": True, "build": build_id(), "now_ms": now_ms, "clock_offset_s": clock})
 
     def poll(self, request: Request) -> Response:
         """GET /api/poll: the board's polling list."""
@@ -186,8 +176,8 @@ class Ingest:
         if self.plan is None:
             raise HttpError(HTTPStatus.SERVICE_UNAVAILABLE, self.plan_error)
         if fmt == "text":
-            return _text(poll_plan_text(self.plan), self.plan["etag"])
-        return json_response(self.plan, etag=self.plan["etag"])
+            return Response.text(poll_plan_text(self.plan), self.plan["etag"])
+        return Response.json(self.plan, etag=self.plan["etag"])
 
     def decode(self, request: Request) -> Response:
         """GET /api/decode: the table that decodes the MediaNav dashboard's values on the board."""
@@ -198,8 +188,8 @@ class Ingest:
         if self.live is None:
             raise HttpError(HTTPStatus.SERVICE_UNAVAILABLE, self.live_error)
         if fmt == "text":
-            return _text(live_table_text(self.live), self.live["etag"])
-        return json_response(self.live, etag=self.live["etag"])
+            return Response.text(live_table_text(self.live), self.live["etag"])
+        return Response.json(self.live, etag=self.live["etag"])
 
     def board_config(self, request: Request) -> Response:
         """GET /api/config: the board's settings."""
@@ -211,7 +201,7 @@ class Ingest:
             raise HttpError(HTTPStatus.SERVICE_UNAVAILABLE, error)
         if current is None:
             raise HttpError(HTTPStatus.NOT_FOUND, "no settings for the board")
-        return _text(current.text, current.etag, {"Cache-Control": "no-store"})
+        return Response.text(current.text, current.etag, {"Cache-Control": "no-store"})
 
     def _firmware(self) -> FirmwareImage:
         image, error = self.firmware.current()
@@ -227,7 +217,7 @@ class Ingest:
         if request.arg("format", "") != "text":
             raise HttpError(HTTPStatus.BAD_REQUEST, "format: text")
         image = self._firmware()
-        return _text(image.manifest, image.etag, {"Cache-Control": "no-store"})
+        return Response.text(image.manifest, image.etag, {"Cache-Control": "no-store"})
 
     def firmware_image(self, _: Request) -> Response:
         """GET /api/firmware/image: the image itself."""
@@ -256,7 +246,7 @@ class Ingest:
         _log(f"ingest: archive {card} {first}+{count} stored={result.stored} gaps={result.gaps}")
         # The board only marks its sectors as sent when it sees this hash and `next`.
         ack = {"sha256": sha, "next": result.next_seq, "stored": result.stored}
-        return json_response({**ack, "duplicate": result.duplicate, "gaps": result.gaps})
+        return Response.json({**ack, "duplicate": result.duplicate, "gaps": result.gaps})
 
 
 class Preparing:
@@ -300,7 +290,11 @@ class IngestServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(
-        self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler], store: TripStore, cutting: Cutting
+        self,
+        address: tuple[str, int],
+        handler: Callable[..., BaseHTTPRequestHandler],
+        store: TripStore,
+        cutting: Cutting,
     ) -> None:
         super().__init__(address, handler)
         self.store = store
@@ -331,5 +325,7 @@ def make_ingest_server(
 ) -> ThreadingHTTPServer:
     """The reception service on `host:port`; refusals go to `log`."""
     cutting = Cutting(store)
-    handler = make_handler("ingest", Ingest(store, config or BoardConfigFile(None), cutting).routes(), access, log)
+    handler = ServiceHandler.serving(
+        "ingest", Ingest(store, config or BoardConfigFile(None), cutting).routes(), access, log
+    )
     return IngestServer((host, port), handler, store, cutting)

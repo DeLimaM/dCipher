@@ -3,7 +3,8 @@
 import time
 
 from ....application.board.show_board_status import ShowBoardStatus
-from ....core.web import Request, Response, revalidated_json
+from ...http.request import Request
+from ...http.response import Response
 from .board_presenter import BoardPresenter
 
 
@@ -17,4 +18,4 @@ class BoardController:
     def get(self, request: Request) -> Response:
         """The state of the board, as the dashboard shows it."""
         status = self._show_board_status.execute()
-        return revalidated_json(request, self._presenter.present(status, time.time()))
+        return Response.revalidated_json(request, self._presenter.present(status, time.time()))

@@ -12,25 +12,21 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from dcipher.core.web import (
-    Access,
-    HttpError,
-    Route,
-    cacheable,
-    json_response,
-    make_handler,
-    networks,
-)
+from dcipher.web.http.access import Access
+from dcipher.web.http.http_error import HttpError
+from dcipher.web.http.response import Response
+from dcipher.web.http.route import Route
+from dcipher.web.http.service_handler import ServiceHandler
 
 TOKEN = "k" * 40
 
 
 def echo(request):
-    return json_response({"params": list(request.params), "client": request.client})
+    return Response.json({"params": list(request.params), "client": request.client})
 
 
 def upload(request):
-    return json_response({"size": len(request.body(100))})
+    return Response.json({"size": len(request.body(100))})
 
 
 def refuse(_):
@@ -38,7 +34,7 @@ def refuse(_):
 
 
 def big(_):
-    return cacheable(b"x" * 5000, "text/plain", 6)
+    return Response.hashed(b"x" * 5000, "text/plain", 6)
 
 
 ROUTES = [
@@ -54,7 +50,7 @@ def serve():
     servers = []
 
     def start(access=None, log=None):
-        handler = make_handler("test", ROUTES, access or Access(tokens={TOKEN: frozenset({"writer"})}), log)
+        handler = ServiceHandler.serving("test", ROUTES, access or Access(tokens={TOKEN: frozenset({"writer"})}), log)
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         server.daemon_threads = True
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
@@ -102,7 +98,7 @@ def test_portee_du_jeton(serve):
 
 def test_refus_journalise_sans_le_jeton(serve):
     lines = []
-    server = serve(Access(networks=networks(["10.0.0.0/8"])), lines.append)
+    server = serve(Access(networks=Access.parse_networks(["10.0.0.0/8"])), lines.append)
     assert request(server, "GET", "/echo/a")[0].status == 403
     server = serve(log=lines.append)
     request(server, "PUT", "/upload", b"abc", {"Authorization": "Bearer secret-value"})
@@ -117,13 +113,13 @@ def test_refus_journalise_sans_le_jeton(serve):
 
 
 def test_filtre_par_adresse_source():
-    access = Access(networks=networks(["100.64.0.0/10", "127.0.0.1"]))
+    access = Access(networks=Access.parse_networks(["100.64.0.0/10", "127.0.0.1"]))
     assert access.client_allowed("100.99.89.56") and access.client_allowed("127.0.0.1")
     assert access.client_allowed("::ffff:100.64.0.1")  # IPv4 seen through an IPv6 socket
     assert not access.client_allowed("192.168.1.20") and not access.client_allowed("::1")
     assert not access.client_allowed("not an address")
     assert Access().client_allowed("8.8.8.8")  # no network given: everyone
-    assert networks(["192.168.1.7/24"]) == (ipaddress.ip_network("192.168.1.0/24"),)
+    assert Access.parse_networks(["192.168.1.7/24"]) == (ipaddress.ip_network("192.168.1.0/24"),)
 
 
 def test_filtre_par_nom_d_hote(serve):
@@ -208,7 +204,7 @@ class Connexion:
 
 def servi(raw):
     connexion = Connexion(raw)
-    handler = make_handler("test", ROUTES, Access(tokens={TOKEN: frozenset({"writer"})}))
+    handler = ServiceHandler.serving("test", ROUTES, Access(tokens={TOKEN: frozenset({"writer"})}))
     handler(connexion, ("127.0.0.1", 1), None)
     return connexion
 

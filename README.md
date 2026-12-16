@@ -55,7 +55,7 @@ Details: [`docs/architecture.md`](docs/architecture.md) for how it fits together
 | `src/dcipher/domain` | rules of the board status: state, alerts, next wake-up                                                         | nothing            |
 | `src/dcipher/application` | actions on the board status (`SaveBoardStatus`, `ShowBoardStatus`) and the ports they need               | `domain`           |
 | `src/dcipher/infrastructure` | files behind the ports                                                                                | `domain`, `application` |
-| `src/dcipher/web`    | controllers and presenters of the board status                                                                | `domain`, `application`, `core/web.py` |
+| `src/dcipher/web`    | controllers and presenters of the board status                                                                | `domain`, `application`              |
 | `src/dcipher/cli.py` | the `dcipher` command: wires the modules together                                                             | all                |
 | `firmware/`          | ESP32-S3 (ESP-IDF): slcan bridge and standalone recording                                                     | `definitions.yaml` |
 | `bench/`             | system scripts: `vcan0`, `can0`, recording, transmission probe (`tx_probe.py`)                               | `logger`           |
@@ -80,7 +80,7 @@ CAN, ISO-TP, OBD-II, UDS on the bus; slcan, USB service commands and HTTP betwee
 | A trip page | `PAGE_VIEWS` in `viewer/web/view.js`, its renderer (`dash.js`, `stats.js`, `diagnostics.js`), button in `index.html` | a new script goes into `SCRIPTS` (`viewer/webserver.py`) and `index.html` |
 | Canvas drawing | `viewer/web/plot.js` (tracks), `cluster.js` (dials, add-on gauges), `gauges.js` (g ball, overview, engine map) | |
 | Trip indicators, All trips totals | `Span`, `TripTotals`, `AllTrips` in `viewer/analysis.py`; bands and engine map in `viewer/distributions.py` | `docs/all-trips.md` |
-| An HTTP route | route table of `viewer/webserver.py` (dashboard) or `server/ingest.py` (NAS); shared layer `core/web.py` | routes used by the firmware are pinned by `tests/server/test_board_contract.py` |
+| An HTTP route | route table of `viewer/webserver.py` (dashboard) or `server/ingest.py` (NAS); shared layer `web/http/` | routes used by the firmware are pinned by `tests/server/test_board_contract.py` |
 | Splitting into trips, dating | `core/tripcut.py`; `core/tripstore.py`, `core/tripbuild.py` | `docs/reception.md` |
 | Board settings without a flash (networks, hotspot, polling off) | the NAS's `--board-config` file (`core/boardconfig.py`) | `firmware/standalone.md` |
 | Firmware: CAN controller, recorder, upload, LED | `firmware/main/board_can.c` (the hardware: `board.h`), `auto_mode.c`, `auto_net.c`, the state machine (LED, sleep) in `components/tripcore/tripstate.c` | raise `PROJECT_VER` (`firmware/CMakeLists.txt`), then `firmware/publish.sh` (over the air) or `flash.sh`; `firmware/README.md` lists every file |

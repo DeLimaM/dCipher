@@ -5,8 +5,10 @@ import time
 from http import HTTPStatus
 
 from ...application.board.save_board_status import SaveBoardStatus
-from ...core.web import HttpError, Request, Response, json_response
 from ...domain.board.status_block import StatusBlock
+from ..http.http_error import HttpError
+from ..http.request import Request
+from ..http.response import Response
 
 MAX_BYTES = 8192
 
@@ -21,8 +23,8 @@ class DeviceController:
         """Has the status kept, and acknowledges the wake-up records it carries."""
         acknowledged = self._save_board_status.execute(self._message(request), time.time())
         if acknowledged is None:
-            return json_response({"ok": True})
-        return json_response({"ok": True, "wakes_ack": acknowledged})
+            return Response.json({"ok": True})
+        return Response.json({"ok": True, "wakes_ack": acknowledged})
 
     def _message(self, request: Request) -> StatusBlock:
         try:

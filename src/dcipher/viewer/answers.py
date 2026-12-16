@@ -15,7 +15,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import Any
 
-from ..core.web import JSON_TYPE, Response, cacheable
+from ..web.http.response import JSON_TYPE, Response
 from .sessions import ALL_TRIPS, SessionStore
 
 GZIP_LEVEL = 6  # compressed once, then served again
@@ -40,7 +40,7 @@ class TripAnswers:
     def respond(value: Any) -> Response:
         """`value` as a compressed JSON answer."""
         body = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
-        return cacheable(body, JSON_TYPE, GZIP_LEVEL)
+        return Response.hashed(body, JSON_TYPE, GZIP_LEVEL)
 
     def get(self, info: dict[str, Any], kind: str) -> Response:
         """The answer stored for this version of the trip, otherwise computed now."""
