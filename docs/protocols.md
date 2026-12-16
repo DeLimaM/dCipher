@@ -563,7 +563,7 @@ closed, so that a failed session is followed by a second attempt.
 
 **Board settings** (`GET /api/config`, `core/boardconfig.py`): what may change without flashing, beyond the polling
 list. Source: the file given by `dcipher ingest --board-config` (on the NAS, `config/board.env`), in the format of the
-laptop's `board.env` (`firmware/tools/provision.py`), read again when its date or size changes. The board keeps the
+provisioning settings (`firmware/tools/provision.py`), read again when its date or size changes. The board keeps the
 text in NVS and applies it at boot, on top of its provisioned bootstrap: once received, over any network, the board
 restarts to apply it as soon as no capture runs. `etag`: hash of the
 content keyed with the ingest token (it shows on the dashboard):

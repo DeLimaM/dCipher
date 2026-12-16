@@ -17,11 +17,14 @@ trips or trips derived from the board's archive): ~230 to 320 MB (mostly the `.l
 ├── config/
 │   ├── ingest-token   the board's token (32 characters at least)
 │   └── board.env      board settings served at /api/config (optional, `docs/protocols.md`): secrets, mode 600
+├── keys/              mode 700, `truenas_admin` only, never mounted: firmware-signing.pem (signs the images,
+│                      `firmware/sign.sh`), board.env (provisioning settings, `firmware/tools/provision.py`)
 └── data/              only what cannot be replaced: to back up
     ├── sessions/      <id>.bin (received from the board), <id>.log, <id>.sqlite; also earlier laptop trips
     ├── archive/       whole bus sent by the board, created on the first upload (`firmware/microsd.md`)
     ├── bus/           splitting of the archive into trips (`docs/reception.md`)
-    ├── firmware/      dcipher.bin: signed image offered to the board over the air (`firmware/publish.sh`), optional
+    ├── firmware/      dcipher.bin: signed image offered to the board over the air (`firmware/publish.sh`), optional;
+    │                  dcipher.prev.bin: the image it replaced
     └── status/        device.json (last status sent by the board), boots.jsonl (one line per board boot, reason
                        included), heap.jsonl (internal RAM, CPU load and upload outcome of each status), wakes.jsonl
                        (one line per wake-up, sent by the board with the next contact), clock.json
@@ -54,12 +57,11 @@ That network is assigned by docker to the proxy app: recreating the app may chan
    DISCARD); `midclt call -j filesystem.setacl` with `uid`/`gid` 568 and the ACL of an existing app dataset
    (`filesystem.getacl`), **before** the `mkdir` because the new root belongs to root; `mkdir` of `src`, `config`,
    `data/sessions`. Job option: `-j`, not `-job`.
-2. Token: `config/ingest-token` (the board's, `INGEST_TOKEN` in `~/.config/voiture-ecu/board.env` on the laptop,
-   mode 600), for example
+2. Token: `config/ingest-token` (the board's, `INGEST_TOKEN` of `keys/board.env`), for example
    `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`, then a recursive
    `midclt call -j filesystem.chown` to 568: without it, the file belongs to `truenas_admin` and the containers (568)
    cannot read it. **Redo after every `rsync`** to the dataset. Same for `config/board.env` (board settings,
-   optional): copied from the laptop's `board.env`, the NAS ignores `INGEST_URL`, `INGEST_TOKEN`, `BENCH`, `SYNC_URL` and `SYNC_TOKEN`. Read
+   optional): copied from `keys/board.env`, the reception ignores `INGEST_URL`, `INGEST_TOKEN`, `BENCH`, `SYNC_URL` and `SYNC_TOKEN`. Read
    again when it changes, no redeploy needed; the board restarts to apply it on its next connection, over any
    network.
 3. Sources (without sudo), then the image (**sudo, run by hand**). `rsync` exit code 23 on the root folder's date: no

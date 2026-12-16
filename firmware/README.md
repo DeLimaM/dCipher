@@ -38,8 +38,9 @@ Task and protocol diagrams: [`../docs/architecture.md`](../docs/architecture.md#
 | `main/cpu_load.c`, `components/tripcore/tripcpu.c` | CPU load of each core, read once a second (`board_cpu.c`), sent with the status ([`../docs/protocols.md`](../docs/protocols.md)) |
 | `partitions.csv` | Two application slots (`ota_0`, `ota_1`), `otadata`, NVS, `trips` archive |
 | `sdkconfig.defaults` | The only versioned config (console on UART0, USB reserved for slcan) |
-| `idf.sh` | `idf.py` wrapper: build and sdkconfig in `~/.cache/voiture-ecu/`, signing key, sdkconfig rebuilt when the defaults change; `DCIPHER_ROLLBACK_TEST=1`: rollback test image |
-| `publish.sh` | Build, signature check, image copied to the NAS for the update over the air |
+| `idf.sh` | `idf.py` wrapper: build (unsigned image) and sdkconfig in `~/.cache/voiture-ecu/`, sdkconfig rebuilt when the defaults change; `DCIPHER_ROLLBACK_TEST=1`: rollback test image |
+| `sign.sh`, `signing-key.pub.pem` | Image signed on the NAS, signature checked against the public key |
+| `publish.sh` | Build, signature, image copied to the NAS for the update over the air; `--previous`: the image it replaced, offered again |
 | `tools/gen_tables.py` | Generated headers: fallback polling list, whitelist rules, whitelist test corpus |
 | `tools/usb_bridge.py` | Laptop side: asks the MediaNav key for the slcan bridge (vendor request through usbfs, no root), prints the bridge's port; used by `flash.sh` and `tools/provision.py` |
 | `test/host/` | Host tests of the plain C components (`make`), gcc + gcov + ASan/UBSan |
@@ -79,19 +80,23 @@ make -C test/host                       # host tests (without ESP-IDF)
 make -C test/sim test coverage          # simulated firmware: kernel self-test, share of main/ run
 ./idf.sh set-target esp32s3             # once
 ./idf.sh build
-./flash.sh                              # build and flash over USB (wican.md)
-./publish.sh                            # build and offer the image to the board over the air
+./flash.sh                              # build, sign and flash over USB (wican.md)
+./publish.sh                            # build, sign and offer the image to the board over the air
+./publish.sh --previous                 # offer the image it replaced again
 ```
 
 **Version**: `PROJECT_VER` in `CMakeLists.txt`, the only one (status, trip headers, update manifest): raise it before
 `publish.sh`. The board installs any version other than the running one, older included: after a flash over USB,
 withdraw or republish the image left on the NAS, or the board goes back to it.
 
-**Signed images.** The build signs the application with an RSA-3072 key kept outside the repository
-(`~/.config/voiture-ecu/firmware-signing.pem`, or `DCIPHER_SIGNING_KEY`). Signed apps without hardware secure boot
+**Signed images.** The build leaves the application unsigned; `sign.sh` sends it to the NAS over ssh, which signs it
+with an RSA-3072 key that never leaves it (`/mnt/apps/dCipher/keys/firmware-signing.pem`, readable by `truenas_admin`
+only, out of reach of the containers). The signature is checked against `signing-key.pub.pem`. `publish.sh` and
+`flash.sh` both go through it, so both need the NAS; without it, `DCIPHER_SIGNING_KEY` names a copy of the key to sign
+with on the laptop. Signed apps without hardware secure boot
 (`CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT`): no eFuse is written, a flash over USB still accepts any image, but an
 update over the air is only installed if signed with the key of the running image. A firmware running unsigned refuses
-every update: the image flashed over USB must come from this build. Losing the key stops updates over the air until
+every update: the image flashed over USB must be signed too. Losing the key stops updates over the air until
 the next flash over USB with a new key; keep a copy.
 
 **Rollback.** A new image boots once in "pending verify" state and confirms itself on the first authenticated answer of
