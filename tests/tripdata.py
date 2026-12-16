@@ -5,19 +5,20 @@ import http.client
 import json
 import struct
 import threading
+import time
 import zlib
 from pathlib import Path
 
-from dcipher.core.boardconfig import BoardConfigFile
-from dcipher.core.tripstore import TripStore
+from dcipher.composition.reception_app import PRINT, ReceptionApp
+from dcipher.composition.reception_storage import ReceptionStorage
 from dcipher.domain.dating.arrival import Arrival
 from dcipher.domain.dating.clock_calibration import ClockCalibration
 from dcipher.domain.dating.trip_dater import TripDater
 from dcipher.infrastructure.archive.sector_parser import FLAG_FIRST, PAYLOAD_MAX, SECTOR_SIZE
+from dcipher.infrastructure.board.board_config_file import BoardConfigFile
 from dcipher.infrastructure.captures.capture_store import SETTLE_SECONDS
 from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
 from dcipher.infrastructure.tripformat.trip_parser import HEADER, MAGIC
-from dcipher.server.ingest import make_ingest_server, token_access
 
 REELLES = Path(__file__).resolve().parents[1] / "definitions.yaml"
 BOARD_TOKEN = "b" * 40
@@ -96,6 +97,36 @@ def sectors(body, first, session=1, card=CARD_ID):
     return raw, first + len(parts)
 
 
+class TripStore(ReceptionStorage):
+    """The data folder of the reception, with what the service does in the background done at once."""
+
+    def receive_archive(self, card, first, body, boot=0, uptime_ms=0, now=None):
+        """A chunk of the whole-bus archive: kept, then cut into trips."""
+        result = self.archive.receive(card, first, body)
+        self.cut(card, result.written, boot, uptime_ms, now)
+        return result
+
+    def cut(self, card, written, boot=0, uptime_ms=0, now=None):
+        self.cutting.execute(card, written, Arrival(boot, uptime_ms, time.time() if now is None else now))
+
+    def session_ids(self):
+        """The trips being received: they will still change."""
+        return self.cutting.open_trips()
+
+    def settle(self, now=None):
+        self.cutting.settle(time.time() if now is None else now)
+
+    def clock_offset(self):
+        return self.clock.read().offset_s
+
+
+def make_ingest_server(store, access, config=None, log=None):
+    """The reception service on a free port."""
+    server = ReceptionApp(store, config or BoardConfigFile(None), log or PRINT).server(("127.0.0.1", 0), access)
+    server.store = store
+    return server
+
+
 def bus_store(tmp_path):
     return TripStore(tmp_path / "data", DefinitionsFile(REELLES).read())
 
@@ -122,8 +153,8 @@ def publish(store, body, first=1, *, session=1, boot=7, uptime_ms=61000, now=NOW
 @contextlib.contextmanager
 def ingest_server(store, config_path=None, log=None):
     """The reception service on a free port, the board's token set."""
-    access = token_access(BOARD_TOKEN)
-    server = make_ingest_server(store, access, "127.0.0.1", 0, BoardConfigFile(config_path, BOARD_TOKEN.encode()), log)
+    access = ReceptionApp.access(BOARD_TOKEN)
+    server = make_ingest_server(store, access, BoardConfigFile(config_path, BOARD_TOKEN.encode()), log)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:

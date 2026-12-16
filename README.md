@@ -1,7 +1,7 @@
 # dCipher
 
 Reads, records and visualises engine data from a Dacia Sandero 1.5 dCi through the OBD port.
-**Read-only**: allowed services are hard-coded in a whitelist, `src/dcipher/core/whitelist.py`, from which the firmware guard (`firmware/components/slcan/slcan.c`) takes its rules.
+**Read-only**: allowed services are hard-coded in a whitelist, `src/dcipher/domain/signals/whitelist.py`, from which the firmware guard (`firmware/components/slcan/slcan.c`) takes its rules.
 
 ## Overview
 
@@ -47,23 +47,21 @@ Details: [`docs/architecture.md`](docs/architecture.md) for how it fits together
 
 | Module               | Role                                                                                                          | May depend on      |
 |----------------------|---------------------------------------------------------------------------------------------------------------|--------------------|
-| `src/dcipher/core`   | signals, decoding, storage, trip format and trip folder                                                       | nothing            |
-| `src/dcipher/logger` | polling and recording on the bus, simulator. **Only module that reaches the bus**                             | `core`             |
-| `src/dcipher/viewer` | dashboard: computations (`analysis`, `distributions`, `timeseries`, `fuelcounter`), trip files (`tripdb`), API, UI (`web/`); laptop and NAS         | `core`, the four layers below |
-| `src/dcipher/server` | NAS only: trip reception (`ingest`)                                                                           | `core`, `viewer`, the four layers below |
-| `src/dcipher/board`  | laptop: board status over USB                                                                                 | `core`             |
-| `src/dcipher/domain` | rules of the board status: state, alerts, next wake-up                                                         | nothing            |
-| `src/dcipher/application` | actions on the board status (`SaveBoardStatus`, `ShowBoardStatus`) and the ports they need               | `domain`           |
-| `src/dcipher/infrastructure` | files behind the ports                                                                                | `domain`, `application` |
-| `src/dcipher/web`    | controllers and presenters of the board status                                                                | `domain`, `application`              |
-| `src/dcipher/cli.py` | the `dcipher` command: wires the modules together                                                             | all                |
+| `src/dcipher/domain` | rules and calculations: signals, decoding, splitting into trips, dating, analysis, board status            | nothing            |
+| `src/dcipher/application` | one class per action (receive an archive, show a trip...) and the ports they need                    | `domain`           |
+| `src/dcipher/infrastructure` | files, SQLite databases and threads behind the ports                                              | `domain`, `application` |
+| `src/dcipher/web`    | HTTP: controllers, presenters, pages (`dashboard/static/`)                                                    | `domain`, `application` |
+| `src/dcipher/composition` | builds the two services and the `ingest`, `dash`, `redecode` commands                                    | the four layers    |
+| `src/dcipher/logger` | polling and recording on the bus, simulator. **Only module that reaches the bus**                             | `domain`, `infrastructure` |
+| `src/dcipher/board`  | laptop: board status over USB                                                                                 | nothing            |
+| `src/dcipher/cli.py` | the `dcipher` command: loads the command modules                                                              | by name            |
 | `firmware/`          | ESP32-S3 (ESP-IDF): slcan bridge and standalone recording                                                     | `definitions.yaml` |
 | `bench/`             | system scripts: `vcan0`, `can0`, recording, transmission probe (`tx_probe.py`)                               | `logger`           |
 | `deploy/`            | NAS (Docker, TrueNAS)                                                                                         |                    |
 
 `definitions.yaml` is the source of truth for signals: read by the Python code, it also generates the firmware tables (`firmware/tools/gen_tables.py`).
 Boundaries are checked by `tests/test_architecture.py`: a forbidden import makes the tests fail. Module diagram and
-layering inside `core`: [`docs/architecture.md`, section 5](docs/architecture.md#5-python-modules).
+reading rules: [`docs/architecture.md`, section 5](docs/architecture.md#5-python-modules).
 
 ## Protocols
 
@@ -75,14 +73,14 @@ CAN, ISO-TP, OBD-II, UDS on the bus; slcan, USB service commands and HTTP betwee
 | To change | Where | Also |
 |---|---|---|
 | A signal (formula, PID, DID, broadcast frame) | `definitions.yaml` | `firmware/tools/gen_tables.py` regenerates the firmware's fallback poll list (a test fails if it is stale); the board gets the NAS list without a flash |
-| An allowed diagnostic service | `ALLOWED_SERVICES` and `LENGTH_RULES` in `src/dcipher/core/whitelist.py` | `firmware/tools/gen_tables.py` regenerates the firmware rules and test corpus, then a new firmware; read-only rule first |
-| A dashboard measurement (title, unit, group, sources) | `MEASURES` in `src/dcipher/viewer/measures.py` | its type needs a colour in `style.css` and `TYPES` (`plot.js`) |
-| A trip page | `PAGE_VIEWS` in `viewer/web/view.js`, its renderer (`dash.js`, `stats.js`, `diagnostics.js`), button in `index.html` | a new script goes into `SCRIPTS` (`viewer/webserver.py`) and `index.html` |
-| Canvas drawing | `viewer/web/plot.js` (tracks), `cluster.js` (dials, add-on gauges), `gauges.js` (g ball, overview, engine map) | |
-| Trip indicators, All trips totals | `Span`, `TripTotals`, `AllTrips` in `viewer/analysis.py`; bands and engine map in `viewer/distributions.py` | `docs/all-trips.md` |
-| An HTTP route | route table of `viewer/webserver.py` (dashboard) or `server/ingest.py` (NAS); shared layer `web/http/` | routes used by the firmware are pinned by `tests/server/test_board_contract.py` |
-| Splitting into trips, dating | `core/tripcut.py`; `core/tripstore.py`, `core/tripbuild.py` | `docs/reception.md` |
-| Board settings without a flash (networks, hotspot, polling off) | the NAS's `--board-config` file (`core/boardconfig.py`) | `firmware/standalone.md` |
+| An allowed diagnostic service | `ALLOWED_SERVICES` and `LENGTH_RULES` in `src/dcipher/domain/signals/whitelist.py` | `firmware/tools/gen_tables.py` regenerates the firmware rules and test corpus, then a new firmware; read-only rule first |
+| A dashboard measurement (title, unit, group, sources) | `MEASURES` in `src/dcipher/domain/analysis/measure_catalog.py` | its type needs a colour in `style.css` and `TYPES` (`plot.js`) |
+| A trip page | `PAGE_VIEWS` in `web/dashboard/static/view.js`, its renderer (`dash.js`, `stats.js`, `diagnostics.js`), button in `index.html` | a new script goes into `SCRIPTS` (`web/dashboard/static_controller.py`) and `index.html` |
+| Canvas drawing | `web/dashboard/static/plot.js` (tracks), `cluster.js` (dials, add-on gauges), `gauges.js` (g ball, overview, engine map) | |
+| Trip indicators, All trips totals | `domain/analysis/`: `TripIndicators`, `TripTotals`, `AllTrips`, `Bands`, `EngineMap`; their JSON in the presenters of `web/dashboard/` | `docs/all-trips.md` |
+| An HTTP route | a controller in `web/dashboard/` or `web/reception/`, added to the routes of `composition/dashboard_app.py` or `reception_app.py`; shared layer `web/http/` | routes used by the firmware are pinned by `tests/reception/test_board_contract.py` |
+| Splitting into trips, dating | `domain/trip/trip_cutter.py`; `domain/dating/` | `docs/reception.md` |
+| Board settings without a flash (networks, hotspot, polling off) | the NAS's `--board-config` file (`infrastructure/board/board_config_writer.py`) | `firmware/standalone.md` |
 | Firmware: CAN controller, recorder, upload, LED | `firmware/main/board_can.c` (the hardware: `board.h`), `auto_mode.c`, `auto_net.c`, the state machine (LED, sleep) in `components/tripcore/tripstate.c` | raise `PROJECT_VER` (`firmware/CMakeLists.txt`), then `firmware/publish.sh` (over the air) or `flash.sh`; `firmware/README.md` lists every file |
 | Deployment | `deploy/nas/`, `make deploy` | `deploy/nas/README.md` |
 
@@ -105,8 +103,8 @@ make check-fast     # while coding: lint and Python tests without coverage, stop
 make check-medianav # MediaNav programs and virtual unit (medianav/): ruff and their tests, outside `check`
 ```
 
-`tests/server/test_board_contract.py` pins the HTTP routes the flashed firmware uses: they only change with a flash.
-`tests/server/test_nas_use_cases.py` plays the board and the browser against both NAS services (late uploads, cut
+`tests/reception/test_board_contract.py` pins the HTTP routes the flashed firmware uses: they only change with a flash.
+`tests/reception/test_nas_use_cases.py` plays the board and the browser against both NAS services (late uploads, cut
 uploads, new card, full disk, new definitions); `test_reference_trips.py` does it with real trips, copied from the NAS
 by `tools/fetch_reference.sh` and skipped without them.
 `tests/js/` runs the dashboard's pure functions in Node (`node --test`), the scripts loaded as the browser loads them.

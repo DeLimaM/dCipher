@@ -17,8 +17,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from dcipher.viewer.livekeys import KEYS
-from dcipher.viewer.measures import MEASURE_BY_ID
+from dcipher.domain.analysis.measure_catalog import MEASURE_BY_ID
+from dcipher.domain.boardtables.dashboard_table import KEYS
 
 MEDIANAV = Path(__file__).resolve().parents[1]
 DEFINITIONS = MEDIANAV.parent / "definitions.yaml"
@@ -53,9 +53,9 @@ def test_keys_units_and_statuses_follow_the_signal_definitions():
             continue  # from the producer, not from the car
         assert key in signals, f"{key} is not a signal of definitions.yaml"
         measure = MEASURE_BY_ID[KEYS[key]] if KEYS[key] else None
-        factor = next((src.get("k", 1) for src in measure["sources"] if src["s"] == key), 1) if measure else 1
+        factor = next((src.factor for src in measure.sources if src.signal == key), 1) if measure else 1
         converted += factor != 1
-        assert unit == (measure["unit"] if factor != 1 else str(signals[key].get("unit", ""))), key
+        assert unit == (measure.unit if factor != 1 else str(signals[key].get("unit", ""))), key
         assert status == signals[key].get("status", ""), key
     assert converted == 2  # power in hp, rail in bar
 

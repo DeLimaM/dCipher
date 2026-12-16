@@ -21,7 +21,7 @@ test:
 
 # Real trips through the NAS code: without coverage, which makes them four times longer.
 test-reference:
-	$(PY) -m pytest -q --no-cov -m reference -rs tests/server/test_reference_trips.py
+	$(PY) -m pytest -q --no-cov -m reference -rs tests/reception/test_reference_trips.py
 
 # MediaNav programs, linker and virtual unit (medianav/): outside `check`, the QEMU boots alone take about 30 s.
 check-medianav:

@@ -2,21 +2,19 @@
 
 from __future__ import annotations
 
-import re
 import struct
 import zlib
 
 from ...application.ports.archive_format_error import ArchiveFormatError
+from ...application.ports.archive_repository import CARD_ID, SECTOR_SIZE
 from .sector import Sector
 
-SECTOR_SIZE = 4096
 SECTOR_HEADER = struct.Struct("<IIIIHBBI")  # signature, card, number, capture, length, flags, 0, CRC
 HEADER_SIZE = 32
 PAYLOAD_MAX = SECTOR_SIZE - HEADER_SIZE
 SECTOR_MAGIC = 0x52414344  # "DCAR"
 FLAG_FIRST = 0x01
 CRC_COVERED = 20  # header bytes covered by the CRC, before it
-CARD_ID = re.compile(r"^[0-9a-f]{8}$")
 
 
 class SectorParser:

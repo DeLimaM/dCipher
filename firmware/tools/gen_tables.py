@@ -79,8 +79,8 @@ def render(defs_path: Path = DEFS) -> str:
 
 def render_live(defs_path: Path = DEFS) -> str:
     _import_core()
+    from dcipher.domain.boardtables.dashboard_table import DashboardTable  # noqa: PLC0415
     from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile  # noqa: PLC0415
-    from dcipher.viewer.livekeys import DashboardTable  # noqa: PLC0415
 
     comment = (
         "Fallback decoding table, in the format served by the NAS (GET /api/decode?format=text):",
@@ -183,8 +183,8 @@ def format_cases() -> tuple[list[tuple[float, int]], list[str]]:
     import re  # noqa: PLC0415
 
     _import_core()
+    from dcipher.domain.boardtables.dashboard_table import DashboardTable  # noqa: PLC0415
     from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile  # noqa: PLC0415
-    from dcipher.viewer.livekeys import DashboardTable  # noqa: PLC0415
 
     rnd = random.Random(7)
     values: list[tuple[float, int]] = []

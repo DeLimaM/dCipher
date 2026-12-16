@@ -2,12 +2,17 @@ import sqlite3
 
 import pytest
 
+from dcipher.application.ports.unreadable_trip_error import UnreadableTripError
+from dcipher.composition.trip_actions import TripActions
 from dcipher.domain.signals.event import Event
 from dcipher.domain.signals.sample import Sample
+from dcipher.domain.trip.trip_event import POLL_PAUSED
 from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
 from dcipher.infrastructure.sessions.raw_frame import RawFrame
 from dcipher.infrastructure.sessions.raw_log import RawLog
 from dcipher.infrastructure.sessions.session_db import SessionDb
+from dcipher.infrastructure.sessions.silence_finder import SilenceFinder
+from dcipher.infrastructure.sessions.trip_database import TripDatabase
 
 
 def test_raw_roundtrip(tmp_path):
@@ -72,3 +77,36 @@ def test_session_db_uds_source(tmp_path):
 def test_utc_iso():
     assert SessionDb.utc_iso(0) == "1970-01-01T00:00:00.000+00:00"
     assert SessionDb.utc_iso().endswith("+00:00")
+
+
+def test_a_database_that_fails_is_an_unreadable_trip(tmp_path, defs):
+    """The actions know neither SQLite nor its errors."""
+    path = tmp_path / "20270115T080000Z.sqlite"
+    db = SessionDb(path, defs, iface="can0", mode="t", raw_file=None, tool_version="0", started_utc="2027-01-15T08:00Z")
+    db.add([Sample(1_800_000_000.0, "maf", 8.0)], [])
+    db.close(ended_utc="2027-01-15T08:01Z")
+    trips = TripActions(tmp_path, defs).trips
+    (trip,) = trips.all()
+    path.write_bytes(b"no longer a database" * 100)
+    for read in (trips.series, trips.series_once, trips.signals, trips.diagnostics):
+        with pytest.raises(UnreadableTripError):
+            read(trip)
+
+
+def test_a_database_without_its_session_line_is_not_a_trip(tmp_path, defs):
+    path = tmp_path / "20270115T080000Z.sqlite"
+    SessionDb(path, defs, iface="can0", mode="t", raw_file=None, tool_version="0").close()
+    with sqlite3.connect(path) as con:
+        con.execute("DELETE FROM session")
+    assert not list(TripActions(tmp_path, defs).trips.all())
+
+
+def test_a_polling_pause_without_a_known_signal(tmp_path, defs):
+    """A request too short to name a signal: the pause is told, without a signal."""
+    path = tmp_path / "20270115T080000Z.sqlite"
+    db = SessionDb(path, defs, iface="can0", mode="t", raw_file=None, tool_version="0")
+    db.add([Sample(100.0, "maf", 8.0)], [Event(101.0, POLL_PAUSED, "22")])
+    db.close(ended_utc="2027-01-15T08:01Z")
+    with TripDatabase(path) as trip:
+        (silence,) = SilenceFinder(trip, 100.0).silences()
+    assert (silence.request, silence.signal) == ("22", None)

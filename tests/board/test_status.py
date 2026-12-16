@@ -10,10 +10,24 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from tripdata import NOW, TRAJET, bus_store, call, capture, event, frame, ingest_server, publish, trip_bytes, trip_start
+from dashdata import SessionStore, make_server
+from tripdata import (
+    NOW,
+    TRAJET,
+    TripStore,
+    bus_store,
+    call,
+    capture,
+    event,
+    frame,
+    ingest_server,
+    publish,
+    trip_bytes,
+    trip_start,
+)
 
 from dcipher import cli
-from dcipher.core.tripstore import TripStore
+from dcipher.composition.dashboard_app import STATIC_DIR, DashboardApp
 from dcipher.domain.board import next_wake_up
 from dcipher.domain.board.board_status import BoardStatus
 from dcipher.domain.board.status_block import StatusBlock
@@ -22,8 +36,6 @@ from dcipher.domain.trip.trip_event import MIN_ANCHOR_MS
 from dcipher.infrastructure.board.device_status_file import DeviceStatusFile
 from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
 from dcipher.infrastructure.tripformat.trip_parser import TripParser
-from dcipher.viewer.sessions import SessionStore
-from dcipher.viewer.webserver import STATIC_DIR, make_server
 from dcipher.web.dashboard.board.board_presenter import BoardPresenter
 from dcipher.web.dashboard.board.delay_text import DelayText
 
@@ -489,11 +501,11 @@ def test_option_de_la_commande(monkeypatch, tmp_path):
         def server_close(self):
             pass
 
-    def fabrique(*_, **options):
-        vu.update(options)
+    def fabrique(app, *_):
+        vu.update(board_status=app._board_status)
         return FauxServeur()
 
-    monkeypatch.setattr(cli, "make_server", fabrique)
+    monkeypatch.setattr(DashboardApp, "server", fabrique)
     assert cli.main(["dash", "--out", str(tmp_path), "--board-status", str(tmp_path / "d.json")]) == 0
     assert vu["board_status"] == tmp_path / "d.json"
 

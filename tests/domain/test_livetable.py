@@ -10,6 +10,11 @@ from pathlib import Path
 
 import pytest
 
+from dcipher.domain.analysis.counter_flow import L100_SIGNAL, RATE_SIGNAL, CounterFlow
+from dcipher.domain.analysis.measure import Measure
+from dcipher.domain.analysis.measure_catalog import MEASURE_BY_ID
+from dcipher.domain.analysis.trip_series import TripSeries
+from dcipher.domain.boardtables.dashboard_table import DASHBOARD_FLOW, KEYS, DashboardTable
 from dcipher.domain.boardtables.flow import FLOW_RING, Flow
 from dcipher.domain.boardtables.live_flow import LiveFlow
 from dcipher.domain.boardtables.live_reference import LiveReference
@@ -19,10 +24,6 @@ from dcipher.domain.boardtables.output import KEY_SIZE, Output
 from dcipher.domain.boardtables.rpn_formula import RpnFormula
 from dcipher.domain.boardtables.source import Source
 from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
-from dcipher.viewer.fuelcounter import CounterFlow
-from dcipher.viewer.livekeys import DASHBOARD_FLOW, KEYS, DashboardTable
-from dcipher.viewer.measures import COUNTER_L100_SIGNAL, MEASURE_BY_ID, RATE_SIGNAL
-from dcipher.viewer.timeseries import TripSeries
 
 ROOT = Path(__file__).resolve().parents[2]
 LIVECORE = ROOT / "firmware" / "components" / "livecore"
@@ -185,21 +186,21 @@ def test_the_dashboard_table_is_the_catalogue(replay, tmp_path, defs):
     needed = {s["name"] for s in DashboardTable(defs).table().to_json()["signals"]}
     frames = random_frames(defs, needed, seed=3, count=6000)
     ref, last = LiveReference(defs, outputs, DASHBOARD_FLOW), {}
-    entries = [(key, MEASURE_BY_ID[m] if m else {"digits": 0, "sources": [{"s": key}]}) for key, m in KEYS.items()]
+    entries = [(key, MEASURE_BY_ID[m] if m else Measure.of("", key, "", "", "", 0, key)) for key, m in KEYS.items()]
     checked = 0
     for i, (ts, can_id, data) in enumerate(frames):
         for name, value in ref.frame(ts, can_id, data):
             for key, measure in entries:
-                for j, src in enumerate(measure["sources"]):
-                    if src["s"] == name and TripSeries({name: ([ts], [value])}).of_source(src)[0]:
+                for j, src in enumerate(measure.sources):
+                    if src.signal == name and TripSeries({name: ([ts], [value])}).of_source(src)[0]:
                         last[key, j] = value
         if i % 5 == 0:
             want = []
             for key, measure in entries:
-                for j, src in enumerate(measure["sources"]):
-                    value = TripSeries.scaled(measure, src, last[key, j]) if (key, j) in last else math.nan
+                for j, src in enumerate(measure.sources):
+                    value = measure.scaled(src, last[key, j]) if (key, j) in last else math.nan
                     if math.isfinite(value):
-                        text = written(value, measure["digits"])
+                        text = written(value, measure.digits)
                         want += [] if text is None else [(key, text)]
                         break
             assert ref.shown() == want
@@ -433,7 +434,7 @@ def test_the_board_reads_no_signal_that_is_no_longer_polled(defs):
     """The board computes the fuel counter's flow as the dashboard does; a source that needs a request not sent
     (`poll: false`) is left out, so that no shown value hangs on one."""
     outputs = {o.key: o for o in DashboardTable(defs).outputs()}
-    assert [s.signal for s in outputs["fuel_l100"].sources] == [COUNTER_L100_SIGNAL]
+    assert [s.signal for s in outputs["fuel_l100"].sources] == [L100_SIGNAL]
     assert [s.signal for s in outputs["fuel_inj_lh"].sources] == [RATE_SIGNAL]
     assert [s.signal for s in outputs["battery"].sources] == ["battery_bcm"]
     table = DashboardTable(defs).table()
@@ -553,8 +554,8 @@ def test_live_flow_is_the_dashboard_flow_once_the_window_is_full():
                 since = ts if last is None else ts - DASHBOARD_FLOW.restart
             last = ts
             full_from[ts] = ts - since >= DASHBOARD_FLOW.window
-    nas_l100 = {round(t + 1.0, 2): v for name, t, v in nas_points if name == COUNTER_L100_SIGNAL}
-    full = [(ts, v) for ts, (name, v) in live_points if name == COUNTER_L100_SIGNAL and full_from.get(ts)]
+    nas_l100 = {round(t + 1.0, 2): v for name, t, v in nas_points if name == L100_SIGNAL}
+    full = [(ts, v) for ts, (name, v) in live_points if name == L100_SIGNAL and full_from.get(ts)]
     assert len(full) > 500 and all(nas_l100[round(ts, 2)] == v for ts, v in full)
 
 

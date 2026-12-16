@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const web = new URL("../../src/dcipher/viewer/web/", import.meta.url);
+const web = new URL("../../src/dcipher/web/dashboard/static/", import.meta.url);
 const listeners = { addEventListener() {} };
 const context = vm.createContext({ document: { ...listeners, getElementById: () => null }, ...listeners, Intl, Date });
 for (const name of ["base.js", "dash.js", "cluster.js"]) vm.runInContext(readFileSync(new URL(name, web), "utf8"), context, { filename: name });

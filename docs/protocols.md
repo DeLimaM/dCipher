@@ -327,7 +327,7 @@ flowchart TB
 
 ## 10. Binary trip format
 
-Format of a board capture: written by `firmware/components/tripcore`, read by `core/tripfile.py`. **Both must change
+Format of a board capture: written by `firmware/components/tripcore`, read by `infrastructure/tripformat/`. **Both must change
 together.** Little-endian.
 
 Header, 40 bytes:
@@ -373,7 +373,7 @@ A power cut can truncate the last record. What precedes it stays readable and th
 
 ## 11. Whole-bus archive
 
-Code: `firmware/components/tripcore/tcarchive.c` (board), `core/archive.py` (NAS). Ring of 4,096-byte sectors written
+Code: `firmware/components/tripcore/tcarchive.c` (board), `infrastructure/archive/` (NAS). Ring of 4,096-byte sectors written
 one after another, no file system: WiCAN microSD from block 2048, otherwise the internal memory's `trips` partition
 (12.5 MB) from its third sector. Each capture is stored there in the section 10 format, cut into sectors.
 
@@ -444,7 +444,7 @@ with `TCP_NODELAY`.
 
 Error codes: 400 parameter, 401 token, 403 source address, 404 unknown, 405 method, 411 length missing, 413 too large, 422 wrong hash. Errors are JSON: `{"error": "…"}`.
 
-**Polling list** (`GET /api/poll`, `core/pollplan.py`): the board's read requests, derived from `definitions.yaml`, so
+**Polling list** (`GET /api/poll`, `domain/boardtables/poll_plan.py`): the board's read requests, derived from `definitions.yaml`, so
 they can change without flashing. A signal marked `poll: false` stays in the definitions, to decode the answers older
 trips carry, and is not requested: what the bus gives (fuel counter, battery voltage, engine load) is never asked.
 The list holds four requests: boost pressure (about 17 per second), its setpoint, barometric pressure and soot mass.
@@ -489,17 +489,17 @@ req 22 2401 56
 end 2
 ```
 
-**Decoding table** (`GET /api/decode`, `core/livetable.py`): what the board needs to decode the values of the MediaNav
+**Decoding table** (`GET /api/decode`, `domain/boardtables/live_table.py`): what the board needs to decode the values of the MediaNav
 dashboard with the NAS decoder's meaning, so that a formula or a source can change without flashing. The values are the
-keys of `medianav/src/values.h`; each one is a measure of the catalogue (`viewer/measures.py`) chosen in
-`viewer/livekeys.py`, or a raw signal; a source that needs a signal not polled is left out, and a value left
+keys of `medianav/src/values.h`; each one is a measure of the catalogue (`domain/analysis/measure_catalog.py`) chosen in
+`domain/boardtables/dashboard_table.py`, or a raw signal; a source that needs a signal not polled is left out, and a value left
 without any source too (the MediaNav shows `--`). The table holds the
 signals they need (polled, broadcast, derived, with their formulas in postfix form, and the fuel counter flow) and, per
 value, its decimals, its cap and its sources in order, each with factor, offset, `valid` and `skip` raw values. A
 source keeps its last raw value that passes its filter; the first source that has one gives the value, a value that is
 not finite giving way to the next.
 
-The counter flow (`Flow`, two lines `rate` and `per`) is the NAS dashboard's (`CounterFlow`, `viewer/fuelcounter.py`)
+The counter flow (`Flow`, two lines `rate` and `per`) is the NAS dashboard's (`CounterFlow`, `domain/analysis/counter_flow.py`)
 computed live: the counter's steps over the last 2 s divided by the span covered, at most once a second, then that
 rate over the mean speed of the same span, NaN (no value) below 5 km/h. The NAS dates a point at the middle of its
 window and averages the speed around it; the board gives the same rate at the end of the window, and the same
@@ -537,7 +537,7 @@ Here the coolant temperature drops the raw 215 (the frame's 0xFF), and the boost
 <count> <skip>...`. The flow: `rate <name> <counter index> <modulo> <max step> <window> <min span> <emit every> <gap>
 <restart>` and `per <name> <rate index> <speed index> <factor> <scale> <min speed>`, after the other signals. The core also formats the values into a text packet (format in `livecore.h`).
 
-**Firmware update over the air** (`GET /api/firmware`, `core/firmware.py`; board: `firmware/main/ota.c`). Source:
+**Firmware update over the air** (`GET /api/firmware`, `infrastructure/board/firmware_file.py`; board: `firmware/main/ota.c`). Source:
 `<root>/firmware/dcipher.bin`, put there by `firmware/publish.sh`, read again when its date or size changes. Manifest
 (`tripota.h`), version taken from the image's `esp_app_desc_t`:
 
@@ -565,7 +565,7 @@ delay (`firmware/sleep.md`). Archive sectors left to send hold sleep back the sa
 any link, the phone hotspot included, and between two sessions once a known network was found since the capture
 closed, so that a failed session is followed by a second attempt.
 
-**Board settings** (`GET /api/config`, `core/boardconfig.py`): what may change without flashing, beyond the polling
+**Board settings** (`GET /api/config`, `infrastructure/board/board_config_file.py`): what may change without flashing, beyond the polling
 list. Source: the file given by `dcipher ingest --board-config` (on the NAS, `config/board.env`), in the format of the
 provisioning settings (`firmware/tools/provision.py`), read again when its date or size changes. The board keeps the
 text in NVS and applies it at boot, on top of its provisioned bootstrap: once received, over any network, the board

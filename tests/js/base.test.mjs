@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const source = readFileSync(new URL("../../src/dcipher/viewer/web/base.js", import.meta.url), "utf8");
+const source = readFileSync(new URL("../../src/dcipher/web/dashboard/static/base.js", import.meta.url), "utf8");
 
 function load() {
   const listeners = { addEventListener() {} };

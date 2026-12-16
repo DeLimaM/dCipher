@@ -7,31 +7,38 @@ from pathlib import Path
 import pytest
 
 from dcipher import cli
+from dcipher.composition import trip_actions
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "dcipher"
+LAYERS = ("domain", "application", "infrastructure", "web", "composition")
+# What each package may import. Among the layers, an import only goes inwards, towards the rules.
 ALLOWED = {
-    "core": {"core"},
-    "logger": {"core", "logger"},
-    "viewer": {"core", "viewer"},
-    "server": {"core", "viewer", "server"},
-    "board": {"core", "board"},
-    # Layers: an import only goes inwards, towards the rules.
     "domain": {"domain"},
     "application": {"domain", "application"},
     "infrastructure": {"domain", "application", "infrastructure"},
     "web": {"domain", "application", "web"},
+    "composition": set(LAYERS),
+    # The tools of the laptop record with the same files as the NAS.
+    "logger": {"domain", "infrastructure", "logger"},
+    "board": {"board"},
 }
-LAYERS = ("domain", "application", "infrastructure", "web")
-# The code outside the layers uses them, never the other way round.
-OUTSIDE = ("core", "logger", "viewer", "server", "board")
+# Modules next to `cli.py`, shared by the commands only.
+COMMAND_SUPPORT = {"cli_error", "default_paths", "stop_signal"}
+COMMANDS = {"composition", "logger", "board"}
+IDENTITY = {"dcipher.__version__", "dcipher.build_id"}  # which code is running: everyone may say it
 # Libraries reserved for one module: this is where the rule "only logger reaches the bus" becomes checkable.
 RESERVED = {"can": {"logger"}, "serial": {"board"}}
 # Among the layers: files and databases belong to `infrastructure`, the HTTP server to `web`.
 LAYER_RESERVED = {"sqlite3": "infrastructure", "yaml": "infrastructure", "http.server": "web"}
 HTTP_SERVER_FOLDER = "web/http/"  # the only one of `web` that knows the HTTP server
 FILE_ACCESS = {"open", "read_text", "write_text", "read_bytes", "write_bytes"}
-# Safety rule read again by the firmware: functions over tables, one source for both.
-FUNCTION_MODULES = {"domain/signals/whitelist.py"}
+# Files without a class. The whitelist is a safety rule read again by the firmware: functions over tables, one source.
+FUNCTION_MODULES = {
+    "domain/signals/whitelist.py",
+    "domain/analysis/measure_catalog.py",  # a table
+    "composition/reception_commands.py",  # command line
+    "composition/viewing_commands.py",
+}
 # Content received from the network: the only untyped dictionary of the inner layers.
 UNTYPED_ALLOWED = {"domain/board/status_block.py"}
 
@@ -63,8 +70,10 @@ def imports_of(path, package):
 
 def permitted(module, package):
     """True if `package` may import `module` of dcipher."""
-    target = internal_package(module)
-    return target is None or target in ALLOWED[package] or (package in OUTSIDE and target in LAYERS)
+    parts = module.split(".")
+    if parts[0] != "dcipher" or module in IDENTITY:
+        return True
+    return parts[1] in ALLOWED[package] or (parts[1] in COMMAND_SUPPORT and package in COMMANDS)
 
 
 def layer_files():
@@ -99,13 +108,8 @@ def file_accesses(path):
                 yield node.lineno
 
 
-def internal_package(module):
-    parts = module.split(".")
-    return parts[1] if parts[0] == "dcipher" and len(parts) > 1 and parts[1] in ALLOWED else None
-
-
 def test_tous_les_modules_sont_couverts_par_la_regle():
-    presents = {p.name for p in SRC.iterdir() if p.is_dir() and p.name != "__pycache__"}
+    presents = {p.parent.name for p in SRC.glob("*/__init__.py")}
     assert presents == set(ALLOWED)
 
 
@@ -149,7 +153,7 @@ def test_fichiers_bases_et_serveur_http_chacun_dans_sa_couche():
                 fautes.append(f"{path.relative_to(SRC)}:{line} → {module}")
             if module == "http.server" and not str(path.relative_to(SRC)).startswith(HTTP_SERVER_FOLDER):
                 fautes.append(f"{path.relative_to(SRC)}:{line} → {module}")
-        if layer != "infrastructure":
+        if layer not in ("infrastructure", "composition"):
             fautes += [f"{path.relative_to(SRC)}:{line} → file access" for line in file_accesses(path)]
     assert not fautes, fautes
 
@@ -172,8 +176,14 @@ def test_pas_de_dictionnaire_anonyme_dans_les_regles_ni_les_actions():
         ("web", "dcipher.infrastructure.board.wake_journal", False),
         ("web", "dcipher.domain.board.board_status", True),
         ("web", "dcipher.web.http.route", True),
-        ("web", "dcipher.core.tripstore", False),
-        ("domain", "dcipher.core.firmware", False),
+        ("infrastructure", "dcipher.composition.trip_actions", False),
+        ("web", "dcipher.cli_error", False),
+        ("composition", "dcipher.cli_error", True),
+        ("composition", "dcipher.logger.recorder", False),
+        ("logger", "dcipher.infrastructure.sessions.session_db", True),
+        ("logger", "dcipher.web.http.route", False),
+        ("board", "dcipher.cli_error", True),
+        ("domain", "dcipher.old_package.module", False),
         ("domain", "json", True),
     ],
 )
@@ -198,17 +208,51 @@ def test_la_regle_detecte_un_fichier_a_deux_classes(tmp_path):
 def test_la_regle_detecte_un_import_relatif_interdit(tmp_path, monkeypatch):
     """The check itself: an architecture test that sees nothing protects against nothing."""
     faux = tmp_path / "dcipher"
-    (faux / "core").mkdir(parents=True)
-    fichier = faux / "core" / "fautif.py"
-    fichier.write_text("from ..logger.recorder import Recorder\nfrom . import voisin\nfrom .decoder import Event\n")
+    (faux / "domain" / "trip").mkdir(parents=True)
+    fichier = faux / "domain" / "trip" / "fautif.py"
+    fichier.write_text(
+        "from ...web.http.route import Route\nfrom . import voisin\nfrom ..signals.decoder import Decoder\n"
+    )
     monkeypatch.setitem(globals(), "SRC", faux)
-    assert list(imports_of(fichier, "core")) == [
-        ("dcipher.logger.recorder", 1),
-        ("dcipher.core.voisin", 2),
-        ("dcipher.core.decoder", 3),
+    assert list(imports_of(fichier, "domain")) == [
+        ("dcipher.web.http.route", 1),
+        ("dcipher.domain.trip.voisin", 2),
+        ("dcipher.domain.signals.decoder", 3),
     ]
-    assert internal_package("dcipher.logger.recorder") == "logger"
-    assert internal_package("os.path") is None
+    assert [permitted(module, "domain") for module, _ in imports_of(fichier, "domain")] == [False, True, True]
+
+
+def test_la_ligne_de_commande_ne_connait_que_l_assemblage():
+    """It names the command modules and loads them; of the rest, only the errors to explain."""
+    modules = {module for module, _ in imports_of(SRC / "cli.py", "")}
+    internes = {module for module in modules if module.startswith("dcipher.")}
+    assert internes == {
+        "dcipher.__version__",
+        "dcipher.cli_error",
+        "dcipher.infrastructure.definitions.definition_error",
+    }
+
+
+def test_l_empreinte_couvre_tout_le_code_qui_faconne_les_reponses():
+    """A calculation left out would keep serving old results after a correction: every module the answers reach is in a
+    folder of ANSWER_CODE, or among those that cannot change a stored answer."""
+    couverts = {path.resolve() for folder in trip_actions.ANSWER_CODE for path in (SRC / folder).glob("*.py")}
+    a_voir, vus = (
+        [SRC / "web/dashboard/trip_answers.py", SRC / "infrastructure/sessions/sqlite_trip_repository.py"],
+        set(),
+    )
+    while a_voir:
+        path = a_voir.pop()
+        if path in vus:
+            continue
+        vus.add(path)
+        for module, _ in imports_of(path, ""):
+            cible = SRC.joinpath(*module.split(".")[1:]).with_suffix(".py")
+            if module.startswith("dcipher.") and cible.is_file():
+                a_voir.append(cible)
+    hors = {str(path.relative_to(SRC)) for path in vus if path.resolve() not in couverts}
+    # Definitions and statuses are in the key of each answer; HTTP classes carry an answer without shaping it.
+    assert {path for path in hors if not path.startswith(("domain/signals/", "web/http/"))} == set()
 
 
 def sans_module(monkeypatch, absent, *a_recharger):

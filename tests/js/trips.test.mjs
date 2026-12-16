@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const web = new URL("../../src/dcipher/viewer/web/", import.meta.url);
+const web = new URL("../../src/dcipher/web/dashboard/static/", import.meta.url);
 const answer = { signals: { rpm: { t: [0, 1001, 999], p: 2, v: [80025, -25, 1] }, gear: { t: [], p: 0, v: [] } } };
 const listeners = { addEventListener() {} };
 const context = vm.createContext({

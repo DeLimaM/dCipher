@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from ..core.cli_support import CliError
+from ..cli_error import CliError
 from .usb import SECTOR_KIB, Board, BoardError, open_port
 
 

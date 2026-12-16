@@ -1,8 +1,9 @@
 # All trips: totals across every trip
 
-Code: `viewer/analysis.py` (`TripTotals`: one trip, `AllTrips`: their sum), `viewer/distributions.py` (`EngineMap`),
-`viewer/sessions.py` (`finished_trips`, `trip_totals`, `overall`), route `GET /api/overall`, UI `viewer/web/stats.js` (`renderAll`), same layout as a single trip's Stats.
-Tests: `tests/viewer/test_dash.py`, "tous trajets confondus" section.
+Code: `domain/analysis/` (`TripTotals`: one trip, `AllTrips`: their sum, `EngineMap`), `application/trips/`
+(`SumUpTrip`, `ShowAllTrips`), `web/dashboard/all_trips_presenter.py`, route `GET /api/overall`, UI
+`web/dashboard/static/stats.js` (`renderAll`), same layout as a single trip's Stats.
+Tests: `tests/dashboard/test_dash.py`, "tous trajets confondus" section.
 
 ## What is counted
 
@@ -30,17 +31,17 @@ Tests: `tests/viewer/test_dash.py`, "tous trajets confondus" section.
   Dashboard.
 - **Percentiles from additive histograms**: each trip counts its time per fixed-width bin in the measurement's unit
   (`PERCENTILE_STEP`, `ValueBins`); the total adds the bins up and reads p05, median and p95 from their sum
-  (`bins_quantile`, precision: half a bin, bounded by the actual min and max). No measurement is reread.
+  (`ValueBins.quantile`, precision: half a bin, bounded by the actual min and max). No measurement is reread.
 
 ## Computation and cache
 
-- Each trip is summarised once per file version (`SessionStore.trip_totals`, key file + `stamp`); summaries are then
+- Each trip is summarised once per file version (`SumUpTrip`, key file + `stamp`); summaries are then
   added up without rereading measurements. The merged response is kept too, key = versions of every trip included +
   statuses: one more trip only recomputes its own summary, then the merge (~100 ms for 50 trips).
-- Both are kept in memory and on disk, in `<sessions>/.cache/` (`viewer/tripcache.py`), so a restart or a deployment
-  recomputes nothing: an entry also carries a fingerprint of the code that computed it (`CODE_FILES`) and goes stale
+- Both are kept in memory and on disk, in `<sessions>/.cache/` (`infrastructure/tripcache/`), so a restart or a deployment
+  recomputes nothing: an entry also carries a fingerprint of the code that computed it (`CodeFingerprint`, over the folders of `ANSWER_CODE`) and goes stale
   when that code changes. On the NAS the dashboard reads the sessions folder read-only: the reception service fills
-  the cache (`prepare`, every minute, in its own thread) and removes the entries of deleted trips. On the laptop the
+  the cache (`PrepareAnswers`, every minute, in its own thread) and removes the entries of deleted trips. On the laptop the
   dashboard writes it itself.
 - The whole response then goes through `ResponseCache` (gzip, ETag).
 - Measurements read for these totals bypass the cache of the 4 open trips (the scan would evict them otherwise); they

@@ -25,7 +25,7 @@ class Node {
   }
   text() { return this.textContent + this.children.map((c) => (c instanceof Node ? c.text() : String(c))).join(""); }
 }
-const web = new URL("../../src/dcipher/viewer/web/", import.meta.url);
+const web = new URL("../../src/dcipher/web/dashboard/static/", import.meta.url);
 const listeners = { addEventListener() {} };
 const document = { ...listeners, getElementById: () => null, createElement: (tag) => new Node(tag) };
 const context = vm.createContext({ document, ...listeners, Intl, Date });

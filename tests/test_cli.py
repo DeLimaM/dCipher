@@ -6,8 +6,7 @@ import can
 import pytest
 from conftest import segment
 
-from dcipher import cli
-from dcipher.core import cli_support
+from dcipher import cli, stop_signal
 from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
 from dcipher.infrastructure.sessions.frame_recorder import FrameRecorder
 from dcipher.infrastructure.sessions.raw_frame import RawFrame
@@ -114,7 +113,7 @@ def test_record_with_simulated_ecu(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(logger_commands, "iface_kind", lambda iface: "vcan")
     monkeypatch.setattr(logger_commands, "open_isotp_socket", lambda *a: link.tester)
     monkeypatch.setattr(logger_commands.can, "Bus", lambda **kw: real_bus(interface="virtual", channel=channel))
-    monkeypatch.setattr(cli_support.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(stop_signal.signal, "signal", lambda *a: None)
     try:
         assert cli.main(["record", "--out", str(tmp_path), "--duration", "1.5"]) == 0
     finally:
@@ -134,7 +133,7 @@ def test_record_listen_only(monkeypatch, tmp_path, capsys):
     real_bus = can.Bus
     monkeypatch.setattr(logger_commands, "iface_kind", lambda iface: "can")
     monkeypatch.setattr(logger_commands.can, "Bus", lambda **kw: real_bus(interface="virtual", channel=channel))
-    monkeypatch.setattr(cli_support.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(stop_signal.signal, "signal", lambda *a: None)
     monkeypatch.setattr(logger_commands, "open_isotp_socket", lambda *a: pytest.fail("aucune émission en écoute seule"))
     sender = real_bus(interface="virtual", channel=channel)
     timer = threading.Timer(
@@ -152,7 +151,7 @@ def test_sim_command(monkeypatch, capsys):
     a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     c, d = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     monkeypatch.setattr(logger_commands, "open_sim_sockets", lambda iface: (a, c))
-    monkeypatch.setattr(cli_support.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(stop_signal.signal, "signal", lambda *a: None)
     b.send(b"\x01\x05")
     assert cli.main(["sim", "--duration", "0.3"]) == 0
     assert b.recv(100) == b"\x41\x05\x3c"
@@ -169,10 +168,10 @@ def test_sim_refused(capsys, monkeypatch):
 
 def test_stop_on_signals_handler(monkeypatch):
     handlers = {}
-    monkeypatch.setattr(cli_support.signal, "signal", handlers.__setitem__)
+    monkeypatch.setattr(stop_signal.signal, "signal", handlers.__setitem__)
     stop = threading.Event()
-    cli_support.stop_on_signals(stop)
-    handlers[cli_support.signal.SIGTERM](cli_support.signal.SIGTERM, None)
+    stop_signal.stop_on_signals(stop)
+    handlers[stop_signal.signal.SIGTERM](stop_signal.signal.SIGTERM, None)
     assert stop.is_set()
 
 
@@ -183,7 +182,7 @@ def test_identify_with_simulated_ecu(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(logger_commands, "iface_kind", lambda iface: "vcan")
     monkeypatch.setattr(logger_commands, "open_isotp_socket", lambda *a: link.tester)
     monkeypatch.setattr(logger_commands.can, "Bus", lambda **kw: real_bus(interface="virtual", channel=channel))
-    monkeypatch.setattr(cli_support.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(stop_signal.signal, "signal", lambda *a: None)
     try:
         assert cli.main(["identify", "--out", str(tmp_path)]) == 0
     finally:

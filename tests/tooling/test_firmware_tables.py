@@ -4,8 +4,8 @@ whitelist (whitelist.py)."""
 import importlib.util
 from pathlib import Path
 
+from dcipher.domain.boardtables.dashboard_table import DashboardTable
 from dcipher.domain.signals import whitelist
-from dcipher.viewer.livekeys import DashboardTable
 
 FIRMWARE = Path(__file__).resolve().parents[2] / "firmware"
 

@@ -14,25 +14,25 @@ recorder ◄── raw CAN socket (python-can) ◄──────────
 ```
 
 Decoding is done **by listening to the bus**, not from the poller's
-responses: the same path (`core/frames.py`) serves recording, listen-only, `redecode` and the board's trips.
+responses: the same path (`FrameRecorder`) serves recording, listen-only, `redecode` and the board's trips.
 
 | File | Role |
 |---|---|
-| `core/whitelist.py` | Allowed services 0x01, 0x03, 0x09, 0x19, 0x22; IDs 0x7DF, 0x7E0–0x7E7 |
-| `core/definitions.py` + `definitions.yaml` | Signals, formulas, periods, versioned |
-| `core/formula.py` | Safe formula evaluation (AST, no `eval`) |
-| `core/decoder.py` | Responses → samples (+ derived: boost, L/100 km) and events (VIN, supported PIDs, faults, refusals) |
-| `core/isotp_passive.py` | ISO-TP reassembly from raw frames |
-| `core/frames.py` | Frame → raw layer and decoded layer, without bus access |
-| `core/storage.py` | candump file + SQLite (tables `session`, `signal`, `sample`, `event`, WAL) |
-| `core/identification.py` | ISO 14229 F180–F19F names, text/hex rendering, identification sheet |
-| `core/tripfile.py`, `core/tripstore.py` | Board trip format, trip folder |
+| `domain/signals/whitelist.py` | Allowed services 0x01, 0x03, 0x09, 0x19, 0x22; IDs 0x7DF, 0x7E0–0x7E7 |
+| `definitions.yaml`, read by `infrastructure/definitions/` | Signals, formulas, periods, versioned |
+| `domain/signals/formula.py` | Safe formula evaluation (AST, no `eval`) |
+| `domain/signals/decoder.py` | Responses → samples (+ derived: boost, L/100 km) and events (VIN, supported PIDs, faults, refusals) |
+| `domain/signals/passive_iso_tp.py` | ISO-TP reassembly from raw frames |
+| `infrastructure/sessions/frame_recorder.py` | Frame → raw layer and decoded layer, without bus access |
+| `infrastructure/sessions/raw_log.py`, `session_db.py` | candump file; SQLite (tables `session`, `signal`, `sample`, `event`, WAL) |
+| `domain/signals/identification.py` | ISO 14229 F180–F19F names, text/hex rendering, identification sheet |
+| `infrastructure/tripformat/` | Board trip format |
 | `logger/transport.py` | `IsoTpClient.request` = the only transmit path; handles NRC 0x78 |
 | `logger/poller.py` | Identification (VIN, PID masks) then loop; ≥ `min_interval` between requests; counts misses |
-| `logger/recorder.py` | Plugs `core/frames.py` into python-can |
+| `logger/recorder.py` | Plugs `FrameRecorder` into python-can |
 | `logger/dids.py` | Inventory of advertised DIDs (read-only), comparison with a database without extraction |
 | `logger/sim.py` | Simulated ECU; refuses any interface other than vcan |
-| `viewer/` | Dashboard: replay, statistics for one trip or all of them. Read-only, no library |
+| `web/dashboard/`, `domain/analysis/` | Dashboard: replay, statistics for one trip or all of them. Read-only, no library |
 
 ## Commands
 

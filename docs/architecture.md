@@ -52,7 +52,7 @@ flowchart TB
 
 ## 2. The two paths of a trip
 
-A trip is recorded by two paths. Both go through the same decoding code (`core/frames.py`) and produce the same
+A trip is recorded by two paths. Both go through the same decoding code (`domain/signals/`, `infrastructure/sessions/frame_recorder.py`) and produce the same
 files. Only the board's reaches the NAS: the laptop is a development tool, its sessions stay on it.
 
 ```mermaid
@@ -178,75 +178,81 @@ Tailscale ACLs and the host name filter (DNS rebinding) restrict access.
 
 ## 5. Python modules
 
-An arrow means "imports". Any other dependency makes `tests/test_architecture.py` fail.
+The code of the NAS is in layers: an import only goes inwards, towards the rules. Any other dependency makes
+`tests/test_architecture.py` fail.
 
 ```mermaid
 flowchart TB
-    CLI["cli.py<br/>wires everything"]
-    LOGGER["<b>logger</b>: the only one to reach the bus<br/>commands, poller, recorder,<br/>transport, dids, sim"]
-    SERVER["<b>server</b>: NAS<br/>commands, ingest"]
-    BOARD["<b>board</b>: laptop<br/>commands, usb"]
-    VIEWER["<b>viewer</b>: laptop and NAS<br/>webserver, answers, sessions, tripdb, tripcache, analysis,<br/>distributions, timeseries, fuelcounter, measures,<br/>livekeys, web/"]
-    CORE["<b>core</b>: bus-free base<br/>whitelist, definitions, formula, decoder, identification,<br/>isotp_passive, frames, storage, tripfile, tripstore, cli_support,<br/>pollplan, livetable, boardconfig, web, archive, tripcut, captures, tripbuild"]
-    subgraph LAYERS["Layers: the board status"]
-        WEB["<b>web</b><br/>controllers, presenters"]
-        INFRA["<b>infrastructure</b><br/>files"]
-        APP["<b>application</b><br/>one class per action, ports"]
-        DOMAIN["<b>domain</b><br/>rules"]
-        WEB --> APP
-        INFRA --> APP
-        APP --> DOMAIN
-    end
-    DEFS[("definitions.yaml")]
-    FW["firmware/<br/>generated tables"]
+    CLI["<b>cli.py</b><br/>loads the command modules"]
+    COMP["<b>composition</b>: builds the objects<br/>and wires them together"]
+    WEB["<b>web</b>: HTTP<br/>routes, controllers, presenters, pages"]
+    INFRA["<b>infrastructure</b>: files, SQLite,<br/>background threads"]
+    APP["<b>application</b>: one class per action,<br/>ports (what it needs from the storage)"]
+    DOMAIN["<b>domain</b>: rules and calculations,<br/>neither file nor network"]
+    LOGGER["<b>logger</b>: laptop<br/>the only one to reach the bus"]
+    BOARD["<b>board</b>: laptop<br/>board status over USB"]
 
+    CLI --> COMP
     CLI --> LOGGER
-    CLI --> SERVER
     CLI --> BOARD
-    CLI --> VIEWER
-    LOGGER --> CORE
-    SERVER --> VIEWER
-    SERVER --> CORE
-    BOARD --> CORE
-    VIEWER --> CORE
-    SERVER --> LAYERS
-    VIEWER --> LAYERS
-    WEB -->|"web.py only"| CORE
-    DEFS --> CORE
-    DEFS -->|"gen_tables.py"| FW
+    COMP --> WEB
+    COMP --> INFRA
+    WEB --> APP
+    INFRA --> APP
+    APP --> DOMAIN
+    LOGGER --> INFRA
 ```
+
+| Layer | Folder | What it holds |
+|---|---|---|
+| `domain` | `signals/` | Signals and formulas, decoding of frames and ISO-TP responses, whitelist |
+| | `trip/` | Trip, its events and description, splitting the bus into trips (`TripCutter`) |
+| | `dating/` | When a capture started: one class per source of the date, from the most reliable to the least |
+| | `analysis/` | Measurement catalogue, series, indicators, phases, bands, engine map, All trips totals |
+| | `board/` | Board status: state, alerts, next wake-up; settings and firmware image served to it |
+| | `boardtables/` | Polling list and decoding table sent to the board |
+| `application` | `reception/` | Receive a chunk of archive, cut it into trips, date, name and publish them |
+| | `trips/` | List the trips, show the data, statistics and events of one, All trips, prepare the answers |
+| | `board/` | Save and show the board status |
+| | `ports/` | What the actions expect from the outside, as protocols |
+| `infrastructure` | `archive/`, `captures/`, `tripformat/` | Sectors received, captures being cut, `.bin` trip format |
+| | `sessions/`, `tripcache/` | Session databases, answers and summaries kept on disk |
+| | `board/`, `definitions/`, `files/`, `background/` | Board files, `definitions.yaml`, atomic writing, threads |
+| `web` | `http/` | Routing, access, responses, cache; the only place that knows `http.server` |
+| | `reception/` | Routes of the board (`dcipher ingest`) |
+| | `dashboard/` | Routes of the pages (`dcipher dash`), presenters, `static/`: the pages themselves |
+| `composition` | | `ReceptionApp`, `DashboardApp`, the `ingest`, `dash` and `redecode` commands |
+
+Reading rules:
+
+- One class per file, named like the file, without free functions. Exceptions: `whitelist.py` (functions over tables,
+  read again by the firmware generator), `measure_catalog.py` (a table) and the command modules.
+- An **action** (`application/`) does one thing, through `execute`, and receives by its constructor the ports it uses.
+- A **controller** reads the request and calls an action; a **presenter** turns the result into the JSON of the pages.
+- A **port** (`application/ports/`) is a protocol; a class of `infrastructure` fulfils it; `composition` chooses which.
+- `web` and `infrastructure` do not know each other. Both may use `domain`.
+- `cli_error.py`, `default_paths.py` and `stop_signal.py`, next to `cli.py`, serve the command modules only.
+
+A chunk of archive, from the request to the trip:
+
+```mermaid
+flowchart LR
+    C["ArchiveController"] --> R["ReceiveArchive"] --> P1(["ArchiveRepository"])
+    P1 -.-> S1["ArchiveStore"]
+    C --> Q(["CuttingQueue"])
+    Q -.-> T["CuttingThread"] --> CUT["CutArchive"]
+    CUT --> TC["TripCutter<br/>rules of the cut"]
+    CUT --> D["DateCapture"]
+    CUT --> PUB["PublishTrip"]
+```
+
+Rounded: a port; dotted: the class that fulfils it.
 
 | External library | Reserved for |
 |---|---|
 | `python-can` | `logger` |
-| `cairocffi` | `server` |
 | `pyserial` | `board` |
 | `AF_CAN` socket | `logger` |
-
-In the layers, an import only goes inwards: `domain` knows neither files nor HTTP, `application` describes what it
-expects from the storage in `ports/`, `infrastructure` provides it. One class per file, named like the file. `web` and
-`infrastructure` also import `domain`.
-
-Within `core`, the layering order:
-
-```mermaid
-flowchart LR
-    W["whitelist"] --> D["definitions"]
-    F["formula"] --> D
-    I["identification"] --> DE["decoder"]
-    D --> DE
-    F --> DE
-    DE --> ST["storage"]
-    D --> ST
-    IS["isotp_passive"] --> FR["frames"]
-    DE --> FR
-    ST --> FR
-    D --> FR
-    TF["tripfile"] --> TS["tripstore"]
-    FR --> TS
-    ST --> TS
-    DE --> TS
-```
 
 ## 6. The `dcipher` command
 
@@ -255,10 +261,11 @@ Each module declares its subcommands. Without `python-can`, as on the NAS image 
 ```mermaid
 flowchart LR
     ROOT["dcipher<br/>cli.py"]
-    ROOT --> DASH["dash"]
-    ROOT --> RED["redecode"]
+    ROOT --> VC["composition/viewing_commands"]
+    VC --> DASH["dash"]
+    VC --> RED["redecode"]
     ROOT --> LC["logger/commands"]
-    ROOT --> SC["server/commands"]
+    ROOT --> SC["composition/reception_commands"]
     ROOT --> YC["board/commands"]
     LC --> R["record"]
     LC --> ID["identify"]
@@ -350,7 +357,7 @@ flowchart TB
     NEG --> EVT
 ```
 
-At display time, a **measurement** (`viewer/measures.py`) picks the first source present in the trip:
+At display time, a **measurement** (`domain/analysis/measure_catalog.py`) picks the first source present in the trip:
 
 ```mermaid
 flowchart LR
@@ -406,7 +413,7 @@ One database per session, written in WAL mode. The `sample_signal_ts (signal, ts
 ├── 20261108T132228Z.redecode.sqlite     recomputed with newer definitions, preferred for display
 ├── 20261108T132228Z.bin                 trip received from the board, as is
 ├── 20261107T160217Z.dids.json           identifier inventory
-└── .cache/                              trip descriptions, ready answers, All trips summaries, rebuilt if deleted (tripcache.py)
+└── .cache/                              trip descriptions, ready answers, All trips summaries, rebuilt if deleted (infrastructure/tripcache/)
 
 /mnt/apps/dCipher/
 ├── src/                 the code that runs
@@ -421,7 +428,7 @@ One database per session, written in WAL mode. The `sample_signal_ts (signal, ts
 
 ## 10. Dashboard server
 
-A request's path through `viewer/webserver.py`:
+A request's path through `web/http/` and the controllers of `web/dashboard/`:
 
 ```mermaid
 flowchart TB
@@ -448,24 +455,24 @@ flowchart TB
 
 A trip's version (`stamp`: file date and size) is part of the key, and so are the current statuses: a trip the NAS is still receiving gets a new key with each chunk. A `redecode --overwrite` is therefore never served from the old response, nor is a badge that another session has since lifted (`unseen`). The last 4 trips also keep their measurements in memory for range statistics.
 
-How the files fit together:
+How the classes fit together:
 
 ```mermaid
 flowchart LR
-    WS["webserver.py"] --> AS["answers.py<br/>TripAnswers"]
-    AS --> SE["sessions.py<br/>SessionStore"]
-    WS --> BC["web/dashboard/board/<br/>BoardController, BoardPresenter"]
-    BC --> SB["application/board/<br/>ShowBoardStatus"]
-    SE --> TC["tripcache.py<br/>TripCache"]
-    SE --> TD["tripdb.py<br/>TripDatabase"]
-    SE --> AN["analysis.py<br/>Span, TripTotals, AllTrips"]
-    AN --> DI["distributions.py<br/>Bands, EngineMap,<br/>SpeedProfile, GGCloud"]
-    AN --> TS["timeseries.py<br/>TripSeries"]
-    DI --> TS
-    TD --> FC["fuelcounter.py<br/>CounterFlow"]
-    AN --> FC
+    TCO["TripController"] --> TA["TripAnswers"]
+    ACO["AllTripsController"] --> TA
+    TA -->|"kept on disk"| AC(["AnswerCache"])
+    AC -.-> AS["AnswerStore"]
+    TA -->|"otherwise"| TR["TripRenderer"]
+    TR --> ACT["ShowTripData, ShowTripStats,<br/>ShowTripEvents, ShowAllTrips"]
+    TR --> PR["Presenters"]
+    ACT --> AN["domain/analysis/<br/>Span, TripTotals, AllTrips"]
+    ACT --> RE(["TripRepository"])
+    RE -.-> SR["SqliteTripRepository"] --> TD["TripDatabase"]
     TD --> SQ[("SQLite<br/>opened with mode=ro")]
 ```
+
+Rounded: a port; dotted: the class that fulfils it.
 
 ## 11. Web UI
 
@@ -626,7 +633,7 @@ flowchart TB
     B0 -->|no| X0["No path to the bus"]
     B0 -->|yes| B1{"Real interface?<br/>--transmit-on-real-bus required"}
     B1 -->|"refused"| X1["Stop before any transmission"]
-    B1 -->|"vcan or option given"| B2{"core.whitelist<br/>services 01, 03, 09, 19, 22"}
+    B1 -->|"vcan or option given"| B2{"domain/signals/whitelist.py<br/>services 01, 03, 09, 19, 22"}
     B2 -->|"refused"| X2["ForbiddenRequest, nothing is sent"]
     B2 -->|"accepted"| B3["IsoTpClient.request<br/>the only transmit path"]
     B3 --> B4{"slcan_tx_allowed<br/>same list in the firmware"}
@@ -636,4 +643,4 @@ flowchart TB
     B5 -->|"yes"| BUS(("CAN bus"))
 ```
 
-The stock WiCAN firmware filters nothing: with it, `core.whitelist` remains the only barrier on the transmit side.
+The stock WiCAN firmware filters nothing: with it, `whitelist.py` remains the only barrier on the transmit side.
