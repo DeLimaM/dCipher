@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Board settings (Wi-Fi, Tailscale and the NAS on the tailnet, token, mode) written to its NVS partition.
 
-Secrets stay outside Nextcloud: ~/.config/voiture-ecu/board.env (mode 600), for example
+Secrets are read from the NAS at each run, /mnt/apps/dCipher/keys/board.env, and never kept on the laptop:
     WIFI_SSID=...
     WIFI_PASS=...
     WIFI_SSID_1=...             (extra networks, optional: _1 to _3, with their WIFI_PASS_n)
@@ -16,8 +16,11 @@ Secrets stay outside Nextcloud: ~/.config/voiture-ecu/board.env (mode 600), for 
 This is the bootstrap: the NAS never replaces it. Extra networks, hotspot, Tailscale and turning polling off can also
 come from the NAS (`GET /api/config`, `docs/protocols.md`), without provisioning again; POLL=1 can only be set here.
 
-Without --flash: builds the image and prints the command. With --flash: writes it (board on USB, WITHOUT a CAN bus),
-through the board's bridge, asked of the MediaNav key if needed (usb_bridge.py), unless --port names it.
+Without --flash: only checks the settings. With --flash: writes them (board on USB, WITHOUT a CAN bus), through the
+board's bridge, asked of the MediaNav key if needed (usb_bridge.py), unless --port names it. --env reads a local file
+(mode 600) instead of the NAS's.
+
+Environment: DCIPHER_SSH (ssh host, default nas), DCIPHER_NAS_ROOT (default /mnt/apps/dCipher).
 """
 
 from __future__ import annotations
@@ -31,7 +34,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-ENV = Path.home() / ".config" / "voiture-ecu" / "board.env"
+SSH_HOST = os.environ.get("DCIPHER_SSH", "nas")
+NAS_ENV = os.environ.get("DCIPHER_NAS_ROOT", "/mnt/apps/dCipher") + "/keys/board.env"
 NVS_OFFSET = "0x9000"
 NVS_SIZE = "0x6000"  # partitions.csv
 BRIDGE_TOOL = Path(__file__).resolve().with_name("usb_bridge.py")
@@ -49,12 +53,10 @@ EXTRA_NETWORKS = (1, 2, 3)
 TUNNEL_NVS = {"HOTSPOT_SSID": "hs_ssid", "HOTSPOT_PASS": "hs_pass", "TS_AUTHKEY": "ts_key", "TS_URL": "ts_url"}
 
 
-def read_env(path: Path) -> dict[str, str]:
-    mode = path.stat().st_mode
-    if mode & (stat.S_IRWXG | stat.S_IRWXO):
-        raise SystemExit(f"{path} lisible par d'autres: chmod 600 {path}")
+def parse_env(text: str) -> dict[str, str]:
+    """KEY=value lines; comments and other lines skipped."""
     values = {}
-    for raw in path.read_text(encoding="utf-8").splitlines():
+    for raw in text.splitlines():
         line = raw.strip()
         if line and not line.startswith("#") and "=" in line:
             key, _, value = line.partition("=")
@@ -62,10 +64,26 @@ def read_env(path: Path) -> dict[str, str]:
     return values
 
 
+def read_env(path: Path) -> dict[str, str]:
+    """Settings of a local file, refused when others can read it."""
+    if path.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        raise SystemExit(f"{path} readable by others: chmod 600 {path}")
+    return parse_env(path.read_text(encoding="utf-8"))
+
+
+def fetch_env() -> dict[str, str]:
+    """Settings kept on the NAS."""
+    command = ["ssh", "-o", "BatchMode=yes", SSH_HOST, "cat", NAS_ENV]
+    result = subprocess.run(command, stdout=subprocess.PIPE, text=True, check=False)
+    if result.returncode != 0:
+        raise SystemExit(f"{NAS_ENV} not read on {SSH_HOST}")
+    return parse_env(result.stdout)
+
+
 def check(values: dict[str, str]) -> None:
     for key, limit in LIMITS.items():
         if not values.get(key):
-            raise SystemExit(f"{key} missing from {ENV}")
+            raise SystemExit(f"{key} missing from the board settings")
         if len(values[key]) > limit:
             raise SystemExit(f"{key} too long ({limit} characters at most)")
     for n in EXTRA_NETWORKS:
@@ -128,23 +146,22 @@ def bridge_port() -> str | None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--env", type=Path, default=ENV)
+    parser.add_argument("--env", type=Path, help="local settings file (default: the NAS's)")
     parser.add_argument("--port", help="the bridge's serial port (default: asked of the board)")
     parser.add_argument("--flash", action="store_true", help="write the NVS partition to the board")
     args = parser.parse_args()
-    values = read_env(args.env)
+    values = read_env(args.env) if args.env else fetch_env()
     check(values)
-    out = args.env.with_name("board-nvs.bin")
-    build_image(values, out)
-    mode = "polling" if values.get("POLL") == "1" else "listen-only"
-    print(f"image NVS: {out} ({mode})")
+    print("settings valid:", "polling" if values.get("POLL") == "1" else "listen-only")
     if not args.flash:
-        print("to write, board on USB and off the bus:", " ".join(esptool_command(args.port or "<port>", out)))
         return 0
     port = args.port or bridge_port()
     if port is None:
         return 1
-    return subprocess.run(esptool_command(port, out), check=False).returncode
+    with tempfile.TemporaryDirectory() as tmp:
+        image = Path(tmp) / "board-nvs.bin"
+        build_image(values, image)
+        return subprocess.run(esptool_command(port, image), check=False).returncode
 
 
 def esptool_command(port: str, image: Path) -> list[str]:

@@ -20,12 +20,12 @@ CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
-# Updates over the air (ota.c): signed images (RSA-3072, key outside the repository, idf.sh), checked before the switch;
+# Updates over the air (ota.c): signed images (RSA-3072, key on the NAS, sign.sh), checked before the switch;
 # no hardware secure boot, no eFuse written. A new image that does not reach the NAS is rolled back by the bootloader.
 CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
 CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
 CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y
-CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y
+CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=n
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # CAN reception continues during flash writes (one sector erased about every 4 s).
 CONFIG_TWAI_ISR_CACHE_SAFE=y

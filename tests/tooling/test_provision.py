@@ -94,52 +94,77 @@ def test_partage_mal_regle_refuse(ajout, message):
 
 
 class _Run:
-    """subprocess.run replaced: records the commands, answers like the bridge tool then esptool."""
+    """subprocess.run replaced: records the commands, answers like ssh, the bridge tool, then esptool."""
 
-    def __init__(self, bridge_code=0, bridge_out="/dev/ttyACM4\n"):
+    def __init__(self, bridge_code=0, bridge_out="/dev/ttyACM4\n", ssh_code=0):
         self.commands = []
         self.bridge = (bridge_code, bridge_out)
+        self.ssh_code = ssh_code
+        self.image = None
 
     def __call__(self, command, **kwargs):
         self.commands.append(command)
-        code, out = self.bridge if str(provision.BRIDGE_TOOL) in command else (0, "")
-        return provision.subprocess.CompletedProcess(command, code, stdout=out)
+        if command[0] == "ssh":
+            text = "".join(f"{key}={value}\n" for key, value in BASE.items())
+            return provision.subprocess.CompletedProcess(command, self.ssh_code, stdout=text)
+        if str(provision.BRIDGE_TOOL) in command:
+            return provision.subprocess.CompletedProcess(command, self.bridge[0], stdout=self.bridge[1])
+        self.image = Path(command[-1])
+        assert self.image.read_text() == "maison"
+        return provision.subprocess.CompletedProcess(command, 0, stdout="")
 
 
 @pytest.fixture
-def flash(monkeypatch, tmp_path):
-    monkeypatch.setattr(provision, "read_env", lambda path: BASE)
-    monkeypatch.setattr(provision, "build_image", lambda values, out: None)
+def flash(monkeypatch):
+    monkeypatch.setattr(provision, "build_image", lambda values, out: out.write_text(values["WIFI_SSID"]))
 
     def run(argv, runner):
         monkeypatch.setattr(provision.subprocess, "run", runner)
-        monkeypatch.setattr(provision.sys, "argv", ["provision.py", "--env", str(tmp_path / "board.env"), *argv])
+        monkeypatch.setattr(provision.sys, "argv", ["provision.py", *argv])
         return provision.main()
 
     return run
 
 
-def test_flash_asks_the_board_for_its_bridge(flash):
+def test_flash_reads_the_nas_then_asks_the_board_for_its_bridge(flash):
     runner = _Run()
     assert flash(["--flash"], runner) == 0
-    assert runner.commands[0][-1] == str(provision.BRIDGE_TOOL)
-    assert runner.commands[1][runner.commands[1].index("-p") + 1] == "/dev/ttyACM4"
+    ssh, bridge, esptool = runner.commands
+    assert ssh[-2:] == ["cat", "/mnt/apps/dCipher/keys/board.env"]
+    assert bridge[-1] == str(provision.BRIDGE_TOOL)
+    assert esptool[esptool.index("-p") + 1] == "/dev/ttyACM4"
+
+
+def test_flash_leaves_no_secret_on_the_laptop(flash):
+    runner = _Run()
+    assert flash(["--flash"], runner) == 0
+    assert runner.image is not None and not runner.image.exists()
+
+
+def test_nas_out_of_reach_writes_nothing(flash):
+    runner = _Run(ssh_code=255)
+    with pytest.raises(SystemExit, match="not read on nas"):
+        flash(["--flash"], runner)
+    assert len(runner.commands) == 1
 
 
 def test_flash_without_bridge_writes_nothing(flash):
     runner = _Run(bridge_code=1, bridge_out="")
     assert flash(["--flash"], runner) == 1
-    assert len(runner.commands) == 1
+    assert len(runner.commands) == 2
 
 
 def test_flash_on_a_given_port(flash):
     runner = _Run()
     assert flash(["--flash", "--port", "/dev/ttyACM7"], runner) == 0
-    assert len(runner.commands) == 1 and "/dev/ttyACM7" in runner.commands[0]
+    assert len(runner.commands) == 2 and "/dev/ttyACM7" in runner.commands[1]
 
 
-def test_without_flash_only_prints(flash, capsys):
+def test_local_file_instead_of_the_nas(flash, tmp_path, capsys):
+    env = tmp_path / "board.env"
+    env.write_text("".join(f"{key}={value}\n" for key, value in {**BASE, "POLL": "1"}.items()))
+    env.chmod(0o600)
     runner = _Run()
-    assert flash([], runner) == 0
+    assert flash(["--env", str(env)], runner) == 0
     assert runner.commands == []
-    assert "-p <port> write-flash" in capsys.readouterr().out
+    assert capsys.readouterr().out == "settings valid: polling\n"

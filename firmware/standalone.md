@@ -172,9 +172,10 @@ RGB LED, the colour also says where the data stands: `led.md`.
 
 ## Provisioning (`tools/provision.py`)
 
-The bootstrap (previous section). From `~/.config/voiture-ecu/board.env`: Wi-Fi (`WIFI_SSID`, extra networks `WIFI_SSID_1` to `_3`), NAS token
-(`INGEST_TOKEN`), Tailscale (`TS_AUTHKEY`, `TS_URL`) with the hotspot (`HOTSPOT_SSID`, `HOTSPOT_PASS`), `POLL`. `--flash` writes the
-image to the NVS partition (0x9000) only: archive kept, NAS polling list and settings erased (fetched again on the next
+The bootstrap (previous section). Read from the NAS over ssh (`/mnt/apps/dCipher/keys/board.env`, readable by
+`truenas_admin` only), or from the local file `--env` names; nothing stays on the laptop: Wi-Fi (`WIFI_SSID`, extra networks `WIFI_SSID_1` to `_3`), NAS token
+(`INGEST_TOKEN`), Tailscale (`TS_AUTHKEY`, `TS_URL`) with the hotspot (`HOTSPOT_SSID`, `HOTSPOT_PASS`), `POLL`. Without `--flash`, the settings are only checked; `--flash` writes them
+to the NVS partition (0x9000) only: archive kept, NAS polling list and settings erased (fetched again on the next
 connection, then applied by a restart),
 MicroLink identity erased (the board registers again, hence a reusable, pre-approved Tailscale key). Without
 provisioning, the board records but sends nothing and does not poll.
