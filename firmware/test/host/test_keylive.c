@@ -60,18 +60,18 @@ static void test_records(void)
     CHECK(keylive_record(&k, 5100, 0, out) == 0); /* nothing came */
 
     bl_packet_t p;
-    bl_frame_t intake = {.id = 0x7E8, .dlc = 8, .data = {0x03, 0x41, 0x0F, 0x50, 0x55, 0x55, 0x55, 0x55}};
-    bl_header_t h = packet(&p, 0, 1000, &intake, 1);
+    bl_frame_t soot = {.id = 0x7E8, .dlc = 8, .data = {0x05, 0x62, 0x24, 0x2C, 0x0F, 0xA0, 0x55, 0x55}};
+    bl_header_t h = packet(&p, 0, 1000, &soot, 1);
     keylive_packet(&k, &h, 5150);
     CHECK(k.frames == 1 && k.any_frame && k.frame_at_ms == 5150);
     CHECK(keylive_record(&k, 5200, 3, out) == 2);
-    CHECK(strcmp(text(out), "DCV1 2\nintake_temp 40\nlink_fps 0\nlink_age_ms 50\nlink_drops 3\n") == 0);
+    CHECK(strcmp(text(out), "DCV1 2\nsoot_g 40.00\nlink_fps 0\nlink_age_ms 50\nlink_drops 3\n") == 0);
     const char *end = strstr((const char *)out, "END 2 ");
     CHECK(end != NULL && out[RECORD_SIZE - 1] == '\n');
 
     /* frames per second over the last second */
     CHECK(keylive_record(&k, 6000, 3, out) == 0 && k.fps == 1);
-    bl_frame_t many[4] = {intake, intake, intake, intake};
+    bl_frame_t many[4] = {soot, soot, soot, soot};
     h = packet(&p, 1, 1200, many, 4);
     keylive_packet(&k, &h, 6100);
     CHECK(keylive_record(&k, 6500, 3, out) == 3 && k.fps == 1); /* the window is not over */

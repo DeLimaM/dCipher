@@ -125,8 +125,9 @@ after the next one.
 ## Listen-only fallback, access
 
 Listen-only, PIDs are missing: speed, engine speed, torque, pedal, coolant and ambient temperature come from the
-broadcast frames in every mode (no PID duplicates them), and so does the injected quantity, computed from the fuel
-counter; only the polled-only quantities (boost, rail, air flow, soot) stay empty.
+broadcast frames in every mode (no PID duplicates them), and so do the engine load and the injected quantity, computed
+from the torques and the fuel counter; only the polled quantities (boost and its target, barometric pressure, soot)
+stay empty.
 Dashboard on another address: `--allowed-host` restricts the accepted names (`Host` header), `--allow-from` the
 client networks (source address); on a non-writable folder, databases are
 opened with `immutable=1`.

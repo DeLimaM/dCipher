@@ -853,6 +853,14 @@ def test_embrayage_lu_sur_le_contacteur_de_fond_de_course():
     assert measures.source_series(source, propre) is propre["clutch_full"]
 
 
+def test_charge_calculee_avant_celle_du_calculateur():
+    """Computed from the bus first; the PID for trips without those frames."""
+    charge = measures.MEASURE_BY_ID["load"]
+    lue, calculee = ([T0], [30.0]), ([T0], [31.0])
+    assert measures.source_of(charge, {"load": lue, "load_can": calculee}) == {"s": "load_can"}
+    assert measures.source_of(charge, {"load": lue}) == {"s": "load"}
+
+
 def test_eau_sans_l_octet_a_0xff_de_la_trame_5da():
     """0x5DA sends 0xFF (215 °C) at key-on and now and then: skipped, in the statistics as on the page."""
     eau = measures.MEASURE_BY_ID["coolant"]

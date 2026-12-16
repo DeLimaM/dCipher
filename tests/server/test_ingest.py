@@ -439,7 +439,7 @@ def test_liste_d_interrogation_servie_a_la_carte(serveur):
     code, etag, corps = lire(serveur, "/api/poll")
     liste = json.loads(corps)
     assert code == 200 and etag == f'"{liste["etag"]}"'
-    assert liste["requests"][0] == {"name": "map_kpa", "service": 1, "ident": 0x0B, "period_ms": 500}
+    assert liste["requests"][0] == {"name": "baro_kpa", "service": 1, "ident": 0x33, "period_ms": 10000}
     assert lire(serveur, "/api/poll", etag) == (304, etag, "")
     assert lire(serveur, "/api/poll", liste["etag"])[0] == 304
     assert lire(serveur, "/api/poll", f'"autre", {etag}')[0] == 304
@@ -453,7 +453,7 @@ def test_liste_d_interrogation_au_format_de_la_carte(serveur):
     assert code == 200 and etag == etag_json  # same content, same hash
     assert texte.startswith("dcipher-poll 1\n") and f"etag {liste['etag']}\n" in texte
     assert (
-        "\nreq 01 0B 500\n" in texte and "req 01 0C" not in texte and texte.endswith(f"end {len(liste['requests'])}\n")
+        "\nreq 22 2401 56\n" in texte and "req 01 0B" not in texte and texte.endswith(f"end {len(liste['requests'])}\n")
     )
     assert lire(serveur, "/api/poll?format=text", etag) == (304, etag, "")
     code, _, corps = lire(serveur, "/api/poll?format=xml")

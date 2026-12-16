@@ -1291,7 +1291,7 @@ static void test_generated_tables(void)
     tc_poll_init(&p, &plan);
     tc_poll_reset(&p, 0);
     uint64_t now = 0;
-    for (size_t i = 0; i < p.plan.count; i++, now += 250) {
+    for (size_t i = 0; i < p.plan.count; i++, now += plan.timeout_ms + TC_POLL_MIN_INTERVAL_MS) { /* each one unanswered */
         CHECK(tc_poll_next(&p, now, &out, NULL) && allowed(&out)); /* every request goes through the bridge guard */
     }
 }

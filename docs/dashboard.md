@@ -106,7 +106,9 @@ received by the NAS, or a recording cut off before its end, shows the **incomple
   `range` scale (gauges, bars, curves) and sources tried in order (e.g. intake pressure: `2401`, otherwise PID `0B`).
   A broadcast frame always comes before a polled value of the same quantity, and a quantity the bus carries is not
   polled at all: speed, engine speed, torque, pedal, coolant and ambient temperature come from the frames only (`354`
-  and `186` at about 25 and 20 samples per second, `5DA`, `3B7`). A `smooth` measure (speed, engine speed, torque, power, boost and its target) is
+  and `186` at about 25 and 20 samples per second, `5DA`, `3B7`). The engine load is computed from the shaft and
+  friction torques (`load_can`); PID `04` only serves trips that polled it without those frames. Rail pressure, air
+  flow and the PID `0F` intake temperature only show on trips that polled them. A `smooth` measure (speed, engine speed, torque, power, boost and its target) is
   interpolated between two samples at most 1 s apart (`smoothAt`, `base.js`), so the needles move at the display rate;
   after the last sample the value is held.
   Pressures in bar; intake and setpoint **relative** to atmosphere, 0 at idle. Close quantities serve as last sources

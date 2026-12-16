@@ -119,11 +119,11 @@ def test_record_with_simulated_ecu(monkeypatch, tmp_path, capsys):
     finally:
         link.close()
     out = capsys.readouterr().out
-    assert "maf" in out and "rpm " not in out and "missed 0/" in out
+    assert "boost_mbar" in out and "rpm " not in out and "missed 0/" in out
     db = next(tmp_path.glob("*.sqlite"))
     con = sqlite3.connect(db)
     assert con.execute("SELECT vin, mode FROM session").fetchone() == ("SIMULATEUR0000001", "poll")
-    assert con.execute("SELECT COUNT(*) FROM sample WHERE signal = 'maf'").fetchone()[0] >= 2
+    assert con.execute("SELECT COUNT(*) FROM sample WHERE signal = 'boost_mbar'").fetchone()[0] >= 2
     raw = next(tmp_path.glob("*.log"))
     assert raw.read_text().count("vcan0 7E0#") >= 10
 

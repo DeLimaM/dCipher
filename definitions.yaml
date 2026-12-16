@@ -11,10 +11,10 @@
 # OBD formulas: SAE J1979 / ISO 15031-5. Actually supported list: PID masks read at identification.
 # A quantity that a broadcast frame already carries is not polled: engine speed, vehicle speed, coolant, ambient
 # temperature, pedal, torque and fuel level come from the bus (section `broadcast`), more often and without a request;
-# so do the fuel flow (fuel counter 0x66A) and the battery voltage (battery_bcm), and a request is only kept for what
-# the bus cannot give.
+# so do the fuel flow (fuel counter 0x66A), the battery voltage (battery_bcm) and the engine load (load_can). Only what
+# the bus cannot give is requested: boost pressure, its setpoint, barometric pressure and soot mass.
 
-version: "2026-12-10.1"
+version: "2026-12-16.1"
 
 ecu:
   tx_id: 0x7E0    # engine ECU, physical addressing
@@ -23,21 +23,26 @@ ecu:
 
 poll:
   min_interval: 0.05   # ≥ 50 ms between two requests: 20 req/s at most (moderate start)
-  timeout: 0.2
+  # Longest wait for an answer. The board pauses a request after 5 unanswered ones in a row, and removes it for the trip
+  # if it never answered: with few requests a short timeout would reach 5 within a second or two of ECU silence.
+  timeout: 2.0
   # The board only polls with the engine running: 0x186 bytes 0-1 = speed × 8 (rpm_can), 2400 = 300 rpm.
   engine: {can_id: 0x186, first_byte: 0, bytes: 2, min_raw: 2400}
 
 signals:
-  # Non-standard scale: 0x4F byte D = 255, i.e. 2550 kPa at most, so 10 kPa per step. A constant: read when polling
-  # starts, then at the longest period the board accepts.
-  - {name: map_kpa,      label: Manifold pressure,        obd_pid: 0x0B, bytes: 1, formula: "A*10",           unit: kPa,    period: 0.5}
-  - {name: map_max_kpa,  label: Manifold pressure, advertised maximum, obd_pid: 0x4F, bytes: 4, formula: "D*10",  unit: kPa,    period: 65.535}
-  - {name: maf,          label: Air flow,                obd_pid: 0x10, bytes: 2, formula: "(A*256+B)/100",  unit: g/s,    period: 0.5}
+  # Same pressure as boost_mbar, in 100 mbar steps. Non-standard scale: 0x4F byte D = 255, i.e. 2550 kPa at most, so
+  # 10 kPa per step.
+  - {name: map_kpa,      label: Manifold pressure,        obd_pid: 0x0B, bytes: 1, formula: "A*10",           unit: kPa,    period: 0.5, poll: false}
+  - {name: map_max_kpa,  label: Manifold pressure, advertised maximum, obd_pid: 0x4F, bytes: 4, formula: "D*10",  unit: kPa,    period: 65.535, poll: false}
+  - {name: maf,          label: Air flow,                obd_pid: 0x10, bytes: 2, formula: "(A*256+B)/100",  unit: g/s,    period: 0.5, poll: false}
   # Never answered by this ECU.
   - {name: fuel_rate,    label: Fuel rate,            obd_pid: 0x5E, bytes: 2, formula: "(A*256+B)/20",   unit: L/h,    period: 0.5, poll: false}
-  - {name: load,         label: Calculated load,            obd_pid: 0x04, bytes: 1, formula: "A*100/255",      unit: "%",    period: 1.0}
-  - {name: rail_kpa,     label: Rail pressure,           obd_pid: 0x23, bytes: 2, formula: "(A*256+B)*10",   unit: kPa,    period: 1.0}
-  - {name: intake_temp,  label: Intake air temperature, obd_pid: 0x0F, bytes: 1, formula: "A-40",          unit: °C,     period: 2.0}
+  # load_can gives the same quantity from the bus.
+  - {name: load,         label: Calculated load,            obd_pid: 0x04, bytes: 1, formula: "A*100/255",      unit: "%",    period: 1.0, poll: false}
+  # Displayed only: no calculation needs the rail pressure nor the air flow.
+  - {name: rail_kpa,     label: Rail pressure,           obd_pid: 0x23, bytes: 2, formula: "(A*256+B)*10",   unit: kPa,    period: 1.0, poll: false}
+  # Another sensor than engine_air_temp (bus), which reads a few degrees lower.
+  - {name: intake_temp,  label: Intake air temperature, obd_pid: 0x0F, bytes: 1, formula: "A-40",          unit: °C,     period: 2.0, poll: false}
   - {name: baro_kpa,     label: Barometric pressure,     obd_pid: 0x33, bytes: 1, formula: "A",              unit: kPa,    period: 10.0}
   # The bus carries the battery voltage (battery_bcm).
   - {name: battery,      label: ECU voltage,        obd_pid: 0x42, bytes: 2, formula: "(A*256+B)/1000", unit: V,      period: 5.0, poll: false}
@@ -45,11 +50,13 @@ signals:
   # a reading keeps its status until it has been checked against a reference on the car.
   # The fuel counter of the bus (fuel_counter) gives the same quantity.
   - {name: fuel_qty_mg,  label: Total injected fuel,   uds_did: 0x2806, bytes: 2, formula: "(A*256+B)*0.01", unit: mg/stroke, period: 1.0, poll: false}
-  - {name: boost_mbar,   label: Boost pressure (DDT), uds_did: 0x2401, bytes: 2, formula: "A*256+B",  unit: mbar,   period: 0.2}
+  # 56 ms: with the other requests, just under the 20 per second that min_interval allows.
+  - {name: boost_mbar,   label: Boost pressure (DDT), uds_did: 0x2401, bytes: 2, formula: "A*256+B",  unit: mbar,   period: 0.056}
   - {name: boost_sp_hpa, label: Boost setpoint, uds_did: 0x2402, bytes: 2, formula: "A*256+B",     unit: hPa,    period: 0.5}
-  - {name: map_mbar,     label: Manifold pressure (DDT),    uds_did: 0x240B, bytes: 2, formula: "A*256+B",      unit: mbar,   period: 5.0}
-  - {name: soot_g,       label: DPF soot mass,  uds_did: 0x242C, bytes: 2, formula: "(A*256+B)/100", unit: g,     period: 10.0, status: unverified}
-  - {name: regen_ok,     label: Successful DPF regenerations,     uds_did: 0x2481, bytes: 1, formula: "A",            unit: "",     period: 10.0, status: unverified}
+  # Same pressure as boost_mbar.
+  - {name: map_mbar,     label: Manifold pressure (DDT),    uds_did: 0x240B, bytes: 2, formula: "A*256+B",      unit: mbar,   period: 5.0, poll: false}
+  - {name: soot_g,       label: DPF soot mass,  uds_did: 0x242C, bytes: 2, formula: "(A*256+B)/100", unit: g,     period: 30.0, status: unverified}
+  - {name: regen_ok,     label: Successful DPF regenerations,     uds_did: 0x2481, bytes: 1, formula: "A",            unit: "",     period: 10.0, status: unverified, poll: false}
 
 derived:
   - {name: boost_kpa, label: Boost pressure (PID), formula: "map_kpa - baro_kpa", unit: kPa}
@@ -65,13 +72,21 @@ derived:
   # P (kW) = torque (Nm) × speed (rpm) × 2π / 60 000, i.e. / 9549. Torque and speed come from the same 0x186 frame:
   # aligned, 20 Hz, also present in listen-only mode. Negative under engine braking.
   - {name: power_kw, label: Engine power, formula: "torque_can * rpm_can / 9549", unit: kW}
+  # Engine load as PID 0x04 gives it: indicated torque (shaft + friction) over the largest one at this engine speed, in
+  # Nm: 130 up to 1000 rpm, 179 at 1250, 220 at 1500, 242 at 1750, 245 at 2500, 228 at 3000, 189 at 4000, linear between.
+  - name: load_can
+    label: Engine load (CAN)
+    formula: "max(0, min(100, 100 * (torque_can + friction_torque) / max(130.1, min(0.198 * rpm_can - 68.4, 0.165 * rpm_can - 27.1, 0.0864 * rpm_can + 90.8, 0.0039 * rpm_can + 235.1, 331.1 - 0.0345 * rpm_can, 343.4 - 0.0386 * rpm_can))))"
+    unit: "%"
+    trigger: [torque_can, friction_torque]
 
 # Broadcast frames: read without a request, including in listen-only mode. Sample on each change.
 broadcast:
   # 1 = eco, 2 = normal. Also in 350 byte 7 bits 7-6 and 5DF byte 1 bits 7-6.
   # Read without a request: the only source in listen-only mode.
   # 186 arrives every 10 ms and 354 every 40 ms: about 20 Hz and 25 Hz kept for a smooth speedometer and tachometer.
-  # The minimum periods sit a little below 50 ms and 40 ms so that timestamp jitter does not skip a frame.
+  # The minimum periods sit a little below 50 ms and 40 ms so that timestamp jitter does not skip a frame. The other
+  # driving signals follow the same rule: 0.045, or 0.035 for a 25 Hz frame (352).
   - {name: rpm_can, label: Engine speed (CAN), can_id: 0x186, bytes: 2, formula: "(A*256+B)/8", unit: rpm, min_period: 0.045}
   - {name: torque_can, label: Engine torque (CAN), can_id: 0x186, bytes: 4, formula: "(C*16+(D>>4)-800)*0.5", unit: Nm, min_period: 0.045}
   - {name: speed_can, label: Vehicle speed (CAN), can_id: 0x354, bytes: 2, formula: "(A*256+B)*0.01", unit: km/h, min_period: 0.035}
@@ -79,7 +94,7 @@ broadcast:
   - {name: ambient_can, label: Ambient temperature (CAN), can_id: 0x3B7, bytes: 1, formula: "A-40", unit: °C}
   - {name: eco_mode, label: Eco mode, can_id: 0x5DE, bytes: 8, formula: "H & 3", unit: "1=eco 2=normal"}
   # Actual pedal position: 0 released, 250 fully pressed. PID 0x49 only reaches 18 %.
-  - {name: pedal_pct, label: Actual pedal, can_id: 0x186, bytes: 6, formula: "F*0.4", unit: "%", min_period: 0.1}
+  - {name: pedal_pct, label: Actual pedal, can_id: 0x186, bytes: 6, formula: "F*0.4", unit: "%", min_period: 0.045}
   # Injected fuel counter, modulo 256, reset to 0 with the engine off, does not advance during fuel cut-off. 1 count = 80 mm³
   # (FuelConsumption in Renault's CAN list).
   - {name: fuel_counter, label: Fuel counter, can_id: 0x66A, bytes: 4, formula: "D", unit: counts}
@@ -91,12 +106,12 @@ broadcast:
   - {name: odometer, label: Odometer, can_id: 0x5D7, bytes: 6, formula: "((C<<20)|(D<<12)|(E<<4)|(F>>4))*0.01", unit: km, min_period: 5}
   # ESP inertial sensor (12E, 10 ms): byte 0 longitudinal, bytes 1-2 lateral, byte 3 and high nibble of
   # byte 4 yaw. Positive forwards and to the left.
-  - {name: lat_g, label: Lateral acceleration, can_id: 0x12E, bytes: 3, formula: "(B*256+C-32768)*0.00444", unit: g, min_period: 0.1}
-  - {name: long_g, label: Longitudinal acceleration, can_id: 0x12E, bytes: 1, formula: "(A-199)*0.00474", unit: g, min_period: 0.1}
-  - {name: yaw_rate, label: Yaw rate, can_id: 0x12E, bytes: 5, formula: "(((D<<4)|(E>>4))-2048)*0.1119", unit: °/s, min_period: 0.1}
+  - {name: lat_g, label: Lateral acceleration, can_id: 0x12E, bytes: 3, formula: "(B*256+C-32768)*0.00444", unit: g, min_period: 0.045}
+  - {name: long_g, label: Longitudinal acceleration, can_id: 0x12E, bytes: 1, formula: "(A-199)*0.00474", unit: g, min_period: 0.045}
+  - {name: yaw_rate, label: Yaw rate, can_id: 0x12E, bytes: 5, formula: "(((D<<4)|(E>>4))-2048)*0.1119", unit: °/s, min_period: 0.045}
   # Brake pressure, raw: 0 or 1 with the foot off. 0.5 bar per count in Renault's list (BrakingPressure). Also in
   # 090 byte 0, every 10 ms.
-  - {name: brake_pressure, label: Brake pressure, can_id: 0x352, bytes: 4, formula: "D", unit: raw, min_period: 0.1}
+  - {name: brake_pressure, label: Brake pressure, can_id: 0x352, bytes: 4, formula: "D", unit: raw, min_period: 0.035}
   # Brake light switch, 1 pedal pressed. Bit 4 of the same byte is its inverted contact.
   - {name: brake_switch, label: Brake pedal switch, can_id: 0x350, bytes: 6, formula: "(F>>6) & 1", unit: "1=pressed", min_period: 0.1}
   # Minutes that keep counting with the ignition off: used to date the board's trips (ingest.py).
@@ -105,22 +120,22 @@ broadcast:
   # (DDT database, file canv_t4enva09), field name in the trailing comment. Units list the state codes.
   # The list is the reference: no status once the car fills the field. `unseen`: never seen taking two valid values,
   # the badge goes as soon as a session shows it (viewer/sessions.py). `unverified`: label or value range in doubt.
-  - {name: steering_angle, label: Steering wheel angle, can_id: 0x0C6, bytes: 2, formula: "(((A<<8)|B)-32767)*0.1", unit: "°", min_period: 0.2}  # SteeringWheelAngle, positive to the left
-  - {name: steering_rate, label: Steering wheel speed, can_id: 0x0C6, bytes: 4, formula: "(((C<<8)|D)-32767)*0.1", unit: "°/s", min_period: 0.2}  # SteeringWheelRotationSpeed
+  - {name: steering_angle, label: Steering wheel angle, can_id: 0x0C6, bytes: 2, formula: "(((A<<8)|B)-32767)*0.1", unit: "°", min_period: 0.045}  # SteeringWheelAngle, positive to the left
+  - {name: steering_rate, label: Steering wheel speed, can_id: 0x0C6, bytes: 4, formula: "(((C<<8)|D)-32767)*0.1", unit: "°/s", min_period: 0.045}  # SteeringWheelRotationSpeed
   - {name: brake_vacuum_kpa, label: Brake servo vacuum, can_id: 0x090, bytes: 5, formula: "(E>>4)*5", unit: kPa, min_period: 0.1}  # MastervacPressure
-  - {name: requested_torque, label: Requested torque, can_id: 0x186, bytes: 5, formula: "((((D<<8)|E)&0xfff)-800)*0.5", unit: Nm, min_period: 0.5}  # RequestedTorqueAfterProc
-  - {name: friction_torque, label: Engine friction torque, can_id: 0x18A, bytes: 5, formula: "(((((D<<8)|E)>>1)&0xfff)-800)*0.5", unit: Nm, min_period: 1}  # FrictionTorque
+  - {name: requested_torque, label: Requested torque, can_id: 0x186, bytes: 5, formula: "((((D<<8)|E)&0xfff)-800)*0.5", unit: Nm, min_period: 0.045}  # RequestedTorqueAfterProc
+  - {name: friction_torque, label: Engine friction torque, can_id: 0x18A, bytes: 5, formula: "(((((D<<8)|E)>>1)&0xfff)-800)*0.5", unit: Nm, min_period: 0.045}  # FrictionTorque
   # Same coding as the 186 pedal (RawSensor, 125 % fully pressed), but capped at 100 %.
-  - {name: powertrain_setpoint, label: Powertrain setpoint (pedal), can_id: 0x18A, bytes: 4, formula: "(((C<<8)|D)>>6)*0.125", unit: "%", min_period: 0.2}  # PowerTrainSetPoint
+  - {name: powertrain_setpoint, label: Powertrain setpoint (pedal), can_id: 0x18A, bytes: 4, formula: "(((C<<8)|D)>>6)*0.125", unit: "%", min_period: 0.045}  # PowerTrainSetPoint
   - {name: kickdown, label: Kick-down, can_id: 0x18A, bytes: 4, formula: "(D>>5)&1", unit: "1=active"}  # KickDownActivated
   - {name: aux_power_w, label: Accessory electrical power, can_id: 0x1B0, bytes: 1, formula: "A*40", unit: W, min_period: 1}  # ElecPowerConsumedByAux_BCM
   - {name: alternator_setpoint, label: Alternator voltage request, can_id: 0x1B0, bytes: 2, formula: "(B+424)*0.025", unit: V, min_period: 1}  # AlternatorVoltageRequest
   # Negative while the battery discharges.
-  - {name: battery_current, label: Battery current, can_id: 0x1B0, bytes: 4, formula: "(((C<<8)|D)>>6)-320", unit: A, min_period: 0.5}  # BatteryCurrentSensorValue
+  - {name: battery_current, label: Battery current, can_id: 0x1B0, bytes: 4, formula: "(((C<<8)|D)>>6)-320", unit: A, min_period: 0.045}  # BatteryCurrentSensorValue
   - {name: ac_pressure, label: A/C high pressure, can_id: 0x1F6, bytes: 4, formula: "(((C<<8)|D)&0x1ff)*0.1", unit: bar, min_period: 1}  # ACHighPressureSensor
   - {name: engine_status, label: Engine status, can_id: 0x1F6, bytes: 2, formula: "(B>>4)&3", unit: "0=stopped 2=running on its own 3=running driven"}  # EngineStatus_R
   # Speed shown on the instrument cluster, above the wheel speed.
-  - {name: speed_displayed, label: Displayed speed, can_id: 0x217, bytes: 5, formula: "(((D<<8)|E)>>4)*0.1", unit: km/h, min_period: 0.5}  # VehicleSpeedDisplayedinkmh
+  - {name: speed_displayed, label: Displayed speed, can_id: 0x217, bytes: 5, formula: "(((D<<8)|E)>>4)*0.1", unit: km/h, min_period: 0.045}  # VehicleSpeedDisplayedinkmh
   - {name: abs_active, label: ABS regulating, can_id: 0x242, bytes: 1, formula: "A>>7", unit: "1=active"}  # ABSinRegulation
   - {name: wheel_fl, label: Wheel speed front left, can_id: 0x29A, bytes: 4, formula: "((C<<8)|D)*0.0417", unit: rpm, min_period: 0.5}  # WheelSpeed_F_L
   - {name: wheel_fr, label: Wheel speed front right, can_id: 0x29A, bytes: 2, formula: "((A<<8)|B)*0.0417", unit: rpm, min_period: 0.5}  # WheelSpeed_F_R
