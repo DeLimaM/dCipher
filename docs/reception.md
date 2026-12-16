@@ -1,7 +1,8 @@
 # Reception on the NAS, board over USB
 
 Exchange diagrams: [`protocols.md`](protocols.md), sections 11 to 14. Code: `board/` (board over USB),
-`viewer/boardstatus.py`, `server/ingest.py`, `core/archive.py`, `core/captures.py`, `core/tripbuild.py`,
+`web/reception/device_controller.py` and `web/dashboard/board/` (board status), `server/ingest.py`,
+`core/archive.py`, `core/captures.py`, `core/tripbuild.py`,
 `core/tripcut.py`, `core/tripstore.py`, `core/boardconfig.py`.
 
 ## Receiving the board's archive (`dcipher ingest`)
@@ -91,7 +92,8 @@ over USB: they go to the NAS over the network.
 ## Board status on the dashboard
 
 "Board" button in the header, on the NAS only (`--board-status`, `/api/board`; absent without this option); a click
-opens the details. `boardstatus.py` decides everything, `board.js` displays it (refreshed every 10 s): one line per
+opens the details. `BoardStatus` (`domain/board/`) decides the state, `BoardPresenter` (`web/dashboard/board/`) writes
+the texts, `board.js` displays them (refreshed every 10 s): one line per
 fact, a name and its value (a number with its unit where there is one), in sections (Link, Archive, Bus, Board,
 Firmware, the fact's `group`), a fact's `tip` as the tooltip of its name. By priority:
 catch-up in progress, alert (archive failure, write errors, sectors overwritten before upload, lost records,

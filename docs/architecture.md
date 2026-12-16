@@ -186,8 +186,17 @@ flowchart TB
     LOGGER["<b>logger</b>: the only one to reach the bus<br/>commands, poller, recorder,<br/>transport, dids, sim"]
     SERVER["<b>server</b>: NAS<br/>commands, ingest"]
     BOARD["<b>board</b>: laptop<br/>commands, usb"]
-    VIEWER["<b>viewer</b>: laptop and NAS<br/>webserver, answers, sessions, tripdb, tripcache, analysis,<br/>distributions, timeseries, fuelcounter, measures,<br/>livekeys, boardstatus, web/"]
+    VIEWER["<b>viewer</b>: laptop and NAS<br/>webserver, answers, sessions, tripdb, tripcache, analysis,<br/>distributions, timeseries, fuelcounter, measures,<br/>livekeys, web/"]
     CORE["<b>core</b>: bus-free base<br/>whitelist, definitions, formula, decoder, identification,<br/>isotp_passive, frames, storage, tripfile, tripstore, cli_support,<br/>pollplan, livetable, boardconfig, web, archive, tripcut, captures, tripbuild"]
+    subgraph LAYERS["Layers: the board status"]
+        WEB["<b>web</b><br/>controllers, presenters"]
+        INFRA["<b>infrastructure</b><br/>files"]
+        APP["<b>application</b><br/>one class per action, ports"]
+        DOMAIN["<b>domain</b><br/>rules"]
+        WEB --> APP
+        INFRA --> APP
+        APP --> DOMAIN
+    end
     DEFS[("definitions.yaml")]
     FW["firmware/<br/>generated tables"]
 
@@ -200,6 +209,9 @@ flowchart TB
     SERVER --> CORE
     BOARD --> CORE
     VIEWER --> CORE
+    SERVER --> LAYERS
+    VIEWER --> LAYERS
+    WEB -->|"web.py only"| CORE
     DEFS --> CORE
     DEFS -->|"gen_tables.py"| FW
 ```
@@ -210,6 +222,10 @@ flowchart TB
 | `cairocffi` | `server` |
 | `pyserial` | `board` |
 | `AF_CAN` socket | `logger` |
+
+In the layers, an import only goes inwards: `domain` knows neither files nor HTTP, `application` describes what it
+expects from the storage in `ports/`, `infrastructure` provides it. One class per file, named like the file. `web` and
+`infrastructure` also import `domain`.
 
 Within `core`, the layering order:
 
@@ -438,7 +454,8 @@ How the files fit together:
 flowchart LR
     WS["webserver.py"] --> AS["answers.py<br/>TripAnswers"]
     AS --> SE["sessions.py<br/>SessionStore"]
-    WS --> BS["boardstatus.py<br/>BoardReport"]
+    WS --> BC["web/dashboard/board/<br/>BoardController, BoardPresenter"]
+    BC --> SB["application/board/<br/>ShowBoardStatus"]
     SE --> TC["tripcache.py<br/>TripCache"]
     SE --> TD["tripdb.py<br/>TripDatabase"]
     SE --> AN["analysis.py<br/>Span, TripTotals, AllTrips"]
@@ -584,7 +601,7 @@ stateDiagram-v2
 
 ### Board status on the dashboard
 
-`viewer/boardstatus.py` decides from the last `POST /api/device`, by priority:
+`BoardStatus.state` (`domain/board/board_status.py`) decides from the last `POST /api/device`, by priority:
 
 ```mermaid
 flowchart TB

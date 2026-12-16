@@ -12,7 +12,6 @@ this service writes to the trips folder. No path to the bus.
 from __future__ import annotations
 
 import hashlib
-import json
 import queue
 import threading
 import time
@@ -22,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from .. import build_id
+from ..application.board.save_board_status import SaveBoardStatus
 from ..core.archive import CARD_ID, SECTOR_SIZE, ArchiveFormatError, Written
 from ..core.boardconfig import BoardConfigFile
 from ..core.firmware import IMAGE_NAME, FirmwareFile, FirmwareImage
@@ -40,13 +40,15 @@ from ..core.web import (
     json_response,
     make_handler,
 )
+from ..infrastructure.board.boot_journal import BootJournal
+from ..infrastructure.board.device_status_file import DeviceStatusFile
+from ..infrastructure.board.heap_journal import HeapJournal
+from ..infrastructure.board.wake_journal import WakeJournal
 from ..viewer.answers import TripAnswers
 from ..viewer.livekeys import DashboardTable
+from ..web.reception.device_controller import DeviceController
 
 BOARD = "board"
-
-
-MAX_STATUS_BYTES = 8192
 
 
 MAX_ARCHIVE_BYTES = 256 * SECTOR_SIZE  # 1 MB: the board sends 64 sectors at a time
@@ -134,6 +136,14 @@ class Ingest:
         self.config = config
         self.cutting = cutting
         self.firmware = FirmwareFile(store.root / "firmware" / IMAGE_NAME)
+        self.device = DeviceController(
+            SaveBoardStatus(
+                wakes=WakeJournal(store.status / "wakes.jsonl"),
+                boots=BootJournal(store.status / "boots.jsonl"),
+                memory=HeapJournal(store.status / "heap.jsonl"),
+                last_status=DeviceStatusFile(store.status / "device.json"),
+            )
+        )
         try:
             self.plan: dict[str, Any] | None = poll_plan(store.defs)
             self.plan_error = ""
@@ -155,7 +165,7 @@ class Ingest:
             Route("GET", "/api/decode", self.decode, BOARD),
             Route("GET", "/api/config", self.board_config, BOARD),
             Route("PUT", "/api/archive", self.archive, BOARD),
-            Route("POST", "/api/device", self.device, BOARD),
+            Route("POST", "/api/device", self.device.post, BOARD),
             Route("GET", "/api/firmware", self.firmware_manifest, BOARD),
             Route("GET", "/api/firmware/image", self.firmware_image, BOARD),
         ]
@@ -247,18 +257,6 @@ class Ingest:
         # The board only marks its sectors as sent when it sees this hash and `next`.
         ack = {"sha256": sha, "next": result.next_seq, "stored": result.stored}
         return json_response({**ack, "duplicate": result.duplicate, "gaps": result.gaps})
-
-    def device(self, request: Request) -> Response:
-        """POST /api/device: the board's status."""
-        try:
-            status = json.loads(request.body(MAX_STATUS_BYTES))
-        except ValueError:
-            status = None
-        if not isinstance(status, dict):
-            raise HttpError(HTTPStatus.BAD_REQUEST, "JSON object expected")
-        ack = self.store.save_status(status)
-        # The board keeps its wake-up records until it sees this (tripwake.h).
-        return json_response({"ok": True} if ack is None else {"ok": True, "wakes_ack": ack})
 
 
 class Preparing:

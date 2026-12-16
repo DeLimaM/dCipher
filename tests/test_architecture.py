@@ -15,9 +15,26 @@ ALLOWED = {
     "viewer": {"core", "viewer"},
     "server": {"core", "viewer", "server"},
     "board": {"core", "board"},
+    # Layers: an import only goes inwards, towards the rules.
+    "domain": {"domain"},
+    "application": {"domain", "application"},
+    "infrastructure": {"domain", "application", "infrastructure"},
+    "web": {"domain", "application", "web"},
 }
+# Modules outside the layers that still share code with them: these imports only.
+BRIDGES = {
+    "web": {"dcipher.core.web"},
+    "server": {"dcipher.application", "dcipher.infrastructure", "dcipher.web"},
+    "viewer": {"dcipher.application", "dcipher.infrastructure", "dcipher.web"},
+}
+LAYERS = ("domain", "application", "infrastructure", "web")
 # Libraries reserved for one module: this is where the rule "only logger reaches the bus" becomes checkable.
 RESERVED = {"can": {"logger"}, "serial": {"board"}}
+# Among the layers: files and databases belong to `infrastructure`, the HTTP server to `web`.
+LAYER_RESERVED = {"sqlite3": "infrastructure", "yaml": "infrastructure", "http.server": "web"}
+FILE_ACCESS = {"open", "read_text", "write_text", "read_bytes", "write_bytes"}
+# Content received from the network: the only untyped dictionary of the inner layers.
+UNTYPED_ALLOWED = {"domain/board/status_block.py"}
 
 
 def modules_of(package):
@@ -45,6 +62,40 @@ def imports_of(path, package):
                     yield f"{base}.{alias.name}", node.lineno
 
 
+def permitted(module, package):
+    """True if `package` may import `module` of dcipher."""
+    target = internal_package(module)
+    bridged = any(module == bridge or module.startswith(f"{bridge}.") for bridge in BRIDGES.get(package, ()))
+    return target is None or target in ALLOWED[package] or bridged
+
+
+def layer_files():
+    """The files of the layers, packages' `__init__.py` left out: (path, layer)."""
+    return [(path, layer) for layer in LAYERS for path in modules_of(layer) if path.name != "__init__.py"]
+
+
+def class_file_faults(path):
+    """What keeps a file from being "one class, named like the file"."""
+    body = ast.parse(path.read_text(encoding="utf-8")).body
+    classes = [node.name for node in body if isinstance(node, ast.ClassDef)]
+    functions = [node.name for node in body if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)]
+    faults = [f"free function {name}" for name in functions]
+    if len(classes) != 1:
+        return [*faults, f"{len(classes)} classes: {', '.join(classes)}"]
+    if classes[0].lower() != path.stem.replace("_", ""):
+        faults.append(f"class {classes[0]} in {path.name}")
+    return faults
+
+
+def file_accesses(path):
+    """Lines that open, read or write a file."""
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Call):
+            name = getattr(node.func, "attr", getattr(node.func, "id", None))
+            if name in FILE_ACCESS:
+                yield node.lineno
+
+
 def internal_package(module):
     parts = module.split(".")
     return parts[1] if parts[0] == "dcipher" and len(parts) > 1 and parts[1] in ALLOWED else None
@@ -60,8 +111,7 @@ def test_un_module_n_importe_que_ce_qui_lui_est_permis(package):
     fautes = []
     for path in modules_of(package):
         for module, line in imports_of(path, package):
-            target = internal_package(module)
-            if target is not None and target not in ALLOWED[package]:
+            if not permitted(module, package):
                 fautes.append(f"{path.relative_to(SRC)}:{line} → {module}")
     assert not fautes, fautes
 
@@ -81,6 +131,65 @@ def test_bibliotheques_reservees(package):
 def test_aucune_socket_can_hors_du_logger(package):
     for path in modules_of(package):
         assert "AF_CAN" not in path.read_text(encoding="utf-8"), path
+
+
+def test_un_fichier_des_couches_porte_une_seule_classe_a_son_nom():
+    fautes = {str(path.relative_to(SRC)): found for path, _ in layer_files() if (found := class_file_faults(path))}
+    assert not fautes, fautes
+
+
+def test_fichiers_bases_et_serveur_http_chacun_dans_sa_couche():
+    fautes = []
+    for path, layer in layer_files():
+        for module, line in imports_of(path, layer):
+            if LAYER_RESERVED.get(module, layer) != layer:
+                fautes.append(f"{path.relative_to(SRC)}:{line} → {module}")
+        if layer != "infrastructure":
+            fautes += [f"{path.relative_to(SRC)}:{line} → file access" for line in file_accesses(path)]
+    assert not fautes, fautes
+
+
+def test_pas_de_dictionnaire_anonyme_dans_les_regles_ni_les_actions():
+    fautes = [
+        str(path.relative_to(SRC))
+        for path, layer in layer_files()
+        if layer in ("domain", "application") and "dict[str, Any]" in path.read_text(encoding="utf-8")
+    ]
+    assert set(fautes) <= UNTYPED_ALLOWED, fautes
+
+
+@pytest.mark.parametrize(
+    ("package", "module", "permis"),
+    [
+        ("domain", "dcipher.application.board.save_board_status", False),
+        ("application", "dcipher.infrastructure.files.atomic_file", False),
+        ("infrastructure", "dcipher.web.reception.device_controller", False),
+        ("web", "dcipher.infrastructure.board.wake_journal", False),
+        ("web", "dcipher.domain.board.board_status", True),
+        ("web", "dcipher.core.web", True),
+        ("web", "dcipher.core.webserver", False),
+        ("web", "dcipher.core.tripstore", False),
+        ("domain", "dcipher.core.web", False),
+        ("core", "dcipher.domain.board.board_status", False),
+        ("domain", "json", True),
+    ],
+)
+def test_la_regle_refuse_un_import_qui_remonte_les_couches(package, module, permis):
+    assert permitted(module, package) is permis
+
+
+def test_la_regle_detecte_un_fichier_a_deux_classes(tmp_path):
+    fichier = tmp_path / "wake_journal.py"
+    for contenu, fautes in (
+        ("X = 1\nclass WakeJournal:\n    pass\n", []),
+        ("class WakeJournal:\n    pass\nclass Other:\n    pass\n", ["2 classes: WakeJournal, Other"]),
+        ("class Journal:\n    pass\n", ["class Journal in wake_journal.py"]),
+        ("def read():\n    pass\n", ["free function read", "0 classes: "]),
+    ):
+        fichier.write_text(contenu)
+        assert class_file_faults(fichier) == fautes
+    fichier.write_text("from pathlib import Path\nPath('x').read_text()\nopen('x')\n'a'.strip()\n")
+    assert list(file_accesses(fichier)) == [2, 3]
 
 
 def test_la_regle_detecte_un_import_relatif_interdit(tmp_path, monkeypatch):

@@ -1,4 +1,4 @@
-"""The NAS data folder: whole-bus archive, trips cut from it, board status, trip dating.
+"""The NAS data folder: whole-bus archive, trips cut from it, trip dating.
 
 The archive (`archive/<card>/`, `archive.py`) is cut into trips under `bus/<card>/` (`captures.py`); trips are
 published in `sessions/`. Receiving a chunk (`archive.receive`) and cutting it (`cut`) are separate steps: the reception
@@ -17,7 +17,6 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 from .. import __version__
 from .archive import ArchiveResult, ArchiveStore, Written
@@ -58,45 +57,6 @@ CLOCK_RESET_SECONDS = 86400.0
 # Real time = offset + counter minutes × 60. Starting value drawn from the laptop captures; the counter
 # drifts: each well-dated trip recalibrates it (TripStore.calibrate, docs/reception.md).
 CLOCK_SEED_OFFSET_S = 1465097376.7
-
-
-# Added by the NAS to each line of `status/wakes.jsonl` (save_wakes).
-WAKE_STAMPS = ("first_received", "received")
-# Kept from each board boot in `status/boots.jsonl` (save_status).
-BOOT_FIELDS = ("received", "boot", "uptime_ms", "reset", "crash", "sleep", "firmware")
-# Kept from each status that reports the internal RAM, in `status/heap.jsonl` (save_status): the board sends one every
-# 30 s during a connection, each low point is dated to within that. The CPU load since boot goes with it, and so do
-# the upload outcome (last error, upload and loss counters, sectors left to send as `unsent`) and the OTA state: the
-# next status would otherwise overwrite a failed upload that a second attempt recovered. What the board did since its
-# boot goes with it too (frames, captures, polling counters, phase, boot reason): `device.json` only keeps the last
-# status, which the next wake-up overwrites.
-HEAP_FIELDS = (
-    "received",
-    "boot",
-    "uptime_ms",
-    "reset",
-    "phase",
-    "frames",
-    "captures",
-    "poll",
-    "state",
-    "upload_done",
-    "rssi",
-    "ssid",
-    "relay",
-    "heap",
-    "cpu",
-    "last_error",
-    "archive_uploads_ok",
-    "archive_uploads_failed",
-    "archive_lost",
-    "ota",
-)
-
-
-def _is_count(value: Any) -> bool:
-    """A non-negative integer, not a boolean."""
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def _atomic_bytes(path: Path, data: bytes) -> None:
@@ -328,77 +288,3 @@ class TripStore:
             conn.execute("PRAGMA journal_mode=DELETE")
         conn.close()
         temp.replace(base.with_suffix(".sqlite"))
-
-    def save_status(self, status: dict[str, Any], now: float | None = None) -> int | None:
-        """Last board status (`device.json`); on each new boot, one more line in `boots.jsonl`; on each status with
-        `heap`, one more line in `heap.jsonl`; the wake-up records it carries in `wakes.jsonl` (save_wakes).
-
-        The status only describes the current boot and its last moment: without these histories, the reason for a
-        restart on the road, the internal RAM low points of a connection and a failed upload would be overwritten by
-        the next status. Returns what save_wakes returns: the acknowledgement of the wake-up records.
-        """
-        received = utc_iso(time.time() if now is None else now)
-        ack = self.save_wakes(status.get("wakes"), received)
-        stamped = {**{k: v for k, v in status.items() if k != "wakes"}, "received": received}
-        path = self.status / "device.json"
-        try:
-            previous = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            previous = None
-        boot = status.get("boot")
-        if boot is not None and (not isinstance(previous, dict) or previous.get("boot") != boot):
-            line = {key: stamped[key] for key in BOOT_FIELDS if key in stamped}
-            with (self.status / "boots.jsonl").open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(line, ensure_ascii=False) + "\n")
-        if isinstance(status.get("heap"), dict):
-            line = {key: stamped[key] for key in HEAP_FIELDS if key in stamped}
-            archive = status.get("archive")
-            if isinstance(archive, dict) and "unsent" in archive:
-                line["unsent"] = archive["unsent"]
-            with (self.status / "heap.jsonl").open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(line, ensure_ascii=False) + "\n")
-        _atomic_bytes(path, json.dumps(stamped, ensure_ascii=False, indent=1).encode())
-        return ack
-
-    def save_wakes(self, wakes: Any, received: str) -> int | None:
-        """The board's wake-up records (firmware/components/tripcore/include/tripwake.h): one line per boot in
-        `wakes.jsonl`, in the order they first arrived. A boot's record comes several times: while it is awake, then
-        complete from the next boot; the complete one is kept (`slept` other than "awake"). `first_received` dates
-        when the NAS first heard of the boot, `received` its last change.
-
-        Returns the highest `seq` of the valid records received, for the board to drop them (`wakes_ack`); None if
-        there is none.
-        """
-        if not isinstance(wakes, list):
-            return None
-        valid = [w for w in wakes if isinstance(w, dict) and _is_count(w.get("seq")) and _is_count(w.get("boot"))]
-        if not valid:
-            return None
-        path = self.status / "wakes.jsonl"
-        stored: dict[int, dict[str, Any]] = {}
-        try:
-            lines = path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            lines = []
-        for line in lines:
-            try:
-                record = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(record, dict) and _is_count(record.get("boot")):
-                stored[record["boot"]] = record
-        changed = False
-        for wake in valid:
-            old = stored.get(wake["boot"])
-            if old is not None:
-                if old.get("slept") != "awake" and wake.get("slept") == "awake":
-                    continue  # an older version arriving late: the complete one stays
-                if {k: v for k, v in old.items() if k not in WAKE_STAMPS} == wake:
-                    continue
-            first = old["first_received"] if old is not None and "first_received" in old else received
-            stored[wake["boot"]] = {**wake, "first_received": first, "received": received}
-            changed = True
-        if changed:
-            text = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in stored.values())
-            _atomic_bytes(path, text.encode())
-        return max(w["seq"] for w in valid)

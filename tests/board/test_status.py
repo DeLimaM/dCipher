@@ -16,10 +16,14 @@ from dcipher import cli
 from dcipher.core.definitions import load
 from dcipher.core.tripfile import MIN_ANCHOR_MS, parse_trip
 from dcipher.core.tripstore import TripStore, trip_start
-from dcipher.viewer import boardstatus
-from dcipher.viewer.boardstatus import BoardReport, age_text
+from dcipher.domain.board import next_wake_up
+from dcipher.domain.board.board_status import BoardStatus
+from dcipher.domain.board.status_block import StatusBlock
+from dcipher.infrastructure.board.device_status_file import DeviceStatusFile
 from dcipher.viewer.sessions import SessionStore
 from dcipher.viewer.webserver import STATIC_DIR, make_server
+from dcipher.web.dashboard.board.board_presenter import BoardPresenter
+from dcipher.web.dashboard.board.delay_text import DelayText
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
 RECU = datetime.fromtimestamp(NOW, UTC).isoformat()
@@ -28,6 +32,12 @@ HEURE_MS = 1_790_000_000_000
 
 def etat(**champs):
     return {"received": RECU, **champs}
+
+
+def presente(statut, maintenant):
+    """The page of a status as the board sent it, None for a board that never sent any."""
+    recu = None if statut is None else BoardStatus(StatusBlock(statut))
+    return BoardPresenter().present(recu, maintenant)
 
 
 def archive(**champs):
@@ -46,14 +56,14 @@ def repere(delai, unix_ms):
 
 
 def test_memoire_interne():
-    resume = faits(BoardReport.summarize(etat(heap={"internal_free": 81920, "internal_min": 52000}), NOW))
+    resume = faits(presente(etat(heap={"internal_free": 81920, "internal_min": 52000}), NOW))
     assert resume["RAM free"] == {"group": "Board", "label": "RAM free", "value": "80 KiB"}
     assert resume["RAM free, lowest"]["value"] == "50 KiB" and "Allocations refused" not in resume
-    refus = faits(BoardReport.summarize(etat(heap={"internal_free": 40960, "internal_min": 404, "refused": 3}), NOW))
+    refus = faits(presente(etat(heap={"internal_free": 40960, "internal_min": 404, "refused": 3}), NOW))
     assert refus["RAM free, lowest"]["value"] == "0 KiB"
     assert refus["Allocations refused"]["value"] == "3" and refus["Allocations refused"]["alert"] is True
-    assert "RAM free" not in faits(BoardReport.summarize(etat(), NOW))
-    assert "RAM free" not in faits(BoardReport.summarize(etat(heap="x"), NOW))
+    assert "RAM free" not in faits(presente(etat(), NOW))
+    assert "RAM free" not in faits(presente(etat(heap="x"), NOW))
 
 
 def test_charge_du_processeur():
@@ -61,22 +71,20 @@ def test_charge_du_processeur():
         "capture": {"seconds": 300, "load_permille": [123, 31], "peak_permille": [456, 88], "frames_per_s": 1180},
         "link": {"seconds": 60, "load_permille": [400, 50], "peak_permille": [905, 120]},
     }
-    charge = faits(BoardReport.summarize(etat(cpu=cpu), NOW))
+    charge = faits(presente(etat(cpu=cpu), NOW))
     assert charge["CPU capture, mean"] == {"group": "Board", "label": "CPU capture, mean", "value": "12 / 3 %"}
     assert charge["CPU capture, peak"]["value"] == "46 / 9 %" and "tip" not in charge["CPU capture, peak"]
     # the explanation once, under the last CPU line
     assert charge["CPU link, peak"]["tip"] == "CPU: core 0 / core 1; peak: busiest second"
     assert charge["CPU link, mean"]["value"] == "40 / 5 %" and charge["CPU link, peak"]["value"] == "90 / 12 %"
-    seul = faits(
-        BoardReport.summarize(etat(cpu={"link": {"load_permille": [1000, "x"], "peak_permille": [True, 0]}}), NOW)
-    )
+    seul = faits(presente(etat(cpu={"link": {"load_permille": [1000, "x"], "peak_permille": [True, 0]}}), NOW))
     assert seul["CPU link, mean"]["value"] == seul["CPU link, peak"]["value"] == "–" and "CPU capture, mean" not in seul
     for sans in ({}, "x", None):
-        assert not any(k.startswith("CPU") for k in faits(BoardReport.summarize(etat(cpu=sans), NOW)))
+        assert not any(k.startswith("CPU") for k in faits(presente(etat(cpu=sans), NOW)))
 
 
 def test_jamais_de_contact():
-    assert BoardReport.summarize(None, NOW) == {
+    assert presente(None, NOW) == {
         "state": "never",
         "label": "Board: no contact yet",
         "age": "",
@@ -85,7 +93,7 @@ def test_jamais_de_contact():
 
 
 def test_tout_est_envoye():
-    resume = BoardReport.summarize(
+    resume = presente(
         etat(
             archive=archive(),
             archive_uploads_ok=2,
@@ -111,15 +119,13 @@ def test_tout_est_envoye():
     assert valeurs["Version"] == "auto-20-wican" and valeurs["Last error"] == "none"
     assert not any(f.get("alert") for f in resume["facts"])
     # what only happens on a fault: requests that had answered put on pause, requests the CAN driver refused
-    fautes = faits(
-        BoardReport.summarize(etat(poll={"requests": 40, "answers": 30, "timeouts": 10, "unsent": 4, "pauses": 6}), NOW)
-    )
+    fautes = faits(presente(etat(poll={"requests": 40, "answers": 30, "timeouts": 10, "unsent": 4, "pauses": 6}), NOW))
     assert (fautes["Polls paused"]["value"], fautes["Polls not sent"]["value"]) == ("6", "4")
 
 
 def test_lignes_rangees_par_section_dans_l_ordre_d_affichage():
     """Each line names its section; a section's lines follow each other, sections in the order of the details."""
-    resume = BoardReport.summarize(
+    resume = presente(
         etat(archive=archive(), phase="idle", heap={"internal_free": 1024, "internal_min": 0}, ota={"last": "current"}),
         NOW,
     )
@@ -129,14 +135,14 @@ def test_lignes_rangees_par_section_dans_l_ordre_d_affichage():
 
 
 def test_liste_d_interrogation_de_secours():
-    resume = BoardReport.summarize(etat(defs="2026-11-11.1", plan={"source": "firmware"}), NOW)
+    resume = presente(etat(defs="2026-11-11.1", plan={"source": "firmware"}), NOW)
     assert faits(resume)["Poll list"] == {"group": "Firmware", "label": "Poll list", "value": "2026-11-11.1 (firmware)"}
-    assert faits(BoardReport.summarize(etat(), NOW))["Poll list"]["value"] == "–"
+    assert faits(presente(etat(), NOW))["Poll list"]["value"] == "–"
 
 
 def test_reglages_du_nas():
     def valeur(config):
-        return faits(BoardReport.summarize(etat(config=config), NOW)).get("Settings", {}).get("value")
+        return faits(presente(etat(config=config), NOW)).get("Settings", {}).get("value")
 
     assert valeur({"applied": "", "stored": ""}) == "provisioning only"
     assert valeur({"applied": "", "stored": "aaaa"}) == "provisioning only, aaaa at next restart"
@@ -146,25 +152,23 @@ def test_reglages_du_nas():
 
 
 def test_donnees_en_attente():
-    resume = BoardReport.summarize(etat(archive=archive(unsent=2560)), NOW)
+    resume = presente(etat(archive=archive(unsent=2560)), NOW)
     assert resume["state"] == "waiting" and resume["label"] == "Board: 10.0 MB waiting"
     assert faits(resume)["Waiting for the NAS"]["value"] == "10.0 MB"
 
 
 def test_envoi_en_cours():
-    resume = BoardReport.summarize(
+    resume = presente(
         etat(state="uploading", upload_done=256, upload_total=2560, archive=archive(unsent=2304)), NOW + 5
     )
     assert resume["state"] == "uploading" and resume["label"] == "Board: uploading 1.0 of 10.0 MB"
-    assert BoardReport.summarize(etat(state="uploading"), NOW)["label"] == "Board: uploading"
+    assert presente(etat(state="uploading"), NOW)["label"] == "Board: uploading"
 
 
 def test_envoi_coupe_ne_reste_pas_affiche_en_cours():
-    resume = BoardReport.summarize(
-        etat(state="uploading", upload_done=0, upload_total=2, archive=archive(unsent=2)), NOW + 500
-    )
+    resume = presente(etat(state="uploading", upload_done=0, upload_total=2, archive=archive(unsent=2)), NOW + 500)
     assert resume["state"] == "waiting"
-    assert BoardReport.summarize(etat(state="uploading", received="pas une date"), NOW)["state"] == "ok"
+    assert presente(etat(state="uploading", received="pas une date"), NOW)["state"] == "ok"
 
 
 @pytest.mark.parametrize(
@@ -180,20 +184,20 @@ def test_envoi_coupe_ne_reste_pas_affiche_en_cours():
 def test_alertes(champs, texte, libelle):
     champs.setdefault("archive", archive(unsent=4))
     champs["archive"]["unsent"] = 4
-    resume = BoardReport.summarize(etat(**champs), NOW)
+    resume = presente(etat(**champs), NOW)
     assert resume["state"] == "alert" and resume["label"] == f"Board: {texte}"
     assert [f["label"] for f in resume["facts"] if f.get("alert")] == [libelle]
 
 
 def test_ancienne_erreur_sans_consequence_n_alerte_pas():
     """The board keeps its last error ("Wi-Fi unreachable") even once the upload succeeds."""
-    resume = BoardReport.summarize(etat(last_error="Wi-Fi injoignable"), NOW)
+    resume = presente(etat(last_error="Wi-Fi injoignable"), NOW)
     assert resume["state"] == "ok"
     assert faits(resume)["Last error"]["value"] == "Wi-Fi injoignable"
 
 
 def test_archive_en_memoire_interne():
-    resume = faits(BoardReport.summarize(etat(archive=archive(store="flash", sd="absent", card_mb=0)), NOW))
+    resume = faits(presente(etat(archive=archive(store="flash", sd="absent", card_mb=0)), NOW))
     assert resume["Storage"] == {
         "group": "Archive",
         "label": "Storage",
@@ -201,19 +205,19 @@ def test_archive_en_memoire_interne():
         "alert": False,
     }
     assert "Card size" not in resume
-    sans_lecteur = BoardReport.summarize(etat(archive=archive(store="flash", sd="none")), NOW)
+    sans_lecteur = presente(etat(archive=archive(store="flash", sd="none")), NOW)
     assert faits(sans_lecteur)["Storage"]["value"] == "internal flash"
 
 
 def test_archive_en_panne_ou_pas_encore_prete():
-    panne = BoardReport.summarize(etat(archive=archive(state="failed", store="none", sd="failed", write_errors=3)), NOW)
+    panne = presente(etat(archive=archive(state="failed", store="none", sd="failed", write_errors=3)), NOW)
     assert (panne["state"], panne["label"]) == ("alert", "Board: archive failed")
     assert faits(panne)["Storage"]["value"] == "none (SD card failed), failed" and faits(panne)["Storage"]["alert"]
-    demarrage = BoardReport.summarize(etat(archive={"state": "starting", "store": "none", "sd": "idle"}), NOW)
+    demarrage = presente(etat(archive={"state": "starting", "store": "none", "sd": "idle"}), NOW)
     assert demarrage["state"] == "ok" and faits(demarrage)["Storage"]["value"] == "none (SD card idle), starting"
-    inconnue = BoardReport.summarize(etat(archive={"store": "tape"}), NOW)
+    inconnue = presente(etat(archive={"store": "tape"}), NOW)
     assert faits(inconnue)["Storage"]["value"] == "tape"
-    assert "Storage" not in faits(BoardReport.summarize(etat(archive="x"), NOW))
+    assert "Storage" not in faits(presente(etat(archive="x"), NOW))
 
 
 @pytest.mark.parametrize(
@@ -233,7 +237,7 @@ def test_archive_en_panne_ou_pas_encore_prete():
     ],
 )
 def test_raison_du_dernier_redemarrage(champs, valeur, panne):
-    fait = faits(BoardReport.summarize(etat(**champs), NOW))["Last restart"]
+    fait = faits(presente(etat(**champs), NOW))["Last restart"]
     assert (fait["value"], fait["alert"]) == (valeur, panne)
 
 
@@ -244,11 +248,11 @@ TRIPSLEEP = Path(__file__).resolve().parents[2] / "firmware/components/tripcore/
 
 
 def reveil(now=NOW, **champs):
-    return faits(BoardReport.summarize(etat(**champs), now)).get("Next wake-up")
+    return faits(presente(etat(**champs), now)).get("Next wake-up")
 
 
 def sans_contact(now=NOW, **champs):
-    return faits(BoardReport.summarize(etat(**champs), now)).get("Wake-ups without contact")
+    return faits(presente(etat(**champs), now)).get("Wake-ups without contact")
 
 
 def test_constantes_de_la_veille_suivent_le_firmware():
@@ -258,10 +262,10 @@ def test_constantes_de_la_veille_suivent_le_firmware():
         expr = re.search(rf"#define {nom} (.+?)(?:/\*|$)", texte, re.M).group(1)
         return math.prod(int(n) for n in re.findall(r"\d+", expr))  # "300000u", "(6u * 3600u * 1000u)"
 
-    assert ms("TS_SCHEDULED_MS") == boardstatus.SCHEDULED_SECONDS * 1000
-    assert ms("TS_SLEEP_DELAY_MS") == boardstatus.SLEEP_DELAY_SECONDS * 1000
-    assert ms("TS_HOLD_MAX_MS") == boardstatus.HOLD_MAX_SECONDS * 1000
-    assert ms("TS_SCHEDULED_MIN_MV") == boardstatus.SCHEDULED_MIN_MV
+    assert ms("TS_SCHEDULED_MS") == next_wake_up.SCHEDULED_SECONDS * 1000
+    assert ms("TS_SLEEP_DELAY_MS") == next_wake_up.SLEEP_DELAY_SECONDS * 1000
+    assert ms("TS_HOLD_MAX_MS") == next_wake_up.HOLD_MAX_SECONDS * 1000
+    assert ms("TS_SCHEDULED_MIN_MV") == next_wake_up.SCHEDULED_MIN_MV
 
 
 def test_reveil_apres_un_reveil_programme():
@@ -310,9 +314,7 @@ def test_reveil_attendu_sans_contact():
 
 def test_reveil_batterie_basse():
     def batterie(mv):
-        return faits(BoardReport.summarize(etat(phase="scheduled", sleep={"wake_mv": mv}), NOW)).get(
-            "Battery at wake-up"
-        )
+        return faits(presente(etat(phase="scheduled", sleep={"wake_mv": mv}), NOW)).get("Battery at wake-up")
 
     assert batterie(12300) == {
         "group": "Link",
@@ -338,12 +340,12 @@ def test_pas_de_reveil_a_compter(phase, valeur):
 def test_pas_de_reveil_sans_phase_ni_date():
     assert reveil() is None
     assert reveil(phase="") is None
-    assert faits(BoardReport.summarize({"phase": "idle"}, NOW)).get("Next wake-up") is None
-    assert faits(BoardReport.summarize({"phase": "idle", "received": "hier"}, NOW)).get("Next wake-up") is None
+    assert faits(presente({"phase": "idle"}, NOW)).get("Next wake-up") is None
+    assert faits(presente({"phase": "idle", "received": "hier"}, NOW)).get("Next wake-up") is None
 
 
 def test_delai_en_mots():
-    assert [boardstatus.in_text(s) for s in (-5, 59, 60, 3599, 3600, 7500)] == [
+    assert [DelayText.ahead(s) for s in (-5, 59, 60, 3599, 3600, 7500)] == [
         "due now",
         "due now",
         "in 1 min",
@@ -355,10 +357,10 @@ def test_delai_en_mots():
 
 def test_pile_d_appels_du_plantage():
     crash = {"reason": "abort() was called", "backtrace": ["0x42012345", "0x40380001"]}
-    resume = faits(BoardReport.summarize(etat(reset="panic", crash=crash), NOW))
+    resume = faits(presente(etat(reset="panic", crash=crash), NOW))
     assert resume["Crash backtrace"]["value"] == "0x42012345 0x40380001"
-    assert "Crash backtrace" not in faits(BoardReport.summarize(etat(reset="panic", crash={"backtrace": []}), NOW))
-    sans = faits(BoardReport.summarize(etat(reset=3), NOW))
+    assert "Crash backtrace" not in faits(presente(etat(reset="panic", crash={"backtrace": []}), NOW))
+    sans = faits(presente(etat(reset=3), NOW))
     assert sans["Last restart"]["value"] == "–" and "Crash backtrace" not in sans
 
 
@@ -381,16 +383,16 @@ def test_pile_d_appels_du_plantage():
     ],
 )
 def test_mise_a_jour_du_firmware(ota, valeur, alerte):
-    fait = faits(BoardReport.summarize(etat(ota=ota), NOW))["Update"]
+    fait = faits(presente(etat(ota=ota), NOW))["Update"]
     assert (fait["value"], fait["alert"]) == (valeur, alerte)
 
 
 def test_firmware_sans_mise_a_jour_a_distance():
-    assert "Update" not in faits(BoardReport.summarize(etat(), NOW))
+    assert "Update" not in faits(presente(etat(), NOW))
 
 
 def test_champs_absents_ou_faux():
-    resume = BoardReport.summarize({"archive": {"unsent": "x"}, "rssi": "y", "captures": True, "received": 12}, NOW)
+    resume = presente({"archive": {"unsent": "x"}, "rssi": "y", "captures": True, "received": 12}, NOW)
     assert resume["state"] == "ok" and resume["age"] == "unknown"
     assert faits(resume)["Wi-Fi signal"]["value"] == "–" and faits(resume)["Captures"]["value"] == "0"
 
@@ -407,22 +409,22 @@ def test_champs_absents_ou_faux():
     ],
 )
 def test_anciennete(secondes, texte):
-    assert age_text(secondes) == texte
+    assert DelayText.ago(secondes) == texte
 
 
 def test_date_dans_le_futur():
-    assert BoardReport.summarize(etat(), NOW - 100)["age"] == "just now"
+    assert presente(etat(), NOW - 100)["age"] == "just now"
 
 
 @pytest.mark.parametrize("contenu", ["pas du json", "[1, 2]"])
 def test_fichier_illisible(tmp_path, contenu):
     chemin = tmp_path / "device.json"
     chemin.write_text(contenu)
-    assert BoardReport.read(chemin) is None
+    assert DeviceStatusFile(chemin).read() is None
 
 
 def test_fichier_absent(tmp_path):
-    assert BoardReport.read(tmp_path / "absent") is None
+    assert DeviceStatusFile(tmp_path / "absent").read() is None
 
 
 # ------------------------------------------------------- dashboard ----
@@ -543,7 +545,7 @@ def test_sante_donne_l_heure(tmp_path):
 
 
 def test_module_documente_les_champs_de_l_envoi():
-    assert "upload_total" in boardstatus.__doc__ and "unsent" in boardstatus.__doc__
+    assert "upload_total" in BoardStatus.__doc__ and "unsent" in BoardStatus.__doc__
 
 
 # ------------------------------------------- vehicle minute counter ----
@@ -658,11 +660,11 @@ def test_totalisateur_et_compteur_decodes_sur_une_vraie_capture():
 
 
 def test_un_etat_inconnu_ne_change_pas_le_resume():
-    assert BoardReport.summarize(etat(state="live"), NOW + 5)["state"] == "ok"
+    assert presente(etat(state="live"), NOW + 5)["state"] == "ok"
 
 
 def test_phase_of_the_state_machine_shown_when_sent():
-    phase = faits(BoardReport.summarize(etat(phase="scheduled"), NOW))["Phase"]
+    phase = faits(presente(etat(phase="scheduled"), NOW))["Phase"]
     assert phase == {"group": "Bus", "label": "Phase", "value": "scheduled"}
-    assert "Phase" not in faits(BoardReport.summarize(etat(), NOW))  # a status without phase
-    assert "Phase" not in faits(BoardReport.summarize(etat(phase=3), NOW))
+    assert "Phase" not in faits(presente(etat(), NOW))  # a status without phase
+    assert "Phase" not in faits(presente(etat(phase=3), NOW))

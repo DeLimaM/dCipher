@@ -33,6 +33,13 @@ BINARY_TYPE = "application/octet-stream"
 GZIP_MIN_BYTES = 1024
 
 
+GZIP_LEVEL_ON_THE_FLY = 1  # recomputed on each request
+
+
+# Always revalidated by the browser (ETag); the compressed form depends on Accept-Encoding.
+REVALIDATED = {"Cache-Control": "no-cache", "Vary": "Accept-Encoding"}
+
+
 READ_CHUNK = 65536
 
 
@@ -136,6 +143,14 @@ def cacheable(body: bytes, content_type: str, level: int | None) -> Response:
     """A response revalidated by its hash: compressed at `level` if worth it (None: never)."""
     gz = gzip.compress(body, level, mtime=0) if level is not None and len(body) >= GZIP_MIN_BYTES else None
     return Response(body, content_type=content_type, etag=hashlib.blake2b(body, digest_size=12).hexdigest(), gz=gz)
+
+
+def revalidated_json(request: Request, value: Any) -> Response:
+    """`value` as JSON, revalidated by its hash and compressed if the client accepts it."""
+    level = GZIP_LEVEL_ON_THE_FLY if "gzip" in request.headers.get("Accept-Encoding", "") else None
+    response = cacheable(json.dumps(value, ensure_ascii=False).encode(), JSON_TYPE, level)
+    response.headers.update(REVALIDATED)
+    return response
 
 
 Handler = Callable[[Request], Response]

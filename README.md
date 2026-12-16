@@ -49,9 +49,13 @@ Details: [`docs/architecture.md`](docs/architecture.md) for how it fits together
 |----------------------|---------------------------------------------------------------------------------------------------------------|--------------------|
 | `src/dcipher/core`   | signals, decoding, storage, trip format and trip folder                                                       | nothing            |
 | `src/dcipher/logger` | polling and recording on the bus, simulator. **Only module that reaches the bus**                             | `core`             |
-| `src/dcipher/viewer` | dashboard: computations (`analysis`, `distributions`, `timeseries`, `fuelcounter`), trip files (`tripdb`), API, UI (`web/`); laptop and NAS         | `core`             |
-| `src/dcipher/server` | NAS only: trip reception (`ingest`)                                                                           | `core`, `viewer`   |
+| `src/dcipher/viewer` | dashboard: computations (`analysis`, `distributions`, `timeseries`, `fuelcounter`), trip files (`tripdb`), API, UI (`web/`); laptop and NAS         | `core`, the four layers below |
+| `src/dcipher/server` | NAS only: trip reception (`ingest`)                                                                           | `core`, `viewer`, the four layers below |
 | `src/dcipher/board`  | laptop: board status over USB                                                                                 | `core`             |
+| `src/dcipher/domain` | rules of the board status: state, alerts, next wake-up                                                         | nothing            |
+| `src/dcipher/application` | actions on the board status (`SaveBoardStatus`, `ShowBoardStatus`) and the ports they need               | `domain`           |
+| `src/dcipher/infrastructure` | files behind the ports                                                                                | `domain`, `application` |
+| `src/dcipher/web`    | controllers and presenters of the board status                                                                | `domain`, `application`, `core/web.py` |
 | `src/dcipher/cli.py` | the `dcipher` command: wires the modules together                                                             | all                |
 | `firmware/`          | ESP32-S3 (ESP-IDF): slcan bridge and standalone recording                                                     | `definitions.yaml` |
 | `bench/`             | system scripts: `vcan0`, `can0`, recording, transmission probe (`tx_probe.py`)                               | `logger`           |

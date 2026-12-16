@@ -5,10 +5,8 @@ Routes and access control come from `core/web.py`.
 
 from __future__ import annotations
 
-import json
 import re
 import threading
-import time
 from collections import OrderedDict
 from collections.abc import Callable
 from http import HTTPStatus
@@ -17,8 +15,9 @@ from pathlib import Path
 from typing import Any
 
 from .. import build_id
+from ..application.board.show_board_status import ShowBoardStatus
 from ..core.web import (
-    JSON_TYPE,
+    REVALIDATED,
     Access,
     HttpError,
     Network,
@@ -27,9 +26,12 @@ from ..core.web import (
     Route,
     cacheable,
     make_handler,
+    revalidated_json,
 )
+from ..infrastructure.board.device_status_file import DeviceStatusFile
+from ..web.dashboard.board.board_controller import BoardController
+from ..web.dashboard.board.board_presenter import BoardPresenter
 from .answers import TripAnswers
-from .boardstatus import BoardReport
 from .measures import MEASURES
 from .sessions import SessionStore
 
@@ -69,13 +71,6 @@ MAX_CACHED_RESPONSE_BYTES = 128_000_000
 
 
 GZIP_LEVEL_STORED = 6  # compressed only once, then served again
-
-
-GZIP_LEVEL_ON_THE_FLY = 1  # recomputed on each request
-
-
-# Always revalidated by the browser (ETag); the compressed form depends on Accept-Encoding.
-REVALIDATED = {"Cache-Control": "no-cache", "Vary": "Accept-Encoding"}
 
 
 def response_size(response: Response) -> int:
@@ -120,30 +115,24 @@ class ResponseCache:
         return response
 
 
-def _json(request: Request, value: Any) -> Response:
-    """`value` as JSON, revalidated by its hash and compressed if the client accepts it."""
-    level = GZIP_LEVEL_ON_THE_FLY if "gzip" in request.headers.get("Accept-Encoding", "") else None
-    response = cacheable(json.dumps(value, ensure_ascii=False).encode(), JSON_TYPE, level)
-    response.headers.update(REVALIDATED)
-    return response
-
-
 class Dashboard:
     """The dashboard routes, over one sessions folder."""
 
     def __init__(self, store: SessionStore, board_status: Path | None = None) -> None:
         self.store = store
         self.answers = TripAnswers(store)
-        self.board_status = board_status
+        self.board: BoardController | None = None
+        if board_status is not None:
+            self.board = BoardController(ShowBoardStatus(DeviceStatusFile(board_status)), BoardPresenter())
         self.responses = ResponseCache()
 
     def routes(self) -> list[Route]:
         """Every route: interface files, then the API."""
         static = [Route("GET", re.escape(path), self.static) for path in STATIC_FILES]
-        board = [Route("GET", "/api/board", self.board)] if self.board_status is not None else []
+        board = [Route("GET", "/api/board", self.board.get)] if self.board is not None else []
         return [
             *static,
-            Route("GET", "/api/health", lambda r: _json(r, {"ok": True, "build": build_id()})),
+            Route("GET", "/api/health", lambda r: revalidated_json(r, {"ok": True, "build": build_id()})),
             Route("GET", "/api/sessions", self.sessions),
             Route("GET", "/api/overall", self.overall),
             *board,
@@ -164,17 +153,12 @@ class Dashboard:
         """GET /api/sessions: every trip, definitions version and measures."""
         defs = self.store.defs
         value = {"sessions": self.store.list_sessions(), "defs_version": defs.version if defs else None}
-        return _json(request, {**value, "measures": MEASURES})
+        return revalidated_json(request, {**value, "measures": MEASURES})
 
     def overall(self, _: Request) -> Response:
         """GET /api/overall: All trips totals."""
         trips = self.store.finished_trips()
         return self._of_trips(trips, ("overall",), lambda: self.answers.respond(self.store.overall(trips)))
-
-    def board(self, request: Request) -> Response:
-        """GET /api/board: the board's state."""
-        assert self.board_status is not None
-        return _json(request, BoardReport.summarize(BoardReport.read(self.board_status), time.time()))
 
     def _find(self, session_id: str) -> dict[str, Any]:
         info = self.store.find(session_id)
