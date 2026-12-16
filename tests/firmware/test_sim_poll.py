@@ -113,7 +113,8 @@ def test_a_request_that_answered_is_paused_then_resumes_and_an_unsupported_one_i
     assert result.device["last_error"] == "request not sent"
 
 
-@pytest.mark.parametrize("mute_s", [(0, 13), (30, 32)], ids=["from the start", "on the road"])
+# On the road: between two turns of the slow requests (every 10 s and 30 s), so that the fast ones take every miss.
+@pytest.mark.parametrize("mute_s", [(0, 13), (24, 26)], ids=["from the start", "on the road"])
 def test_a_silence_of_a_few_seconds_pauses_and_removes_nothing(sim_trip, tmp_path, mute_s):
     """The wait for an answer (`poll.timeout`) keeps the count of silences under 5, with as few requests as the list
     has: the boost pressure is back within one wait of the engine computer's return, at its period."""
