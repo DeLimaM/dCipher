@@ -120,7 +120,7 @@ async function start() {
   const target = known || S.sessions.find(isTrip) || S.sessions.find((s) => s.samples) || null;
   S.scope = hash.all ? "all" : "trip";
   if (target) await openSession(target.id, known ? { t: hash.t, sel: hash.sel, zoom: hash.zoom, keepScope: hash.all } : { keepScope: hash.all });
-  else render();
+  else { $("view").classList.remove("waiting"); render(); }
   if (hash.play && S.info && S.scope === "trip") { S.playing = true; paintTransport(); }
   S.lastFrame = performance.now();
   requestAnimationFrame(tick);
@@ -134,5 +134,6 @@ window.addEventListener("error", (event) => {
   $("view").prepend(el("div", { class: "empty big", id: "fatal", text: `Interface error: ${event.message}` }));
 });
 start().catch((error) => {
+  $("view").classList.remove("waiting");
   $("view").replaceChildren(el("div", { class: "empty big", id: "fatal", text: `Could not start: ${error.message}` }));
 });

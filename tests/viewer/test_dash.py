@@ -18,7 +18,7 @@ from dcipher import cli
 from dcipher.core.decoder import Event, Sample
 from dcipher.core.definitions import load
 from dcipher.core.storage import SessionDb
-from dcipher.core.web import cacheable, networks
+from dcipher.core.web import Response, cacheable, networks
 from dcipher.viewer import distributions, measures, sessions, tripdb, webserver
 from dcipher.viewer.analysis import AllTrips, Span, TripTotals
 from dcipher.viewer.distributions import Bands, EngineMap, GGCloud, SpeedProfile
@@ -480,12 +480,21 @@ def test_resume_de_trajet_tire_du_compteur_avant_la_quantite_injectee(tmp_path, 
     assert trajet["l100"] == pytest.approx(100 * 120 * 0.080 / 1000 / 1.2)
 
 
+def test_courbes_envoyees_par_ecarts_sans_perte(tmp_path, defs):
+    rows = [(0.0, "soot_g", 5.25), (1.5, "soot_g", 5.1), (2.0015, "soot_g", -0.1234)]
+    session(tmp_path / "20261107T100000Z.sqlite", defs, rows)
+    magasin = SessionStore(tmp_path, defs)
+    courbe = magasin.session_data(magasin.find("20261107T100000Z"))["signals"]["soot_g"]
+    assert courbe["p"] == 4 and courbe["v"] == [52500, -1500, -52234]
+    assert courbe["t"][:2] == [0, 1500] and sum(courbe["t"]) in (2001, 2002)
+
+
 def test_conso_du_compteur_dans_les_series_et_le_catalogue(tmp_path, defs):
     rows = [(i * 0.1, "speed_can", 50.0) for i in range(31)] + [(i * 0.1, "fuel_counter", float(i)) for i in range(31)]
     session(tmp_path / "20261107T100000Z.sqlite", defs, rows)
     magasin = SessionStore(tmp_path, defs)
     info = magasin.find("20261107T100000Z")
-    series = magasin.load_series(info)
+    series = magasin.load_series(info).samples
     assert series[COUNTER_L100_SIGNAL][1][-1] == pytest.approx(2.88 * 100 / 50)
     catalogue = magasin.session_data(info)["catalog"]
     assert catalogue[COUNTER_L100_SIGNAL]["unit"] == "L/100km" and catalogue[COUNTER_L100_SIGNAL]["status"] == ""
@@ -520,8 +529,12 @@ def test_coupure_detectee_par_le_compteur_avant_la_quantite():
 def test_paires_ponderees_par_le_temps():
     paires, vues = TripSeries.held([0.0, 10.0, 50.0], [1.0, 2.0, 3.0], 5.0, 60.0, cap=30.0)
     # 1 held from 5 to 10; 2 held 30 s at most; 3 from 50 to the end of the span.
-    assert paires == [(1.0, 5.0), (2.0, 30.0), (3.0, 10.0)] and vues == [0, 1, 2]
-    assert TripSeries.held([0.0], [1.0], 5.0, 5.0) == ([], [0])
+    assert list(paires.pairs) == [(1.0, 5.0), (2.0, 30.0), (3.0, 10.0)] and vues == range(3)
+    vide, vues = TripSeries.held([0.0], [1.0], 5.0, 5.0)
+    assert vide.total == 0 and vues == range(1)
+    assert TripSeries.held([], [], 5.0, 5.0)[1] == range(0)
+    sans_plafond, _ = TripSeries.held([0.0, 40.0], [1.0, 2.0], 0.0, 100.0, cap=math.inf)
+    assert list(sans_plafond.pairs) == [(1.0, 40.0), (2.0, 60.0)]
 
 
 def test_centiles_par_cases_additionnables():
@@ -1144,8 +1157,8 @@ def test_serveur_en_lecture_seule(serveur, methode):
 
 def test_api_donnees(serveur):
     data = get_json(serveur, "/api/session/20261107T100000Z/data")
-    assert data["t0"] == T0 and data["signals"]["rpm_can"]["t"][1] == 1.0
-    assert data["signals"]["rpm_can"]["v"][0] == 800.0
+    assert data["t0"] == T0 and data["signals"]["rpm_can"]["t"][:3] == [0, 1000, 1000]  # ms since the point before
+    assert data["signals"]["rpm_can"]["v"][0] == 800 and data["signals"]["rpm_can"]["p"] == 0
     assert RATE_SIGNAL in data["signals"]
     assert data["catalog"]["soot_g"]["status"] == "unverified"
 
@@ -1404,7 +1417,7 @@ def test_trajet_incomplet_relu_quand_il_change(tmp_path, defs, monkeypatch):
     magasin = SessionStore(tmp_path, defs)
     info = magasin.find(SESSION_ID)
     assert info["incomplete"] and magasin.finished_trips() == ()
-    assert not magasin._disk._path(info["file"], "info").exists()  # never stored on disk
+    assert not magasin.disk._path(info["file"], "info").exists()  # never stored on disk
     appels = compter_lectures(monkeypatch)
     server = make_server(magasin, "127.0.0.1", 0)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
@@ -1453,13 +1466,13 @@ def test_cache_de_reponses_borne_en_octets():
 
     def corps(nom):
         calculs.append(nom)
-        return nom.encode() * 50  # 50 to 100 bytes: below the compression threshold
+        return Response(nom.encode() * 50)  # 50 to 100 bytes: below the compression threshold
 
     cache.fetch(("a",), lambda: corps("a"))
     cache.fetch(("b",), lambda: corps("b"))
     cache.fetch(("a",), lambda: corps("a"))  # already there: becomes the most recent
     assert calculs == ["a", "b"] and cache.size == 100
-    cache.fetch(("gros",), lambda: b"x" * 280)
+    cache.fetch(("gros",), lambda: Response(b"x" * 280))
     assert cache.size <= 300
     cache.fetch(("a",), lambda: corps("a"))
     assert calculs == ["a", "b", "a"]  # removed for lack of room
@@ -1467,14 +1480,20 @@ def test_cache_de_reponses_borne_en_octets():
 
 def test_reponse_trop_grosse_pour_le_cache_servie_quand_meme():
     cache = ResponseCache(max_bytes=10)
-    assert cache.fetch(("x",), lambda: b"y" * 50).body == b"y" * 50
+    assert cache.fetch(("x",), lambda: Response(b"y" * 50)).body == b"y" * 50
     assert cache.size == 0
 
 
 def test_calcul_concurrent_ne_fausse_pas_la_taille():
     cache = ResponseCache()
-    cache.fetch(("a",), lambda: cache.fetch(("a",), lambda: b"x" * 10).body)
+    cache.fetch(("a",), lambda: cache.fetch(("a",), lambda: Response(b"x" * 10)))
     assert cache.size == 10
+
+
+def test_seule_la_forme_compressee_reste_en_memoire():
+    cache = ResponseCache()
+    gardee = cache.fetch(("a",), lambda: cacheable(b"x" * 5000, "text/plain", 6))
+    assert gardee.body == b"" and cache.size == len(gardee.gz) < 5000
 
 
 def test_fichier_statique_relu_s_il_change(serveur, tmp_path, monkeypatch):

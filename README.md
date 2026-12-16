@@ -107,6 +107,7 @@ uploads, new card, full disk, new definitions); `test_reference_trips.py` does i
 by `tools/fetch_reference.sh` and skipped without them.
 `tests/js/` runs the dashboard's pure functions in Node (`node --test`), the scripts loaded as the browser loads them.
 `tools/screenshots.sh` captures every dashboard page (compare before and after an interface change),
+`tools/display_times.py` times them in Chrome, Firefox and WebKit,
 `tools/bench.sh` measures redecoding and the dashboard endpoints.
 
 ## Deployment

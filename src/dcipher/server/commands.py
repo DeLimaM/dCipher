@@ -10,6 +10,7 @@ from ..core.cli_support import DEFAULT_DEFS, CliError
 from ..core.definitions import load
 from ..core.tripstore import TripStore
 from ..core.web import networks
+from ..viewer.answers import TripAnswers
 from ..viewer.sessions import SessionStore
 from .ingest import Preparing, make_ingest_server, token_access
 
@@ -33,7 +34,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     config = BoardConfigFile(args.board_config, board_token.encode())
     server = make_ingest_server(store, access, args.host, args.port, config)
     print(f"trip reception on http://{args.host}:{server.server_address[1]}/ → {args.root}", flush=True)
-    preparing = Preparing(SessionStore(store.sessions, defs))
+    preparing = Preparing(TripAnswers(SessionStore(store.sessions, defs)))
     preparing.start()
     try:
         server.serve_forever()

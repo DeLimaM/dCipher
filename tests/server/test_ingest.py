@@ -559,14 +559,14 @@ def test_commande_ingest(monkeypatch, tmp_path, capsys, jetons):
 def test_preparation_du_cache_du_tableau_de_bord_continue_apres_une_erreur():
     journal, tours = [], []
 
-    class Sessions:
+    class Answers:
         def prepare(self):
             tours.append(1)
             if len(tours) == 1:
                 raise OSError("disk full")
             preparation.stop()
 
-    preparation = Preparing(Sessions(), every=0, log=journal.append)
+    preparation = Preparing(Answers(), every=0, log=journal.append)
     preparation.start()
     preparation._thread.join(5)
     assert len(tours) == 2 and journal == ["ingest: cannot prepare the dashboard cache: disk full"]

@@ -28,6 +28,7 @@ from ..core.web import (
     cacheable,
     make_handler,
 )
+from .answers import TripAnswers
 from .boardstatus import BoardReport
 from .measures import MEASURES
 from .sessions import SessionStore
@@ -96,15 +97,17 @@ class ResponseCache:
         self._entries: OrderedDict[tuple[Any, ...], Response] = OrderedDict()
         self._lock = threading.Lock()
 
-    def fetch(self, key: tuple[Any, ...], compute: Callable[[], bytes], content_type: str = JSON_TYPE) -> Response:
-        """The response stored under `key`, computed by `compute` if missing."""
+    def fetch(self, key: tuple[Any, ...], compute: Callable[[], Response]) -> Response:
+        """The response stored under `key`, computed by `compute` if missing; only its compressed body is kept."""
         with self._lock:
             found = self._entries.get(key)
             if found is not None:
                 self._entries.move_to_end(key)
                 return found
         # Outside the lock: other requests do not wait for it.
-        response = cacheable(compute(), content_type, GZIP_LEVEL_STORED)
+        response = compute()
+        if response.gz is not None:
+            response.body = b""
         response.headers.update(REVALIDATED)
         with self._lock:
             previous = self._entries.pop(key, None)
@@ -130,6 +133,7 @@ class Dashboard:
 
     def __init__(self, store: SessionStore, board_status: Path | None = None) -> None:
         self.store = store
+        self.answers = TripAnswers(store)
         self.board_status = board_status
         self.responses = ResponseCache()
 
@@ -151,7 +155,10 @@ class Dashboard:
         name, content_type = STATIC_FILES[request.path]
         path = STATIC_DIR / name
         stat = path.stat()
-        return self.responses.fetch(("static", name, stat.st_mtime_ns, stat.st_size), path.read_bytes, content_type)
+        return self.responses.fetch(
+            ("static", name, stat.st_mtime_ns, stat.st_size),
+            lambda: cacheable(path.read_bytes(), content_type, GZIP_LEVEL_STORED),
+        )
 
     def sessions(self, request: Request) -> Response:
         """GET /api/sessions: every trip, definitions version and measures."""
@@ -162,7 +169,7 @@ class Dashboard:
     def overall(self, _: Request) -> Response:
         """GET /api/overall: All trips totals."""
         trips = self.store.finished_trips()
-        return self._session_json(trips, ("overall",), lambda: self.store.overall(trips))
+        return self._of_trips(trips, ("overall",), lambda: self.answers.respond(self.store.overall(trips)))
 
     def board(self, request: Request) -> Response:
         """GET /api/board: the board's state."""
@@ -179,24 +186,21 @@ class Dashboard:
         """GET /api/session/id/(data|stats|events): one trip."""
         session_id, action = request.params
         info = self._find(session_id)
-        store = self.store
-        if action == "data":
-            return self._session_json((info,), ("data",), lambda: store.session_data(info))
-        if action == "stats":
-            scope = store.range_of(info, request.query)
-            return self._session_json((info,), ("stats", scope), lambda: store.session_stats(info, *scope))
-        return self._session_json((info,), ("events",), lambda: store.session_events(info))
+        if action == "stats" and ("from" in request.query or "to" in request.query):
+            scope = self.store.range_of(info, request.query)
+            return self._of_trips(
+                (info,), ("stats", scope), lambda: self.answers.respond(self.store.session_stats(info, *scope))
+            )
+        return self._of_trips((info,), (action,), lambda: self.answers.get(info, action))
 
-    def _session_json(
-        self, infos: tuple[dict[str, Any], ...], key: tuple[Any, ...], compute: Callable[[], Any]
+    def _of_trips(
+        self, infos: tuple[dict[str, Any], ...], key: tuple[Any, ...], compute: Callable[[], Response]
     ) -> Response:
         """A response over trips, computed once per version of these trips."""
         versions = tuple((info["file"], info["stamp"]) for info in infos)
         # A status can depend on the other sessions (`unseen` lifted): part of the key too.
         statuses = tuple(sorted(self.store.statuses().items()))
-        return self.responses.fetch(
-            (*key, *versions, statuses), lambda: json.dumps(compute(), ensure_ascii=False).encode()
-        )
+        return self.responses.fetch((*key, *versions, statuses), compute)
 
 
 def make_server(

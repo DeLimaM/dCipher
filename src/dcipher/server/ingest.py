@@ -40,8 +40,8 @@ from ..core.web import (
     json_response,
     make_handler,
 )
+from ..viewer.answers import TripAnswers
 from ..viewer.livekeys import DashboardTable
-from ..viewer.sessions import SessionStore
 
 BOARD = "board"
 
@@ -262,14 +262,12 @@ class Ingest:
 
 
 class Preparing:
-    """Keeps the dashboard's per-trip cache filled (`SessionStore.prepare`), on its own thread: computing a long trip
+    """Keeps the dashboard's answers ready on disk (`TripAnswers.prepare`), on its own thread: computing a long trip
     never holds up reception. The NAS dashboard reads the sessions folder read-only and cannot fill this cache itself.
     """
 
-    def __init__(
-        self, sessions: SessionStore, every: float = PREPARE_SECONDS, log: Callable[[str], None] = _log
-    ) -> None:
-        self.sessions = sessions
+    def __init__(self, answers: TripAnswers, every: float = PREPARE_SECONDS, log: Callable[[str], None] = _log) -> None:
+        self.answers = answers
         self.every = every
         self.log = log
         self._stop = threading.Event()
@@ -286,7 +284,7 @@ class Preparing:
     def _run(self) -> None:
         while True:
             try:
-                self.sessions.prepare()
+                self.answers.prepare()
             except Exception as exc:
                 self.log(f"ingest: cannot prepare the dashboard cache: {exc}")
             if self._stop.wait(self.every):

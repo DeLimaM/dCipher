@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_left, bisect_right
+from collections.abc import Iterable
 from itertools import accumulate
+from operator import sub
 from typing import Any
 
 from .measures import MEASURE_BY_ID, MEASURES, Series
@@ -14,11 +16,16 @@ SHAPE_SLICES = 24  # the distribution drawn along a range bar: time per slice be
 
 
 class HeldValues:
-    """Values and how long each one held: what the time-weighted statistics are made of."""
+    """Values and how long each one held: what the time-weighted statistics are made of. Equal values are grouped:
+    a signal takes far fewer values than it has samples."""
 
-    def __init__(self, pairs: list[tuple[float, float]]) -> None:
-        self.pairs = pairs
-        self.total = sum(d for _, d in pairs)
+    def __init__(self, pairs: Iterable[tuple[float, float]]) -> None:
+        held: dict[float, float] = {}
+        for value, duration in pairs:
+            if duration > 0:
+                held[value] = held.get(value, 0.0) + duration
+        self.pairs = held.items()
+        self.total = sum(held.values())
 
     def mean(self) -> float:
         """Time-weighted average."""
@@ -52,7 +59,7 @@ class ValueBins:
         self.cells = {} if cells is None else cells
 
     @classmethod
-    def of(cls, pairs: list[tuple[float, float]], step: float) -> ValueBins:
+    def of(cls, pairs: Iterable[tuple[float, float]], step: float) -> ValueBins:
         """The cells of values and how long each one held."""
         bins = cls(step)
         for value, duration in pairs:
@@ -95,6 +102,10 @@ class TripSeries:
     def __init__(self, samples: Series, on_change: frozenset[str] = frozenset()) -> None:
         self.samples = samples
         self.on_change = on_change
+        self._filtered: dict[tuple[str, Any, Any], tuple[list[float], list[float]]] = {}
+
+    def __len__(self) -> int:
+        return sum(len(ts) for ts, _ in self.samples.values())
 
     @staticmethod
     def on_change_names(catalog: dict[str, dict[str, Any]]) -> frozenset[str]:
@@ -110,11 +121,22 @@ class TripSeries:
     def of_source(self, source: dict[str, Any]) -> tuple[list[float], list[float]]:
         """Samples of a source, without the raw values outside `valid` or in `skip`."""
         entry = self.samples.get(source["s"], ([], []))
-        ts, vs = entry
         valid, skip = source.get("valid"), source.get("skip", ())
-        if all((valid is None or v in valid) and v not in skip for v in vs):
+        if valid is None and not skip:
             return entry
-        kept = [(t, v) for t, v in zip(ts, vs, strict=True) if (valid is None or v in valid) and v not in skip]
+        key = (source["s"], None if valid is None else tuple(valid), tuple(skip))
+        found = self._filtered.get(key)
+        if found is None:
+            found = self._filtered[key] = self._keep(entry, valid, skip)
+        return found
+
+    @staticmethod
+    def _keep(entry: tuple[list[float], list[float]], valid: Any, skip: Any) -> tuple[list[float], list[float]]:
+        ts, vs = entry
+        wanted = {v for v in set(vs) if (valid is None or v in valid) and v not in skip}
+        if len(wanted) == len(set(vs)):
+            return entry
+        kept = [(t, v) for t, v in zip(ts, vs, strict=True) if v in wanted]
         return [t for t, _ in kept], [v for _, v in kept]
 
     def source_of(self, measure: dict[str, Any]) -> dict[str, Any] | None:
@@ -172,20 +194,20 @@ class TripSeries:
     @staticmethod
     def held(
         ts: list[float], vs: list[float], start: float, end: float, cap: float = HOLD_CAP_SECONDS
-    ) -> tuple[list[tuple[float, float]], list[int]]:
-        """Each value and how long it is valid within [start, end], and the indices of the measures seen."""
+    ) -> tuple[HeldValues, range]:
+        """How long each value is valid within [start, end], and the indices of the measures seen."""
         first = max(bisect_right(ts, start) - 1, 0)
-        pairs: list[tuple[float, float]] = []
-        seen: list[int] = []  # min and max cover all measures, even those without weight in the average
-        for i in range(first, len(ts)):
-            if ts[i] > end:
-                break
-            seen.append(i)
-            begin = max(ts[i], start)
-            stop = min(ts[i + 1] if i + 1 < len(ts) else end, end, ts[i] + cap)
-            if stop > begin:
-                pairs.append((vs[i], stop - begin))
-        return pairs, seen
+        seen = range(first, max(bisect_right(ts, end), first))  # min and max cover them all, even those without weight
+        if not seen:
+            return HeldValues([]), seen
+        taken = ts[first : seen.stop]
+        begins = [max(taken[0], start), *taken[1:]]
+        stops = [*taken[1:], end]
+        if cap != math.inf:
+            stops = [b if b < (limit := t + cap) else limit for t, b in zip(taken, stops, strict=True)]
+        # No list of pairs: a long trip has millions, which the garbage collector would walk again and again.
+        durations = map(sub, stops, begins)
+        return HeldValues(zip(vs[first : seen.stop], durations, strict=True)), seen
 
     @classmethod
     def stats(
@@ -194,27 +216,26 @@ class TripSeries:
         """Time-weighted statistics: a value counts as long as it stays the last known one."""
         if not ts or end <= start:
             return None
-        pairs, seen = cls.held(ts, vs, start, end, cap)
-        if not pairs:
+        values, seen = cls.held(ts, vs, start, end, cap)
+        if values.total <= 0:
             return None
-        values = HeldValues(pairs)
         mean = values.mean()
         p05, median, p95 = values.quantiles(0.05, 0.5, 0.95)
-        low = min(seen, key=vs.__getitem__)
-        high = max(seen, key=vs.__getitem__)
+        window = vs[seen.start : seen.stop]
+        low, high = min(window), max(window)
         return {
-            "count": sum(1 for i in seen if ts[i] >= start),
+            "count": seen.stop - max(bisect_left(ts, start), seen.start),
             "covered_s": round(values.total, 1),
-            "min": vs[low],
-            "min_ts": ts[low],
-            "max": vs[high],
-            "max_ts": ts[high],
+            "min": low,
+            "min_ts": ts[seen.start + window.index(low)],
+            "max": high,
+            "max_ts": ts[seen.start + window.index(high)],
             "mean": mean,
             "stddev": values.stddev(mean),
             "p05": p05,
             "median": median,
             "p95": p95,
-            "shape": values.shape(vs[low], vs[high]),
+            "shape": values.shape(low, high),
         }
 
     def measure_rows(self, catalog: dict[str, dict[str, Any]], start: float, end: float) -> list[dict[str, Any]]:

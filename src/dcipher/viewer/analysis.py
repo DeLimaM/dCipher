@@ -316,19 +316,18 @@ class TripTotals:
         series, measure = span.series, MEASURE_BY_ID[row["id"]]
         source = next(src for src in measure["sources"] if src["s"] == row["name"])
         ts, vs = series.of_source(source)
-        low = min(range(len(vs)), key=vs.__getitem__)  # whole trip: the extremes cover the whole series
-        high = max(range(len(vs)), key=vs.__getitem__)
-        pairs, _ = series.held(ts, vs, span.start, span.end, series.cap(row["name"]))
-        scaled = [(series.scaled(measure, source, v), d) for v, d in pairs]
+        low, high = min(vs), max(vs)  # whole trip: the extremes cover the whole series
+        held, _ = series.held(ts, vs, span.start, span.end, series.cap(row["name"]))
+        scaled = ((series.scaled(measure, source, v), d) for v, d in held.pairs)
         return {
             "source": row["name"],
             "covered_s": row["covered_s"],
             "mean": row["mean"],
             "stddev": row["stddev"],
-            "min": series.scaled(measure, source, vs[low]),
-            "min_ts": ts[low],
-            "max": series.scaled(measure, source, vs[high]),
-            "max_ts": ts[high],
+            "min": series.scaled(measure, source, low),
+            "min_ts": ts[vs.index(low)],
+            "max": series.scaled(measure, source, high),
+            "max_ts": ts[vs.index(high)],
             "bins": ValueBins.of(scaled, percentile_step(measure)),
         }
 

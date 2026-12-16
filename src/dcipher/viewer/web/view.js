@@ -21,7 +21,7 @@ function render() {
   const fail = (error) => view.replaceChildren(el("div", { class: "empty big", text: `Could not read: ${error.message}` }));
   if (S.scope === "all") {
     setHidden($("transport"), true);
-    view.append(el("div", { class: "empty", text: "…" }));
+    view.append(el("div", { class: "loading", role: "status", "aria-label": "Loading" }));
     renderAll(view).catch(fail);
     writeHash();
     return;
@@ -35,7 +35,7 @@ function render() {
   setHidden($("transport"), !page.transport);
   if (page.draw) page.draw(view);
   else {
-    view.append(el("div", { class: "empty", text: "…" }));
+    view.append(el("div", { class: "loading", role: "status", "aria-label": "Loading" }));
     page.load(view).catch(fail);
   }
   afterRender();
