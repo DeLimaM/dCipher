@@ -24,7 +24,6 @@ class PassiveIsoTp:
     def __init__(self, can_ids: Iterable[int]) -> None:
         self.can_ids = frozenset(can_ids)
         self._pending: dict[int, _Pending] = {}
-        self.errors = 0
 
     def feed(self, can_id: int, data: bytes) -> bytes | None:
         """Returns the complete message when the last frame arrives."""
@@ -34,16 +33,13 @@ class PassiveIsoTp:
         if pci == 0x0:  # single frame
             length = data[0] & 0x0F
             if length == 0 or length > len(data) - 1:
-                self.errors += 1
                 return None
             return bytes(data[1 : 1 + length])
         if pci == 0x1:  # first frame
             if len(data) < 8:
-                self.errors += 1
                 return None
             total = ((data[0] & 0x0F) << 8) | data[1]
             if total < 8:
-                self.errors += 1
                 return None
             self._pending[can_id] = _Pending(total=total, next_sn=1, buf=bytearray(data[2:]))
             return None
@@ -52,7 +48,6 @@ class PassiveIsoTp:
             if pending is None:
                 return None
             if data[0] & 0x0F != pending.next_sn:
-                self.errors += 1
                 del self._pending[can_id]
                 return None
             pending.buf.extend(data[1:])

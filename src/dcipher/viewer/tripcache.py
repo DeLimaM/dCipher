@@ -18,8 +18,18 @@ from pathlib import Path
 from typing import Any
 
 CACHE_DIR = ".cache"
-# The modules whose code shapes what is stored: trip description and reading (sessions), totals and what they use.
-CODE_FILES = ("sessions.py", "analysis.py", "timeseries.py", "distributions.py", "measures.py", "tripcache.py")
+# The modules whose code shapes what is stored: trip description and reading (sessions, tripdb), totals
+# and what they use.
+CODE_FILES = (
+    "sessions.py",
+    "tripdb.py",
+    "analysis.py",
+    "timeseries.py",
+    "fuelcounter.py",
+    "distributions.py",
+    "measures.py",
+    "tripcache.py",
+)
 
 
 def code_fingerprint() -> str:

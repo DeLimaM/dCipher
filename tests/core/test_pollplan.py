@@ -55,6 +55,24 @@ def test_charge_des_definitions_du_projet_sous_le_plafond_de_la_carte():
     assert periods == {"boost_mbar": 56, "boost_sp_hpa": 500, "baro_kpa": 10000, "soot_g": 30000}
 
 
+@pytest.mark.parametrize(
+    ("ident", "nbytes", "served"),
+    [
+        ("obd_pid: 0x0C", 5, True),
+        ("obd_pid: 0x0C", 6, False),
+        ("uds_did: 0x2401", 4, True),
+        ("uds_did: 0x2401", 5, False),
+    ],
+)
+def test_reponse_en_une_seule_trame(ident, nbytes, served):
+    defs = parse(BASE + f"signals:\n  - {{name: x, {ident}, bytes: {nbytes}, formula: A, period: 1}}\n")
+    if served:
+        assert poll_plan(defs)["requests"][0]["name"] == "x"
+    else:
+        with pytest.raises(PollPlanError, match="one CAN frame"):
+            poll_plan(defs)
+
+
 def test_requetes_et_periodes():
     plan = poll_plan(parse(BASE + SIGNALS))
     assert plan["requests"] == [

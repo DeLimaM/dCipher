@@ -116,8 +116,7 @@ class Request:
 
 @dataclass
 class Response:
-    """A response. `gz`: compressed body sent instead when the client accepts gzip. `stream`: writes the body itself
-    after the headers (no length, the connection closes)."""
+    """A response. `gz`: compressed body sent instead when the client accepts gzip."""
 
     body: bytes = b""
     status: HTTPStatus = HTTPStatus.OK
@@ -125,7 +124,6 @@ class Response:
     etag: str = ""
     gz: bytes | None = None
     headers: dict[str, str] = field(default_factory=dict)
-    stream: Callable[[BinaryIO], None] | None = None
 
 
 def json_response(value: Any, status: HTTPStatus = HTTPStatus.OK, etag: str = "") -> Response:
@@ -222,8 +220,8 @@ def make_handler(
         protocol_version = "HTTP/1.1"
         server_version = f"dcipher-{name}"
         timeout = IDLE_TIMEOUT_S
-        # TCP_NODELAY: a response of known length is written in one piece (`_send`), and a stream writes large
-        # blocks or whole events; Nagle would only hold back a last segment until the client acknowledges the others.
+        # TCP_NODELAY: a response is written in one piece (`_send`); Nagle would only hold back its last segment until
+        # the client acknowledges the others.
         disable_nagle_algorithm = True
         _headers_buffer: list[bytes]  # filled by send_header (http.server), written by flush_headers
 
@@ -244,18 +242,12 @@ def make_handler(
                 headers["ETag"] = f'"{etag}"'
                 if request is not None and status == HTTPStatus.OK and etag in request.if_none_match():
                     status, body = HTTPStatus.NOT_MODIFIED, b""
-            # An unread body, or a body whose end is the end of the connection: the connection cannot be reused.
-            unread = request is None or (not request.body_read and request.method in ("PUT", "POST"))
-            if unread or (response.stream is not None and "Content-Length" not in headers):
+            # After an unread body the connection cannot be reused.
+            if request is None or (not request.body_read and request.method in ("PUT", "POST")):
                 headers["Connection"] = "close"  # also sets close_connection
             self.send_response(status)
             for key, value in headers.items():
                 self.send_header(key, value)
-            if response.stream is not None:
-                self.send_header("Content-Type", response.content_type)
-                self.end_headers()
-                response.stream(cast(BinaryIO, self.wfile))  # socket file: a binary stream
-                return
             if status != HTTPStatus.NOT_MODIFIED and (body or self.command != "HEAD"):
                 self.send_header("Content-Type", response.content_type)
             self.send_header("Content-Length", str(len(body)))

@@ -74,7 +74,7 @@ received by the NAS, or a recording cut off before its end, shows the **incomple
   engine, preheating, oil, coolant, battery, airbag, ESC, particulate filter, SERVICE / STOP as the framed trace),
   otherwise the usual pictogram. A chip whose value stands out (pressed, open, on, `on` in the catalogue) gets a darker
   border, a darker icon and a "●" before the text; a value without a label shows "–"; the full name is in the tooltip.
-- **Stats**: key figures, then the **trip in time**: one bar per run of the same phase (`phase_runs`), moving,
+- **Stats**: key figures, then the **trip in time**: one bar per run of the same phase (`Span.phases`), moving,
   idling (stopped, engine running), injection cut (hatched, takes priority over moving) and engine off (low line);
   seconds without speed or rpm stay empty. Idling runs of 30 s or more carry their length. Click = that moment on
   the Dashboard. Speed as a continuous histogram (5 km/h columns, `SPEED_STEP`; the first one, stops and creeping,
@@ -90,7 +90,7 @@ received by the NAS, or a recording cut off before its end, shows the **incomple
   driver actions ([all-trips.md](all-trips.md)).
 - **Diagnostics** (link icon, second click = back): samples, misses, refusals, error frames, definitions version (and
   the `redecode` command if it changed), every raw signal in its original unit, events. A trip where polling
-  that worked went silent (`silenced` of the trip, `silenced_requests` in `sessions.py`: a request that had answered
+  that worked went silent (`silenced` of the trip, `TripDatabase.silenced`: a request that had answered
   paused or removed by the board, or the board unable to send its requests for 5 s or more) lists the episodes in a
   table of its own, and carries a "⚠ polling" mark, with the signals and the times in its tooltip, beside its name in
   the header and on its row of the trip selector. The signals table sorts by a
@@ -161,7 +161,7 @@ when a dialog closes and on every render.
 ## Computations
 
 - Server statistics are time-weighted: each value counts for as long as it remains the last known one
-  (`weighted_pairs`). `can:` frames are held until the next change, others for 30 s at most.
+  (`TripSeries.held`). `can:` frames are held until the next change, others for 30 s at most.
 - Track min, median, mean, max: computed in the browser over the window's samples (`rangeStats`, `base.js`).
 - Misses and refusals come from the original session: they do not exist in a `.redecode.sqlite`.
   `redecode --overwrite` replaces a `.redecode.sqlite` (never the original session).

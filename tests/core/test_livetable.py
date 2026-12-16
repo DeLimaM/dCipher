@@ -26,9 +26,10 @@ from dcipher.core.livetable import (
     live_table_text,
     rpn,
 )
-from dcipher.viewer.livekeys import DASHBOARD_FLOW, KEYS, dashboard_outputs, dashboard_table
-from dcipher.viewer.measures import COUNTER_L100_SIGNAL, MEASURE_BY_ID, RATE_SIGNAL, scaled, source_series
-from dcipher.viewer.timeseries import CounterFlow
+from dcipher.viewer.fuelcounter import CounterFlow
+from dcipher.viewer.livekeys import DASHBOARD_FLOW, KEYS, DashboardTable
+from dcipher.viewer.measures import COUNTER_L100_SIGNAL, MEASURE_BY_ID, RATE_SIGNAL
+from dcipher.viewer.timeseries import TripSeries
 
 ROOT = Path(__file__).resolve().parents[2]
 LIVECORE = ROOT / "firmware" / "components" / "livecore"
@@ -182,8 +183,8 @@ def test_filters_offsets_and_caps_against_the_nas_decoder(replay, tmp_path, defs
 def test_the_dashboard_table_is_the_catalogue(replay, tmp_path, defs):
     """The board's outputs give, frame after frame, what the catalogue gives: last sample each source keeps
     (`source_series`), first source that has one, `scaled`; and the C core agrees."""
-    outputs = dashboard_outputs(defs)
-    needed = {s["name"] for s in dashboard_table(defs)["signals"]}
+    outputs = DashboardTable(defs).outputs()
+    needed = {s["name"] for s in DashboardTable(defs).table()["signals"]}
     frames = random_frames(defs, needed, seed=3, count=6000)
     ref, last = LiveReference(defs, outputs, DASHBOARD_FLOW), {}
     entries = [(key, MEASURE_BY_ID[m] if m else {"digits": 0, "sources": [{"s": key}]}) for key, m in KEYS.items()]
@@ -192,13 +193,13 @@ def test_the_dashboard_table_is_the_catalogue(replay, tmp_path, defs):
         for name, value in ref.frame(ts, can_id, data):
             for key, measure in entries:
                 for j, src in enumerate(measure["sources"]):
-                    if src["s"] == name and source_series(src, {name: ([ts], [value])})[0]:
+                    if src["s"] == name and TripSeries({name: ([ts], [value])}).of_source(src)[0]:
                         last[key, j] = value
         if i % 5 == 0:
             want = []
             for key, measure in entries:
                 for j, src in enumerate(measure["sources"]):
-                    value = scaled(measure, src, last[key, j]) if (key, j) in last else math.nan
+                    value = TripSeries.scaled(measure, src, last[key, j]) if (key, j) in last else math.nan
                     if math.isfinite(value):
                         text = format_value(value, measure["digits"])
                         want += [] if text is None else [(key, text)]
@@ -214,7 +215,7 @@ def test_dashboard_keys_are_those_of_values_h(defs):
     keys = re.findall(r'X\(\w+, "(\w+)"', header)
     assert [k for k in keys if not k.startswith("link_")] == list(KEYS)
     unpolled = {"rail_kpa", "regen_ok"}  # no source left: the board refuses an output without one
-    assert [o.key for o in dashboard_outputs(defs)] == [k for k in KEYS if k not in unpolled]
+    assert [o.key for o in DashboardTable(defs).outputs()] == [k for k in KEYS if k not in unpolled]
 
 
 def test_a_key_comes_back_with_its_request(defs):
@@ -222,8 +223,8 @@ def test_a_key_comes_back_with_its_request(defs):
     it is back at its place, and the table is one the board takes either way."""
     raw = (ROOT / "definitions.yaml").read_text(encoding="utf-8")
     again = parse(re.sub(r"(\{name: (?:rail_kpa|regen_ok),.*), poll: false\}", r"\1}", raw))
-    assert [o.key for o in dashboard_outputs(again)] == list(KEYS)
-    assert len(dashboard_table(again)["outputs"]) == len(dashboard_table(defs)["outputs"]) + 2
+    assert [o.key for o in DashboardTable(again).outputs()] == list(KEYS)
+    assert len(DashboardTable(again).table()["outputs"]) == len(DashboardTable(defs).table()["outputs"]) + 2
 
 
 ODD = """
@@ -418,11 +419,11 @@ def test_format_value():
 def test_the_board_reads_no_signal_that_is_no_longer_polled(defs):
     """The board computes the fuel counter's flow as the dashboard does; a source that needs a request not sent
     (`poll: false`) is left out, so that no shown value hangs on one."""
-    outputs = {o.key: o for o in dashboard_outputs(defs)}
+    outputs = {o.key: o for o in DashboardTable(defs).outputs()}
     assert [s.signal for s in outputs["fuel_l100"].sources] == [COUNTER_L100_SIGNAL]
     assert [s.signal for s in outputs["fuel_inj_lh"].sources] == [RATE_SIGNAL]
     assert [s.signal for s in outputs["battery"].sources] == ["battery_bcm"]
-    table = dashboard_table(defs)
+    table = DashboardTable(defs).table()
     dead = {s.name for s in defs.signals if not s.poll}
     assert dead >= {"fuel_rate", "battery", "fuel_qty_mg", "rail_kpa", "regen_ok", "intake_temp", "map_kpa"}
     assert [s.signal for s in outputs["boost_rel_bar"].sources] == ["boost_rel_bar"]

@@ -19,7 +19,7 @@ def test_long_message_sequence_wraps():
     assert out[-1] == msg and all(o is None for o in out[:-1])
 
 
-def test_ignored_and_errors():
+def test_ignored_and_malformed():
     r = PassiveIsoTp([0x7E8])
     assert r.feed(0x7E0, segment(b"\x01\x0c")[0]) is None  # other ID
     assert r.feed(0x7E8, b"") is None
@@ -33,5 +33,4 @@ def test_ignored_and_errors():
     r.feed(0x7E8, frames[0])
     assert r.feed(0x7E8, frames[2]) is None  # skipped sequence number
     assert r.feed(0x7E8, frames[1]) is None  # message abandoned
-    assert r.errors == 5
     assert r.feed(0x7E8, bytes([0x40])) is None  # unknown PCI type

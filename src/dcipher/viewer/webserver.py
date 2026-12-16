@@ -28,7 +28,7 @@ from ..core.web import (
     cacheable,
     make_handler,
 )
-from .boardstatus import read_status, summarize
+from .boardstatus import BoardReport
 from .measures import MEASURES
 from .sessions import SessionStore
 
@@ -167,7 +167,7 @@ class Dashboard:
     def board(self, request: Request) -> Response:
         """GET /api/board: the board's state."""
         assert self.board_status is not None
-        return _json(request, summarize(read_status(self.board_status), time.time()))
+        return _json(request, BoardReport.summarize(BoardReport.read(self.board_status), time.time()))
 
     def _find(self, session_id: str) -> dict[str, Any]:
         info = self.store.find(session_id)

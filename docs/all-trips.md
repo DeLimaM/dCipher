@@ -1,6 +1,6 @@
 # All trips: totals across every trip
 
-Code: `viewer/analysis.py` (`trip_totals`, `merge_totals`), `viewer/distributions.py` (`heat_cells`, `heat_from_cells`),
+Code: `viewer/analysis.py` (`TripTotals`: one trip, `AllTrips`: their sum), `viewer/distributions.py` (`EngineMap`),
 `viewer/sessions.py` (`finished_trips`, `trip_totals`, `overall`), route `GET /api/overall`, UI `viewer/web/stats.js` (`renderAll`), same layout as a single trip's Stats.
 Tests: `tests/viewer/test_dash.py`, "tous trajets confondus" section.
 
@@ -14,7 +14,7 @@ Tests: `tests/viewer/test_dash.py`, "tous trajets confondus" section.
   count, Renault's CAN list), otherwise the injected quantity, as in Stats. The indicator says how many trips come
   from the injected quantity.
 - Eco mode weighted by the time during which the mode is known.
-- Speed as a continuous histogram: the 1 km/h cells of the speed range regrouped per 5 km/h (`profile_from_bins`).
+- Speed as a continuous histogram: the 1 km/h cells of the speed range regrouped per 5 km/h (`SpeedProfile.of_bins`).
 - Time per band (rpm, speed, pedal, boost) and engine map, added up. A band or the map that does not cover every trip
   says so ("5 of 9 trips": boost is missing from listen-only trips).
 - **Records**, one click from their trip: longest trip and drive, top speed (at its instant), lowest and highest
@@ -29,7 +29,7 @@ Tests: `tests/viewer/test_dash.py`, "tous trajets confondus" section.
   the measurement, status of the current definitions. **Clicking a min or a max opens the trip at that instant** in
   Dashboard.
 - **Percentiles from additive histograms**: each trip counts its time per fixed-width bin in the measurement's unit
-  (`PERCENTILE_STEP`, `value_bins`); the total adds the bins up and reads p05, median and p95 from their sum
+  (`PERCENTILE_STEP`, `ValueBins`); the total adds the bins up and reads p05, median and p95 from their sum
   (`bins_quantile`, precision: half a bin, bounded by the actual min and max). No measurement is reread.
 
 ## Computation and cache

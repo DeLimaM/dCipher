@@ -186,7 +186,7 @@ flowchart TB
     LOGGER["<b>logger</b>: the only one to reach the bus<br/>commands, poller, recorder,<br/>transport, dids, sim"]
     SERVER["<b>server</b>: NAS<br/>commands, ingest"]
     BOARD["<b>board</b>: laptop<br/>commands, usb"]
-    VIEWER["<b>viewer</b>: laptop and NAS<br/>webserver, sessions, analysis, distributions,<br/>timeseries, measures, livekeys, boardstatus, web/"]
+    VIEWER["<b>viewer</b>: laptop and NAS<br/>webserver, sessions, tripdb, tripcache, analysis,<br/>distributions, timeseries, fuelcounter, measures,<br/>livekeys, boardstatus, web/"]
     CORE["<b>core</b>: bus-free base<br/>whitelist, definitions, formula, decoder, identification,<br/>isotp_passive, frames, storage, tripfile, tripstore, cli_support,<br/>pollplan, livetable, boardconfig, web, archive, tripcut, captures, tripbuild"]
     DEFS[("definitions.yaml")]
     FW["firmware/<br/>generated tables"]
@@ -437,18 +437,16 @@ How the files fit together:
 ```mermaid
 flowchart LR
     WS["webserver.py"] --> SE["sessions.py<br/>SessionStore"]
-    WS --> BS["boardstatus.py"]
-    WS --> TS["timeseries.py<br/>hold, weighted stats, resampling"]
-    SE --> AN["analysis.py<br/>indicators, totals"]
-    SE --> DI["distributions.py<br/>bands, engine map"]
-    SE --> TS
-    AN --> DI
-    AN --> TS
-    SE --> ME["measures.py"]
-    AN --> ME
-    DI --> ME
-    TS --> ME
-    SE --> SQ[("SQLite<br/>opened with mode=ro")]
+    WS --> BS["boardstatus.py<br/>BoardReport"]
+    SE --> TC["tripcache.py<br/>TripCache"]
+    SE --> TD["tripdb.py<br/>TripDatabase"]
+    SE --> AN["analysis.py<br/>Span, TripTotals, AllTrips"]
+    AN --> DI["distributions.py<br/>Bands, EngineMap,<br/>SpeedProfile, GGCloud"]
+    AN --> TS["timeseries.py<br/>TripSeries"]
+    DI --> TS
+    TD --> FC["fuelcounter.py<br/>CounterFlow"]
+    AN --> FC
+    TD --> SQ[("SQLite<br/>opened with mode=ro")]
 ```
 
 ## 11. Web UI

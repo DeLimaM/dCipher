@@ -11,9 +11,10 @@ import pytest
 from dcipher.core.decoder import Sample
 from dcipher.core.definitions import load
 from dcipher.core.storage import SessionDb
-from dcipher.viewer import sessions, tripcache
+from dcipher.viewer import tripcache
 from dcipher.viewer.sessions import SessionStore
 from dcipher.viewer.tripcache import CACHE_DIR, TripCache
+from dcipher.viewer.tripdb import TripDatabase
 
 DEFS = Path(__file__).resolve().parents[2] / "definitions.yaml"
 T0 = 1_794_000_000.0
@@ -52,11 +53,11 @@ def racine(tmp_path, defs):
 
 @pytest.fixture
 def lectures(monkeypatch):
-    """Trip files read: their measures (`_read_series`) or their description (`open_readonly`)."""
+    """Trip files read: their measures (`series`) or their description (`session`)."""
     vues = []
-    lire, ouvrir = SessionStore._read_series, sessions.open_readonly
-    monkeypatch.setattr(SessionStore, "_read_series", lambda self, info: vues.append(info["file"]) or lire(self, info))
-    monkeypatch.setattr(sessions, "open_readonly", lambda path: vues.append(path.name) or ouvrir(path))
+    for nom in ("series", "session"):
+        lire = getattr(TripDatabase, nom)
+        monkeypatch.setattr(TripDatabase, nom, lambda self, lire=lire: vues.append(self.path.name) or lire(self))
     return vues
 
 
@@ -203,8 +204,8 @@ def test_lire_un_trajet_fini_ne_cree_rien_a_cote(racine, defs):
     avant = sorted(p.name for p in racine.iterdir())
     calcul(racine, defs)
     assert sorted(p.name for p in racine.iterdir() if p.name != CACHE_DIR) == avant
-    with sessions.open_readonly(racine / "20261107T100000Z.sqlite") as db:
-        assert db.execute("PRAGMA temp_store").fetchone() == (2,)  # memory: no temporary file
+    with TripDatabase(racine / "20261107T100000Z.sqlite") as db:
+        assert db._db.execute("PRAGMA temp_store").fetchone() == (2,)  # memory: no temporary file
 
 
 def test_un_trajet_en_cours_d_ecriture_se_lit_normalement(tmp_path, defs):
@@ -213,12 +214,12 @@ def test_un_trajet_en_cours_d_ecriture_se_lit_normalement(tmp_path, defs):
     ecrivain.add([Sample(T0 + t, "rpm_can", 900.0) for t in range(5)], [])
     ecrivain.commit()
     assert (tmp_path / "20261107T100000Z.sqlite-wal").stat().st_size > 0
-    with sessions.open_readonly(chemin) as db:
-        assert db.execute("SELECT COUNT(*) FROM sample").fetchone() == (5,)
+    with TripDatabase(chemin) as db:
+        assert db.extent()[0] == 5
     ecrivain.add([Sample(T0 + 5, "rpm_can", 900.0)], [])
     ecrivain.commit()
-    with sessions.open_readonly(chemin) as db:
-        assert db.execute("SELECT COUNT(*) FROM sample").fetchone() == (6,)
+    with TripDatabase(chemin) as db:
+        assert db.extent()[0] == 6
     ecrivain.close()
 
 

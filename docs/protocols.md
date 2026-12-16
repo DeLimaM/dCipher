@@ -451,9 +451,13 @@ The list holds four requests: boost pressure (about 17 per second), its setpoint
 The board sends one request at a time, `min_interval_ms` apart at least, and waits `timeout_ms` for its answer. After
 5 requests in a row without an answer it pauses a request that had answered, and drops for the trip one that never
 did: the shorter the list, the faster a silent ECU uses up those 5, hence a wait of 2 s. Each request goes through the whitelist again; the board keeps its own, fixed in the
-firmware, and checks each received line again. The NAS refuses to serve (503) a list the board could not hold: more
+firmware, and checks each received line again.
+
+An answer must fit in one CAN frame: 7 bytes with the echoed service and identifier, so a value of 5 bytes at most for
+a PID, 4 for a UDS identifier. The board sends no flow control and ignores the first frame of a longer answer: it would
+count the request as unanswered. The NAS refuses to serve (503) a list the board could not hold: more
 than 48 requests, interval under 50 ms, period beyond 65,535 ms, a service other than 0x01 or 0x22, responses outside
-0x7E8-0x7EF, engine condition missing, a version that is not a word of 23 characters at most, text form beyond
+0x7E8-0x7EF, an answer longer than one CAN frame, engine condition missing, a version that is not a word of 23 characters at most, text form beyond
 4,096 bytes.
 
 ```json
@@ -495,7 +499,7 @@ value, its decimals, its cap and its sources in order, each with factor, offset,
 source keeps its last raw value that passes its filter; the first source that has one gives the value, a value that is
 not finite giving way to the next.
 
-The counter flow (`Flow`, two lines `rate` and `per`) is the NAS dashboard's (`CounterFlow`, `viewer/timeseries.py`)
+The counter flow (`Flow`, two lines `rate` and `per`) is the NAS dashboard's (`CounterFlow`, `viewer/fuelcounter.py`)
 computed live: the counter's steps over the last 2 s divided by the span covered, at most once a second, then that
 rate over the mean speed of the same span, NaN (no value) below 5 km/h. The NAS dates a point at the middle of its
 window and averages the speed around it; the board gives the same rate at the end of the window, and the same
