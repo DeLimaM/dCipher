@@ -18,7 +18,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
-from ..core.definitions import UNSEEN, Definitions
+from ..domain.signals.definitions import UNSEEN, Definitions
 from .analysis import AllTrips, Span, TripTotals
 from .measures import COMPUTED_LABELS
 from .timeseries import TripSeries

@@ -12,8 +12,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..core.definitions import Definitions
-from ..core.livetable import Flow, Output, Source, live_table, needed
+from ..domain.boardtables.flow import Flow
+from ..domain.boardtables.live_table import LiveTable
+from ..domain.boardtables.output import Output
+from ..domain.boardtables.signal_dependencies import SignalDependencies
+from ..domain.boardtables.source import Source
+from ..domain.signals.definitions import Definitions
 from .fuelcounter import COUNTER_MAX_STEP, COUNTER_MODULO, CounterFlow, CounterRate
 from .measures import COUNTER_L100_SIGNAL, COUNTER_LH_PER_CPS, MEASURE_BY_ID, RATE_SIGNAL
 
@@ -68,14 +72,15 @@ KEYS: dict[str, str | None] = {
 
 
 class DashboardTable:
-    """The board's decoding table for the dashboard (`core/livetable.py`), drawn from the definitions."""
+    """The board's decoding table for the dashboard (`LiveTable`), drawn from the definitions."""
 
     def __init__(self, defs: Definitions) -> None:
         self.defs = defs
         # Signals that would never have a value on the board: those not polled, and what is computed from them.
         dead = {sig.name for sig in defs.signals if not sig.poll}
         names = {d.name for d in defs.derived} | dead
-        self._dead = {name for name in names if needed(defs, [name], DASHBOARD_FLOW) & dead}
+        dependencies = SignalDependencies(defs, DASHBOARD_FLOW)
+        self._dead = {name for name in names if dependencies.of([name]) & dead}
 
     def _output(self, key: str, measure: dict[str, Any]) -> Output:
         """A catalogue measure as a dashboard value under `key`, without its dead sources."""
@@ -101,6 +106,6 @@ class DashboardTable:
         )
         return [output for output in outputs if output.sources]
 
-    def table(self) -> dict[str, Any]:
-        """The table, as `core/livetable.py` writes it for the board."""
-        return live_table(self.defs, self.outputs(), DASHBOARD_FLOW)
+    def table(self) -> LiveTable:
+        """The table served to the board."""
+        return LiveTable.of(self.defs, self.outputs(), DASHBOARD_FLOW)

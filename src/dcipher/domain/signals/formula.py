@@ -4,14 +4,14 @@ Accepted grammar: numbers, variables (A, B, … or signal names),
 + - * / // % **, &, |, ^, <<, >>, parentheses, unary minus, min(), max(), abs().
 """
 
-from __future__ import annotations
-
 import ast
 import operator
 from collections.abc import Callable, Mapping
 from typing import cast
 
-_BINOPS: dict[type, Callable[[float, float], float]] = {
+from .formula_error import FormulaError
+
+BINARY_OPERATORS: dict[type, Callable[[float, float], float]] = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
     ast.Mult: operator.mul,
@@ -25,12 +25,9 @@ _BINOPS: dict[type, Callable[[float, float], float]] = {
     ast.LShift: operator.lshift,
     ast.RShift: operator.rshift,
 }
-_UNARY: dict[type, Callable[[float], float]] = {ast.USub: operator.neg, ast.UAdd: operator.pos}
-_FUNCS: dict[str, Callable[..., float]] = {"min": min, "max": max, "abs": abs}
-
-
-class FormulaError(ValueError):
-    """Invalid formula or unknown variable."""
+UNARY_OPERATORS: dict[type, Callable[[float], float]] = {ast.USub: operator.neg, ast.UAdd: operator.pos}
+FUNCTIONS: dict[str, Callable[..., float]] = {"min": min, "max": max, "abs": abs}
+BYTE_NAMES = tuple(chr(ord("A") + i) for i in range(26))
 
 
 class Formula:
@@ -47,7 +44,7 @@ class Formula:
         names: set[str] = set()
         self._check(self._body, names)
         self.names = frozenset(names)
-        self._fn = self._compile(self._body)
+        self._evaluate = self._compile(self._body)
 
     def _check(self, node: ast.AST, names: set[str]) -> None:
         if isinstance(node, ast.Constant):
@@ -55,15 +52,15 @@ class Formula:
                 raise FormulaError(f"non-numeric constant in {self.text!r}")
         elif isinstance(node, ast.Name):
             names.add(node.id)
-        elif isinstance(node, ast.BinOp) and type(node.op) in _BINOPS:
+        elif isinstance(node, ast.BinOp) and type(node.op) in BINARY_OPERATORS:
             self._check(node.left, names)
             self._check(node.right, names)
-        elif isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:
+        elif isinstance(node, ast.UnaryOp) and type(node.op) in UNARY_OPERATORS:
             self._check(node.operand, names)
         elif (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
-            and node.func.id in _FUNCS
+            and node.func.id in FUNCTIONS
             and not node.keywords
         ):
             for arg in node.args:
@@ -74,7 +71,7 @@ class Formula:
     def __call__(self, variables: Mapping[str, float]) -> float:
         """The formula's value for these variables; FormulaError if one is missing."""
         try:
-            return float(self._fn(variables))
+            return float(self._evaluate(variables))
         except KeyError:
             missing = sorted(self.names - variables.keys())
             raise FormulaError(f"missing variables {missing} for {self.text!r}") from None
@@ -84,23 +81,20 @@ class Formula:
         """The checked tree turned into nested closures: no tree walk on each answer."""
         if isinstance(node, ast.Constant):
             value = cast(float, node.value)  # int or float, checked by _check
-            return lambda v: value
+            return lambda variables: value
         if isinstance(node, ast.Name):
             return operator.itemgetter(node.id)
         if isinstance(node, ast.BinOp):
-            op, left, right = _BINOPS[type(node.op)], Formula._compile(node.left), Formula._compile(node.right)
-            return lambda v: op(left(v), right(v))
+            op, left, right = BINARY_OPERATORS[type(node.op)], Formula._compile(node.left), Formula._compile(node.right)
+            return lambda variables: op(left(variables), right(variables))
         if isinstance(node, ast.UnaryOp):
-            unary, operand = _UNARY[type(node.op)], Formula._compile(node.operand)
-            return lambda v: unary(operand(v))
+            unary, operand = UNARY_OPERATORS[type(node.op)], Formula._compile(node.operand)
+            return lambda variables: unary(operand(variables))
         assert isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-        func, args = _FUNCS[node.func.id], [Formula._compile(a) for a in node.args]
-        return lambda v: func(*[a(v) for a in args])
+        func, args = FUNCTIONS[node.func.id], [Formula._compile(arg) for arg in node.args]
+        return lambda variables: func(*[arg(variables) for arg in args])
 
-
-_LETTERS = tuple(chr(ord("A") + i) for i in range(26))
-
-
-def byte_variables(data: bytes) -> dict[str, float]:
-    """Data bytes → variables A, B, C… (SAE J1979 convention)."""
-    return dict(zip(_LETTERS, data, strict=False))
+    @staticmethod
+    def byte_variables(data: bytes) -> dict[str, float]:
+        """Data bytes → variables A, B, C… (SAE J1979 convention)."""
+        return dict(zip(BYTE_NAMES, data, strict=False))

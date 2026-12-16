@@ -13,13 +13,13 @@ import pytest
 from tripdata import NOW, TRAJET, bus_store, call, capture, event, frame, ingest_server, publish, trip_bytes
 
 from dcipher import cli
-from dcipher.core.definitions import load
 from dcipher.core.tripfile import MIN_ANCHOR_MS, parse_trip
 from dcipher.core.tripstore import TripStore, trip_start
 from dcipher.domain.board import next_wake_up
 from dcipher.domain.board.board_status import BoardStatus
 from dcipher.domain.board.status_block import StatusBlock
 from dcipher.infrastructure.board.device_status_file import DeviceStatusFile
+from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
 from dcipher.viewer.sessions import SessionStore
 from dcipher.viewer.webserver import STATIC_DIR, make_server
 from dcipher.web.dashboard.board.board_presenter import BoardPresenter
@@ -444,7 +444,9 @@ def lancer(tmp_path):
     serveurs = []
 
     def demarrer(statut):
-        server = make_server(SessionStore(tmp_path, load(REELLES)), "127.0.0.1", 0, board_status=statut)
+        server = make_server(
+            SessionStore(tmp_path, DefinitionsFile(REELLES).read()), "127.0.0.1", 0, board_status=statut
+        )
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         serveurs.append(server)
         return server
@@ -532,7 +534,7 @@ def test_repere_absent_des_evenements_de_la_session(tmp_path):
     magasin = bus_store(tmp_path)
     (session_id,), _ = publish(magasin, capture(repere(0, HEURE_MS) + TRAJET, boot=1), boot=2, uptime_ms=1000)
     assert session_id == datetime.fromtimestamp(HEURE_MS / 1000, UTC).strftime("%Y%m%dT%H%M%SZ")
-    lecteur = SessionStore(magasin.sessions, load(REELLES))
+    lecteur = SessionStore(magasin.sessions, DefinitionsFile(REELLES).read())
     comptes = lecteur.session_events(lecteur.find(session_id))["counts"]
     assert "time_anchor" not in comptes and "time_approx" not in comptes and comptes["rx_overrun"] == 1
 
@@ -590,7 +592,7 @@ def test_compteur_invraisemblable_ignore(ecart):
 
 @pytest.fixture
 def magasin(tmp_path):
-    return TripStore(tmp_path, load(REELLES))
+    return TripStore(tmp_path, DefinitionsFile(REELLES).read())
 
 
 def envoie(magasin, corps, boot, now, premier=1):
@@ -604,7 +606,7 @@ def test_trajet_hors_wifi_date_par_le_compteur(magasin, tmp_path):
     magasin.set_clock_offset(OFFSET)
     (session_id,), _ = envoie(magasin, trame_350(0) + TRAJET, 1, QUAND + 3600)
     assert session_id == datetime.fromtimestamp(QUAND, UTC).strftime("%Y%m%dT%H%M%SZ")
-    lecteur = SessionStore(magasin.sessions, load(REELLES))
+    lecteur = SessionStore(magasin.sessions, DefinitionsFile(REELLES).read())
     comptes = lecteur.session_events(lecteur.find(session_id))["counts"]
     assert comptes["time_vehicle_clock"] == 1 and "time_approx" not in comptes
 
@@ -650,7 +652,7 @@ def test_calage_illisible(magasin, contenu):
 
 
 def test_totalisateur_et_compteur_decodes_sur_une_vraie_capture():
-    defs = load(REELLES)
+    defs = DefinitionsFile(REELLES).read()
     odometre = next(b for b in defs.broadcast_for(0x5D7) if b.name == "odometer")
     minutes = next(b for b in defs.broadcast_for(0x350) if b.name == "vehicle_minutes")
     octets = dict(zip("ABCDEFGH", bytes.fromhex("00000BA6BE800000"), strict=True))

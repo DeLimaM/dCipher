@@ -1,4 +1,4 @@
-"""The board's live decoding table (core/livetable.py) and its C core (firmware/components/livecore), replayed against
+"""The board's live decoding table (`LiveTable`) and its C core (firmware/components/livecore), replayed against
 the NAS decoder: the same frames give the same samples, bit for bit, and the same shown values."""
 
 import math
@@ -10,22 +10,15 @@ from pathlib import Path
 
 import pytest
 
-from dcipher.core.definitions import parse
-from dcipher.core.livetable import (
-    FLOW_RING,
-    KEY_SIZE,
-    MAX_OUTPUTS,
-    Flow,
-    LiveFlow,
-    LiveReference,
-    LiveTableError,
-    Output,
-    Source,
-    format_value,
-    live_table,
-    live_table_text,
-    rpn,
-)
+from dcipher.domain.boardtables.flow import FLOW_RING, Flow
+from dcipher.domain.boardtables.live_flow import LiveFlow
+from dcipher.domain.boardtables.live_reference import LiveReference
+from dcipher.domain.boardtables.live_table import MAX_OUTPUTS, LiveTable
+from dcipher.domain.boardtables.live_table_error import LiveTableError
+from dcipher.domain.boardtables.output import KEY_SIZE, Output
+from dcipher.domain.boardtables.rpn_formula import RpnFormula
+from dcipher.domain.boardtables.source import Source
+from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
 from dcipher.viewer.fuelcounter import CounterFlow
 from dcipher.viewer.livekeys import DASHBOARD_FLOW, KEYS, DashboardTable
 from dcipher.viewer.measures import COUNTER_L100_SIGNAL, MEASURE_BY_ID, RATE_SIGNAL
@@ -34,6 +27,11 @@ from dcipher.viewer.timeseries import TripSeries
 ROOT = Path(__file__).resolve().parents[2]
 LIVECORE = ROOT / "firmware" / "components" / "livecore"
 CC = shutil.which("gcc") or shutil.which("clang")
+
+
+def written(value, digits):
+    """`value` as the board writes an output of `digits` decimals."""
+    return Output("x", digits, ()).written(value)
 
 
 def outputs_for(names, digits=2):
@@ -76,8 +74,8 @@ def run_c(program, tmp_path, table_text, commands):
 
 def replay_both(program, tmp_path, defs, outputs, frames, packet_every=50, flow=None):
     """Feeds `frames` (ts, id, data) to the C core and to LiveReference; returns the number of samples compared."""
-    table = live_table(defs, outputs, flow)
-    in_table = {s["name"] for s in table["signals"]}
+    table = LiveTable.of(defs, outputs, flow)
+    in_table = {s["name"] for s in table.to_json()["signals"]}
     ref = LiveReference(defs, outputs, flow)
     commands, expected = [], []
     for i, (ts, can_id, data) in enumerate(frames):
@@ -87,7 +85,7 @@ def replay_both(program, tmp_path, defs, outputs, frames, packet_every=50, flow=
         if i % packet_every == 0:
             commands.append(f"p {i + 1}\n")
             expected.append(("p", (i + 1, ref.shown())))
-    blocks = run_c(program, tmp_path, live_table_text(table), commands)
+    blocks = run_c(program, tmp_path, table.to_text(), commands)
     assert len(blocks) == len(expected)
     samples = 0
     for block, (kind, want) in zip(blocks, expected, strict=True):
@@ -149,7 +147,7 @@ def test_every_signal_of_the_project_against_the_nas_decoder(replay, tmp_path, d
     total = 0
     for chunk in range(0, len(names), MAX_OUTPUTS):
         outputs = outputs_for(names[chunk : chunk + MAX_OUTPUTS])
-        needed = {s["name"] for s in live_table(defs, outputs)["signals"]}
+        needed = {s["name"] for s in LiveTable.of(defs, outputs).to_json()["signals"]}
         total += replay_both(replay, tmp_path, defs, outputs, random_frames(defs, needed, seed=chunk))
     assert total > 20000
 
@@ -162,7 +160,7 @@ def test_dashboard_outputs_with_sources_and_factors(replay, tmp_path, defs):
         Output("boost_rel_bar", 2, (Source("boost_rel_bar"),)),
         Output("lat_g", 2, (Source("lat_g"),)),
     ]
-    needed = {s["name"] for s in live_table(defs, outputs)["signals"]}
+    needed = {s["name"] for s in LiveTable.of(defs, outputs).to_json()["signals"]}
     assert {"fuel_qty_mg", "rpm_can", "speed_can", "fuel_rate", "boost_mbar", "baro_kpa"} <= needed
     replay_both(replay, tmp_path, defs, outputs, random_frames(defs, needed, seed=99, count=4000), packet_every=7)
 
@@ -176,7 +174,7 @@ def test_filters_offsets_and_caps_against_the_nas_decoder(replay, tmp_path, defs
         Output("speed", 1, (Source("speed_can", 0.5, 7.25),), cap=40),
         Output("lamps", 0, (Source("blinker_lamps", 100, -100, valid=(1, 2), skip=(2,)),), cap=-50.5),
     ]
-    needed = {s["name"] for s in live_table(defs, outputs)["signals"]}
+    needed = {s["name"] for s in LiveTable.of(defs, outputs).to_json()["signals"]}
     replay_both(replay, tmp_path, defs, outputs, random_frames(defs, needed, seed=7, count=5000), packet_every=3)
 
 
@@ -184,7 +182,7 @@ def test_the_dashboard_table_is_the_catalogue(replay, tmp_path, defs):
     """The board's outputs give, frame after frame, what the catalogue gives: last sample each source keeps
     (`source_series`), first source that has one, `scaled`; and the C core agrees."""
     outputs = DashboardTable(defs).outputs()
-    needed = {s["name"] for s in DashboardTable(defs).table()["signals"]}
+    needed = {s["name"] for s in DashboardTable(defs).table().to_json()["signals"]}
     frames = random_frames(defs, needed, seed=3, count=6000)
     ref, last = LiveReference(defs, outputs, DASHBOARD_FLOW), {}
     entries = [(key, MEASURE_BY_ID[m] if m else {"digits": 0, "sources": [{"s": key}]}) for key, m in KEYS.items()]
@@ -201,7 +199,7 @@ def test_the_dashboard_table_is_the_catalogue(replay, tmp_path, defs):
                 for j, src in enumerate(measure["sources"]):
                     value = TripSeries.scaled(measure, src, last[key, j]) if (key, j) in last else math.nan
                     if math.isfinite(value):
-                        text = format_value(value, measure["digits"])
+                        text = written(value, measure["digits"])
                         want += [] if text is None else [(key, text)]
                         break
             assert ref.shown() == want
@@ -222,9 +220,12 @@ def test_a_key_comes_back_with_its_request(defs):
     """A key without any live source is left out of the table, whatever its kind (measure or raw signal); polled again,
     it is back at its place, and the table is one the board takes either way."""
     raw = (ROOT / "definitions.yaml").read_text(encoding="utf-8")
-    again = parse(re.sub(r"(\{name: (?:rail_kpa|regen_ok),.*), poll: false\}", r"\1}", raw))
+    again = DefinitionsParser().parse(re.sub(r"(\{name: (?:rail_kpa|regen_ok),.*), poll: false\}", r"\1}", raw))
     assert [o.key for o in DashboardTable(again).outputs()] == list(KEYS)
-    assert len(DashboardTable(again).table()["outputs"]) == len(DashboardTable(defs).table()["outputs"]) + 2
+    assert (
+        len(DashboardTable(again).table().to_json()["outputs"])
+        == len(DashboardTable(defs).table().to_json()["outputs"]) + 2
+    )
 
 
 ODD = """
@@ -257,7 +258,7 @@ def test_python_semantics_of_the_formulas(replay, tmp_path):
     """Integers against floats, floor division and modulo with signs (29 / 7 // (1 / 7) is 29, not 28), negative
     zero (from a float floor division or modulo, a tie in min and max, never from an int), division by zero, an
     overflowing float: as the NAS decoder does."""
-    defs = parse(BASE + ODD)
+    defs = DefinitionsParser().parse(BASE + ODD)
     names = [e.name for e in defs.all_entries() if e.name != "s_float_bits"]
     outputs = outputs_for(names, digits=3)
     rnd = random.Random(5)
@@ -282,12 +283,10 @@ def test_python_semantics_of_the_formulas(replay, tmp_path):
 
 def test_float_bit_operation_is_refused_by_the_board(replay, tmp_path):
     """Python raises TypeError (the NAS decoder does not catch it); the board counts a formula error."""
-    defs = parse(BASE + ODD)
+    defs = DefinitionsParser().parse(BASE + ODD)
     outputs = outputs_for(["s_float_bits", "s_shift"])
     frames = ["0462123503555555", "0462123700555555", "0462123741555555", "0462123728555555"]
-    blocks = run_c(
-        replay, tmp_path, live_table_text(live_table(defs, outputs)), [f"f 0x0p+0 7E8 {f}\n" for f in frames]
-    )
+    blocks = run_c(replay, tmp_path, LiveTable.of(defs, outputs).to_text(), [f"f 0x0p+0 7E8 {f}\n" for f in frames])
     # (3 / 2) & 1, 1 << -1 (ValueError), 1 << 64 (no longer exact): refused; 1 << 39 kept
     assert blocks == ["", "", "", "s_shift 0x1p+39\n"]
 
@@ -299,10 +298,10 @@ def test_text_format(defs):
             "boost", 2, (Source("boost_rel_bar"), Source("baro_kpa", 0.01, -1, valid=(90, 100.5), skip=(255,))), 1.5
         ),
     ]
-    table = live_table(defs, outputs)
-    text = live_table_text(table)
+    table = LiveTable.of(defs, outputs)
+    text = table.to_text()
     lines = text.splitlines()
-    assert lines[0] == "dcipher-decode 1" and lines[1] == f"etag {table['etag']}" and len(table["etag"]) == 16
+    assert lines[0] == "dcipher-decode 1" and lines[1] == f"etag {table.etag}" and len(table.to_json()["etag"]) == 16
     assert lines[3] == "signals 4"
     assert lines[4] == "sig baro_kpa 01 33 1 A"
     assert lines[5] == "sig boost_mbar 22 2401 2 A 256 * B +"
@@ -313,21 +312,31 @@ def test_text_format(defs):
         "out boost 2 1.5 2 3 1.0 0.0 0 0 0 0.01 -1 2 90 100.5 1 255",
         "end 2",
     ]
-    assert table["outputs"][1]["sources"][1] == {
+    assert table.to_json()["outputs"][1]["sources"][1] == {
         "signal": 0,
         "factor": 0.01,
         "offset": -1,
         "valid": [90, 100.5],
         "skip": [255],
     }
-    assert live_table(defs, outputs)["etag"] == table["etag"]
-    assert live_table(defs, outputs[:1])["etag"] != table["etag"]
+    assert LiveTable.of(defs, outputs).to_json()["etag"] == table.to_json()["etag"]
+    assert LiveTable.of(defs, outputs[:1]).to_json()["etag"] != table.to_json()["etag"]
 
 
 def test_rpn():
-    assert rpn("-(A + 2.5) * max(B, 1, 2.0)", None) == ["A", "2.5", "+", "neg", "B", "1", "2.0", "max3", "*"]
-    assert rpn("+A", None) == ["A"]
-    assert rpn("abs(x) - y", {"x": 3, "y": 0}) == ["#3", "abs", "#0", "-"]
+    assert RpnFormula("-(A + 2.5) * max(B, 1, 2.0)", None).tokens == [
+        "A",
+        "2.5",
+        "+",
+        "neg",
+        "B",
+        "1",
+        "2.0",
+        "max3",
+        "*",
+    ]
+    assert RpnFormula("+A", None).tokens == ["A"]
+    assert RpnFormula("abs(x) - y", {"x": 3, "y": 0}).tokens == ["#3", "abs", "#0", "-"]
     deep = "+".join(f"(A*{i}" for i in range(17)) + ")" * 17
     for text, index, message in [
         ("A ** 2", None, "BinOp"),
@@ -339,7 +348,7 @@ def test_rpn():
         (deep, None, "more than 16"),
     ]:
         with pytest.raises(LiveTableError, match=message):
-            rpn(text, index)
+            RpnFormula(text, index)
 
 
 def test_table_limits(defs):
@@ -361,13 +370,13 @@ def test_table_limits(defs):
     ]
     for outputs, message in cases:
         with pytest.raises(LiveTableError, match=message):
-            live_table(defs, outputs)
+            LiveTable.of(defs, outputs)
 
 
 def test_table_limits_of_the_definitions():
     """One output that pulls more than 160 signals: a derived signal reading them all."""
     many = "\n".join(f"  - {{name: b{i}, can_id: 0x{i + 1:03X}, bytes: 1, formula: A}}" for i in range(161))
-    defs = parse(
+    defs = DefinitionsParser().parse(
         BASE
         + "broadcast:\n"
         + many
@@ -376,7 +385,7 @@ def test_table_limits_of_the_definitions():
         + '"}\n'
     )
     with pytest.raises(LiveTableError, match="162 signals"):
-        live_table(defs, outputs_for(["all"]))
+        LiveTable.of(defs, outputs_for(["all"]))
 
 
 def test_formulas_the_board_cannot_take():
@@ -391,29 +400,33 @@ def test_formulas_the_board_cannot_take():
         ),
     ]
     for body, name, message in cases:
-        defs = parse(BASE + body)
+        defs = DefinitionsParser().parse(BASE + body)
         if message is None:
-            live_table(defs, outputs_for([name]))  # one trigger, five uses: taken
+            LiveTable.of(defs, outputs_for([name]))  # one trigger, five uses: taken
         else:
             with pytest.raises(LiveTableError, match=message):
-                live_table(defs, outputs_for([name]))
+                LiveTable.of(defs, outputs_for([name]))
     triggers = "\n".join(f"  - {{name: b{i}, can_id: 0x10{i}, bytes: 1, formula: A}}" for i in range(5))
-    defs = parse(BASE + "broadcast:\n" + triggers + "\nderived:\n  - {name: d, unit: x, formula: b0+b1+b2+b3+b4}")
+    defs = DefinitionsParser().parse(
+        BASE + "broadcast:\n" + triggers + "\nderived:\n  - {name: d, unit: x, formula: b0+b1+b2+b3+b4}"
+    )
     with pytest.raises(LiveTableError, match="5 triggers"):
-        live_table(defs, outputs_for(["d"]))
+        LiveTable.of(defs, outputs_for(["d"]))
     consts = " + ".join(f"A * {i}" for i in range(400))
-    defs = parse(BASE + f'broadcast:\n  - {{name: b, can_id: 0x100, bytes: 1, formula: "{consts}"}}')
+    defs = DefinitionsParser().parse(
+        BASE + f'broadcast:\n  - {{name: b, can_id: 0x100, bytes: 1, formula: "{consts}"}}'
+    )
     with pytest.raises(LiveTableError, match="400 constants"):
-        live_table(defs, outputs_for(["b"]))
+        LiveTable.of(defs, outputs_for(["b"]))
 
 
 def test_format_value():
-    assert format_value(0.125, 2) == "0.12"  # an exact tie, to the even digit as printf does
-    assert format_value(-0.04, 1) == "0.0"
-    assert format_value(-0.0, 0) == "0"
-    assert format_value(-1.25, 1) == "-1.2"
-    assert format_value(123456789012.0, 0) is None
-    assert format_value(12345678901.0, 0) == "12345678901"
+    assert written(0.125, 2) == "0.12"  # an exact tie, to the even digit as printf does
+    assert written(-0.04, 1) == "0.0"
+    assert written(-0.0, 0) == "0"
+    assert written(-1.25, 1) == "-1.2"
+    assert written(123456789012.0, 0) is None
+    assert written(12345678901.0, 0) == "12345678901"
 
 
 def test_the_board_reads_no_signal_that_is_no_longer_polled(defs):
@@ -428,8 +441,8 @@ def test_the_board_reads_no_signal_that_is_no_longer_polled(defs):
     assert dead >= {"fuel_rate", "battery", "fuel_qty_mg", "rail_kpa", "regen_ok", "intake_temp", "map_kpa"}
     assert [s.signal for s in outputs["boost_rel_bar"].sources] == ["boost_rel_bar"]
     assert [s.signal for s in outputs["intake_temp"].sources] == ["engine_air_temp"]
-    assert not {s["name"] for s in table["signals"]} & dead
-    assert [s["kind"] for s in table["signals"][-2:]] == ["rate", "per"]
+    assert not {s["name"] for s in table.to_json()["signals"]} & dead
+    assert [s["kind"] for s in table.to_json()["signals"][-2:]] == ["rate", "per"]
 
 
 FLOW_DEFS = """
@@ -474,7 +487,7 @@ def flow_frames(seed, count=8000):
 def test_counter_flow_against_the_reference(replay, tmp_path):
     """Rate and consumption of a counter flow: the C core and LiveFlow agree bit for bit, a consumption with no value
     (NaN) included, and the shown value gives way to `--` on the dashboard."""
-    defs = parse(BASE + FLOW_DEFS)
+    defs = DefinitionsParser().parse(BASE + FLOW_DEFS)
     outputs = [
         Output("lh", 1, (Source("rate", 0.288),)),
         Output("l100", 1, (Source("per"),)),
@@ -546,14 +559,16 @@ def test_live_flow_is_the_dashboard_flow_once_the_window_is_full():
 
 
 def test_flow_text_and_limits(defs):
-    flow_defs = parse(BASE + FLOW_DEFS)
-    table = live_table(flow_defs, [Output("l100", 1, (Source("per"),))], FLOW)
-    assert live_table_text(table).splitlines()[-4:-2] == [
+    flow_defs = DefinitionsParser().parse(BASE + FLOW_DEFS)
+    table = LiveTable.of(flow_defs, [Output("l100", 1, (Source("per"),))], FLOW)
+    assert table.to_text().splitlines()[-4:-2] == [
         "rate rate 1 256 64 2.0 0.5 1.0 2.0 0.1",
         "per per 2 0 0.288 100.0 5.0",
     ]
-    assert len(live_table(flow_defs, [Output("s", 0, (Source("speed"),))], FLOW)["signals"]) == 1  # flow unused
-    fast = parse(BASE + FLOW_DEFS.replace("min_period: 0.035", "min_period: 0.01"))
+    assert (
+        len(LiveTable.of(flow_defs, [Output("s", 0, (Source("speed"),))], FLOW).to_json()["signals"]) == 1
+    )  # flow unused
+    fast = DefinitionsParser().parse(BASE + FLOW_DEFS.replace("min_period: 0.035", "min_period: 0.01"))
     cases = [
         (fast, FLOW, f"more than {FLOW_RING} samples"),
         (flow_defs, Flow("rate", "per", "count", "other", 256, 64, 2.0, 0.5, 1.0, 2.0, 0.1, 1, 1, 5), "samples"),
@@ -566,4 +581,4 @@ def test_flow_text_and_limits(defs):
     for d, flow, message in cases:
         per = flow.per if "nope" not in flow.counter else flow.rate
         with pytest.raises(LiveTableError, match=message):
-            live_table(d, [Output("x", 1, (Source(per),))], flow)
+            LiveTable.of(d, [Output("x", 1, (Source(per),))], flow)

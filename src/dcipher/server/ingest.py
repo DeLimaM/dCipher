@@ -2,9 +2,9 @@
 
 The board sends its archive in chunks of raw sectors (`PUT /api/archive`, `core/archive.py`), stored and
 acknowledged in the request, then cut into trips on a thread of their own, in arrival order (`Cutting`,
-`core/tripstore.py`). It fetches its list of read requests (`/api/poll`, `core/pollplan.py`) and its settings
+`core/tripstore.py`). It fetches its list of read requests (`/api/poll`, `PollPlan`) and its settings
 (`/api/config`, `core/boardconfig.py`: secrets included, never written to the logs). The table that decodes the
-MediaNav dashboard's values (`/api/decode`, `core/livetable.py`, keys in `viewer/livekeys.py`) is served for the C
+MediaNav dashboard's values (`/api/decode`, `LiveTable`, keys in `DashboardTable`) is served for the C
 core `livecore`. Every route but `/api/health` requires the board's token. Exact formats: `docs/protocols.md`. Only
 this service writes to the trips folder. No path to the bus.
 """
@@ -18,16 +18,17 @@ import time
 from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
 
 from .. import build_id
 from ..application.board.save_board_status import SaveBoardStatus
 from ..core.archive import CARD_ID, SECTOR_SIZE, ArchiveFormatError, Written
 from ..core.boardconfig import BoardConfigFile
 from ..core.firmware import IMAGE_NAME, FirmwareFile, FirmwareImage
-from ..core.livetable import LiveTableError, live_table_text
-from ..core.pollplan import PollPlanError, poll_plan, poll_plan_text
 from ..core.tripstore import SHA256_HEX, TripStore
+from ..domain.boardtables.live_table import LiveTable
+from ..domain.boardtables.live_table_error import LiveTableError
+from ..domain.boardtables.poll_plan import PollPlan
+from ..domain.boardtables.poll_plan_error import PollPlanError
 from ..infrastructure.board.boot_journal import BootJournal
 from ..infrastructure.board.device_status_file import DeviceStatusFile
 from ..infrastructure.board.heap_journal import HeapJournal
@@ -135,13 +136,13 @@ class Ingest:
             )
         )
         try:
-            self.plan: dict[str, Any] | None = poll_plan(store.defs)
+            self.plan: PollPlan | None = PollPlan.of(store.defs)
             self.plan_error = ""
         except PollPlanError as exc:
             self.plan, self.plan_error = None, str(exc)
             _log(f"ingest: polling list refused, the board keeps its own: {exc}")
         try:
-            self.live: dict[str, Any] | None = DashboardTable(store.defs).table()
+            self.live: LiveTable | None = DashboardTable(store.defs).table()
             self.live_error = ""
         except LiveTableError as exc:
             self.live, self.live_error = None, str(exc)
@@ -176,8 +177,8 @@ class Ingest:
         if self.plan is None:
             raise HttpError(HTTPStatus.SERVICE_UNAVAILABLE, self.plan_error)
         if fmt == "text":
-            return Response.text(poll_plan_text(self.plan), self.plan["etag"])
-        return Response.json(self.plan, etag=self.plan["etag"])
+            return Response.text(self.plan.to_text(), self.plan.etag)
+        return Response.json(self.plan.to_json(), etag=self.plan.etag)
 
     def decode(self, request: Request) -> Response:
         """GET /api/decode: the table that decodes the MediaNav dashboard's values on the board."""
@@ -188,8 +189,8 @@ class Ingest:
         if self.live is None:
             raise HttpError(HTTPStatus.SERVICE_UNAVAILABLE, self.live_error)
         if fmt == "text":
-            return Response.text(live_table_text(self.live), self.live["etag"])
-        return Response.json(self.live, etag=self.live["etag"])
+            return Response.text(self.live.to_text(), self.live.etag)
+        return Response.json(self.live.to_json(), etag=self.live.etag)
 
     def board_config(self, request: Request) -> Response:
         """GET /api/config: the board's settings."""

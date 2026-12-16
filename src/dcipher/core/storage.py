@@ -11,8 +11,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO
 
-from .decoder import Event, Sample
-from .definitions import Definitions
+from ..domain.signals.definitions import Definitions
+from ..domain.signals.event import Event
+from ..domain.signals.sample import Sample
 
 
 @dataclass(frozen=True)

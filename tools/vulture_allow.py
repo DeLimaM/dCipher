@@ -1,6 +1,7 @@
 """Names `vulture` reports as unused although something outside the code calls them (`make lint`)."""
 
-from dcipher.core import livetable, tripstore
+from dcipher.core import tripstore
+from dcipher.domain.boardtables import live_reference
 from dcipher.logger import recorder
 from dcipher.server import ingest
 from dcipher.viewer import measures
@@ -28,5 +29,5 @@ measures.DIAGNOSTIC_ONLY
 # Curve forms the browser draws: checked against MEASURES and plot.js by the tests.
 measures.FORMS
 # The board's live decoding in Python: the tests check the C core against it.
-livetable.LiveReference
+live_reference.LiveReference
 _.shown

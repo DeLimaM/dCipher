@@ -20,9 +20,9 @@ from dcipher.core.archive import (
     ArchiveStore,
     parse_sector,
 )
-from dcipher.core.definitions import load
 from dcipher.core.tripfile import HEADER, MAGIC, parse_trip
 from dcipher.core.tripstore import TripStore
+from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
 TOKEN = BOARD_TOKEN
@@ -165,7 +165,7 @@ def test_morceaux_refuses(tmp_path, card, first, body, message):
 
 @pytest.fixture
 def serveur(tmp_path):
-    store = TripStore(tmp_path / "data", load(REELLES))
+    store = TripStore(tmp_path / "data", DefinitionsFile(REELLES).read())
     with ingest_server(store) as server:
         yield server, store
 

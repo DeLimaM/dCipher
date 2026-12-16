@@ -30,6 +30,8 @@ RESERVED = {"can": {"logger"}, "serial": {"board"}}
 LAYER_RESERVED = {"sqlite3": "infrastructure", "yaml": "infrastructure", "http.server": "web"}
 HTTP_SERVER_FOLDER = "web/http/"  # the only one of `web` that knows the HTTP server
 FILE_ACCESS = {"open", "read_text", "write_text", "read_bytes", "write_bytes"}
+# Safety rule read again by the firmware: functions over tables, one source for both.
+FUNCTION_MODULES = {"domain/signals/whitelist.py"}
 # Content received from the network: the only untyped dictionary of the inner layers.
 UNTYPED_ALLOWED = {"domain/board/status_block.py"}
 
@@ -68,6 +70,11 @@ def permitted(module, package):
 def layer_files():
     """The files of the layers, packages' `__init__.py` left out: (path, layer)."""
     return [(path, layer) for layer in LAYERS for path in modules_of(layer) if path.name != "__init__.py"]
+
+
+def class_files():
+    """Those of the layers that must hold one class."""
+    return [(path, layer) for path, layer in layer_files() if str(path.relative_to(SRC)) not in FUNCTION_MODULES]
 
 
 def class_file_faults(path):
@@ -130,7 +137,7 @@ def test_aucune_socket_can_hors_du_logger(package):
 
 
 def test_un_fichier_des_couches_porte_une_seule_classe_a_son_nom():
-    fautes = {str(path.relative_to(SRC)): found for path, _ in layer_files() if (found := class_file_faults(path))}
+    fautes = {str(path.relative_to(SRC)): found for path, _ in class_files() if (found := class_file_faults(path))}
     assert not fautes, fautes
 
 
@@ -166,7 +173,7 @@ def test_pas_de_dictionnaire_anonyme_dans_les_regles_ni_les_actions():
         ("web", "dcipher.domain.board.board_status", True),
         ("web", "dcipher.web.http.route", True),
         ("web", "dcipher.core.tripstore", False),
-        ("domain", "dcipher.core.decoder", False),
+        ("domain", "dcipher.core.tripcut", False),
         ("domain", "json", True),
     ],
 )

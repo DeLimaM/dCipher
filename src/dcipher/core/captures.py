@@ -22,8 +22,8 @@ from pathlib import Path
 from typing import Any
 
 from .. import __version__
-from .decoder import Event
-from .definitions import Definitions
+from ..domain.signals.definitions import Definitions
+from ..domain.signals.event import Event
 from .frames import FrameRecorder
 from .storage import RawFrame, RawLog, SessionDb, utc_iso
 from .tripbuild import Capture, write_trip

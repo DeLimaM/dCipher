@@ -5,9 +5,8 @@ explicitly allowed here is refused. The bridge firmware applies the same
 rule (slcan_tx_allowed, from the header generated out of this module) as defence in depth.
 """
 
-from __future__ import annotations
-
-from typing import NamedTuple
+from .forbidden_request import ForbiddenRequest
+from .length_rule import LengthRule
 
 # CAN identifiers allowed for transmission: functional and physical OBD
 # requests (ISO 15765-4). Answers (0x7E8–0x7EF) are never transmitted.
@@ -21,15 +20,6 @@ ALLOWED_SERVICES: dict[int, str] = {
     0x19: "UDS ReadDTCInformation",
     0x22: "UDS ReadDataByIdentifier",
 }
-
-
-class LengthRule(NamedTuple):
-    """Allowed request lengths for one service, service byte included."""
-
-    min_len: int
-    max_len: int
-    odd_only: bool  # 0x22: service byte + whole 2-byte identifiers
-    message: str
 
 
 # The same table drives the bridge firmware (generated `slcan_whitelist.h`, firmware/tools/gen_tables.py).
@@ -58,10 +48,6 @@ KNOWN_FORBIDDEN: dict[int, str] = {
 
 # A request fits in a single ISO-TP frame (7 payload bytes).
 MAX_REQUEST_LEN = 7
-
-
-class ForbiddenRequest(Exception):
-    """Request refused by the whitelist."""
 
 
 def check_tx_id(can_id: int) -> None:

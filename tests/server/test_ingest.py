@@ -25,7 +25,6 @@ from tripdata import (
 )
 
 from dcipher import cli
-from dcipher.core.definitions import load
 from dcipher.core.tripfile import (
     HEADER,
     MAGIC,
@@ -36,6 +35,7 @@ from dcipher.core.tripfile import (
     parse_trip,
 )
 from dcipher.core.tripstore import trip_start
+from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
 from dcipher.server import commands as server_commands
 from dcipher.server.ingest import Preparing, make_ingest_server, token_access
 from dcipher.viewer.sessions import SessionStore
@@ -124,7 +124,7 @@ def test_un_trajet_devient_une_session_lisible_par_le_tableau_de_bord(tmp_path):
     with sqlite3.connect(base.with_suffix(".sqlite")) as db:
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"  # readable on a read-only mount
         assert db.execute("SELECT tool_version FROM session").fetchone()[0].endswith("board auto-20-wican")
-    lecteur = SessionStore(store.sessions, load(REELLES))
+    lecteur = SessionStore(store.sessions, DefinitionsFile(REELLES).read())
     info = lecteur.find(session_id)
     assert info["mode"] == "poll" and info["ended"]
     donnees = lecteur.session_data(info)["signals"]
@@ -140,7 +140,7 @@ def test_session_en_ecoute_seule_sans_pid(tmp_path):
     routes = frame(0, 0x186, bytes.fromhex("3200")) + frame(0, 0x354, bytes.fromhex("1770"))
     routes += frame(15000, 0x186, bytes.fromhex("3200")) + frame(14900, 0x186, bytes.fromhex("3200"))
     (session_id,), _ = publish(store, capture(routes + frame(100, 0x354, bytes.fromhex("1771"))))
-    lecteur = SessionStore(store.sessions, load(REELLES))
+    lecteur = SessionStore(store.sessions, DefinitionsFile(REELLES).read())
     info = lecteur.find(session_id)
     assert info["mode"] == "listen" and info["kind"] == "trip" and info["top_speed"] == pytest.approx(60.01)
     stats = lecteur.session_stats(info, info["t0"], info["t1"])
@@ -151,7 +151,7 @@ def test_session_en_ecoute_seule_sans_pid(tmp_path):
 def test_redemarrage_signale_dans_les_evenements(tmp_path):
     store = bus_store(tmp_path)
     (session_id,), _ = publish(store, capture(TRAJET, boot=1), boot=2, uptime_ms=1000)
-    lecteur = SessionStore(store.sessions, load(REELLES))
+    lecteur = SessionStore(store.sessions, DefinitionsFile(REELLES).read())
     assert lecteur.session_events(lecteur.find(session_id))["counts"]["time_approx"] == 1
 
 
@@ -172,7 +172,7 @@ def test_lecture_seule_sur_dossier_non_inscriptible(tmp_path):
     (session_id,), _ = publish(store, capture(TRAJET))
     store.sessions.chmod(0o555)
     try:
-        assert SessionStore(store.sessions, load(REELLES)).find(session_id)["samples"] > 0
+        assert SessionStore(store.sessions, DefinitionsFile(REELLES).read()).find(session_id)["samples"] > 0
     finally:
         store.sessions.chmod(0o755)
 

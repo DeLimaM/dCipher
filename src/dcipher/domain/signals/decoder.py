@@ -5,46 +5,18 @@ no need to pair request and answer. The same decoder is used live and
 to redecode a raw capture.
 """
 
-from __future__ import annotations
-
 import math
-from dataclasses import dataclass
 
-from .definitions import OBD_CURRENT_DATA, UDS_READ_DID, Definitions
-from .formula import FormulaError, byte_variables
-from .identification import OBD_TEXT_INFOTYPES, UDS_ID_RANGE, render
+from .definitions import Definitions
+from .event import Event
+from .formula import Formula
+from .formula_error import FormulaError
+from .identification import OBD_TEXT_INFOTYPES, UDS_ID_RANGE, Identification
+from .sample import Sample
+from .signal import OBD_CURRENT_DATA, UDS_READ_DID
 
 NRC_RESPONSE_PENDING = 0x78
 SUPPORTED_PID_MASKS = frozenset(range(0x00, 0x100, 0x20))
-
-
-@dataclass(frozen=True)
-class Sample:
-    """One decoded value of a signal at time `ts`."""
-
-    ts: float
-    signal: str
-    value: float
-
-
-@dataclass(frozen=True)
-class Event:
-    """Something other than a value: fault codes, identification, negative or unknown answers, formula errors."""
-
-    ts: float
-    kind: str
-    detail: str
-
-
-def supported_pids(base: int, mask: bytes) -> list[int]:
-    """4-byte mask from the answer to PID `base` → supported PIDs."""
-    bits = int.from_bytes(mask[:4], "big")
-    return [base + i + 1 for i in range(32) if bits & (1 << (31 - i))]
-
-
-def format_dtc(a: int, b: int) -> str:
-    """OBD fault code (P0123 form) from its two bytes."""
-    return f"{'PCBU'[a >> 6]}{(a >> 4) & 0x3}{a & 0xF:X}{b:02X}"
 
 
 class Decoder:
@@ -60,21 +32,21 @@ class Decoder:
         """Broadcast frame → sample on each value change only."""
         samples: list[Sample] = []
         events: list[Event] = []
-        for b in self.defs.broadcast_for(can_id):
-            if len(data) < b.nbytes:
-                if b.name not in self._broadcast_seen:  # once: these frames arrive continuously
-                    self._broadcast_seen.add(b.name)
-                    events.append(Event(ts, "truncated", f"{b.name}: {data.hex()}"))
+        for broadcast in self.defs.broadcast_for(can_id):
+            if len(data) < broadcast.nbytes:
+                if broadcast.name not in self._broadcast_seen:  # once: these frames arrive continuously
+                    self._broadcast_seen.add(broadcast.name)
+                    events.append(Event(ts, "truncated", f"{broadcast.name}: {data.hex()}"))
                 continue
-            if ts - self._broadcast_at.get(b.name, -math.inf) < b.min_period:
+            if ts - self._broadcast_at.get(broadcast.name, -math.inf) < broadcast.min_period:
                 continue
-            value = b.formula(byte_variables(data[: b.nbytes]))
-            if self.latest.get(b.name) != value:
-                self.latest[b.name] = value
-                self._broadcast_at[b.name] = ts
-                samples.append(Sample(ts, b.name, value))
+            value = broadcast.formula(Formula.byte_variables(data[: broadcast.nbytes]))
+            if self.latest.get(broadcast.name) != value:
+                self.latest[broadcast.name] = value
+                self._broadcast_at[broadcast.name] = ts
+                samples.append(Sample(ts, broadcast.name, value))
         if samples:
-            samples.extend(self._derived(ts, {s.signal for s in samples}))
+            samples.extend(self._derived(ts, {sample.signal for sample in samples}))
         return samples, events
 
     def decode(self, ts: float, payload: bytes) -> tuple[list[Sample], list[Event]]:
@@ -100,7 +72,7 @@ class Decoder:
         else:
             events.append(Event(ts, "unknown_response", payload.hex()))
         if samples:
-            samples.extend(self._derived(ts, {s.signal for s in samples}))
+            samples.extend(self._derived(ts, {sample.signal for sample in samples}))
         return samples, events
 
     def _apply(
@@ -114,7 +86,7 @@ class Decoder:
             events.append(Event(ts, "truncated", f"{signal.name}: {data.hex()}"))
             return None
         try:
-            value = signal.formula(byte_variables(data[: signal.nbytes]))
+            value = signal.formula(Formula.byte_variables(data[: signal.nbytes]))
         except (FormulaError, ZeroDivisionError, OverflowError) as exc:
             events.append(Event(ts, "formula_error", f"{signal.name}: {exc}"))
             return signal.nbytes
@@ -122,17 +94,19 @@ class Decoder:
         samples.append(Sample(ts, signal.name, value))
         return signal.nbytes
 
-    def _mode01(self, ts: float, p: bytes, samples: list[Sample], events: list[Event]) -> None:
+    def _mode01(self, ts: float, payload: bytes, samples: list[Sample], events: list[Event]) -> None:
         pos = 1
-        while pos < len(p):
-            pid = p[pos]
-            data = p[pos + 1 :]
+        while pos < len(payload):
+            pid = payload[pos]
+            data = payload[pos + 1 :]
             if pid in SUPPORTED_PID_MASKS:
                 if len(data) < 4:
                     events.append(Event(ts, "truncated", f"01 {pid:02X}: {data.hex()}"))
                     return
-                pids = supported_pids(pid, data)
-                events.append(Event(ts, "supported_pids", f"{pid:02X}:" + ",".join(f"{x:02X}" for x in pids)))
+                pids = self.supported_pids(pid, data)
+                events.append(
+                    Event(ts, "supported_pids", f"{pid:02X}:" + ",".join(f"{supported:02X}" for supported in pids))
+                )
                 used: int | None = 4
             else:
                 used = self._apply(ts, OBD_CURRENT_DATA, pid, data, samples=samples, events=events)
@@ -142,46 +116,59 @@ class Decoder:
                 return
             pos += 1 + used
 
-    def _uds22(self, ts: float, p: bytes, samples: list[Sample], events: list[Event]) -> None:
+    def _uds22(self, ts: float, payload: bytes, samples: list[Sample], events: list[Event]) -> None:
         pos = 1
-        while pos + 2 <= len(p):
-            did = int.from_bytes(p[pos : pos + 2], "big")
-            data = p[pos + 2 :]
+        while pos + 2 <= len(payload):
+            did = int.from_bytes(payload[pos : pos + 2], "big")
+            data = payload[pos + 2 :]
             used = self._apply(ts, UDS_READ_DID, did, data, samples=samples, events=events)
             if used is None:
                 if self.defs.signal_for(UDS_READ_DID, did) is None:
                     if did in UDS_ID_RANGE:  # identification: a single identifier per answer
-                        events.append(Event(ts, "uds_id", f"{did:04X}={render(data)}"))
+                        events.append(Event(ts, "uds_id", f"{did:04X}={Identification.render(data)}"))
                     else:
                         events.append(Event(ts, "unknown_did", f"{did:04X}: {data.hex()}"))
                 return
             pos += 2 + used
 
     @staticmethod
-    def _mode09(ts: float, p: bytes, events: list[Event]) -> None:
-        if len(p) < 2:
-            events.append(Event(ts, "truncated", f"09: {p.hex()}"))
+    def _mode09(ts: float, payload: bytes, events: list[Event]) -> None:
+        if len(payload) < 2:
+            events.append(Event(ts, "truncated", f"09: {payload.hex()}"))
             return
-        info = p[1]
-        if info in OBD_TEXT_INFOTYPES and len(p) >= 3:
-            events.append(Event(ts, OBD_TEXT_INFOTYPES[info], render(p[3:])))
+        info = payload[1]
+        if info in OBD_TEXT_INFOTYPES and len(payload) >= 3:
+            events.append(Event(ts, OBD_TEXT_INFOTYPES[info], Identification.render(payload[3:])))
         else:
-            events.append(Event(ts, f"mode09_{info:02X}", p[2:].hex()))
+            events.append(Event(ts, f"mode09_{info:02X}", payload[2:].hex()))
 
     @staticmethod
-    def _mode03(ts: float, p: bytes, events: list[Event]) -> None:
-        count = p[1] if len(p) >= 2 else 0
-        codes = [format_dtc(p[i], p[i + 1]) for i in range(2, min(len(p) - 1, 2 + 2 * count), 2)]
+    def _mode03(ts: float, payload: bytes, events: list[Event]) -> None:
+        count = payload[1] if len(payload) >= 2 else 0
+        codes = [
+            Decoder.fault_code(payload[i], payload[i + 1]) for i in range(2, min(len(payload) - 1, 2 + 2 * count), 2)
+        ]
         events.append(Event(ts, "dtc", ",".join(codes) if codes else "aucun"))
+
+    @staticmethod
+    def fault_code(high: int, low: int) -> str:
+        """OBD fault code (P0123 form) from its two bytes."""
+        return f"{'PCBU'[high >> 6]}{(high >> 4) & 0x3}{high & 0xF:X}{low:02X}"
 
     def _derived(self, ts: float, updated: set[str]) -> list[Sample]:
         out: list[Sample] = []
-        for d in self.defs.derived:
-            if d.triggers & updated and d.formula.names <= self.latest.keys():
+        for derived in self.defs.derived:
+            if derived.triggers & updated and derived.formula.names <= self.latest.keys():
                 try:
-                    value = d.formula(self.latest)
+                    value = derived.formula(self.latest)
                 except (ZeroDivisionError, OverflowError):
                     continue
-                self.latest[d.name] = value
-                out.append(Sample(ts, d.name, value))
+                self.latest[derived.name] = value
+                out.append(Sample(ts, derived.name, value))
         return out
+
+    @staticmethod
+    def supported_pids(base: int, mask: bytes) -> list[int]:
+        """4-byte mask from the answer to PID `base` → supported PIDs."""
+        bits = int.from_bytes(mask[:4], "big")
+        return [base + i + 1 for i in range(32) if bits & (1 << (31 - i))]

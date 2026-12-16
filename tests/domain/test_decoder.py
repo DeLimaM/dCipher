@@ -1,7 +1,7 @@
 import pytest
 
-from dcipher.core.decoder import Decoder, format_dtc, supported_pids
-from dcipher.core.definitions import parse
+from dcipher.domain.signals.decoder import Decoder
+from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
 
 
 def kinds(events):
@@ -9,7 +9,7 @@ def kinds(events):
 
 
 def test_supported_pids():
-    assert supported_pids(0x00, bytes.fromhex("BE1FA813")) == [
+    assert Decoder.supported_pids(0x00, bytes.fromhex("BE1FA813")) == [
         0x01,
         0x03,
         0x04,
@@ -31,9 +31,9 @@ def test_supported_pids():
 
 
 def test_format_dtc():
-    assert format_dtc(0x01, 0x23) == "P0123"
-    assert format_dtc(0xC1, 0x55) == "U0155"
-    assert format_dtc(0x4A, 0x01) == "C0A01"
+    assert Decoder.fault_code(0x01, 0x23) == "P0123"
+    assert Decoder.fault_code(0xC1, 0x55) == "U0155"
+    assert Decoder.fault_code(0x4A, 0x01) == "C0A01"
 
 
 def test_mode01_single_and_derived(defs):
@@ -80,7 +80,7 @@ def test_mode01_bitmap_unknown_truncated(defs):
 
 
 def test_uds22():
-    d = parse("""
+    d = DefinitionsParser().parse("""
 version: 1
 ecu: {tx_id: 0x7E0, rx_id: 0x7E8}
 signals:
@@ -131,7 +131,7 @@ def test_mode09_03_and_others(defs):
 
 
 def test_derived_division_by_zero_skipped():
-    d = parse("""
+    d = DefinitionsParser().parse("""
 version: 1
 ecu: {tx_id: 0x7E0, rx_id: 0x7E8}
 signals: [{name: a, obd_pid: 0x0D, bytes: 1, formula: A}]
@@ -141,7 +141,7 @@ derived: [{name: inv, formula: "1 / a"}]
     assert [s.signal for s in samples] == ["a"]
 
 
-BROADCAST = parse(
+BROADCAST = DefinitionsParser().parse(
     """
 version: "1"
 ecu: {tx_id: 0x7E0, rx_id: 0x7E8}
@@ -164,7 +164,7 @@ def test_trame_diffusee_seulement_au_changement():
 
 
 def test_derive_calcule_depuis_une_trame_diffusee():
-    defs = parse(
+    defs = DefinitionsParser().parse(
         """
 version: "t"
 ecu: {tx_id: 0x7E0, rx_id: 0x7E8}
@@ -194,7 +194,7 @@ def test_trame_diffusee_trop_courte_signalee_une_fois():
 
 
 def test_broadcast_limite_en_cadence():
-    defs = parse(
+    defs = DefinitionsParser().parse(
         "version: t\necu: {tx_id: 0x7E0, rx_id: 0x7E8}\n"
         "broadcast:\n  - {name: b, can_id: 0x100, bytes: 1, formula: A, min_period: 0.5}\n"
     )

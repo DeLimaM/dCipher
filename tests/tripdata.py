@@ -11,9 +11,9 @@ from pathlib import Path
 from dcipher.core.archive import FLAG_FIRST, PAYLOAD_MAX, SECTOR_SIZE
 from dcipher.core.boardconfig import BoardConfigFile
 from dcipher.core.captures import SETTLE_SECONDS
-from dcipher.core.definitions import load
 from dcipher.core.tripfile import HEADER, MAGIC
 from dcipher.core.tripstore import TripStore
+from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
 from dcipher.server.ingest import make_ingest_server, token_access
 
 REELLES = Path(__file__).resolve().parents[1] / "definitions.yaml"
@@ -94,7 +94,7 @@ def sectors(body, first, session=1, card=CARD_ID):
 
 
 def bus_store(tmp_path):
-    return TripStore(tmp_path / "data", load(REELLES))
+    return TripStore(tmp_path / "data", DefinitionsFile(REELLES).read())
 
 
 def bins(store):

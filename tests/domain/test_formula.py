@@ -1,6 +1,7 @@
 import pytest
 
-from dcipher.core.formula import Formula, FormulaError, byte_variables
+from dcipher.domain.signals.formula import Formula
+from dcipher.domain.signals.formula_error import FormulaError
 
 
 def test_standard_formulas():
@@ -42,4 +43,4 @@ def test_missing_variable():
 
 
 def test_byte_variables():
-    assert byte_variables(b"\x01\x02\x03") == {"A": 1, "B": 2, "C": 3}
+    assert Formula.byte_variables(b"\x01\x02\x03") == {"A": 1, "B": 2, "C": 3}

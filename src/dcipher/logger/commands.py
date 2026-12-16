@@ -14,9 +14,11 @@ import can
 
 from .. import __version__
 from ..core.cli_support import DEFAULT_DEFS, DEFAULT_OUT, CliError, stop_on_signals
-from ..core.definitions import UDS_READ_DID, Definitions, load
 from ..core.frames import print_frame_counts
 from ..core.storage import RawLog, SessionDb
+from ..domain.signals.definitions import Definitions
+from ..domain.signals.signal import UDS_READ_DID
+from ..infrastructure.definitions.definitions_file import DefinitionsFile
 from .dids import DidScan, compare_report, compare_with_base, report, scan_dids
 from .poller import Poller, PollStats
 from .recorder import Recorder
@@ -55,7 +57,7 @@ def _print_summary(defs: Definitions, recorder: Recorder, db: SessionDb, stats: 
 
 def cmd_record(args: argparse.Namespace) -> int:
     """`dcipher record`: polls the calculator (or listens) and records a session."""
-    defs = load(args.defs)
+    defs = DefinitionsFile(args.defs).read()
     check_emission_allowed(args.iface, iface_kind(args.iface), args.listen_only, args.transmit_on_real_bus)
     args.out.mkdir(parents=True, exist_ok=True)
     name = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -120,7 +122,7 @@ def cmd_sim(args: argparse.Namespace) -> int:
 
 def cmd_dids(args: argparse.Namespace) -> int:
     """`dcipher dids`: inventory of the calculator's identifiers, read-only."""
-    defs = load(args.defs)
+    defs = DefinitionsFile(args.defs).read()
     check_emission_allowed(args.iface, iface_kind(args.iface), False, args.transmit_on_real_bus)
     args.out.mkdir(parents=True, exist_ok=True)
     client = IsoTpClient(open_isotp_socket(args.iface, defs.tx_id, defs.rx_id, defs.padding), defs.tx_id)

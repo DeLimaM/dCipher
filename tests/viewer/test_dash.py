@@ -15,9 +15,10 @@ from pathlib import Path
 import pytest
 
 from dcipher import cli
-from dcipher.core.decoder import Event, Sample
-from dcipher.core.definitions import load
 from dcipher.core.storage import SessionDb
+from dcipher.domain.signals.event import Event
+from dcipher.domain.signals.sample import Sample
+from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
 from dcipher.viewer import distributions, measures, sessions, tripdb, webserver
 from dcipher.viewer.analysis import AllTrips, Span, TripTotals
 from dcipher.viewer.distributions import Bands, EngineMap, GGCloud, SpeedProfile
@@ -68,7 +69,7 @@ TRAJET = [
 
 @pytest.fixture
 def defs():
-    return load(REELLES)
+    return DefinitionsFile(REELLES).read()
 
 
 @pytest.fixture

@@ -2,9 +2,10 @@ import sqlite3
 
 import pytest
 
-from dcipher.core.decoder import Event, Sample
-from dcipher.core.definitions import parse
 from dcipher.core.storage import RawFrame, RawLog, SessionDb, format_raw, parse_raw, read_raw, utc_iso
+from dcipher.domain.signals.event import Event
+from dcipher.domain.signals.sample import Sample
+from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
 
 
 def test_raw_roundtrip(tmp_path):
@@ -56,7 +57,7 @@ def test_session_db(tmp_path, defs):
 
 
 def test_session_db_uds_source(tmp_path):
-    d = parse(
+    d = DefinitionsParser().parse(
         "version: 1\necu: {tx_id: 0x7E0, rx_id: 0x7E8}\nsignals: [{name: x, uds_did: 0x2001, bytes: 1, formula: A}]"
     )
     db = SessionDb(tmp_path / "u.sqlite", d, iface="vcan0", mode="poll", raw_file=None, tool_version="0")

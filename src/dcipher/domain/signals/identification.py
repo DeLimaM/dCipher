@@ -4,8 +4,6 @@ Identifier names: ISO 14229-1 annex C, taken from udsoncan
 (`udsoncan/common/dids.py`).
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass, field
 
 UDS_ID_RANGE = range(0xF180, 0xF1A0)
@@ -61,15 +59,7 @@ NRC_NAMES: dict[int, str] = {
 
 # Padding of identification text fields. Not 0x55: that is "U", which
 # can end a VIN or a part number.
-_PAD = b"\x00\x20\xff"
-
-
-def render(data: bytes) -> str:
-    """ASCII text if printable once the padding is removed, hexadecimal otherwise."""
-    core = data.strip(_PAD)
-    if core and all(0x20 <= b < 0x7F for b in core):
-        return core.decode("ascii")
-    return data.hex().upper() or "(empty)"
+PADDING = b"\x00\x20\xff"
 
 
 @dataclass
@@ -119,3 +109,11 @@ class Identification:
         if self.uds_stopped:
             lines.append(f"  scan stopped: {self.uds_stopped}")
         return "\n".join(lines)
+
+    @staticmethod
+    def render(data: bytes) -> str:
+        """ASCII text if printable once the padding is removed, hexadecimal otherwise."""
+        core = data.strip(PADDING)
+        if core and all(0x20 <= byte < 0x7F for byte in core):
+            return core.decode("ascii")
+        return data.hex().upper() or "(empty)"

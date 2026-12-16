@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from dcipher.core.decoder import Sample
-from dcipher.core.definitions import load
 from dcipher.core.storage import SessionDb
+from dcipher.domain.signals.sample import Sample
+from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
 from dcipher.viewer import answers, tripcache
 from dcipher.viewer.answers import TripAnswers
 from dcipher.viewer.sessions import SessionStore
@@ -33,7 +33,7 @@ TRAJET = [
 
 @pytest.fixture
 def defs():
-    return load(DEFS)
+    return DefinitionsFile(DEFS).read()
 
 
 def trajet(path, defs, rows=TRAJET, *, ended=True):

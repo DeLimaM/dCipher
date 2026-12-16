@@ -1,4 +1,4 @@
-from dcipher.core.identification import UDS_ID_NAMES, UDS_ID_RANGE, Identification, render
+from dcipher.domain.signals.identification import UDS_ID_NAMES, UDS_ID_RANGE, Identification
 
 
 def test_names_cover_range():
@@ -7,13 +7,13 @@ def test_names_cover_range():
 
 
 def test_render():
-    assert render(b"8200123456  \x00\x00") == "8200123456"
-    assert render(b"\xff\xffABC") == "ABC"
-    assert render(b"VF1ABCDEFGH12345U") == "VF1ABCDEFGH12345U"  # final "U" kept
-    assert render(b"\x01") == "01"
-    assert render(b"AB\x01") == "414201"
-    assert render(b"") == "(empty)"
-    assert render(b"\x00\x00") == "0000"
+    assert Identification.render(b"8200123456  \x00\x00") == "8200123456"
+    assert Identification.render(b"\xff\xffABC") == "ABC"
+    assert Identification.render(b"VF1ABCDEFGH12345U") == "VF1ABCDEFGH12345U"  # final "U" kept
+    assert Identification.render(b"\x01") == "01"
+    assert Identification.render(b"AB\x01") == "414201"
+    assert Identification.render(b"") == "(empty)"
+    assert Identification.render(b"\x00\x00") == "0000"
 
 
 def test_report_full():

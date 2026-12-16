@@ -25,7 +25,7 @@ from pathlib import Path
 
 import serial
 
-from dcipher.core.whitelist import check_request, check_tx_id
+from dcipher.domain.signals.whitelist import check_request, check_tx_id
 
 REQUESTS = ((0x7DF, bytes([0x01, 0x00])), (0x7E0, bytes([0x01, 0x00])))
 PADDING = 0x55

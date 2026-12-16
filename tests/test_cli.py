@@ -8,9 +8,9 @@ from conftest import segment
 
 from dcipher import cli
 from dcipher.core import cli_support
-from dcipher.core.definitions import parse
 from dcipher.core.frames import print_frame_counts
 from dcipher.core.storage import RawFrame, RawLog
+from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
 from dcipher.logger import commands as logger_commands
 from dcipher.logger.poller import PollStats, SignalStats
 from dcipher.logger.sim import SimulatedEcu
@@ -207,7 +207,7 @@ def test_identify_refuses_real_bus(monkeypatch, tmp_path, capsys):
 
 
 def test_resume_affiche_les_refus(capsys):
-    defs = parse(
+    defs = DefinitionsParser().parse(
         'version: "1"\necu: {tx_id: 0x7E0, rx_id: 0x7E8}\n'
         "signals:\n  - {name: a, uds_did: 0x2001, bytes: 1, formula: A}\n"
         "  - {name: b, obd_pid: 0x0C, bytes: 1, formula: A}\n"

@@ -31,9 +31,9 @@ from tripdata import (
 from dcipher.cli import main
 from dcipher.core import captures as captures_module
 from dcipher.core.captures import SETTLE_SECONDS
-from dcipher.core.definitions import load
 from dcipher.core.tripfile import parse_trip
 from dcipher.core.tripstore import RETRY_SECONDS, TripStore
+from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
 from dcipher.viewer.sessions import SessionStore
 from dcipher.viewer.webserver import make_server
 
@@ -65,7 +65,7 @@ class Nas:
     def __init__(self, root):
         self.root = root
         self.sessions = root / "sessions"
-        self.defs = load(REELLES)
+        self.defs = DefinitionsFile(REELLES).read()
         self._stack = contextlib.ExitStack()
         self.start()
 
@@ -231,7 +231,7 @@ def test_disk_full_while_cutting_the_trip_comes_back_whole(nas, monkeypatch, res
 
 def test_chunk_waiting_while_the_cutting_is_taken_up_again_counted_once(tmp_path, monkeypatch):
     """The archive already holds it when the recovery reads its files: cut then, skipped when its turn comes."""
-    store = TripStore(tmp_path / "data", load(REELLES))
+    store = TripStore(tmp_path / "data", DefinitionsFile(REELLES).read())
     raw, _ = sectors(capture(drive(minutes=25, anchored_at=NOW)), 1)
     card, half, at = f"{CARD_ID:08x}", BATCH * SECTOR_SIZE, time.time()
     with monkeypatch.context() as broken:
@@ -273,9 +273,10 @@ def test_new_definitions_mark_then_recompute_an_old_trip(nas):
     (trip,) = nas.trips()
     newer = nas.root / "definitions.yaml"
     newer.write_text(
-        REELLES.read_text(encoding="utf-8").replace(load(REELLES).version, "2099-01-01.1"), encoding="utf-8"
+        REELLES.read_text(encoding="utf-8").replace(DefinitionsFile(REELLES).read().version, "2099-01-01.1"),
+        encoding="utf-8",
     )
-    nas.defs = load(newer)
+    nas.defs = DefinitionsFile(newer).read()
     nas.restart()
     assert nas.trips()[0]["stale_defs"]
     assert main(["redecode", str(nas.sessions / f"{trip['id']}.log"), "--defs", str(newer)]) == 0

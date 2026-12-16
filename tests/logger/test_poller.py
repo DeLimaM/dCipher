@@ -1,10 +1,10 @@
 import threading
 
-from dcipher.core.definitions import parse
+from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
 from dcipher.logger.poller import Poller, PollStats
 from dcipher.logger.sim import SimulatedEcu
 
-DEFS = parse("""
+DEFS = DefinitionsParser().parse("""
 version: 1
 ecu: {tx_id: 0x7E0, rx_id: 0x7E8}
 poll: {min_interval: 0.1, timeout: 0.05}
@@ -136,7 +136,7 @@ def test_stop_event_and_empty():
 
 
 def test_min_interval_caps_request_rate():
-    fast = parse("""
+    fast = DefinitionsParser().parse("""
 version: 1
 ecu: {tx_id: 0x7E0, rx_id: 0x7E8}
 poll: {min_interval: 0.1, timeout: 0.05}

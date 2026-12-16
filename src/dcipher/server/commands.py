@@ -7,8 +7,8 @@ from pathlib import Path
 
 from ..core.boardconfig import BoardConfigFile
 from ..core.cli_support import DEFAULT_DEFS, CliError
-from ..core.definitions import load
 from ..core.tripstore import TripStore
+from ..infrastructure.definitions.definitions_file import DefinitionsFile
 from ..viewer.answers import TripAnswers
 from ..viewer.sessions import SessionStore
 from ..web.http.access import Access
@@ -29,7 +29,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     """`dcipher ingest`: the NAS reception service."""
     board_token = read_token(args.token_file)
     access = token_access(board_token, Access.parse_networks(args.allow_from))
-    defs = load(args.defs)
+    defs = DefinitionsFile(args.defs).read()
     store = TripStore(args.root, defs)
     config = BoardConfigFile(args.board_config, board_token.encode())
     server = make_ingest_server(store, access, args.host, args.port, config)

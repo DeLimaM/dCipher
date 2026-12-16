@@ -19,10 +19,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .. import __version__
+from ..domain.signals.definitions import Definitions
+from ..domain.signals.event import Event
 from .archive import ArchiveResult, ArchiveStore, Written
 from .captures import IFACE, CaptureStore
-from .decoder import Event
-from .definitions import Definitions
 from .frames import FrameRecorder
 from .storage import RawFrame, RawLog, SessionDb, utc_iso
 from .tripfile import (

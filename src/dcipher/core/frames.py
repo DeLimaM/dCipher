@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from .decoder import Decoder, Event
-from .definitions import RESPONSE_IDS, Definitions
-from .isotp_passive import PassiveIsoTp
+from ..domain.signals.decoder import Decoder
+from ..domain.signals.definitions import RESPONSE_IDS, Definitions
+from ..domain.signals.event import Event
+from ..domain.signals.passive_iso_tp import PassiveIsoTp
 from .storage import RawFrame, RawLog, SessionDb
 
 

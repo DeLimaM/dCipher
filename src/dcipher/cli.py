@@ -9,9 +9,10 @@ from pathlib import Path
 
 from . import __version__
 from .core.cli_support import DEFAULT_DEFS, DEFAULT_OUT, CliError
-from .core.definitions import DefinitionError, load
 from .core.frames import FrameRecorder, print_frame_counts
 from .core.storage import SessionDb, read_raw, utc_iso
+from .infrastructure.definitions.definition_error import DefinitionError
+from .infrastructure.definitions.definitions_file import DefinitionsFile
 from .viewer.sessions import SessionStore
 from .viewer.webserver import STATIC_DIR, make_server
 from .web.http.access import Access
@@ -23,7 +24,7 @@ OPTIONAL_DEPENDENCIES = {"can"}
 
 def cmd_redecode(args: argparse.Namespace) -> int:
     """`dcipher redecode`: a session decoded again from its raw log with the current definitions."""
-    defs = load(args.defs)
+    defs = DefinitionsFile(args.defs).read()
     frames = list(read_raw(args.raw))
     if not frames:
         raise CliError(f"no readable frame in {args.raw}")
@@ -56,7 +57,7 @@ def cmd_dash(args: argparse.Namespace) -> int:
     if not (STATIC_DIR / "index.html").is_file():
         raise CliError(f"interface files missing from {STATIC_DIR}")
     server = make_server(
-        SessionStore(args.out, load(args.defs)),
+        SessionStore(args.out, DefinitionsFile(args.defs).read()),
         args.host,
         args.port,
         tuple(args.allowed_host),

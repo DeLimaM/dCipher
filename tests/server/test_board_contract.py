@@ -16,9 +16,9 @@ import pytest
 
 from dcipher.core.archive import FLAG_FIRST, SECTOR_SIZE
 from dcipher.core.boardconfig import BoardConfigFile
-from dcipher.core.definitions import load
 from dcipher.core.tripfile import HEADER, MAGIC
 from dcipher.core.tripstore import TripStore
+from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
 from dcipher.server.ingest import make_ingest_server, token_access
 
 DEFS = Path(__file__).resolve().parents[2] / "definitions.yaml"
@@ -44,7 +44,7 @@ def server(tmp_path):
     config = tmp_path / "config" / "board.env"
     config.parent.mkdir()
     config.write_text("WIFI_SSID=Home\nWIFI_PASS=secret-password\n")
-    store = TripStore(tmp_path / "data", load(DEFS))
+    store = TripStore(tmp_path / "data", DefinitionsFile(DEFS).read())
     access = token_access(BOARD_TOKEN)
     srv = make_ingest_server(store, access, "127.0.0.1", 0, BoardConfigFile(config), None)
     threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()

@@ -3,7 +3,7 @@ import threading
 
 import pytest
 
-from dcipher.core.decoder import Decoder, supported_pids
+from dcipher.domain.signals.decoder import Decoder
 from dcipher.logger.sim import SIM_VIN, SimulatedEcu, SimulatorRefused, open_sim_sockets, serve
 
 
@@ -22,9 +22,9 @@ def test_responses_decode(defs):
 
 def test_supported_chain():
     ecu = SimulatedEcu()
-    pids = supported_pids(0x00, bytes(ecu.supported_mask(0x00)))
+    pids = Decoder.supported_pids(0x00, bytes(ecu.supported_mask(0x00)))
     assert 0x0C in pids and 0x20 in pids  # chained to 0x20
-    pids40 = supported_pids(0x40, bytes(ecu.supported_mask(0x40)))
+    pids40 = Decoder.supported_pids(0x40, bytes(ecu.supported_mask(0x40)))
     assert 0x5E in pids40 and 0x60 not in pids40
 
 

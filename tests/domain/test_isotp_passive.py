@@ -1,6 +1,6 @@
 from conftest import segment
 
-from dcipher.core.isotp_passive import PassiveIsoTp
+from dcipher.domain.signals.passive_iso_tp import PassiveIsoTp
 
 
 def test_single_and_multi_frame():
