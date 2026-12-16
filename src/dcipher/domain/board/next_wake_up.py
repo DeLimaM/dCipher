@@ -49,8 +49,8 @@ class NextWakeUp:
         """True if the wake-up is known to the second."""
         return self.earliest == self.latest
 
-    @classmethod
-    def _longest_time_before_sleep(cls, status: BoardStatus) -> int:
+    @staticmethod
+    def _longest_time_before_sleep(status: BoardStatus) -> int:
         """The longest the board can have stayed awake after this status."""
         # The bus was already silent: a capture would have cut the connection.
         if status.unsent_sectors:
@@ -58,14 +58,14 @@ class NextWakeUp:
         # After a scheduled wake-up with nothing to send, the board sleeps right after its status.
         return 0 if status.phase == "scheduled" else SLEEP_DELAY_SECONDS
 
-    @classmethod
-    def _missed(cls, late: float) -> int:
+    @staticmethod
+    def _missed(late: float) -> int:
         """How many wake-ups are missed, `late` seconds after the first one was due at the latest."""
         period = SCHEDULED_SECONDS + SLEEP_DELAY_SECONDS
         return max(0, math.ceil((late - MISSED_AFTER_SECONDS) / period))
 
-    @classmethod
-    def _low_battery(cls, status: BoardStatus) -> int | None:
+    @staticmethod
+    def _low_battery(status: BoardStatus) -> int | None:
         millivolts = status.content.block("sleep").get("wake_mv")
         if status.phase == "scheduled" and type(millivolts) is int and millivolts < LOW_BATTERY_MV:
             return millivolts

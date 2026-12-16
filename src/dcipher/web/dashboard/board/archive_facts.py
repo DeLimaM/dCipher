@@ -21,8 +21,8 @@ class ArchiveFacts:
         self._status = status
         self._archive = status.archive
 
-    @classmethod
-    def megabytes(cls, sectors: int) -> str:
+    @staticmethod
+    def megabytes(sectors: int) -> str:
         """A number of archive sectors in MB."""
         return f"{sectors * SECTOR_KIB / 1024:.1f}"
 

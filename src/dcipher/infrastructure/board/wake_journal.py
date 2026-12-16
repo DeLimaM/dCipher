@@ -31,4 +31,4 @@ class WakeJournal:
     def _read(self) -> dict[int, WakeRecord]:
         """The records already kept, by boot."""
         records = [WakeRecord(StatusBlock(line)) for line in self._file.read()]
-        return {record.boot: record for record in records if record.is_readable}
+        return {record.boot: record for record in records if record.has_boot}

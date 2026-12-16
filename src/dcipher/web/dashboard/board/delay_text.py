@@ -8,8 +8,8 @@ DAY = 86400
 class DelayText:
     """Writes a delay the way one says it."""
 
-    @classmethod
-    def ago(cls, seconds: float | None) -> str:
+    @staticmethod
+    def ago(seconds: float | None) -> str:
         """A delay behind: "just now", "7 min ago", "2 h ago", "3 d ago"; "unknown" for None."""
         if seconds is None:
             return "unknown"
@@ -21,8 +21,8 @@ class DelayText:
             return f"{int(seconds // HOUR)} h ago"
         return f"{int(seconds // DAY)} d ago"
 
-    @classmethod
-    def ahead(cls, seconds: float) -> str:
+    @staticmethod
+    def ahead(seconds: float) -> str:
         """A delay to come: "in 2 h 05 min", "in 7 min", "due now"."""
         minutes = int(seconds // MINUTE)
         if minutes < 1:

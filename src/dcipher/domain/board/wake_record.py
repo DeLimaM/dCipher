@@ -26,7 +26,12 @@ class WakeRecord:
     @property
     def is_readable(self) -> bool:
         """True if the record says which boot it describes and can be acknowledged."""
-        return self.content.has_count("boot") and self.content.has_count("seq")
+        return self.has_boot and self.content.has_count("seq")
+
+    @property
+    def has_boot(self) -> bool:
+        """True if the record says which boot it describes."""
+        return self.content.has_count("boot")
 
     @property
     def boot(self) -> int:

@@ -9,7 +9,7 @@ from ..ports.wake_repository import WakeRepository
 
 
 class SaveBoardStatus:
-    """Keeps a status sent by the board, and what the next status would otherwise erase."""
+    """Keeps a status sent by the board without losing what the previous ones said."""
 
     def __init__(
         self, wakes: WakeRepository, boots: BoardJournal, memory: BoardJournal, last_status: BoardStatusRepository
