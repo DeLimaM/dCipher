@@ -205,6 +205,24 @@ def test_reponse_prete_perimee_recalculee(racine, defs, monkeypatch, change):
     assert TripAnswers(store).get(info, "stats").body != b""  # computed now
 
 
+@pytest.mark.parametrize("contenu", [b"", b"not json\n123", b'["key"]\nxyz', b'{"key": "other"}\nxyz'])
+def test_entree_binaire_illisible(tmp_path, contenu):
+    cache = TripCache(tmp_path)
+    assert cache.put_bytes("a.sqlite", "data", "k", "etag", b"xyz") and cache.get_bytes("a.sqlite", "data", "k")
+    cache._bytes_path("a.sqlite", "data").write_bytes(contenu)
+    assert cache.get_bytes("a.sqlite", "data", "k") is None and not cache.has_bytes("a.sqlite", "data", "k")
+
+
+def test_statuts_lus_une_fois_par_passe(racine, defs, monkeypatch):
+    reponses = TripAnswers(SessionStore(racine, defs))
+    reponses.prepare()
+    appels = []
+    lire = SessionStore.statuses
+    monkeypatch.setattr(SessionStore, "statuses", lambda self: appels.append(1) or lire(self))
+    reponses.prepare()
+    assert len(appels) == 2  # the answers, then All trips
+
+
 def test_mesures_d_un_long_trajet_gardees_a_part(racine, defs, monkeypatch):
     monkeypatch.setattr(answers, "SERIES_MIN_SAMPLES", 1)
     store = SessionStore(racine, defs)
