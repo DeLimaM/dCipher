@@ -58,7 +58,11 @@ def measure(page: Page, address: str, trip: str) -> dict[str, int]:
     page.wait_for_timeout(1500)  # neighbours loaded in the background
     for name in ("meas", "stats", "diag"):
         times[f"to {name}"] = after(page, f'goPage("{name}")')
-    times["selection 1/3"] = after(page, 'S.sel = [S.duration / 3, 2 * S.duration / 3]; S.page = "stats"; render()')
+    # A third of the trip, a new range each time: an answer already computed would time nothing.
+    start = "S.duration / 3 + Math.random() * 60"
+    times["selection 1/3"] = after(
+        page, f'const a = {start}; S.sel = [a, a + S.duration / 3]; S.page = "stats"; render()'
+    )
     times["all trips"] = after(page, 'goScope("all")')
     times["back to trip"] = after(page, 'goScope("trip")')
     if page.evaluate("Boolean(neighbours().older)"):
