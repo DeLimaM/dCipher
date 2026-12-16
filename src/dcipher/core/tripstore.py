@@ -7,11 +7,13 @@ service acknowledges the board in between. Used by the NAS reception service. No
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import sqlite3
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -39,6 +41,9 @@ from .tripfile import (
 )
 
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+
+
+RETRY_SECONDS = 300.0  # before a failed cutting is taken up again
 
 
 MAX_ANCHOR_AHEAD_SECONDS = 3600.0  # a start in the future: wrong anchor, not trusted
@@ -142,6 +147,7 @@ class TripStore:
             folder.mkdir(parents=True, exist_ok=True)
         self.archive = ArchiveStore(root / "archive")
         self._bus: dict[str, CaptureStore] = {}
+        self._failed: dict[str, float] = {}  # cards whose cutting failed, and when
         # A card of the archive without any cut capture yet is resumed too: its cutting may have been waiting.
         parents = [root / "bus", root / "archive"]
         cards = {f.name for parent in parents if parent.is_dir() for f in parent.iterdir() if f.is_dir()}
@@ -175,11 +181,34 @@ class TripStore:
         """What the archive just wrote (`ArchiveResult.written`) cut into trips.
 
         Can last as long as decoding a whole trip, or rewriting a reopened one: the reception service calls it after
-        acknowledging the board.
+        acknowledging the board. After a failure, nothing to do here: `settle` takes the cutting up again from the
+        archive, which has this chunk.
         """
-        bus = self._bus_store(card)
-        for stem, offset, data in written:
-            bus.received(stem, offset, data, boot, uptime_ms, now)
+        if card in self._failed:
+            return
+        with self._watched(card, now):
+            bus = self._bus_store(card)
+            for stem, offset, data in written:
+                bus.received(stem, offset, data, boot, uptime_ms, now)
+
+    @contextlib.contextmanager
+    def _watched(self, card: str, now: float | None) -> Iterator[None]:
+        """A failure that is not the capture's fault (full disk, memory) is noted for `_recover`: it leaves the card's
+        cutting in an unknown state."""
+        try:
+            yield
+        except (OSError, MemoryError, sqlite3.OperationalError):
+            self._failed[card] = time.time() if now is None else now
+            raise
+
+    def _recover(self, card: str, now: float) -> None:
+        """The card's cutting starts again from the archive, as after a restart of the service."""
+        with self._watched(card, now):
+            if (stale := self._bus.pop(card, None)) is not None:
+                stale.close()
+            self._bus_store(card).resume()
+        del self._failed[card]
+        print(f"ingest: cutting of {card} taken up again from the archive", flush=True)
 
     def session_ids(self) -> set[str]:
         """The trips being received: they will still change."""
@@ -188,8 +217,14 @@ class TripStore:
 
     def settle(self, now: float | None = None) -> None:
         """To call regularly: the board may have lost power without saying anything."""
-        for store in self._bus.values():
-            store.settle(now)
+        at = time.time() if now is None else now
+        for card in sorted({*self._bus, *self._failed}):
+            if card in self._failed:
+                if at - self._failed[card] < RETRY_SECONDS:
+                    continue
+                self._recover(card, at)
+            with self._watched(card, at):
+                self._bus[card].settle(at)
 
     def _date(self, trip: Trip, boot_id: int, uptime_ms: int, now: float) -> TripTime:
         return trip_start(trip, boot_id, uptime_ms, now, self.clock_offset())

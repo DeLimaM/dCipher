@@ -102,6 +102,9 @@ make check-medianav # MediaNav programs and virtual unit (medianav/): ruff and t
 ```
 
 `tests/server/test_board_contract.py` pins the HTTP routes the flashed firmware uses: they only change with a flash.
+`tests/server/test_nas_use_cases.py` plays the board and the browser against both NAS services (late uploads, cut
+uploads, new card, full disk, new definitions); `test_reference_trips.py` does it with real trips, copied from the NAS
+by `tools/fetch_reference.sh` and skipped without them.
 `tests/js/` runs the dashboard's pure functions in Node (`node --test`), the scripts loaded as the browser loads them.
 `tools/screenshots.sh` captures every dashboard page (compare before and after an interface change),
 `tools/bench.sh` measures redecoding and the dashboard endpoints.

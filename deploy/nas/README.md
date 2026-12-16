@@ -17,6 +17,7 @@ trips or trips derived from the board's archive): ~230 to 320 MB (mostly the `.l
 ├── config/
 │   ├── ingest-token   the board's token (32 characters at least)
 │   └── board.env      board settings served at /api/config (optional, `docs/protocols.md`): secrets, mode 600
+├── reference-trips/   copies of real trips replayed by the tests (`tools/fetch_reference.sh`), never mounted
 ├── keys/              mode 700, `truenas_admin` only, never mounted: firmware-signing.pem (signs the images,
 │                      `firmware/sign.sh`), board.env (provisioning settings, `firmware/tools/provision.py`)
 └── data/              only what cannot be replaced: to back up

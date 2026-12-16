@@ -27,6 +27,7 @@ where = ["src"]
 testpaths = ["tests"]
 addopts = "--cov=dcipher --cov-branch --cov-report=term-missing --cov-fail-under=98"
 cache_dir = "$HOME/.cache/voiture-ecu/pytest"
+markers = ["reference: replays a real trip, about 15 s each (left out of `make check-fast`)"]
 
 [tool.coverage.run]
 data_file = "$HOME/.cache/voiture-ecu/coverage"

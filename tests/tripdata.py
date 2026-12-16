@@ -80,16 +80,16 @@ TRAJET = b"".join(
 ROULAGE = b"".join(moteur(50) + autre(25) + autre(25, 0x7FF) for _ in range(600))
 
 
-def sector(seq, payload, session=1, flags=0):
-    head = struct.pack("<IIIIHBB", 0x52414344, CARD_ID, seq, session, len(payload), flags, 0)
+def sector(seq, payload, session=1, flags=0, card=CARD_ID):
+    head = struct.pack("<IIIIHBB", 0x52414344, card, seq, session, len(payload), flags, 0)
     raw = head + struct.pack("<I", zlib.crc32(payload, zlib.crc32(head))) + b"\xff" * 8 + payload
     return raw + bytes(SECTOR_SIZE - len(raw))
 
 
-def sectors(body, first, session=1):
+def sectors(body, first, session=1, card=CARD_ID):
     """A capture split into sectors, the first one flagged: (sectors, number of the next one)."""
     parts = [body[i : i + PAYLOAD_MAX] for i in range(0, len(body), PAYLOAD_MAX)]
-    raw = b"".join(sector(first + k, p, session, FLAG_FIRST if k == 0 else 0) for k, p in enumerate(parts))
+    raw = b"".join(sector(first + k, p, session, FLAG_FIRST if k == 0 else 0, card) for k, p in enumerate(parts))
     return raw, first + len(parts)
 
 

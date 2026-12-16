@@ -2,13 +2,13 @@
 PY := .venv/bin/python
 RUFF := .venv/bin/ruff
 
-.PHONY: check check-fast check-medianav lint test test-firmware test-js deploy deploy-rollback flash
+.PHONY: check check-fast check-medianav lint test test-reference test-firmware test-js deploy deploy-rollback flash
 
-check: lint test test-firmware test-js
+check: lint test test-reference test-firmware test-js
 
-# Short loop while coding: no coverage, stops at the first failure.
+# Short loop while coding: no coverage, no real trip, stops at the first failure.
 check-fast: lint
-	$(PY) -m pytest -q --no-cov -x
+	$(PY) -m pytest -q --no-cov -x -m "not reference"
 
 lint:
 	$(RUFF) check src tests bench firmware/tools
@@ -17,7 +17,11 @@ lint:
 	$(PY) -m mypy
 
 test:
-	$(PY) -m pytest -q
+	$(PY) -m pytest -q -m "not reference"
+
+# Real trips through the NAS code: without coverage, which makes them four times longer.
+test-reference:
+	$(PY) -m pytest -q --no-cov -m reference -rs tests/server/test_reference_trips.py
 
 # MediaNav programs, linker and virtual unit (medianav/): outside `check`, the QEMU boots alone take about 30 s.
 check-medianav:
