@@ -144,13 +144,26 @@ function remember(id, data) {
   if (S.cache.size > 6) S.cache.delete(S.cache.keys().next().value);
 }
 function sessionUrl(id) { return `/api/session/${encodeURIComponent(id)}/data`; }
+/* Numbers sent as the step from the one before, in whole units of 1/scale. */
+function fromSteps(steps, scale) {
+  let at = 0;
+  return steps.map((step) => (at += step) / scale);
+}
+async function fetchTrip(id) {
+  const data = await api(sessionUrl(id));
+  for (const series of Object.values(data.signals)) {
+    series.t = fromSteps(series.t, 1000);
+    series.v = fromSteps(series.v, 10 ** series.p);
+  }
+  return data;
+}
 /* The previous and next trips are loaded in the background: the ‹ › arrows respond without waiting. */
 function prefetchNeighbours() {
   const idle = window.requestIdleCallback || ((callback) => setTimeout(callback, 200));
   const { older, newer } = neighbours();
   for (const info of [older, newer]) {
     if (!info || info.incomplete || S.cache.has(info.id)) continue;
-    idle(() => api(sessionUrl(info.id)).then((data) => { if (!S.cache.has(info.id)) remember(info.id, data); }).catch(() => {}));
+    idle(() => fetchTrip(info.id).then((data) => { if (!S.cache.has(info.id)) remember(info.id, data); }).catch(() => {}));
   }
 }
 async function loadSession(id) {
@@ -159,7 +172,7 @@ async function loadSession(id) {
   if (cached) { remember(id, cached); return cached; }
   if (known) { $("pickerlabel").textContent = tripName(known); $("pickerfacts").textContent = tripFacts(known); }
   $("view").classList.add("waiting");
-  const data = await api(sessionUrl(id));
+  const data = await fetchTrip(id);
   if (!data.session.incomplete) remember(id, data);
   return data;
 }

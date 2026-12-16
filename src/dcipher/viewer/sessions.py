@@ -14,20 +14,23 @@ import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 from ..core.definitions import UNSEEN, Definitions
 from .analysis import AllTrips, Span, TripTotals
-from .measures import COMPUTED_LABELS, Series
+from .measures import COMPUTED_LABELS
 from .timeseries import TripSeries
 from .tripcache import TripCache
 from .tripdb import TRIP_MIN_KM, TripDatabase
 
 MAX_POINTS_PER_SIGNAL = 20000
+VALUE_DECIMALS = 4  # of the values sent
 
 
 MAX_CACHED_SERIES = 4  # trips kept in memory for the statistics of a span
+MAX_CACHED_SAMPLES = 2_500_000  # about 200 MB: the NAS has little memory to spare; the trip being read always stays
 
 
 ALL_TRIPS = "all-trips"  # cache entry of the merged All trips summary, next to the per-trip ones
@@ -45,17 +48,17 @@ class SessionStore:
     root: Path
     defs: Definitions | None = None
     _cache: dict[Path, tuple[tuple[float, int], dict[str, Any]]] = field(default_factory=dict)
-    _series: OrderedDict[tuple[str, str], Series] = field(default_factory=OrderedDict)
+    _series: OrderedDict[tuple[str, str], TripSeries] = field(default_factory=OrderedDict)
     _series_lock: threading.Lock = field(default_factory=threading.Lock)
     # Summary of each finished trip (All trips tab): a few KB, kept as long as this version exists.
     _totals: dict[tuple[str, str], TripTotals] = field(default_factory=dict)
     _totals_lock: threading.Lock = field(default_factory=threading.Lock)
-    _disk: TripCache = field(init=False)
+    disk: TripCache = field(init=False)
     _unseen: list[str] = field(init=False)  # signals of the definitions no trip had filled yet when they were written
     _seen_key: str = field(init=False)
 
     def __post_init__(self) -> None:
-        self._disk = TripCache(self.root)
+        self.disk = TripCache(self.root)
         # A description lists the `unseen` signals a trip fills: it depends on which signals are `unseen`.
         statuses = self.defs.statuses() if self.defs else {}
         self._unseen = sorted(name for name, status in statuses.items() if status == UNSEEN)
@@ -80,7 +83,7 @@ class SessionStore:
         if cached is not None and cached[0] == key:
             return cached[1]
         disk_key = f"{key[0]}-{key[1]}/{self._seen_key}"
-        stored: dict[str, Any] | None = self._disk.get(path.name, "info", disk_key)
+        stored: dict[str, Any] | None = self.disk.get(path.name, "info", disk_key)
         if stored is not None:  # never an incomplete trip: those are not stored
             self._cache[path] = (key, self._with_context(path, stored))
             return stored
@@ -89,7 +92,7 @@ class SessionStore:
             return None
         info["stamp"] = f"{key[0]}-{key[1]}"  # changes if the file changes: identifies this version of the trip
         if not info["incomplete"]:
-            self._disk.put(path.name, "info", disk_key, info)
+            self.disk.put(path.name, "info", disk_key, info)
         self._cache[path] = (key, self._with_context(path, info))
         return info
 
@@ -186,8 +189,8 @@ class SessionStore:
             entry["status"] = statuses.get(name, "")
         return catalog
 
-    def load_series(self, info: dict[str, Any]) -> Series:
-        """The measures of a trip, shared between requests: do not modify."""
+    def load_series(self, info: dict[str, Any]) -> TripSeries:
+        """The samples of a trip, shared between requests: do not modify."""
         key = (info["file"], info["stamp"])
         with self._series_lock:
             found = self._series.get(key)
@@ -197,24 +200,40 @@ class SessionStore:
         series = self._read_series(info)
         with self._series_lock:
             self._series[key] = series
-            while len(self._series) > MAX_CACHED_SERIES:
+            while len(self._series) > 1 and (
+                len(self._series) > MAX_CACHED_SERIES or sum(map(len, self._series.values())) > MAX_CACHED_SAMPLES
+            ):
                 self._series.popitem(last=False)
         return series
 
-    def _read_series(self, info: dict[str, Any]) -> Series:
+    def release_series(self) -> None:
+        """Frees the samples kept in memory."""
+        with self._series_lock:
+            self._series.clear()
+
+    def _read_series(self, info: dict[str, Any]) -> TripSeries:
         with TripDatabase(self.path_of(info)) as db:
-            return db.series()
+            changes = TripSeries.on_change_names(self.signal_catalog(db, {}))  # only the sources matter here
+            samples = self.disk.get_series(info["file"], info["stamp"])
+            return TripSeries(db.series() if samples is None else samples, changes)
 
     def session_data(self, info: dict[str, Any], limit: int = MAX_POINTS_PER_SIGNAL) -> dict[str, Any]:
-        """Series of a trip for the dashboard, at most `limit` points per signal."""
-        series = self.load_series(info)
+        """Series of a trip for the dashboard, at most `limit` points per signal. Each number is the step from the one
+        before, the first one from 0: `t` in milliseconds since `t0`, `v` in units of the `p`-th decimal."""
+        series = self.load_series(info).samples
         with TripDatabase(self.path_of(info)) as db:
             catalog = self.signal_catalog(db)
         t0 = info["t0"] or 0.0
         payload = {}
         for name, (ts, vs) in series.items():
             small_t, small_v = TripSeries.downsample(ts, vs, limit)
-            payload[name] = {"t": [round(t - t0, 3) for t in small_t], "v": [round(v, 4) for v in small_v]}
+            values = [round(v, VALUE_DECIMALS) for v in small_v]
+            digits = next(p for p in range(VALUE_DECIMALS + 1) if all(round(v, p) == v for v in values))
+            payload[name] = {
+                "t": steps([round((t - t0) * 1000) for t in small_t]),
+                "p": digits,
+                "v": steps([round(v * 10**digits) for v in values]),
+            }
         return {"session": info, "t0": t0, "signals": payload, "catalog": catalog}
 
     def range_of(self, info: dict[str, Any], query: dict[str, list[str]]) -> tuple[float, float]:
@@ -228,7 +247,7 @@ class SessionStore:
         """Indicators of a trip between `start` and `end`."""
         with TripDatabase(self.path_of(info)) as db:
             catalog = self.signal_catalog(db)
-        span = Span(TripSeries(self.load_series(info), TripSeries.on_change_names(catalog)), start, end)
+        span = Span(self.load_series(info), start, end)
         t0 = info["t0"] or 0.0
         table = span.table(catalog)
         for row in table:  # times of the extremes, like those of session_data: the page jumps to them
@@ -268,9 +287,13 @@ class SessionStore:
         ]
         return {"counts": counts, "signals": signals, "events": events}
 
+    def complete_sessions(self) -> list[dict[str, Any]]:
+        """The trips and tests that receive nothing more, newest first."""
+        return [info for info in self.list_sessions() if not info["incomplete"]]
+
     def finished_trips(self) -> tuple[dict[str, Any], ...]:
         """What the All trips tab adds up: the complete trips, not stationary tests."""
-        return tuple(s for s in self.list_sessions() if s["kind"] == "trip" and not s["incomplete"])
+        return tuple(info for info in self.complete_sessions() if info["kind"] == "trip")
 
     def trip_totals(self, info: dict[str, Any]) -> TripTotals:
         """The additive summary of a finished trip, computed once per file version."""
@@ -279,7 +302,7 @@ class SessionStore:
             found = self._totals.get(key)
         if found is not None:
             return found
-        stored = self._disk.get(info["file"], "totals", info["stamp"])
+        stored = self.disk.get(info["file"], "totals", info["stamp"])
         if stored is not None:
             found = TripTotals.from_json(stored)
             with self._totals_lock:
@@ -289,10 +312,8 @@ class SessionStore:
             series = self._series.get(key)  # already in memory if the trip was just opened
         if series is None:
             series = self._read_series(info)  # not load_series: scanning the trips would evict the ones being viewed
-        with TripDatabase(self.path_of(info)) as db:
-            changes = TripSeries.on_change_names(self.signal_catalog(db, {}))  # only the sources matter here
-        found = TripTotals.of(Span(TripSeries(series, changes), info["t0"] or 0.0, info["t1"] or 0.0))
-        self._disk.put(info["file"], "totals", info["stamp"], found.to_json())
+        found = TripTotals.of(Span(series, info["t0"] or 0.0, info["t1"] or 0.0))
+        self.disk.put(info["file"], "totals", info["stamp"], found.to_json())
         with self._totals_lock:
             self._totals[key] = found
         return found
@@ -302,38 +323,24 @@ class SessionStore:
         statuses = self.statuses()
         versions = [[info["file"], info["stamp"]] for info in infos]
         key = hashlib.sha256(json.dumps([versions, sorted(statuses.items())]).encode()).hexdigest()[:16]
-        stored = self._disk.get(ALL_TRIPS, "overall", key)
+        stored = self.disk.get(ALL_TRIPS, "overall", key)
         if stored is not None:
             return stored
         trips = AllTrips()
         for info in infos:
             trips.add(info, self.trip_totals(info))
         merged = trips.summary(statuses)
-        self._disk.put(ALL_TRIPS, "overall", key, merged)
+        self.disk.put(ALL_TRIPS, "overall", key, merged)
         wanted = {(info["file"], info["stamp"]) for info in infos}
         with self._totals_lock:
             for stale in [k for k in self._totals if k not in wanted]:  # trip recomputed or deleted
                 del self._totals[stale]
         return merged
 
-    def prepare(self) -> int:
-        """Computes and keeps on disk what a dashboard needs for every finished trip; drops entries of removed files.
 
-        Run by whoever can write the folder (the NAS reception service), so that the dashboard computes nothing.
-        Returns the number of finished trips.
-        """
-        trips = self.finished_trips()
-        failed = []
-        for info in trips:
-            try:
-                self.trip_totals(info)
-            except sqlite3.Error as exc:
-                failed.append(f"{info['file']} ({exc})")
-        self._disk.purge({ALL_TRIPS, *(path.name for path in self.root.glob("*.sqlite"))})
-        if failed:  # the others are kept; All trips waits for every trip to be readable
-            raise RuntimeError(f"unreadable trips: {', '.join(failed)}")
-        self.overall(trips)
-        return len(trips)
+def steps(numbers: list[int]) -> list[int]:
+    """Each number as the difference from the one before: small ones, which compress well."""
+    return [b - a for a, b in pairwise([0, *numbers])]
 
 
 def query_number(query: dict[str, list[str]], key: str, default: float) -> float:

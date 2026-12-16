@@ -20,9 +20,21 @@ Design choices that keep playback smooth and NAS responses fast.
 ## Server responses
 
 - **`ResponseCache`** (`viewer/webserver.py`): finished trips, 128 MB at most, key = file + version (`stamp`)
-  + current statuses, so never served after a `redecode --overwrite` nor after an `unseen` status is lifted. The last 4 trips keep their measurements in memory for range
+  + current statuses, so never served after a `redecode --overwrite` nor after an `unseen` status is lifted. Only the
+  compressed form is kept. The last 4 trips (2.5 million samples at most) keep their measurements in memory for range
   statistics. An incomplete trip is cached per version like the others: each received chunk gives it a new `stamp`.
 - **gzip and ETag** on everything (`no-cache`: always revalidated, never stale, including after a deployment).
+- **Answers ready before they are asked** (`viewer/answers.py`): the reception service computes the curves, statistics
+  and diagnostics of every complete trip and keeps them compressed in `<sessions>/.cache/` (`*.data.bin`,
+  `*.stats.bin`, `*.events.bin`). The dashboard only sends them: a trip of two hours opens like one of ten minutes.
+  The key covers the trip file, the code, the definitions and their statuses; when one changes, the dashboard computes
+  on demand until the service has written the new answers, the newest trips first.
+- **Samples of long trips** (`*.series.bin`, from 300,000 samples) kept as raw numbers: a selection is computed without
+  reading the database.
+- **Statistics grouped by value** (`HeldValues`): a signal takes far fewer values than it has samples.
+- **Curves as steps** (`SessionStore.session_data`, `fromSteps` in `trips.js`): whole numbers, each the difference from
+  the one before; less than half the size of the plain numbers once compressed.
+- **Loading ring** (`.loading`, `.main.waiting`): shown after a quarter of a second without an answer.
 - **Trip descriptions and All trips** kept on disk in `<sessions>/.cache/` (`viewer/tripcache.py`, `docs/all-trips.md`):
   a restarted dashboard reads small JSON files instead of querying every database (list of 47 trips: ~550 ms to compute,
   ~10 ms from disk; All trips: ~5 s, 2 ms). An incomplete trip is never stored there.
@@ -30,7 +42,8 @@ Design choices that keep playback smooth and NAS responses fast.
 
 ## Measuring
 
-The JavaScript has no automated tests. Headless Chrome driven over CDP (`--remote-debugging-port`): metrics from
+`tools/display_times.py` times every page in Chrome, Firefox and WebKit (the engine of Safari) on the screens the
+dashboard is made for. To look further: headless Chrome driven over CDP (`--remote-debugging-port`): metrics from
 `Performance.getMetrics`, a `devtools.timeline` trace, and `Emulation.setCPUThrottlingRate` to simulate a phone.
 `--disable-gpu` makes canvas painting heavier than on a real GPU. During a measurement, `Page.navigate` to the same
 page with only the `#` changed reloads nothing. Firefox: `layout.frame_rate` to simulate a fast display.

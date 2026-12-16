@@ -1,6 +1,8 @@
 """Per-trip cache on disk: a restarted dashboard computes nothing, and a stale entry is never used."""
 
+import dataclasses
 import errno
+import gzip
 import json
 import os
 import sqlite3
@@ -11,7 +13,8 @@ import pytest
 from dcipher.core.decoder import Sample
 from dcipher.core.definitions import load
 from dcipher.core.storage import SessionDb
-from dcipher.viewer import tripcache
+from dcipher.viewer import answers, tripcache
+from dcipher.viewer.answers import TripAnswers
 from dcipher.viewer.sessions import SessionStore
 from dcipher.viewer.tripcache import CACHE_DIR, TripCache
 from dcipher.viewer.tripdb import TripDatabase
@@ -131,8 +134,9 @@ def test_dossier_en_lecture_seule(racine, defs, lectures):
     racine.chmod(0o555)
     try:
         store, attendu = calcul(racine, defs)
-        assert not store._disk.writable and not (racine / CACHE_DIR).exists()
-        assert store.prepare() == 2  # nothing to purge in a folder it cannot write
+        assert not store.disk.writable and not (racine / CACHE_DIR).exists()
+        with pytest.raises(OSError, match=r"cannot store data of 20261108T100000Z\.sqlite"):
+            TripAnswers(store).prepare()
     finally:
         racine.chmod(0o755)
     assert SessionStore(racine, defs).overall(store.finished_trips()) == attendu
@@ -145,9 +149,10 @@ def test_echec_d_ecriture(tmp_path, monkeypatch, code, toujours):
     def plein(self, *args, **kwargs):
         raise OSError(code, os.strerror(code))
 
-    monkeypatch.setattr(Path, "write_text", plein)
+    monkeypatch.setattr(Path, "write_bytes", plein)
     cache.put("a.sqlite", "info", "k", {"x": 1})
     assert cache.writable is toujours and cache.get("a.sqlite", "info", "k") is None
+    assert not cache.put_bytes("a.sqlite", "data", "k", "", b"x") and not cache.has_bytes("a.sqlite", "data", "k")
     assert not [p for p in (tmp_path / CACHE_DIR).iterdir() if p.name.startswith(".")]
 
 
@@ -157,16 +162,58 @@ def test_prepare_remplit_et_purge(racine, defs, lectures):
     (dossier / "20261101T000000Z.sqlite.totals.json").parent.mkdir(exist_ok=True)
     (dossier / "20261101T000000Z.sqlite.totals.json").write_text("{}")  # trip file deleted since
     (dossier / ".20261107T100000Z.sqlite.info.json.1.2").write_text("")  # left by a crash
-    assert store.prepare() == 2
+    assert TripAnswers(store).prepare() == 2
     attendu = [
-        f"{jour}.sqlite.{genre}.json"
+        f"{jour}.sqlite.{genre}"
         for jour in ("20261107T100000Z", "20261108T100000Z")
-        for genre in ("info", "totals")
+        for genre in ("info.json", "totals.json", "data.bin", "stats.bin", "events.bin")
     ]
     assert sorted(p.name for p in dossier.iterdir()) == sorted([*attendu, "all-trips.overall.json"])
     lectures.clear()
     calcul(racine, defs)
     assert lectures == []
+
+
+def test_reponses_pretes_servies_sans_calcul(racine, defs, lectures):
+    store = SessionStore(racine, defs)
+    info = store.find("20261107T100000Z")
+    direct = {genre: TripAnswers(store).get(info, genre) for genre in ("data", "stats", "events")}
+    reponses = TripAnswers(store)
+    reponses.prepare()
+    lectures.clear()
+    reponses.prepare()  # nothing left to do
+    relu = SessionStore(racine, defs)
+    info = relu.find("20261107T100000Z")
+    for genre, attendue in direct.items():
+        prete = TripAnswers(relu).get(info, genre)
+        assert prete.body == b"" and prete.etag == attendue.etag
+        assert gzip.decompress(prete.gz) == attendue.body
+    assert lectures == []
+
+
+@pytest.mark.parametrize("change", ["statuses", "definitions", "trip"])
+def test_reponse_prete_perimee_recalculee(racine, defs, monkeypatch, change):
+    TripAnswers(SessionStore(racine, defs)).prepare()
+    if change == "statuses":
+        monkeypatch.setattr(SessionStore, "statuses", lambda self: {"rpm_can": "refuted"})
+    elif change == "definitions":
+        defs = dataclasses.replace(defs, sha256="other")
+    store = SessionStore(racine, defs)
+    info = store.find("20261107T100000Z")
+    if change == "trip":
+        info = {**info, "stamp": "1-1"}
+    assert TripAnswers(store).get(info, "stats").body != b""  # computed now
+
+
+def test_mesures_d_un_long_trajet_gardees_a_part(racine, defs, monkeypatch):
+    monkeypatch.setattr(answers, "SERIES_MIN_SAMPLES", 1)
+    store = SessionStore(racine, defs)
+    TripAnswers(store).prepare()
+    relu = SessionStore(racine, defs)
+    info = relu.find("20261107T100000Z")
+    monkeypatch.setattr(TripDatabase, "series", None)  # the database is not read
+    assert relu.load_series(info).samples == store.load_series(info).samples
+    assert relu.disk.get_series(info["file"], "1-1") is None
 
 
 def test_un_nouveau_trajet_ne_recalcule_que_lui(racine, defs, lectures):
@@ -233,7 +280,7 @@ def test_un_trajet_illisible_n_empeche_pas_les_autres(racine, defs, monkeypatch)
 
     monkeypatch.setattr(SessionStore, "_read_series", casse)
     with pytest.raises(RuntimeError, match=r"20261107T100000Z.sqlite \(disk I/O error\)"):
-        SessionStore(racine, defs).prepare()
+        TripAnswers(SessionStore(racine, defs)).prepare()
     dossier = racine / CACHE_DIR
     assert (dossier / "20261108T100000Z.sqlite.totals.json").exists()
     assert not (dossier / "20261107T100000Z.sqlite.totals.json").exists()

@@ -116,7 +116,8 @@ class Request:
 
 @dataclass
 class Response:
-    """A response. `gz`: compressed body sent instead when the client accepts gzip."""
+    """A response. `gz`: compressed body sent instead when the client accepts gzip; alone, `body` is read from it for
+    the others."""
 
     body: bytes = b""
     status: HTTPStatus = HTTPStatus.OK
@@ -236,6 +237,8 @@ def make_handler(
             if response.gz is not None and "gzip" in (request.headers.get("Accept-Encoding", "") if request else ""):
                 body, etag = response.gz, f"{etag}-gz"
                 headers["Content-Encoding"] = "gzip"
+            elif response.gz is not None and not body:
+                body = gzip.decompress(response.gz)
             if response.gz is not None:
                 headers["Vary"] = "Accept-Encoding"
             if etag:

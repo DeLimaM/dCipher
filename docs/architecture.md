@@ -186,7 +186,7 @@ flowchart TB
     LOGGER["<b>logger</b>: the only one to reach the bus<br/>commands, poller, recorder,<br/>transport, dids, sim"]
     SERVER["<b>server</b>: NAS<br/>commands, ingest"]
     BOARD["<b>board</b>: laptop<br/>commands, usb"]
-    VIEWER["<b>viewer</b>: laptop and NAS<br/>webserver, sessions, tripdb, tripcache, analysis,<br/>distributions, timeseries, fuelcounter, measures,<br/>livekeys, boardstatus, web/"]
+    VIEWER["<b>viewer</b>: laptop and NAS<br/>webserver, answers, sessions, tripdb, tripcache, analysis,<br/>distributions, timeseries, fuelcounter, measures,<br/>livekeys, boardstatus, web/"]
     CORE["<b>core</b>: bus-free base<br/>whitelist, definitions, formula, decoder, identification,<br/>isotp_passive, frames, storage, tripfile, tripstore, cli_support,<br/>pollplan, livetable, boardconfig, web, archive, tripcut, captures, tripbuild"]
     DEFS[("definitions.yaml")]
     FW["firmware/<br/>generated tables"]
@@ -390,7 +390,7 @@ One database per session, written in WAL mode. The `sample_signal_ts (signal, ts
 ├── 20261108T132228Z.redecode.sqlite     recomputed with newer definitions, preferred for display
 ├── 20261108T132228Z.bin                 trip received from the board, as is
 ├── 20261107T160217Z.dids.json           identifier inventory
-└── .cache/                              trip descriptions and All trips summaries, rebuilt if deleted (tripcache.py)
+└── .cache/                              trip descriptions, ready answers, All trips summaries, rebuilt if deleted (tripcache.py)
 
 /mnt/apps/dCipher/
 ├── src/                 the code that runs
@@ -436,7 +436,8 @@ How the files fit together:
 
 ```mermaid
 flowchart LR
-    WS["webserver.py"] --> SE["sessions.py<br/>SessionStore"]
+    WS["webserver.py"] --> AS["answers.py<br/>TripAnswers"]
+    AS --> SE["sessions.py<br/>SessionStore"]
     WS --> BS["boardstatus.py<br/>BoardReport"]
     SE --> TC["tripcache.py<br/>TripCache"]
     SE --> TD["tripdb.py<br/>TripDatabase"]
