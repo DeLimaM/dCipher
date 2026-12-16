@@ -39,6 +39,9 @@ derives trips and signals from it**.
 - Cutting runs on the reception service's cutting thread (`server/ingest.py`, `Cutting`), after the board's
   acknowledgement; `settle` goes through the same queue. At startup, captures the archive holds after the last one cut
   are cut too, dated without the board's time (`CaptureStore.resume`).
+- A failure that is not the capture's fault (full disk, memory) stops the cutting of that card: 5 min later
+  (`RETRY_SECONDS`), then at that interval, it starts again from the archive the same way (`TripStore.settle`). The board
+  keeps being acknowledged meanwhile: the archive has everything.
 - Nothing received for 150 s (`SETTLE_SECONDS`): the NAS closes the trip on its own (`settle`, for a board that loses
   power). If the same capture resumes less than 2 min after the last rpm (data time), it reopens the trip under the
   same identifier, rewrites it from its captures and republishes it whole (`_continue_settled`), including after a

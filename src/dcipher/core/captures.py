@@ -9,9 +9,11 @@ their size. No path to the bus.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import os
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -120,6 +122,7 @@ class CaptureStore:
         self._open: _OpenTrip | None = None
         self._settled: _Settled | None = None
         self._broken: set[str] = set()
+        self._taken: dict[str, int] = {}  # bytes of each capture already cut
         self._last_received = time.time()
         self.trips.mkdir(parents=True, exist_ok=True)
 
@@ -313,7 +316,7 @@ class CaptureStore:
         """
         for path in sorted(self.data_dir.glob("*.bin")):
             stem = path.stem
-            if stem <= latest or self._meta(stem) is not None:
+            if stem <= latest:
                 continue
             received = path.stat().st_mtime
             offset = 0
@@ -355,6 +358,7 @@ class CaptureStore:
         with self._data(stem).open("rb") as fh:
             while block := fh.read(READ_BLOCK):
                 self._ingest(block)
+                self._taken[stem] = self._taken.get(stem, 0) + len(block)
 
     def _replay(self, stem: str, trip: _OpenTrip, limit: int | None = None) -> None:
         """The records of a capture (its first `limit` bytes) rewritten into the open trip."""
@@ -376,11 +380,15 @@ class CaptureStore:
     ) -> None:
         """Chunk of a capture already written to `data_dir` by the archive, from `offset`: cut and decoded.
 
-        The archive has already acknowledged it: an unreadable capture is only left out of the cutting.
+        The archive has already acknowledged it: an unreadable capture is only left out of the cutting. What `resume`
+        already read in the archive's file is skipped.
         """
         now = time.time() if now is None else now
         with self._lock:
-            if stem in self._broken:
+            known = self._taken.get(stem, 0)
+            if known > offset:
+                offset, chunk = known, chunk[known - offset :]
+            if stem in self._broken or not chunk:
                 return
             try:
                 if self._meta(stem) is None:
@@ -391,10 +399,21 @@ class CaptureStore:
                 if stem == self._stem:
                     self._continue_settled(chunk, offset)
                     self._ingest(chunk)
+                    self._taken[stem] = offset + len(chunk)
             except TripFormatError as exc:
                 self._broken.add(stem)
                 print(f"ingest: capture {stem} left out of the cutting: {exc}", flush=True)
             self._last_received = now
+
+    def close(self) -> None:
+        """Lets go of the files of the open trip, as they are: another store takes over from the archive."""
+        with self._lock:
+            trip, self._open = self._open, None
+            if trip is not None and trip.raw is not None and trip.db is not None:
+                with contextlib.suppress(OSError):
+                    trip.raw.close()
+                with contextlib.suppress(OSError, sqlite3.Error):
+                    trip.db.suspend()
 
     def settle(self, now: float | None = None) -> None:
         """To call regularly: the board may have lost power without saying anything."""
