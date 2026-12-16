@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import threading
 from pathlib import Path
 
 from ..core.boardconfig import BoardConfigFile
@@ -12,7 +11,7 @@ from ..core.definitions import load
 from ..core.tripstore import TripStore
 from ..core.web import networks
 from ..viewer.sessions import SessionStore
-from .ingest import make_ingest_server, prepare_forever, token_access
+from .ingest import Preparing, make_ingest_server, token_access
 
 MIN_TOKEN_LENGTH = 32
 
@@ -34,17 +33,14 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     config = BoardConfigFile(args.board_config, board_token.encode())
     server = make_ingest_server(store, access, args.host, args.port, config)
     print(f"trip reception on http://{args.host}:{server.server_address[1]}/ → {args.root}", flush=True)
-    stop = threading.Event()
-    preparing = threading.Thread(
-        target=prepare_forever, args=(SessionStore(store.sessions, defs), stop), name="prepare", daemon=True
-    )
+    preparing = Preparing(SessionStore(store.sessions, defs))
     preparing.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        stop.set()
+        preparing.stop()
         server.server_close()
     return 0
 

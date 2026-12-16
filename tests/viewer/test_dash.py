@@ -19,37 +19,14 @@ from dcipher.core.decoder import Event, Sample
 from dcipher.core.definitions import load
 from dcipher.core.storage import SessionDb
 from dcipher.core.web import cacheable, networks
-from dcipher.viewer import measures, sessions, webserver
-from dcipher.viewer.analysis import compute_kpis, merge_totals, phase_runs, trip_totals
-from dcipher.viewer.distributions import (
-    band_counts,
-    band_list,
-    gg_cloud,
-    heat_cells,
-    heat_from_cells,
-    heatmap,
-    profile_from_bins,
-    speed_profile,
-)
+from dcipher.viewer import distributions, measures, sessions, tripdb, webserver
+from dcipher.viewer.analysis import AllTrips, Span, TripTotals
+from dcipher.viewer.distributions import Bands, EngineMap, GGCloud, SpeedProfile
+from dcipher.viewer.fuelcounter import CounterFlow, CounterRate
 from dcipher.viewer.measures import COUNTER_L100_SIGNAL, COUNTER_QTY_SIGNAL, RATE_SIGNAL
 from dcipher.viewer.sessions import SessionStore
-from dcipher.viewer.timeseries import (
-    HOLD_CAP_SECONDS,
-    CounterFlow,
-    CounterRate,
-    bins_quantile,
-    cap_for,
-    counter_series,
-    counter_total,
-    downsample,
-    hold_column,
-    measure_rows,
-    on_change_names,
-    shape_of,
-    value_bins,
-    weighted_pairs,
-    weighted_stats,
-)
+from dcipher.viewer.timeseries import HOLD_CAP_SECONDS, HeldValues, TripSeries, ValueBins
+from dcipher.viewer.tripdb import TripDatabase
 from dcipher.viewer.webserver import ResponseCache, make_server
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
@@ -138,7 +115,7 @@ def get_json(server, path):
 
 def test_stats_ponderees_par_le_temps():
     # 10 s at 0 then 30 s at 100: the plain mean would say 50.
-    stats = weighted_stats([0.0, 10.0], [0.0, 100.0], 0.0, 40.0)
+    stats = TripSeries.stats([0.0, 10.0], [0.0, 100.0], 0.0, 40.0)
     assert stats["mean"] == pytest.approx(75.0)
     assert (stats["min"], stats["max"], stats["median"], stats["count"]) == (0.0, 100.0, 100.0, 2)
     assert stats["stddev"] == pytest.approx(math.sqrt(0.25 * 75**2 + 0.75 * 25**2))
@@ -146,22 +123,22 @@ def test_stats_ponderees_par_le_temps():
 
 
 def test_stats_min_max_incluent_la_derniere_mesure():
-    stats = weighted_stats([0.0, 10.0], [5.0, 99.0], 0.0, 10.0)
+    stats = TripSeries.stats([0.0, 10.0], [5.0, 99.0], 0.0, 10.0)
     assert stats["max"] == 99.0 and stats["mean"] == 5.0
 
 
 def test_stats_portion_garde_la_valeur_en_cours_au_debut():
-    stats = weighted_stats([0.0, 100.0], [7.0, 9.0], 20.0, 30.0)
+    stats = TripSeries.stats([0.0, 100.0], [7.0, 9.0], 20.0, 30.0)
     assert stats["mean"] == 7.0 and stats["count"] == 0
 
 
 def test_stats_valeur_non_prolongee_au_dela_du_plafond():
-    stats = weighted_stats([0.0, 1000.0], [5.0, 9.0], 0.0, 1001.0)
+    stats = TripSeries.stats([0.0, 1000.0], [5.0, 9.0], 0.0, 1001.0)
     assert stats["covered_s"] == HOLD_CAP_SECONDS + 1
 
 
 def test_stats_signal_a_changement_prolonge():
-    stats = weighted_stats([0.0], [1.0], 0.0, 500.0, math.inf)
+    stats = TripSeries.stats([0.0], [1.0], 0.0, 500.0, math.inf)
     assert stats["covered_s"] == 500.0
 
 
@@ -170,13 +147,13 @@ def test_stats_signal_a_changement_prolonge():
     [([], [], 0.0, 1.0), ([0.0], [1.0], 5.0, 5.0), ([100.0], [1.0], 0.0, 50.0)],
 )
 def test_stats_sans_donnee(ts, vs, debut, fin):
-    assert weighted_stats(ts, vs, debut, fin) is None
+    assert TripSeries.stats(ts, vs, debut, fin) is None
 
 
 def test_reechantillonnage_garde_la_derniere_valeur_avec_plafond():
-    assert hold_column([1.0, 3.0], [10.0, 30.0], 0.0, 5) == [None, 10.0, 10.0, 30.0, 30.0]
-    assert hold_column([0.0], [1.0], 0.0, 3, step=20.0) == [1.0, 1.0, None]
-    assert hold_column([0.0], [1.0], 0.0, 3, step=20.0, cap=math.inf) == [1.0, 1.0, 1.0]
+    assert TripSeries.hold([1.0, 3.0], [10.0, 30.0], 0.0, 5) == [None, 10.0, 10.0, 30.0, 30.0]
+    assert TripSeries.hold([0.0], [1.0], 0.0, 3, step=20.0) == [1.0, 1.0, None]
+    assert TripSeries.hold([0.0], [1.0], 0.0, 3, step=20.0, cap=math.inf) == [1.0, 1.0, 1.0]
 
 
 def test_taux_du_compteur():
@@ -305,41 +282,45 @@ def test_quantite_injectee_du_calculateur_d_abord_puis_du_compteur():
 
 def test_series_calculees_d_un_trajet():
     rows = [(i * 0.1, "speed_can", 50.0) for i in range(31)] + [(i * 0.1, "fuel_counter", float(i)) for i in range(31)]
-    series = counter_series(sorted(rows))
+    series = CounterFlow.over(sorted(rows))
     assert set(series) == {RATE_SIGNAL, COUNTER_L100_SIGNAL}
     assert series[COUNTER_L100_SIGNAL][1][-1] == pytest.approx(2.88 * 100 / 50)
-    assert counter_series([(0.0, "rpm_can", 800.0)]) == {}
+    assert CounterFlow.over([(0.0, "rpm_can", 800.0)]) == {}
 
 
 def test_total_du_compteur_gere_le_modulo_et_la_remise_a_zero():
-    assert counter_total([250.0, 255.0, 3.0]) == 9.0
-    assert counter_total([100.0, 0.0, 2.0]) == 2.0
+    assert CounterRate.total([250.0, 255.0, 3.0]) == 9.0
+    assert CounterRate.total([100.0, 0.0, 2.0]) == 2.0
 
 
-def test_bandes():
-    resultat = band_list(band_counts([0.0, 500.0, 900.0, 900.0, None, 99999.0], (0, 800, 1200)), (0, 800, 1200))
+def test_bandes(monkeypatch):
+    monkeypatch.setitem(distributions.HISTOGRAMS, "rpm", ("Time by engine speed", (0, 800, 1200)))
+    regime = Bands("rpm")
+    resultat = regime.histogram(regime.count([0.0, 500.0, 900.0, 900.0, None, 99999.0]))["bands"]
     assert [b["seconds"] for b in resultat] == [2, 2]
     assert resultat[0]["share"] == 0.5 and resultat[0]["label"] == "0–800"
-    assert band_list(band_counts([95.0], (0, 50, 101)), (0, 50, 101))[1]["label"] == "50–100"
-    assert band_list(band_counts([], (0, 1)), (0, 1))[0]["share"] == 0
+    pedale = Bands("pedal")
+    assert pedale.histogram(pedale.count([95.0]))["bands"][-1]["label"] == "90–100"
+    assert pedale.histogram(pedale.count([]))["bands"][0]["share"] == 0
 
 
 def test_carte_de_chaleur():
-    carte = heatmap([1000.0, 1000.0, 100.0, None, 99999.0], [10.0, 10.0, 50.0, 1.0, 30.0], "Couple")
+    couple = EngineMap("torque")
+    carte = couple.of_trip([1000.0, 1000.0, 100.0, None, 99999.0], [10.0, 10.0, 50.0, 1.0, 30.0])
     assert carte["max"] == 2 and carte["y_min"] == 10.0
     assert carte["cells"][0][4] == 2 and carte["cells"][-1][-1] == 1
-    assert heatmap([100.0], [1.0], "x") is None
-    assert heatmap([1000.0], [5.0], "x")["max"] == 1  # a single value in y
+    assert couple.of_trip([100.0], [1.0]) is None
+    assert couple.of_trip([1000.0], [5.0])["max"] == 1  # a single value in y
 
 
 def test_reduction_garde_les_extremes():
     ts = [float(i) for i in range(1000)]
     vs = [0.0] * 1000
     vs[500] = 99.0
-    petit_t, petit_v = downsample(ts, vs, 50)
+    petit_t, petit_v = TripSeries.downsample(ts, vs, 50)
     assert len(petit_t) <= 60 and 99.0 in petit_v
     assert petit_t == sorted(petit_t)
-    assert downsample(ts[:5], vs[:5], 50) == (ts[:5], vs[:5])
+    assert TripSeries.downsample(ts[:5], vs[:5], 50) == (ts[:5], vs[:5])
 
 
 def series_of(rows):
@@ -353,7 +334,7 @@ def series_of(rows):
 
 def test_indicateurs_du_trajet():
     changes = frozenset({"eco_mode", "pedal_pct", "trip_km", "trip_fuel_l", "fuel_counter"})
-    k = compute_kpis(series_of(TRAJET), T0, T0 + 60, changes)
+    k = Span(TripSeries(series_of(TRAJET), changes), T0, T0 + 60).kpis()
     assert k["duration_s"] == 60 and k["moving_s"] == 50 and k["idle_s"] == 10
     assert k["distance_km"] == pytest.approx(0.5)
     assert k["avg_speed_moving"] == pytest.approx(36.0)
@@ -369,7 +350,7 @@ def test_indicateurs_du_trajet():
 def test_code_barre_du_trajet():
     """Stopped engine running, moving, injection cut (before moving), then the gaps without speed or rpm."""
     changes = frozenset({"eco_mode", "pedal_pct", "trip_km", "trip_fuel_l", "fuel_counter"})
-    assert phase_runs(series_of(TRAJET), T0, T0 + 60, changes) == [
+    assert Span(TripSeries(series_of(TRAJET), changes), T0, T0 + 60).phases() == [
         [0, 10, "idle"],
         [10, 30, "moving"],
         [40, 10, "cut"],
@@ -377,8 +358,8 @@ def test_code_barre_du_trajet():
     ]
     # Engine stopped, then no rpm: "off" while the last rpm is held (30 s), then "none"; an empty span gives no run.
     rows = [(float(t), "speed_can", 0.0) for t in range(20)] + [(float(t), "rpm_can", 0.0) for t in range(5)]
-    assert phase_runs(series_of(rows), T0, T0 + 40) == [[0, 35, "off"], [35, 5, "none"]]
-    assert phase_runs(series_of(rows), T0, T0) == []
+    assert Span(TripSeries(series_of(rows)), T0, T0 + 40).phases() == [[0, 35, "off"], [35, 5, "none"]]
+    assert Span(TripSeries(series_of(rows)), T0, T0).phases() == []
 
 
 def test_actions_du_conducteur():
@@ -392,29 +373,29 @@ def test_actions_du_conducteur():
         vitesse + regime + [(t, "clutch_full", v) for t, v in embrayage] + [(t, "reverse_gear", v) for t, v in marche]
     )
     changes = frozenset({"clutch_full", "reverse_gear"})
-    k = compute_kpis(series_of(rows), T0, T0 + 60, changes)
+    k = Span(TripSeries(series_of(rows), changes), T0, T0 + 60).kpis()
     assert k["stops"] == 2 and k["longest_idle_s"] == 20
     assert k["clutch_presses"] == 2 and k["clutch_s"] == 4 + 3 and k["reverse_count"] == 1
     # A selection starting while reverse is engaged: the press happened before, it is not counted.
-    assert compute_kpis(series_of(rows), T0 + 46, T0 + 60, changes)["reverse_count"] == 0
+    assert Span(TripSeries(series_of(rows), changes), T0 + 46, T0 + 60).kpis()["reverse_count"] == 0
     # Starting before the press, on a switch sent only when it moves: the state at the start is known.
-    assert compute_kpis(series_of(rows), T0 + 44, T0 + 60, changes)["reverse_count"] == 1
-    assert compute_kpis(series_of(rows), T0 + 30, T0 + 60, changes)["clutch_presses"] == 1
+    assert Span(TripSeries(series_of(rows), changes), T0 + 44, T0 + 60).kpis()["reverse_count"] == 1
+    assert Span(TripSeries(series_of(rows), changes), T0 + 30, T0 + 60).kpis()["clutch_presses"] == 1
 
 
 def test_actions_sans_contacteurs():
-    k = compute_kpis(series_of([(float(t), "speed_can", 30.0) for t in range(10)]), T0, T0 + 10)
+    k = Span(TripSeries(series_of([(float(t), "speed_can", 30.0) for t in range(10)])), T0, T0 + 10).kpis()
     assert k["clutch_presses"] is None and k["clutch_s"] is None and k["reverse_count"] is None
     assert k["stops"] == 0 and k["longest_idle_s"] == 0
     # Creeping in traffic: a 4 s dip below 1 km/h is no stop, a 5 s one is.
     for arret, attendu in ((range(2, 6), 0), (range(2, 7), 1)):
         rows = [(float(t), "speed_can", 0.0 if t in arret else 5.0) for t in range(10)]
-        assert compute_kpis(series_of(rows), T0, T0 + 10)["stops"] == attendu
+        assert Span(TripSeries(series_of(rows)), T0, T0 + 10).kpis()["stops"] == attendu
 
 
 def test_carburant_de_la_quantite_injectee_sans_le_compteur():
     sans_compteur = [r for r in TRAJET if r[1] != "fuel_counter"]
-    k = compute_kpis(series_of(sans_compteur), T0, T0 + 60, frozenset({"eco_mode", "pedal_pct"}))
+    k = Span(TripSeries(series_of(sans_compteur), frozenset({"eco_mode", "pedal_pct"})), T0, T0 + 60).kpis()
     assert k["fuel_source"] == "injection" and k["fuel_calc_l"] == pytest.approx(0.06)
     assert k["l100_calc"] == pytest.approx(12.0) and k["counter_counts"] is None
 
@@ -423,7 +404,7 @@ def test_carburant_du_compteur_si_la_quantite_n_est_pas_lue():
     rows = [(float(t), "speed_can", 36.0) for t in range(0, 101)] + [
         (float(t), "fuel_counter", t * 2.0) for t in range(0, 101)
     ]
-    k = compute_kpis(series_of(rows), T0, T0 + 100, frozenset({"fuel_counter"}))
+    k = Span(TripSeries(series_of(rows), frozenset({"fuel_counter"})), T0, T0 + 100).kpis()
     assert k["fuel_source"] == "counter" and k["fuel_calc_l"] == pytest.approx(200 * 0.080 / 1000)
     assert k["l100_calc"] == pytest.approx(100 * 0.016 / 1.0)
 
@@ -516,7 +497,7 @@ def test_la_conso_instantanee_et_le_debit_viennent_du_compteur_d_abord():
 
 
 def test_indicateurs_sans_donnees():
-    k = compute_kpis({}, T0, T0 + 10)
+    k = Span(TripSeries({}), T0, T0 + 10).kpis()
     assert k["avg_speed_moving"] is None and k["l100_calc"] is None and k["eco_share"] is None
     assert k["counter_counts"] is None and k["trip_km_delta"] is None and k["fuel_calc_l"] is None
 
@@ -524,47 +505,49 @@ def test_indicateurs_sans_donnees():
 def test_coupure_detectee_par_la_quantite_si_disponible():
     rows = [(float(t), "rpm_can", 1500.0) for t in range(10)] + [(float(t), "fuel_qty_mg", 0.0) for t in range(5)]
     rows += [(float(t), "fuel_qty_mg", 8.0) for t in range(5, 10)] + [(float(t), "load", 50.0) for t in range(10)]
-    assert compute_kpis(series_of(rows), T0, T0 + 10)["cut_s"] == 5
+    assert Span(TripSeries(series_of(rows)), T0, T0 + 10).kpis()["cut_s"] == 5
 
 
 def test_coupure_detectee_par_le_compteur_avant_la_quantite():
     """The fuel counter's rate first: still counter, cut-off, whatever the polled quantity of an older trip says."""
     rows = [(float(t), "rpm_can", 1500.0) for t in range(10)] + [(float(t), "fuel_qty_mg", 8.0) for t in range(10)]
     rows += [(float(t), "fuel_rate_cps", 0.0 if t < 3 else 5.0) for t in range(10)]
-    assert compute_kpis(series_of(rows), T0, T0 + 10)["cut_s"] == 3
-    phases = phase_runs(series_of(rows), T0, T0 + 10)
+    assert Span(TripSeries(series_of(rows)), T0, T0 + 10).kpis()["cut_s"] == 3
+    phases = Span(TripSeries(series_of(rows)), T0, T0 + 10).phases()
     assert phases[0] == [0, 3, "cut"]
 
 
 def test_paires_ponderees_par_le_temps():
-    paires, vues = weighted_pairs([0.0, 10.0, 50.0], [1.0, 2.0, 3.0], 5.0, 60.0, cap=30.0)
+    paires, vues = TripSeries.held([0.0, 10.0, 50.0], [1.0, 2.0, 3.0], 5.0, 60.0, cap=30.0)
     # 1 held from 5 to 10; 2 held 30 s at most; 3 from 50 to the end of the span.
     assert paires == [(1.0, 5.0), (2.0, 30.0), (3.0, 10.0)] and vues == [0, 1, 2]
-    assert weighted_pairs([0.0], [1.0], 5.0, 5.0) == ([], [0])
+    assert TripSeries.held([0.0], [1.0], 5.0, 5.0) == ([], [0])
 
 
 def test_centiles_par_cases_additionnables():
-    cases = value_bins([(10.0, 10.0), (20.0, 30.0), (21.0, 10.0)], 1.0)
-    assert cases == {10: 10.0, 20: 30.0, 21: 10.0}
-    assert value_bins([(0.3, 1.0)], 0.1) == {3: 1.0}  # no cell lost to rounding
-    assert bins_quantile(cases, 1.0, 0.1, 10.0, 21.0) == 10.5
-    assert bins_quantile(cases, 1.0, 0.5, 10.0, 21.0) == 20.5
-    assert bins_quantile(cases, 1.0, 0.95, 10.0, 21.0) == 21.0  # middle of the cell bounded by the true maximum
-    assert bins_quantile(cases, 1.0, 0.0, 10.2, 21.0) == 10.5
-    assert bins_quantile({}, 1.0, 0.5, 0.0, 1.0) is None
-    assert bins_quantile({1: 1.0}, 1.0, 1.5, 0.0, 9.0) == 9.0  # beyond the total: the maximum
+    cases = ValueBins.of([(10.0, 10.0), (20.0, 30.0), (21.0, 10.0)], 1.0)
+    assert cases.cells == {10: 10.0, 20: 30.0, 21: 10.0}
+    assert ValueBins.of([(0.3, 1.0)], 0.1).cells == {3: 1.0}  # no cell lost to rounding
+    assert cases.quantile(0.1, 10.0, 21.0) == 10.5
+    assert cases.quantile(0.5, 10.0, 21.0) == 20.5
+    assert cases.quantile(0.95, 10.0, 21.0) == 21.0  # middle of the cell bounded by the true maximum
+    assert cases.quantile(0.0, 10.2, 21.0) == 10.5
+    assert ValueBins(1.0).quantile(0.5, 0.0, 1.0) is None
+    assert ValueBins(1.0, {1: 1.0}).quantile(1.5, 0.0, 9.0) == 9.0  # beyond the total: the maximum
+    cases.add(ValueBins(1.0, {20: 5.0, 30: 1.0}))
+    assert cases.cells == {10: 10.0, 20: 35.0, 21: 10.0, 30: 1.0}
 
 
 def test_stats_ponderees_situent_les_extremes():
-    stats = weighted_stats([0.0, 10.0, 20.0], [5.0, 1.0, 9.0], 0.0, 30.0)
+    stats = TripSeries.stats([0.0, 10.0, 20.0], [5.0, 1.0, 9.0], 0.0, 30.0)
     assert (stats["min_ts"], stats["max_ts"]) == (10.0, 20.0)
 
 
 def test_signaux_a_changement():
     catalog = {"a": {"source": "can:5DE:H & 3"}, "b": {"source": "01:0C"}, "c": {}}
-    noms = on_change_names(catalog)
+    noms = TripSeries.on_change_names(catalog)
     assert noms == {"a"}
-    assert cap_for("a", noms) == math.inf and cap_for("b", noms) == HOLD_CAP_SECONDS
+    assert TripSeries({}, noms).cap("a") == math.inf and TripSeries({}, noms).cap("b") == HOLD_CAP_SECONDS
 
 
 # ------------------------------------------------------- over all trips ----
@@ -582,17 +565,31 @@ CHANGES_A = frozenset({"eco_mode", "pedal_pct", "trip_km", "trip_fuel_l", "fuel_
 CHANGES_B = frozenset({"rpm_can", "speed_can", "torque_can", "fuel_counter", "eco_mode"})
 
 
+def cumul(trajets, statuts=()):
+    """The All trips page over these trips."""
+    tout = AllTrips()
+    for info, trajet in trajets:
+        tout.add(info, trajet)
+    return tout.summary(dict(statuts))
+
+
 def deux_trajets():
     b = {name: ([t + 1000 for t in ts], vs) for name, (ts, vs) in series_of(DIFFUSE).items()}
     return [
         # A without its 66A counter: its fuel comes from the injected quantity.
-        ({"id": "A", "t0": T0, "started": "a"}, trip_totals(series_of(SANS_COMPTEUR), CHANGES_A, T0, T0 + 60)),
-        ({"id": "B", "t0": T0 + 1000, "started": "b"}, trip_totals(b, CHANGES_B, T0 + 1000, T0 + 1120)),
+        (
+            {"id": "A", "t0": T0, "started": "a"},
+            TripTotals.of(Span(TripSeries(series_of(SANS_COMPTEUR), CHANGES_A), T0, T0 + 60)),
+        ),
+        (
+            {"id": "B", "t0": T0 + 1000, "started": "b"},
+            TripTotals.of(Span(TripSeries(b, CHANGES_B), T0 + 1000, T0 + 1120)),
+        ),
     ]
 
 
 def test_cumul_des_indicateurs_de_deux_trajets():
-    tout = merge_totals(deux_trajets(), {})
+    tout = cumul(deux_trajets())
     k = tout["totals"]
     assert k["trips"] == 2 and k["duration_s"] == 180 and k["moving_s"] == 170 and k["idle_s"] == 10
     assert k["distance_km"] == pytest.approx(0.5 + 2.4)
@@ -606,7 +603,7 @@ def test_cumul_des_indicateurs_de_deux_trajets():
 
 
 def test_cumul_des_bandes_et_de_la_carte():
-    tout = merge_totals(deux_trajets(), {})
+    tout = cumul(deux_trajets())
     vitesse = tout["histograms"]["speed"]
     assert sum(b["seconds"] for b in vitesse["bands"]) == 180 and vitesse["trips"] == 2
     assert {b["label"]: b["seconds"] for b in vitesse["bands"]}["70–90"] == 120
@@ -619,15 +616,15 @@ def test_cumul_des_bandes_et_de_la_carte():
 
 def test_cumul_des_mesures_pondere_et_situe_les_extremes():
     trajets = deux_trajets()
-    tout = merge_totals(trajets, {"torque_can": "unverified"})
+    tout = cumul(trajets, {"torque_can": "unverified"})
     lignes = {r["id"]: r for r in tout["table"]}
     regime = lignes["rpm"]
-    a = weighted_stats(*series_of(TRAJET)["rpm_can"], T0, T0 + 60)
+    a = TripSeries.stats(*series_of(TRAJET)["rpm_can"], T0, T0 + 60)
     assert regime["mean"] == pytest.approx((a["mean"] * a["covered_s"] + 2000 * 120) / (a["covered_s"] + 120))
     assert regime["covered_s"] == pytest.approx(a["covered_s"] + 120)
     assert (regime["min"], regime["min_trip"], regime["min_t"]) == (800.0, "A", 0.0)
     assert (regime["max"], regime["max_trip"], regime["max_t"]) == (2000.0, "B", 0.0)
-    couple = merge_totals([({"id": "C", "t0": T0 - 0.00049, "started": "c"}, trajets[0][1])], {})["table"]
+    couple = cumul([({"id": "C", "t0": T0 - 0.00049, "started": "c"}, trajets[0][1])])["table"]
     assert {r["id"]: r for r in couple}["rpm"]["max_t"] == 60.0  # to the thousandth, like the times sent to the page
     assert regime["trips"] == 2 and regime["stddev"] > a["stddev"]
     assert lignes["torque"]["status"] == "unverified" and lignes["rpm"]["status"] == ""
@@ -637,22 +634,23 @@ def test_cumul_des_mesures_pondere_et_situe_les_extremes():
 
 
 def test_cumul_sans_trajet():
-    tout = merge_totals([], {})
+    tout = cumul([])
     assert tout["totals"]["trips"] == 0 and tout["trips"] == [] and tout["table"] == []
     assert tout["heatmap"] is None and tout["totals"]["l100"] is None and tout["totals"]["fuel_l"] is None
     assert tout["totals"]["avg_speed_moving"] is None and tout["totals"]["eco_share"] is None
 
 
 def test_cases_fines_de_la_carte_regroupees_sans_chevauchement():
-    cases = heat_cells([1000.0, 1000.0, 2100.0, 100.0, None, 99999.0], [12.0, 13.0, -7.0, 50.0, 1.0, 0.0], 5.0)
+    couple = EngineMap("torque")  # fine rows of 5 Nm
+    cases = couple.fine_cells([1000.0, 1000.0, 2100.0, 100.0, None, 99999.0], [12.0, 13.0, -7.0, 50.0, 1.0, 0.0])
     assert cases == {(4, 2): 2, (8, -2): 1, (19, 0): 1}  # below 300 rpm or without a value: nothing
-    carte = heat_from_cells(cases, 5.0, "Torque (Nm)")
+    carte = couple.of_cells(cases)
     assert (carte["y_min"], carte["y_step"], len(carte["cells"]), carte["max"]) == (-10.0, 5.0, 5, 2)
     assert carte["cells"][4][4] == 2 and carte["cells"][0][8] == 1
-    large = heat_from_cells({(0, -9): 3, (1, 40): 4}, 5.0, "x")  # 50 fine cells: grouped by 4
+    large = couple.of_cells({(0, -9): 3, (1, 40): 4})  # 50 fine cells: grouped by 4
     assert len(large["cells"]) == 13 and large["y_step"] == 20.0 and large["y_min"] == -45.0
     assert sum(map(sum, large["cells"])) == 7
-    assert heat_from_cells({}, 5.0, "x") is None
+    assert couple.of_cells({}) is None
 
 
 SUIE = [(0.0, "soot_g", 5.0), (60.0, "soot_g", 5.5)]
@@ -727,7 +725,7 @@ def test_champ_vu_changer_dans_une_session_perd_son_statut_partout(tmp_path, def
 
 
 def test_signal_sans_valeurs_valides_connues_compte_toute_valeur(tmp_path, defs, monkeypatch):
-    monkeypatch.setattr(sessions, "VALID_RAW", {})
+    monkeypatch.setattr(tripdb, "VALID_RAW", {})
     session(tmp_path / "20261107T100000Z.sqlite", defs, [(0.0, "hood", 0.0), (1.0, "hood", 3.0)])
     assert SessionStore(tmp_path, defs).find("20261107T100000Z")["seen"] == ["hood"]
 
@@ -830,9 +828,9 @@ def test_accelerations_et_frein_presentes():
     # Assumed scale: the raw value divided by two, capped at 100 %.
     assert frein["type"] == "pedal" and frein["unit"] == "%" and frein["cap"] == 100
     assert frein["sources"] == [{"s": "brake_pressure", "k": 0.5}] and "assumed" in frein["title"]
-    assert measures.scaled(frein, frein["sources"][0], 80.0) == 40.0
-    assert measures.scaled(frein, frein["sources"][0], 254.0) == 100
-    assert measures.scaled(measures.MEASURE_BY_ID["rpm"], {"s": "rpm"}, 900.0) == 900.0
+    assert TripSeries.scaled(frein, frein["sources"][0], 80.0) == 40.0
+    assert TripSeries.scaled(frein, frein["sources"][0], 254.0) == 100
+    assert TripSeries.scaled(measures.MEASURE_BY_ID["rpm"], {"s": "rpm"}, 900.0) == 900.0
     assert {"brake_switch", "yaw_rate"} <= {src["s"] for m in measures.MEASURES for src in m["sources"]}
 
 
@@ -840,25 +838,25 @@ def test_embrayage_lu_sur_le_contacteur_de_fond_de_course():
     embrayage = measures.MEASURE_BY_ID["clutch"]
     source = embrayage["sources"][0]
     assert source["s"] == "clutch_full" and "floor switch" in embrayage["title"] and embrayage["group"] == "Pedals"
-    assert measures.scaled(embrayage, source, 1.0) == 0.0 and measures.scaled(embrayage, source, 2.0) == 100.0
+    assert TripSeries.scaled(embrayage, source, 1.0) == 0.0 and TripSeries.scaled(embrayage, source, 2.0) == 100.0
     # 3 = invalid on a Renault switch: the sample is skipped, as if not received.
     series = {"clutch_full": ([T0, T0 + 4, T0 + 5, T0 + 10], [1.0, 3.0, 2.0, 1.0])}
-    assert measures.source_series(source, series) == ([T0, T0 + 5, T0 + 10], [1.0, 2.0, 1.0])
-    ligne = {r["id"]: r for r in measure_rows(series, {}, frozenset({"clutch_full"}), T0, T0 + 20)}["clutch"]
+    assert TripSeries(series).of_source(source) == ([T0, T0 + 5, T0 + 10], [1.0, 2.0, 1.0])
+    ligne = {r["id"]: r for r in TripSeries(series, frozenset({"clutch_full"})).measure_rows({}, T0, T0 + 20)}["clutch"]
     assert ligne["min"] == 0.0 and ligne["max"] == 100.0 and ligne["mean"] == pytest.approx(25.0)
     assert ligne["stddev"] == pytest.approx(43.30, abs=0.01)
-    assert measures.source_of(embrayage, {"clutch_full": ([T0], [3.0])}) is None
+    assert TripSeries({"clutch_full": ([T0], [3.0])}).source_of(embrayage) is None
     # Without invalid value, the series is the same object: nothing is copied.
     propre = {"clutch_full": ([T0], [2.0])}
-    assert measures.source_series(source, propre) is propre["clutch_full"]
+    assert TripSeries(propre).of_source(source) is propre["clutch_full"]
 
 
 def test_charge_calculee_avant_celle_du_calculateur():
     """Computed from the bus first; the PID for trips without those frames."""
     charge = measures.MEASURE_BY_ID["load"]
     lue, calculee = ([T0], [30.0]), ([T0], [31.0])
-    assert measures.source_of(charge, {"load": lue, "load_can": calculee}) == {"s": "load_can"}
-    assert measures.source_of(charge, {"load": lue}) == {"s": "load"}
+    assert TripSeries({"load": lue, "load_can": calculee}).source_of(charge) == {"s": "load_can"}
+    assert TripSeries({"load": lue}).source_of(charge) == {"s": "load"}
 
 
 def test_eau_sans_l_octet_a_0xff_de_la_trame_5da():
@@ -866,8 +864,10 @@ def test_eau_sans_l_octet_a_0xff_de_la_trame_5da():
     eau = measures.MEASURE_BY_ID["coolant"]
     source = eau["sources"][0]  # the broadcast frame first: refreshed more often than the PID
     series = {"coolant_can": ([T0, T0 + 1, T0 + 5, T0 + 6], [215.0, 50.0, 215.0, 51.0])}
-    assert measures.source_series(source, series) == ([T0 + 1, T0 + 6], [50.0, 51.0])
-    ligne = {r["id"]: r for r in measure_rows(series, {}, frozenset({"coolant_can"}), T0, T0 + 10)}["coolant"]
+    assert TripSeries(series).of_source(source) == ([T0 + 1, T0 + 6], [50.0, 51.0])
+    ligne = {r["id"]: r for r in TripSeries(series, frozenset({"coolant_can"})).measure_rows({}, T0, T0 + 10)}[
+        "coolant"
+    ]
     assert ligne["max"] == 51.0 and ligne["min"] == 50.0
 
 
@@ -902,14 +902,14 @@ def test_doublons_en_repli_et_signaux_ranges_par_groupe():
 
 def test_les_etats_restent_hors_des_statistiques():
     series = {"reverse_gear": ([T0], [2.0]), "steering_angle": ([T0, T0 + 5], [-10.0, 30.0])}
-    lignes = {r["id"]: r for r in measure_rows(series, {}, frozenset(), T0, T0 + 10)}
+    lignes = {r["id"]: r for r in TripSeries(series, frozenset()).measure_rows({}, T0, T0 + 10)}
     assert "reverse" not in lignes and lignes["steering_angle"]["max"] == 30.0
 
 
 def test_frein_plafonne_dans_les_statistiques():
     # 5 s at 30 %, then 15 s above the ceiling: median and mean capped too.
     series = {"brake_pressure": ([T0, T0 + 5], [60.0, 250.0])}
-    lignes = {r["id"]: r for r in measure_rows(series, {}, frozenset(), T0, T0 + 20)}
+    lignes = {r["id"]: r for r in TripSeries(series, frozenset()).measure_rows({}, T0, T0 + 20)}
     assert lignes["brake"]["min"] == 30.0 and lignes["brake"]["max"] == 100
     assert lignes["brake"]["median"] == 100 and lignes["brake"]["mean"] == 100
 
@@ -925,12 +925,12 @@ def test_debit_du_compteur_converti_en_litres_par_heure():
 
 def test_une_mesure_prend_sa_premiere_source_presente():
     mesure = measures.MEASURE_BY_ID["boost"]
-    assert measures.source_of(mesure, {"boost_kpa": ([1.0], [50.0])})["s"] == "boost_kpa"
+    assert TripSeries({"boost_kpa": ([1.0], [50.0])}).source_of(mesure)["s"] == "boost_kpa"
     assert (
-        measures.source_of(mesure, {"boost_kpa": ([1.0], [50.0]), "boost_rel_bar": ([1.0], [0.5])})["s"]
+        TripSeries({"boost_kpa": ([1.0], [50.0]), "boost_rel_bar": ([1.0], [0.5])}).source_of(mesure)["s"]
         == "boost_rel_bar"
     )
-    assert measures.source_of(mesure, {"boost_rel_bar": ([], [])}) is None
+    assert TripSeries({"boost_rel_bar": ([], [])}).source_of(mesure) is None
 
 
 def test_la_pression_d_admission_affichee_est_relative(defs):
@@ -1035,8 +1035,8 @@ def test_cache_de_description_pour_session_finie(store):
 
 
 def test_ouverture_en_lecture_seule(racine):
-    with sessions.open_readonly(racine / "20261107T090000Z.sqlite") as db, pytest.raises(sqlite3.OperationalError):
-        db.execute("DELETE FROM sample")
+    with TripDatabase(racine / "20261107T090000Z.sqlite") as db, pytest.raises(sqlite3.OperationalError):
+        db._db.execute("DELETE FROM sample")
 
 
 def test_journal_brut_indique(racine, defs):
@@ -1427,7 +1427,7 @@ def test_trajet_incomplet_relu_quand_il_change(tmp_path, defs, monkeypatch):
 
 
 def test_centiles_du_cumul():
-    lignes = {r["id"]: r for r in merge_totals(deux_trajets(), {})["table"]}
+    lignes = {r["id"]: r for r in cumul(deux_trajets())["table"]}
     regime = lignes["rpm"]
     # A: 800 to 1,390 rpm, one second each; B: 2,000 rpm for 120 s. 25 rpm cells.
     assert regime["median"] == 2000.0 and regime["p95"] == 2000.0
@@ -1727,25 +1727,25 @@ def test_pas_de_chronogramme_des_etats_sur_la_page_measures():
 
 def test_forme_d_une_plage():
     """Time per slice between the min and the max; a constant measure fills the first slice."""
-    assert shape_of([(0.0, 2.0), (5.0, 1.0), (10.0, 3.0)], 0.0, 10.0, slices=4) == [2.0, 0.0, 1.0, 3.0]
-    assert shape_of([(7.0, 1.5)], 7.0, 7.0, slices=3) == [1.5, 0.0, 0.0]
+    assert HeldValues([(0.0, 2.0), (5.0, 1.0), (10.0, 3.0)]).shape(0.0, 10.0, slices=4) == [2.0, 0.0, 1.0, 3.0]
+    assert HeldValues([(7.0, 1.5)]).shape(7.0, 7.0, slices=3) == [1.5, 0.0, 0.0]
 
 
 def test_histogramme_continu_de_vitesse():
     """Seconds per 5 km/h from 0; over all trips, the 1 km/h cells regrouped; negative cells left aside."""
-    assert speed_profile([0.0, 0.5, None, 4.9, 5.0, 12.0]) == [3.0, 1.0, 1.0]
-    assert speed_profile([None]) == []
-    assert profile_from_bins({0: 10.0, 4: 2.0, 7: 1.5, 12: 4.0, -1: 9.0}, 1.0) == [12.0, 1.5, 4.0]
+    assert SpeedProfile.of_trip([0.0, 0.5, None, 4.9, 5.0, 12.0]) == [3.0, 1.0, 1.0]
+    assert SpeedProfile.of_trip([None]) == []
+    assert SpeedProfile.of_bins(ValueBins(1.0, {0: 10.0, 4: 2.0, 7: 1.5, 12: 4.0, -1: 9.0})) == [12.0, 1.5, 4.0]
 
 
 def test_nuage_g_g():
     """Cells of 0.02 g counted in seconds, and the radius holding 95 % of the time."""
     lat = [0.0] * 19 + [0.3, None]
     long = [0.0] * 19 + [-0.4, 0.1]
-    gg = gg_cloud(lat, long)
+    gg = GGCloud.of(lat, long)
     assert gg["step"] == 0.02 and gg["cells"] == [[0, 0, 19], [15, -20, 1]]
     assert gg["p95"] == pytest.approx(0.5)
-    assert gg_cloud([None], [0.1]) is None
+    assert GGCloud.of([None], [0.1]) is None
 
 
 def test_trames_diffusees_avant_le_pid_et_mesures_continues_lissees():

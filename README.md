@@ -49,7 +49,7 @@ Details: [`docs/architecture.md`](docs/architecture.md) for how it fits together
 |----------------------|---------------------------------------------------------------------------------------------------------------|--------------------|
 | `src/dcipher/core`   | signals, decoding, storage, trip format and trip folder                                                       | nothing            |
 | `src/dcipher/logger` | polling and recording on the bus, simulator. **Only module that reaches the bus**                             | `core`             |
-| `src/dcipher/viewer` | dashboard: computations (`analysis`, `distributions`, `timeseries`), API, UI (`web/`); laptop and NAS         | `core`             |
+| `src/dcipher/viewer` | dashboard: computations (`analysis`, `distributions`, `timeseries`, `fuelcounter`), trip files (`tripdb`), API, UI (`web/`); laptop and NAS         | `core`             |
 | `src/dcipher/server` | NAS only: trip reception (`ingest`)                                                                           | `core`, `viewer`   |
 | `src/dcipher/board`  | laptop: board status over USB                                                                                 | `core`             |
 | `src/dcipher/cli.py` | the `dcipher` command: wires the modules together                                                             | all                |
@@ -75,7 +75,7 @@ CAN, ISO-TP, OBD-II, UDS on the bus; slcan, USB service commands and HTTP betwee
 | A dashboard measurement (title, unit, group, sources) | `MEASURES` in `src/dcipher/viewer/measures.py` | its type needs a colour in `style.css` and `TYPES` (`plot.js`) |
 | A trip page | `PAGE_VIEWS` in `viewer/web/view.js`, its renderer (`dash.js`, `stats.js`, `diagnostics.js`), button in `index.html` | a new script goes into `SCRIPTS` (`viewer/webserver.py`) and `index.html` |
 | Canvas drawing | `viewer/web/plot.js` (tracks), `cluster.js` (dials, add-on gauges), `gauges.js` (g ball, overview, engine map) | |
-| Trip indicators, All trips totals | `compute_kpis`, `trip_totals`, `merge_totals` in `viewer/analysis.py`; bands and engine map in `viewer/distributions.py` | `docs/all-trips.md` |
+| Trip indicators, All trips totals | `Span`, `TripTotals`, `AllTrips` in `viewer/analysis.py`; bands and engine map in `viewer/distributions.py` | `docs/all-trips.md` |
 | An HTTP route | route table of `viewer/webserver.py` (dashboard) or `server/ingest.py` (NAS); shared layer `core/web.py` | routes used by the firmware are pinned by `tests/server/test_board_contract.py` |
 | Splitting into trips, dating | `core/tripcut.py`; `core/tripstore.py`, `core/tripbuild.py` | `docs/reception.md` |
 | Board settings without a flash (networks, hotspot, polling off) | the NAS's `--board-config` file (`core/boardconfig.py`) | `firmware/standalone.md` |

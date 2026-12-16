@@ -28,7 +28,7 @@ from simrun import (
 
 from dcipher.core.definitions import load
 from dcipher.core.livetable import LiveReference
-from dcipher.viewer.livekeys import DASHBOARD_FLOW, dashboard_outputs, dashboard_table
+from dcipher.viewer.livekeys import DASHBOARD_FLOW, DashboardTable
 
 READ = struct.Struct("<Q")
 RECORD_SIZE = 1024
@@ -47,7 +47,7 @@ def module(name: str, path: Path) -> ModuleType:
 
 def dashboard_trip(defs, seed: int, count: int) -> list[BusFrame]:
     """Frames of the dashboard's signals (tests/core/test_livetable.py), from BOOT_MS of the board's uptime."""
-    needed = {s["name"] for s in dashboard_table(defs)["signals"]}
+    needed = {s["name"] for s in DashboardTable(defs).table()["signals"]}
     raw = module("livetable_tests", ROOT / "tests" / "core" / "test_livetable.py").random_frames(
         defs, needed, seed=seed, count=count
     )
@@ -71,7 +71,7 @@ def head_unit_reads(path: Path) -> list[tuple[int, int, dict[str, str]]]:
 
 def nas_values(defs, frames: list[BusFrame]) -> list[tuple[int, dict[str, str]]]:
     """What the NAS's decoder shows after each frame (a packet to the key may end within a millisecond)."""
-    ref = LiveReference(defs, dashboard_outputs(defs), DASHBOARD_FLOW)
+    ref = LiveReference(defs, DashboardTable(defs).outputs(), DASHBOARD_FLOW)
     states: list[tuple[int, dict[str, str]]] = []
     for f in frames:
         ref.frame(f.t_ms / 1000, f.can_id, f.data)

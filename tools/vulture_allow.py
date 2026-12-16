@@ -31,5 +31,3 @@ measures.FORMS
 # The board's live decoding in Python: the tests check the C core against it.
 livetable.LiveReference
 _.shown
-# Passive ISO-TP reassembly errors: counted, read by the tests only.
-_.errors

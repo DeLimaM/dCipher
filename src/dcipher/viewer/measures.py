@@ -566,27 +566,5 @@ DIAGNOSTIC_ONLY = frozenset(
 )
 
 
+# Samples of a trip by signal: times and raw values.
 Series = dict[str, tuple[list[float], list[float]]]
-
-
-def source_series(source: dict[str, Any], series: Series) -> tuple[list[float], list[float]]:
-    """Samples of a source, without the raw values outside `valid` or in `skip`."""
-    entry = series.get(source["s"], ([], []))
-    ts, vs = entry
-    valid, skip = source.get("valid"), source.get("skip", ())
-    if all((valid is None or v in valid) and v not in skip for v in vs):
-        return entry
-    kept = [(t, v) for t, v in zip(ts, vs, strict=True) if (valid is None or v in valid) and v not in skip]
-    return [t for t, _ in kept], [v for _, v in kept]
-
-
-def source_of(measure: dict[str, Any], series: Series) -> dict[str, Any] | None:
-    """The source giving this measure's value in this session: the first one present."""
-    return next((src for src in measure["sources"] if source_series(src, series)[0]), None)
-
-
-def scaled(measure: dict[str, Any], source: dict[str, Any], value: float) -> float:
-    """Raw value of the source brought to the measure's unit: factor, offset, then optional ceiling."""
-    value = value * source.get("k", 1.0) + source.get("b", 0.0)
-    cap = measure.get("cap")
-    return min(value, cap) if cap is not None else value

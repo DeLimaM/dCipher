@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_right
+from collections.abc import Iterator
 from typing import Any
 
-from .measures import MEASURE_BY_ID, source_of
+from .measures import MEASURE_BY_ID
+from .timeseries import TripSeries, ValueBins
 
 ENGINE_RUNNING_RPM = 300.0
 
@@ -54,146 +56,149 @@ HISTOGRAMS = {
 }
 
 
-def _edge(value: float) -> str:
-    return f"{value:g}"
+Column = list[float | None]
 
 
-def band_counts(column: list[float | None], edges: tuple[float, ...]) -> list[int]:
-    """Number of values in each band between `edges`."""
-    counts = [0] * (len(edges) - 1)
-    for value in column:
-        if value is not None:
-            index = bisect_right(edges, value) - 1
-            if 0 <= index < len(counts):
-                counts[index] += 1
-    return counts
+class Bands:
+    """The time spent per band of one measure of HISTOGRAMS."""
+
+    def __init__(self, measure_id: str) -> None:
+        self.measure_id = measure_id
+        self.title, self.edges = HISTOGRAMS[measure_id]
+
+    def count(self, column: Column) -> list[int]:
+        """Seconds of a 1 Hz column in each band."""
+        counts = [0] * (len(self.edges) - 1)
+        for value in column:
+            if value is not None:
+                index = bisect_right(self.edges, value) - 1
+                if 0 <= index < len(counts):
+                    counts[index] += 1
+        return counts
+
+    def _label(self, i: int) -> str:
+        top = self.edges[i + 1]
+        return f"{self.edges[i]:g}–{min(top, 100) if self.edges[-1] == 101 else top:g}"
+
+    def histogram(self, counts: list[int]) -> dict[str, Any]:
+        """The bands with their label and share of the total, and what is needed to display them."""
+        measure = MEASURE_BY_ID[self.measure_id]
+        total = sum(counts) or 1
+        bands = [{"label": self._label(i), "seconds": c, "share": c / total} for i, c in enumerate(counts)]
+        return {"title": self.title, "unit": measure["unit"], "type": measure["type"], "bands": bands}
 
 
-def band_list(counts: list[int], edges: tuple[float, ...]) -> list[dict[str, Any]]:
-    """Bands with their label and share of the total."""
-    total = sum(counts) or 1
-    return [
-        {
-            "label": f"{_edge(edges[i])}–{_edge(min(edges[i + 1], 100) if edges[-1] == 101 else edges[i + 1])}",
-            "seconds": c,
-            "share": c / total,
+class EngineMap:
+    """Seconds per cell of engine speed and of one quantity of HEAT_MEASURES, engine running."""
+
+    COLUMNS = HEAT_RPM_MAX // HEAT_RPM_STEP
+
+    def __init__(self, measure_id: str) -> None:
+        self.measure_id = measure_id
+
+    @classmethod
+    def of(cls, series: TripSeries) -> EngineMap | None:
+        """The map of a trip: torque on the vertical axis, otherwise load, otherwise boost."""
+        return next((cls(k) for k in HEAT_MEASURES if series.source_of(MEASURE_BY_ID[k])), None)
+
+    @staticmethod
+    def _pairs(rpm: Column, values: Column) -> Iterator[tuple[float, float]]:
+        for x, y in zip(rpm, values, strict=False):
+            if x is not None and y is not None and x >= ENGINE_RUNNING_RPM:
+                yield x, y
+
+    def _column(self, rpm: float) -> int:
+        return min(int(rpm // HEAT_RPM_STEP), self.COLUMNS - 1)
+
+    def _payload(self, low: float, step: float, grid: list[list[int]]) -> dict[str, Any]:
+        measure = MEASURE_BY_ID[self.measure_id]
+        return {
+            "x_step": HEAT_RPM_STEP,
+            "x_label": "Engine speed (rpm)",
+            "y_label": f"{measure['title']} ({measure['unit']})",
+            "y_min": low,
+            "y_step": step,
+            "cells": grid,
+            "max": max(max(row) for row in grid),
         }
-        for i, c in enumerate(counts)
-    ]
 
+    def of_trip(self, rpm: Column, values: Column) -> dict[str, Any] | None:
+        """The map of one trip, its vertical scale cut to the values met; None without any pair."""
+        pairs = list(self._pairs(rpm, values))
+        if not pairs:
+            return None
+        low, high = min(y for _, y in pairs), max(y for _, y in pairs)
+        if high <= low:
+            high = low + 1
+        step = (high - low) / HEAT_Y_BINS
+        grid = [[0] * self.COLUMNS for _ in range(HEAT_Y_BINS)]
+        for x, y in pairs:
+            grid[min(int((y - low) / step), HEAT_Y_BINS - 1)][self._column(x)] += 1
+        return self._payload(low, step, grid)
 
-def histogram(measure_id: str, counts: list[int]) -> dict[str, Any]:
-    """Time spent per band of a measure, with what is needed to display it."""
-    title, edges = HISTOGRAMS[measure_id]
-    measure = MEASURE_BY_ID[measure_id]
-    return {"title": title, "unit": measure["unit"], "type": measure["type"], "bands": band_list(counts, edges)}
-
-
-def heat_measure(series: dict[str, tuple[list[float], list[float]]]) -> str | None:
-    """The engine map's vertical axis: torque, otherwise load, otherwise boost."""
-    return next((k for k in HEAT_MEASURES if source_of(MEASURE_BY_ID[k], series)), None)
-
-
-def heat_label(measure_id: str) -> str:
-    """Axis label of a measure: title and unit."""
-    measure = MEASURE_BY_ID[measure_id]
-    return f"{measure['title']} ({measure['unit']})"
-
-
-def heatmap(x: list[float | None], y: list[float | None], y_label: str) -> dict[str, Any] | None:
-    """Engine map: `y` against engine speed, engine running only; None without any pair."""
-    pairs = [(a, b) for a, b in zip(x, y, strict=False) if a is not None and b is not None and a >= ENGINE_RUNNING_RPM]
-    if not pairs:
-        return None
-    low, high = min(b for _, b in pairs), max(b for _, b in pairs)
-    if high <= low:
-        high = low + 1
-    step = (high - low) / HEAT_Y_BINS
-    columns = HEAT_RPM_MAX // HEAT_RPM_STEP
-    cells = [[0] * columns for _ in range(HEAT_Y_BINS)]
-    for a, b in pairs:
-        cx = min(int(a // HEAT_RPM_STEP), columns - 1)
-        cy = min(int((b - low) / step), HEAT_Y_BINS - 1)
-        cells[cy][cx] += 1
-    return {
-        "x_step": HEAT_RPM_STEP,
-        "x_label": "Engine speed (rpm)",
-        "y_label": y_label,
-        "y_min": low,
-        "y_step": step,
-        "cells": cells,
-        "max": max(max(row) for row in cells),
-    }
-
-
-def heat_cells(x: list[float | None], y: list[float | None], fine_step: float) -> dict[tuple[int, int], int]:
-    """Seconds per fine cell (engine speed column, `fine_step` row), engine running."""
-    columns = HEAT_RPM_MAX // HEAT_RPM_STEP
-    cells: dict[tuple[int, int], int] = {}
-    for a, b in zip(x, y, strict=False):
-        if a is not None and b is not None and a >= ENGINE_RUNNING_RPM:
-            key = (min(int(a // HEAT_RPM_STEP), columns - 1), math.floor(b / fine_step))
+    def fine_cells(self, rpm: Column, values: Column) -> dict[tuple[int, int], int]:
+        """Seconds per fine cell (engine speed column, row of HEAT_FINE_STEP): adds up from trip to trip."""
+        fine_step = HEAT_FINE_STEP[self.measure_id]
+        cells: dict[tuple[int, int], int] = {}
+        for x, y in self._pairs(rpm, values):
+            key = (self._column(x), math.floor(y / fine_step))
             cells[key] = cells.get(key, 0) + 1
-    return cells
+        return cells
+
+    def of_cells(self, cells: dict[tuple[int, int], int]) -> dict[str, Any] | None:
+        """The map of several trips, from their fine cells added up."""
+        if not cells:
+            return None
+        fine_step = HEAT_FINE_STEP[self.measure_id]
+        low = min(row for _, row in cells)
+        span = max(row for _, row in cells) + 1 - low
+        group = math.ceil(span / HEAT_Y_BINS)
+        grid = [[0] * self.COLUMNS for _ in range(math.ceil(span / group))]
+        for (column, row), seconds in cells.items():
+            grid[(row - low) // group][column] += seconds
+        return self._payload(round(low * fine_step, 6), round(group * fine_step, 6), grid)
 
 
-def heat_from_cells(cells: dict[tuple[int, int], int], fine_step: float, y_label: str) -> dict[str, Any] | None:
-    """The `heatmap` map, from the fine cells of several trips."""
-    if not cells:
-        return None
-    low = min(row for _, row in cells)
-    span = max(row for _, row in cells) + 1 - low
-    group = math.ceil(span / HEAT_Y_BINS)
-    grid = [[0] * (HEAT_RPM_MAX // HEAT_RPM_STEP) for _ in range(math.ceil(span / group))]
-    for (column, row), seconds in cells.items():
-        grid[(row - low) // group][column] += seconds
-    return {
-        "x_step": HEAT_RPM_STEP,
-        "x_label": "Engine speed (rpm)",
-        "y_label": y_label,
-        "y_min": round(low * fine_step, 6),
-        "y_step": round(group * fine_step, 6),
-        "cells": grid,
-        "max": max(max(row) for row in grid),
-    }
+class SpeedProfile:
+    """The continuous speed histogram: seconds per SPEED_STEP km/h, from 0 up to the fastest."""
+
+    @classmethod
+    def of_trip(cls, column: Column) -> list[float]:
+        """The histogram of a 1 Hz speed column."""
+        return cls.of_bins(ValueBins.of([(v, 1.0) for v in column if v is not None], 1.0))
+
+    @staticmethod
+    def of_bins(bins: ValueBins) -> list[float]:
+        """The histogram of cells added up over several trips."""
+        profile: list[float] = []
+        for key, seconds in bins.cells.items():
+            if key < 0:
+                continue
+            k = int(key * bins.step // SPEED_STEP)
+            profile.extend([0.0] * (k + 1 - len(profile)))
+            profile[k] += seconds
+        return [round(v, 1) for v in profile]
 
 
-def speed_profile(column: list[float | None]) -> list[float]:
-    """Seconds per `SPEED_STEP` km/h, from 0 up to the fastest: the continuous speed histogram of a trip."""
-    counts: dict[int, float] = {}
-    for v in column:
-        if v is not None:
-            counts[math.floor(v)] = counts.get(math.floor(v), 0.0) + 1.0
-    return profile_from_bins(counts, 1.0)
+class GGCloud:
+    """The g-g diagram: seconds per cell of GG_STEP g, and the radius that holds 95 % of the time."""
 
-
-def profile_from_bins(bins: dict[int, float], step: float) -> list[float]:
-    """Cells of width `step` regrouped per `SPEED_STEP`: the speed histogram over all trips."""
-    profile: list[float] = []
-    for key, seconds in bins.items():
-        if key < 0:
-            continue
-        k = int(key * step // SPEED_STEP)
-        profile.extend([0.0] * (k + 1 - len(profile)))
-        profile[k] += seconds
-    return [round(v, 1) for v in profile]
-
-
-def gg_cloud(lat: list[float | None], long: list[float | None]) -> dict[str, Any] | None:
-    """g-g diagram: seconds per cell of `GG_STEP` g, and the radius that holds 95 % of the time."""
-    cells: dict[tuple[int, int], int] = {}
-    radii = []
-    for x, y in zip(lat, long, strict=True):
-        if x is None or y is None:
-            continue
-        key = (round(x / GG_STEP), round(y / GG_STEP))
-        cells[key] = cells.get(key, 0) + 1
-        radii.append(math.hypot(x, y))
-    if not radii:
-        return None
-    radii.sort()
-    return {
-        "step": GG_STEP,
-        "cells": [[i, j, n] for (i, j), n in sorted(cells.items())],
-        "p95": radii[min(int(0.95 * len(radii)), len(radii) - 1)],
-    }
+    @staticmethod
+    def of(lat: Column, long: Column) -> dict[str, Any] | None:
+        """The cloud of two 1 Hz columns, None without any pair."""
+        cells: dict[tuple[int, int], int] = {}
+        radii = []
+        for x, y in zip(lat, long, strict=True):
+            if x is None or y is None:
+                continue
+            key = (round(x / GG_STEP), round(y / GG_STEP))
+            cells[key] = cells.get(key, 0) + 1
+            radii.append(math.hypot(x, y))
+        if not radii:
+            return None
+        radii.sort()
+        return {
+            "step": GG_STEP,
+            "cells": [[i, j, n] for (i, j), n in sorted(cells.items())],
+            "p95": radii[min(int(0.95 * len(radii)), len(radii) - 1)],
+        }

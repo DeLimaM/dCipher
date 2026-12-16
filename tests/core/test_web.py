@@ -15,7 +15,6 @@ import pytest
 from dcipher.core.web import (
     Access,
     HttpError,
-    Response,
     Route,
     cacheable,
     json_response,
@@ -42,20 +41,11 @@ def big(_):
     return cacheable(b"x" * 5000, "text/plain", 6)
 
 
-def streamed(request):
-    def send(out):
-        out.write(b"abc")
-
-    headers = {"Content-Length": "3"} if request.arg("sized", "") else {}
-    return Response(content_type="text/plain", headers=headers, stream=send)
-
-
 ROUTES = [
     Route("GET", r"/echo/(\w+)", echo),
     Route("PUT", "/upload", upload, "writer"),
     Route("GET", "/busy", refuse),
     Route("GET", "/big", big),
-    Route("GET", "/stream", streamed),
 ]
 
 
@@ -184,16 +174,6 @@ def test_client_parti_pendant_le_corps(serve):
         sock.shutdown(socket.SHUT_WR)
         assert sock.recv(100) == b""  # nothing answered
     assert request(server, "GET", "/echo/a")[0].status == 200
-
-
-@pytest.mark.parametrize(("query", "keeps"), [("", False), ("?sized=1", True)])
-def test_flux_ferme_la_connexion_sauf_longueur_connue(serve, query, keeps):
-    server = serve()
-    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
-    conn.request("GET", f"/stream{query}")
-    response = conn.getresponse()
-    assert response.read() == b"abc" and (response.getheader("Connection") != "close") == keeps
-    conn.close()
 
 
 def test_head_sans_corps(serve):

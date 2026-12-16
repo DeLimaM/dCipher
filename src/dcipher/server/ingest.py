@@ -40,7 +40,7 @@ from ..core.web import (
     json_response,
     make_handler,
 )
-from ..viewer.livekeys import dashboard_table
+from ..viewer.livekeys import DashboardTable
 from ..viewer.sessions import SessionStore
 
 BOARD = "board"
@@ -141,7 +141,7 @@ class Ingest:
             self.plan, self.plan_error = None, str(exc)
             _log(f"ingest: polling list refused, the board keeps its own: {exc}")
         try:
-            self.live: dict[str, Any] | None = dashboard_table(store.defs)
+            self.live: dict[str, Any] | None = DashboardTable(store.defs).table()
             self.live_error = ""
         except LiveTableError as exc:
             self.live, self.live_error = None, str(exc)
@@ -261,21 +261,36 @@ class Ingest:
         return json_response({"ok": True} if ack is None else {"ok": True, "wakes_ack": ack})
 
 
-def prepare_forever(
-    sessions: SessionStore, stop: threading.Event, every: float = PREPARE_SECONDS, log: Callable[[str], None] = _log
-) -> None:
-    """Keeps the dashboard's per-trip cache filled until `stop` is set (sessions.py, `prepare`).
-
-    Runs in its own thread: computing a long trip never holds up reception. The NAS dashboard reads the sessions folder
-    read-only and cannot fill this cache itself.
+class Preparing:
+    """Keeps the dashboard's per-trip cache filled (`SessionStore.prepare`), on its own thread: computing a long trip
+    never holds up reception. The NAS dashboard reads the sessions folder read-only and cannot fill this cache itself.
     """
-    while True:
-        try:
-            sessions.prepare()
-        except Exception as exc:
-            log(f"ingest: cannot prepare the dashboard cache: {exc}")
-        if stop.wait(every):
-            return
+
+    def __init__(
+        self, sessions: SessionStore, every: float = PREPARE_SECONDS, log: Callable[[str], None] = _log
+    ) -> None:
+        self.sessions = sessions
+        self.every = every
+        self.log = log
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="prepare", daemon=True)
+
+    def start(self) -> None:
+        """Starts the thread."""
+        self._thread.start()
+
+    def stop(self) -> None:
+        """No further pass; the one under way ends with the process."""
+        self._stop.set()
+
+    def _run(self) -> None:
+        while True:
+            try:
+                self.sessions.prepare()
+            except Exception as exc:
+                self.log(f"ingest: cannot prepare the dashboard cache: {exc}")
+            if self._stop.wait(self.every):
+                return
 
 
 def token_access(board_token: str, allow_from: tuple[Network, ...] = ()) -> Access:

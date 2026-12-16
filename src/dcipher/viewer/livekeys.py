@@ -14,8 +14,8 @@ from typing import Any
 
 from ..core.definitions import Definitions
 from ..core.livetable import Flow, Output, Source, live_table, needed
+from .fuelcounter import COUNTER_MAX_STEP, COUNTER_MODULO, CounterFlow, CounterRate
 from .measures import COUNTER_L100_SIGNAL, COUNTER_LH_PER_CPS, MEASURE_BY_ID, RATE_SIGNAL
-from .timeseries import COUNTER_MAX_STEP, COUNTER_MODULO, CounterFlow, CounterRate
 
 DASHBOARD_FLOW = Flow(
     rate=RATE_SIGNAL,
@@ -67,39 +67,40 @@ KEYS: dict[str, str | None] = {
 }
 
 
-def _unpolled(defs: Definitions) -> set[str]:
-    """Signals that would never have a value on the board: those not polled, and what is computed from them."""
-    dead = {sig.name for sig in defs.signals if not sig.poll}
-    return {name for name in {d.name for d in defs.derived} | dead if needed(defs, [name], DASHBOARD_FLOW) & dead}
+class DashboardTable:
+    """The board's decoding table for the dashboard (`core/livetable.py`), drawn from the definitions."""
 
+    def __init__(self, defs: Definitions) -> None:
+        self.defs = defs
+        # Signals that would never have a value on the board: those not polled, and what is computed from them.
+        dead = {sig.name for sig in defs.signals if not sig.poll}
+        names = {d.name for d in defs.derived} | dead
+        self._dead = {name for name in names if needed(defs, [name], DASHBOARD_FLOW) & dead}
 
-def _output(key: str, measure: dict, dead: set[str]) -> Output:
-    """A catalogue measure as a dashboard value under `key`, without its `dead` sources."""
-    sources = tuple(
-        Source(
-            src["s"],
-            factor=src.get("k", 1.0),
-            offset=src.get("b", 0.0),
-            valid=tuple(src.get("valid", ())),
-            skip=tuple(src.get("skip", ())),
+    def _output(self, key: str, measure: dict[str, Any]) -> Output:
+        """A catalogue measure as a dashboard value under `key`, without its dead sources."""
+        sources = tuple(
+            Source(
+                src["s"],
+                factor=src.get("k", 1.0),
+                offset=src.get("b", 0.0),
+                valid=tuple(src.get("valid", ())),
+                skip=tuple(src.get("skip", ())),
+            )
+            for src in measure["sources"]
+            if src["s"] not in self._dead
         )
-        for src in measure["sources"]
-        if src["s"] not in dead
-    )
-    return Output(key, measure["digits"], sources, measure.get("cap"))
+        return Output(key, measure["digits"], sources, measure.get("cap"))
 
+    def outputs(self) -> list[Output]:
+        """The board's outputs, in the order of the dashboard's keys, without those no source can give (the board
+        refuses an output without a source)."""
+        raw = {key: {"digits": 0, "sources": [{"s": key}]} for key, ident in KEYS.items() if ident is None}
+        outputs = (
+            self._output(key, raw[key] if ident is None else MEASURE_BY_ID[ident]) for key, ident in KEYS.items()
+        )
+        return [output for output in outputs if output.sources]
 
-def dashboard_outputs(defs: Definitions) -> list[Output]:
-    """The board's outputs, in the order of the dashboard's keys, without those no source can give (the board refuses
-    an output without a source)."""
-    dead = _unpolled(defs)
-    outputs = (
-        _output(key, {"digits": 0, "sources": [{"s": key}]} if measure is None else MEASURE_BY_ID[measure], dead)
-        for key, measure in KEYS.items()
-    )
-    return [output for output in outputs if output.sources]
-
-
-def dashboard_table(defs: Definitions) -> dict[str, Any]:
-    """The board's decoding table for the dashboard (`core/livetable.py`)."""
-    return live_table(defs, dashboard_outputs(defs), DASHBOARD_FLOW)
+    def table(self) -> dict[str, Any]:
+        """The table, as `core/livetable.py` writes it for the board."""
+        return live_table(self.defs, self.outputs(), DASHBOARD_FLOW)

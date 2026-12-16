@@ -19,6 +19,7 @@ POLL_MAX = 48  # TC_POLL_MAX
 MIN_INTERVAL_MS = 50  # TC_POLL_MIN_INTERVAL_MS: the board never polls faster
 PERIOD_MAX_MS = 0xFFFF  # 16-bit period in the board's table
 TIMEOUT_MAX_MS = 0xFFFF
+SINGLE_FRAME_MAX = 7  # bytes of an answer in one CAN frame: the board reads no longer one (`tc_poll_response`)
 POLL_SERVICES = (OBD_CURRENT_DATA, UDS_READ_DID)  # the board only sends these two request forms
 RX_IDS = (0x7E8, 0x7EF)  # answers the board accepts
 PLAN_MAX_TEXT = 4096  # TC_POLL_PLAN_MAX_TEXT: room reserved by the board to keep the list
@@ -58,6 +59,9 @@ def poll_plan(defs: Definitions) -> dict[str, Any]:
             check_request(s.request)
         except ForbiddenRequest as exc:
             raise PollPlanError(f"{s.name}: {exc}") from exc
+        answer = len(s.request) + s.nbytes  # service and identifier echoed, then the value
+        if answer > SINGLE_FRAME_MAX:
+            raise PollPlanError(f"{s.name}: answer of {answer} bytes (> {SINGLE_FRAME_MAX}, one CAN frame)")
         period_ms = _ms(s.period)
         if not min_interval_ms <= period_ms <= PERIOD_MAX_MS:
             raise PollPlanError(f"{s.name}: period {period_ms} ms outside {min_interval_ms}..{PERIOD_MAX_MS}")
