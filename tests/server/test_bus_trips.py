@@ -28,20 +28,20 @@ from tripdata import (
     varint,
 )
 
-from dcipher.core import captures as captures_module
-from dcipher.core import tripfile
-from dcipher.core.archive import FLAG_FIRST, PAYLOAD_MAX, SECTOR_SIZE
-from dcipher.core.captures import SETTLE_SECONDS
-from dcipher.core.tripfile import (
-    HEADER,
-    Trip,
-    TripEvent,
-    TripFormatError,
-    TripFrame,
-    TripReader,
-    TripWriter,
-    parse_trip,
-)
+from dcipher.application.ports.written_piece import WrittenPiece
+from dcipher.domain.dating.arrival import Arrival
+from dcipher.domain.dating.clock_calibration import ClockCalibration
+from dcipher.domain.trip.trip import Trip
+from dcipher.domain.trip.trip_event import TripEvent
+from dcipher.domain.trip.trip_frame import TripFrame
+from dcipher.infrastructure.archive.sector_parser import FLAG_FIRST, PAYLOAD_MAX, SECTOR_SIZE
+from dcipher.infrastructure.captures import capture_folder
+from dcipher.infrastructure.captures.capture_store import SETTLE_SECONDS
+from dcipher.infrastructure.tripformat import trip_reader
+from dcipher.infrastructure.tripformat.trip_format_error import TripFormatError
+from dcipher.infrastructure.tripformat.trip_parser import EVENT_FLAG, HEADER, TripParser
+from dcipher.infrastructure.tripformat.trip_reader import TripReader
+from dcipher.infrastructure.tripformat.trip_writer import TripWriter
 from dcipher.server.ingest import Cutting
 
 
@@ -56,8 +56,8 @@ def rows(store, session_id):
 @pytest.fixture
 def petits_blocs(monkeypatch):
     """7-byte blocks: each record straddles several reads."""
-    monkeypatch.setattr(tripfile, "READ_BLOCK", 7)
-    monkeypatch.setattr(captures_module, "READ_BLOCK", 7)
+    monkeypatch.setattr(trip_reader, "READ_BLOCK", 7)
+    monkeypatch.setattr(capture_folder, "READ_BLOCK", 7)
 
 
 def test_lecture_par_blocs_identique_a_la_lecture_entiere(tmp_path, petits_blocs):
@@ -65,7 +65,7 @@ def test_lecture_par_blocs_identique_a_la_lecture_entiere(tmp_path, petits_blocs
     chemin = tmp_path / "c.bin"
     chemin.write_bytes(corps)
     lecteur = TripReader(chemin)
-    attendu = parse_trip(corps)
+    attendu = TripParser.parse(corps)
     assert lecteur.header.boot_id == 7 and lecteur.header.firmware == "auto-20-wican"
     assert list(lecteur) == attendu.frames and not lecteur.truncated
 
@@ -89,7 +89,7 @@ def test_ecriture_au_fil_de_l_eau_et_temps_qui_recule():
     writer.add(TripFrame(100, 0x186, b"\x01"))
     writer.add(TripFrame(90, 0x187, b"\x02"))  # goes backwards: brought back to 100
     writer.add(TripEvent(150, "bus_off", "00"))
-    relu = parse_trip(out.getvalue())
+    relu = TripParser.parse(out.getvalue())
     assert [f.ms for f in relu.frames] == [100, 100] and relu.events == [TripEvent(150, "bus_off", "00")]
     assert relu.mode == "poll" and relu.session == 3
 
@@ -132,7 +132,7 @@ def test_trajet_tire_de_l_archive_garde_tout_le_bus(tmp_path, petits_blocs):
     store.settle(NOW + 1 + SETTLE_SECONDS)
     (publie,) = bins(store)
     assert publie.stem == ouvert and store.session_ids() == set()
-    trajet = parse_trip(publie.read_bytes())
+    trajet = TripParser.parse(publie.read_bytes())
     assert {f.can_id for f in trajet.frames} == {0x186, 0x123, 0x7FF}  # unfiltered
     assert len(trajet.frames) == 3 * 600 + 1  # all but what follows the last engine speed by more than TAIL_S
     assert (store.sessions / f"{ouvert}.sqlite").exists() and (store.sessions / f"{ouvert}.log").exists()
@@ -165,7 +165,7 @@ def test_trajet_recolle_quand_l_archive_reprend_apres_un_silence(tmp_path):
     assert store.session_ids() == {premier.stem}  # same capture, engine never off: reopened
     store.settle(NOW + 4 * SETTLE_SECONDS)
     assert [b.stem for b in bins(store)] == [premier.stem]
-    assert len(parse_trip(premier.read_bytes()).frames) == 3 * 600
+    assert len(TripParser.parse(premier.read_bytes()).frames) == 3 * 600
 
 
 def horloge(delai, minutes):
@@ -191,7 +191,7 @@ def route_coupee_par_des_redemarrages(store, ecart_reel=4.0, erreur_compteur=13.
     store.receive_archive(CARD, 1, raw, boot=7, uptime_ms=71_000, now=NOW)
     debut_b = debut_a + 60 + ecart_reel  # last record of A at 60 s
     minutes = 5_000_000
-    store.set_clock_offset(debut_b + erreur_compteur - minutes * 60, minutes)
+    store.clock.save(ClockCalibration(debut_b + erreur_compteur - minutes * 60, minutes))
     raw, apres = sectors(capture(horloge(0, minutes) + ROULAGE, session=1, boot=boot_b), suivant, session=1)
     store.receive_archive(CARD, suivant, raw, boot=9, uptime_ms=5_000, now=NOW + 1)
     debut_c = debut_b + 60 + 4.0
@@ -207,7 +207,7 @@ def test_capture_d_un_redemarrage_en_route_datee_a_la_suite_de_la_precedente(tmp
     assert metas(store) == ["same_boot", "chained", "same_boot"]
     store.settle(debut_c + 70 + SETTLE_SECONDS)
     (trajet,) = bins(store)  # without chaining, B would overlap C by 9 s: trip cut in two
-    frames = parse_trip(trajet.read_bytes()).frames
+    frames = TripParser.parse(trajet.read_bytes()).frames
     assert len(frames) == 3 * 3 * 600 + 1
     assert frames[-1].ms / 1000 == pytest.approx(debut_c + 60 - (debut_a + 0.05), abs=0.01)
 
@@ -250,10 +250,10 @@ def test_capture_illisible_ecartee_sans_bloquer_l_archive(tmp_path, capsys):
 
 
 def test_capture_sans_son_debut_ecartee(tmp_path, capsys):
-    bus = bus_store(tmp_path)._bus_store(CARD)
-    bus.received("0000000009", 4064, autre(0), 0, 0, NOW)
+    bus = bus_store(tmp_path).cutting.cutter(CARD)
+    bus.received(WrittenPiece("0000000009", 4064, autre(0)), Arrival(0, 0, NOW))
     assert "without its start" in capsys.readouterr().out
-    bus.received("0000000009", 4064, autre(0), 0, 0, NOW)  # already set aside: silent
+    bus.received(WrittenPiece("0000000009", 4064, autre(0)), Arrival(0, 0, NOW))  # already set aside: silent
     assert capsys.readouterr().out == ""
 
 
@@ -301,10 +301,7 @@ def test_reprise_quand_la_derniere_capture_a_disparu(tmp_path):
 def repere(delai, unix_s):
     """Time anchor written by the board when it receives the time from the NAS."""
     return (
-        varint(delai)
-        + (tripfile.EVENT_FLAG | 5).to_bytes(2, "little")
-        + bytes([8])
-        + round(unix_s * 1000).to_bytes(8, "little")
+        varint(delai) + (EVENT_FLAG | 5).to_bytes(2, "little") + bytes([8]) + round(unix_s * 1000).to_bytes(8, "little")
     )
 
 
@@ -350,7 +347,7 @@ def test_trajet_publie_redate_sur_les_reperes_arrives_apres_la_datation(tmp_path
     store.settle(NOW + SETTLE_SECONDS)
     (publie,) = bins(store)
     assert publie.stem == ouvert  # same identifier: the replayed trip lands on its manifest
-    frames = parse_trip(publie.read_bytes()).frames
+    frames = TripParser.parse(publie.read_bytes()).frames
     assert ecarts(frames) == [2.85]  # last record of A at 60 s, first engine speed of B at 50 ms
     assert len(frames) == 2 * 3 * 600
     assert debut_publie(store, ouvert) == datetime.fromtimestamp(debut_a + 0.05, UTC).isoformat(timespec="milliseconds")
@@ -366,13 +363,13 @@ def test_capture_enchainee_sans_repere_suit_le_decalage_de_la_precedente(tmp_pat
     suivant = envoie_en_retard(store, capture_avec_repere(debut_a, 7), 1, debut_a, 7, retard=5.0)
     minutes = 5_000_000
     debut_b = debut_a + 60 + 4.0
-    store.set_clock_offset(debut_b + 5.0 + 20 - minutes * 60, minutes)  # counter: 20 s of error
+    store.clock.save(ClockCalibration(debut_b + 5.0 + 20 - minutes * 60, minutes))  # counter: 20 s of error
     raw, _ = sectors(capture(horloge(0, minutes) + ROULAGE, session=1, boot=8), suivant, session=1)
     store.receive_archive(CARD, suivant, raw, boot=9, uptime_ms=5_000, now=NOW)
     assert metas(store) == ["same_boot", "chained"]
     store.settle(NOW + SETTLE_SECONDS)
     (publie,) = bins(store)
-    frames = parse_trip(publie.read_bytes()).frames
+    frames = TripParser.parse(publie.read_bytes()).frames
     assert ecarts(frames) == [4.0]  # B stays CHAIN_GAP_S from A, both moved back by 5 s
     assert debut_publie(store, publie.stem) == datetime.fromtimestamp(debut_a + 0.05, UTC).isoformat(
         timespec="milliseconds"
@@ -399,7 +396,7 @@ def test_capture_redatee_sur_la_precedente_repoussee_a_sa_suite(tmp_path):
     envoie_en_retard(store, capture_avec_repere(debut_b, 8, erreur=-3.0), suivant, debut_b, 8, retard=0.0)
     store.settle(NOW + SETTLE_SECONDS)
     (publie,) = bins(store)
-    frames = parse_trip(publie.read_bytes()).frames
+    frames = TripParser.parse(publie.read_bytes()).frames
     assert ecarts(frames, seuil=0.06) == [] and all(a.ms <= b.ms for a, b in itertools.pairwise(frames))
     assert len(frames) == 2 * 3 * 600
 
@@ -443,7 +440,7 @@ def morceaux(first, session, *payloads):
 
 
 def frames_publiees(store):
-    return [[f.ms for f in parse_trip(b.read_bytes()).frames] for b in bins(store)]
+    return [[f.ms for f in TripParser.parse(b.read_bytes()).frames] for b in bins(store)]
 
 
 def test_trajet_a_cheval_sur_deux_captures_survit_a_un_redemarrage_du_service(tmp_path):
@@ -483,7 +480,7 @@ def test_redemarrage_du_service_pendant_la_pause_recolle_aussi(tmp_path):
     assert relance.session_ids() == {premier.stem}
     relance.settle(NOW + 4 * SETTLE_SECONDS)
     assert [b.stem for b in bins(relance)] == [premier.stem]
-    assert len(parse_trip(premier.read_bytes()).frames) == 3 * 600
+    assert len(TripParser.parse(premier.read_bytes()).frames) == 3 * 600
 
 
 def test_morceau_sans_trame_entiere_attend_le_suivant_pour_recoller(tmp_path):
@@ -542,8 +539,10 @@ def test_morceau_d_une_capture_precedente_ignore(tmp_path):
     store = bus_store(tmp_path)
     suivant = envoi(store, capture(moteur(0), session=1, start=1000), 1, 1)
     envoi(store, capture(moteur(0), session=2, start=5000), suivant, 2)
-    bus = store._bus_store(CARD)
-    bus.received("0000000001", 4000, moteur(10), 7, 61000, NOW)  # the archive never writes behind: ignored
+    bus = store.cutting.cutter(CARD)
+    bus.received(
+        WrittenPiece("0000000001", 4000, moteur(10)), Arrival(7, 61000, NOW)
+    )  # the archive never writes behind: ignored
     store.settle(NOW + SETTLE_SECONDS)
     assert frames_publiees(store) == [[0, 4000]]
 

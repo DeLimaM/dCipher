@@ -24,6 +24,8 @@ ingest.IngestServer.service_actions
 tripstore.TripStore.receive_archive
 recorder
 _.on_message_received
+# Counted for whoever reads the archive's state file.
+_.orphans
 # Signals defined but shown only in diagnostics: checked against definitions.yaml by the tests.
 measures.DIAGNOSTIC_ONLY
 # Curve forms the browser draws: checked against MEASURES and plot.js by the tests.

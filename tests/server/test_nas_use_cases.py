@@ -28,12 +28,15 @@ from tripdata import (
     sectors,
 )
 
+from dcipher.application.reception.cut_archive import RETRY_SECONDS
 from dcipher.cli import main
-from dcipher.core import captures as captures_module
-from dcipher.core.captures import SETTLE_SECONDS
-from dcipher.core.tripfile import parse_trip
-from dcipher.core.tripstore import RETRY_SECONDS, TripStore
+from dcipher.core.tripstore import TripStore
+from dcipher.infrastructure.captures.capture_store import SETTLE_SECONDS
+from dcipher.infrastructure.captures.live_session import LiveSession
+from dcipher.infrastructure.captures.trip_rebuilder import TripRebuilder
 from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
+from dcipher.infrastructure.files.atomic_file import AtomicFile
+from dcipher.infrastructure.tripformat.trip_parser import TripParser
 from dcipher.viewer.sessions import SessionStore
 from dcipher.viewer.webserver import make_server
 
@@ -201,7 +204,7 @@ def test_disk_full_while_storing_keeps_the_sectors_on_the_board(nas, monkeypatch
     board.record(capture(drive(anchored_at=NOW)))
     held = len(board.pending)
     with monkeypatch.context() as broken:
-        broken.setattr("dcipher.core.archive._atomic_json", _full_disk)
+        broken.setattr(AtomicFile, "write", _full_disk)
         assert not board.send_one()
     assert len(board.pending) == held and nas.trips() == []
     board.send()
@@ -216,7 +219,7 @@ def test_disk_full_while_cutting_the_trip_comes_back_whole(nas, monkeypatch, res
     board = Board(nas)
     board.record(capture(drive(minutes=25, anchored_at=NOW)))
     with monkeypatch.context() as broken:
-        broken.setattr(captures_module.CaptureStore, "_write", _full_disk)
+        broken.setattr(LiveSession, "write", _full_disk)
         assert board.send_one()
         nas.ingest.cutting.join()
     if restarted:
@@ -235,7 +238,7 @@ def test_chunk_waiting_while_the_cutting_is_taken_up_again_counted_once(tmp_path
     raw, _ = sectors(capture(drive(minutes=25, anchored_at=NOW)), 1)
     card, half, at = f"{CARD_ID:08x}", BATCH * SECTOR_SIZE, time.time()
     with monkeypatch.context() as broken:
-        broken.setattr(captures_module.CaptureStore, "_write", _full_disk)
+        broken.setattr(LiveSession, "write", _full_disk)
         with pytest.raises(OSError, match="No space"):
             store.receive_archive(card, 1, raw[:half], now=at)
     waiting = store.archive.receive(card, BATCH + 1, raw[half:])
@@ -243,8 +246,8 @@ def test_chunk_waiting_while_the_cutting_is_taken_up_again_counted_once(tmp_path
     store.cut(card, waiting.written, now=at + RETRY_SECONDS)
     store.settle(at + RETRY_SECONDS + SETTLE_SECONDS)
     (published,) = store.sessions.glob("*.bin")
-    sent = parse_trip(capture(drive(minutes=25, anchored_at=NOW))).frames
-    assert [f.can_id for f in parse_trip(published.read_bytes()).frames] == [f.can_id for f in sent]
+    sent = TripParser.parse(capture(drive(minutes=25, anchored_at=NOW))).frames
+    assert [f.can_id for f in TripParser.parse(published.read_bytes()).frames] == [f.can_id for f in sent]
 
 
 def test_disk_full_at_the_end_of_a_trip_published_once_there_is_room(nas, monkeypatch):
@@ -253,7 +256,7 @@ def test_disk_full_at_the_end_of_a_trip_published_once_there_is_room(nas, monkey
     board.record(capture(drive(anchored_at=NOW)))
     board.send()
     with monkeypatch.context() as broken:
-        broken.setattr(captures_module, "write_trip", _full_disk)
+        broken.setattr(TripRebuilder, "write", _full_disk)
         nas.settle()
         assert [t["incomplete"] for t in nas.trips()] == [True]
         nas.settle(RETRY_SECONDS)  # tried again, still no room

@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from test_nas_use_cases import Board, Nas
 
-from dcipher.core.tripfile import parse_trip
+from dcipher.infrastructure.tripformat.trip_parser import TripParser
 
 REFERENCE_TRIPS = Path(
     os.environ.get("DCIPHER_REFERENCE_TRIPS", Path.home() / ".cache" / "voiture-ecu" / "reference-trips")
@@ -75,7 +75,7 @@ def test_real_trip_gives_the_expected_figures(tmp_path, name):
         board.send()
         nas.settle()
         (published,) = nas.sessions.glob("*.bin")
-        assert parse_trip(published.read_bytes()).frames == parse_trip(body).frames
+        assert TripParser.parse(published.read_bytes()).frames == TripParser.parse(body).frames
         found = figures(nas)
     finally:
         nas.stop()

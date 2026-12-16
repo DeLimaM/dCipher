@@ -5,23 +5,15 @@ the engine has stayed off long enough, whether the stop is visible in the frames
 A power cut is therefore not the end of a trip: the next capture continues it if it arrives in time.
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
-from typing import NamedTuple
+
+from .cut import Cut
 
 RPM_CAN_ID = 0x186  # broadcast frame, kept at 10 Hz by the board
 RPM_RUNNING = 300.0
 CUT_AFTER_S = 120.0  # zero engine speed for 2 min: trip finished (start/stop cuts for less)
 TAIL_S = 5.0  # kept after the last engine speed seen: the engine stop stays visible
 BACKWARDS_S = 1.0  # time going back more than this: badly dated captures, not stitched together
-
-
-class Cut(NamedTuple):
-    """Start or end of a trip at time `ts`."""
-
-    started: bool  # otherwise: end
-    ts: float
 
 
 @dataclass

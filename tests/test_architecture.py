@@ -173,7 +173,7 @@ def test_pas_de_dictionnaire_anonyme_dans_les_regles_ni_les_actions():
         ("web", "dcipher.domain.board.board_status", True),
         ("web", "dcipher.web.http.route", True),
         ("web", "dcipher.core.tripstore", False),
-        ("domain", "dcipher.core.tripcut", False),
+        ("domain", "dcipher.core.firmware", False),
         ("domain", "json", True),
     ],
 )

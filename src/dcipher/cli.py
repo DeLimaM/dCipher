@@ -9,10 +9,11 @@ from pathlib import Path
 
 from . import __version__
 from .core.cli_support import DEFAULT_DEFS, DEFAULT_OUT, CliError
-from .core.frames import FrameRecorder, print_frame_counts
-from .core.storage import SessionDb, read_raw, utc_iso
 from .infrastructure.definitions.definition_error import DefinitionError
 from .infrastructure.definitions.definitions_file import DefinitionsFile
+from .infrastructure.sessions.frame_recorder import FrameRecorder
+from .infrastructure.sessions.raw_log import RawLog
+from .infrastructure.sessions.session_db import SessionDb
 from .viewer.sessions import SessionStore
 from .viewer.webserver import STATIC_DIR, make_server
 from .web.http.access import Access
@@ -25,7 +26,7 @@ OPTIONAL_DEPENDENCIES = {"can"}
 def cmd_redecode(args: argparse.Namespace) -> int:
     """`dcipher redecode`: a session decoded again from its raw log with the current definitions."""
     defs = DefinitionsFile(args.defs).read()
-    frames = list(read_raw(args.raw))
+    frames = list(RawLog.read(args.raw))
     if not frames:
         raise CliError(f"no readable frame in {args.raw}")
     out = args.out or args.raw.with_suffix(".redecode.sqlite")
@@ -41,13 +42,13 @@ def cmd_redecode(args: argparse.Namespace) -> int:
         mode="redecode",
         raw_file=args.raw.name,
         tool_version=__version__,
-        started_utc=utc_iso(frames[0].ts),
+        started_utc=SessionDb.utc_iso(frames[0].ts),
     )
     recorder = FrameRecorder(defs, None, db, frames[0].iface)
     for frame in frames:
         recorder.handle(frame)
-    db.close(ended_utc=utc_iso(frames[-1].ts))
-    print_frame_counts(recorder, db)
+    db.close(ended_utc=SessionDb.utc_iso(frames[-1].ts))
+    recorder.print_counts()
     print(f"decoded: {out}")
     return 0
 

@@ -1,6 +1,7 @@
 """Trip cutting: the only rule, applied on the NAS."""
 
-from dcipher.core.tripcut import CUT_AFTER_S, Cut, TripCutter
+from dcipher.domain.trip.cut import Cut
+from dcipher.domain.trip.trip_cutter import CUT_AFTER_S, TripCutter
 
 RPM = 0x186
 

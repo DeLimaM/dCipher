@@ -2,10 +2,12 @@ import sqlite3
 
 import pytest
 
-from dcipher.core.storage import RawFrame, RawLog, SessionDb, format_raw, parse_raw, read_raw, utc_iso
 from dcipher.domain.signals.event import Event
 from dcipher.domain.signals.sample import Sample
 from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
+from dcipher.infrastructure.sessions.raw_frame import RawFrame
+from dcipher.infrastructure.sessions.raw_log import RawLog
+from dcipher.infrastructure.sessions.session_db import SessionDb
 
 
 def test_raw_roundtrip(tmp_path):
@@ -15,8 +17,8 @@ def test_raw_roundtrip(tmp_path):
         RawFrame(1730000000.3, "vcan0", 0x123, False, True, b""),
         RawFrame(1730000000.4, "vcan0", 0x100, False, False, b""),
     ]
-    assert format_raw(frames[0]) == "(1730000000.123456) vcan0 7E0#02010C5555555555\n"
-    assert format_raw(frames[2]) == "(1730000000.300000) vcan0 123#R\n"
+    assert frames[0].to_line() == "(1730000000.123456) vcan0 7E0#02010C5555555555\n"
+    assert frames[2].to_line() == "(1730000000.300000) vcan0 123#R\n"
     log = RawLog(tmp_path / "s.log")
     for f in frames:
         log.write(f)
@@ -24,13 +26,13 @@ def test_raw_roundtrip(tmp_path):
     log.close()
     assert log.count == 4
     (tmp_path / "s.log").open("a").write("\nligne invalide\n(1.0) vcan0 7E0#ABC\n(1.0) vcan0 7E0#" + "00" * 9 + "\n")
-    assert list(read_raw(tmp_path / "s.log")) == frames
+    assert list(RawLog.read(tmp_path / "s.log")) == frames
 
 
 def test_parse_raw_candump_variants():
-    assert parse_raw("(1.000000) can0 7E8#R2\n").rtr
-    assert parse_raw("(1.000000) can0 7e8#0641\n").data == b"\x06\x41"
-    assert parse_raw("pas une trame") is None
+    assert RawFrame.of_line("(1.000000) can0 7E8#R2\n").rtr
+    assert RawFrame.of_line("(1.000000) can0 7e8#0641\n").data == b"\x06\x41"
+    assert RawFrame.of_line("pas une trame") is None
 
 
 def test_session_db(tmp_path, defs):
@@ -68,5 +70,5 @@ def test_session_db_uds_source(tmp_path):
 
 
 def test_utc_iso():
-    assert utc_iso(0) == "1970-01-01T00:00:00.000+00:00"
-    assert utc_iso().endswith("+00:00")
+    assert SessionDb.utc_iso(0) == "1970-01-01T00:00:00.000+00:00"
+    assert SessionDb.utc_iso().endswith("+00:00")

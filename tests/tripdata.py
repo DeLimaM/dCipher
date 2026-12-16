@@ -8,12 +8,15 @@ import threading
 import zlib
 from pathlib import Path
 
-from dcipher.core.archive import FLAG_FIRST, PAYLOAD_MAX, SECTOR_SIZE
 from dcipher.core.boardconfig import BoardConfigFile
-from dcipher.core.captures import SETTLE_SECONDS
-from dcipher.core.tripfile import HEADER, MAGIC
 from dcipher.core.tripstore import TripStore
+from dcipher.domain.dating.arrival import Arrival
+from dcipher.domain.dating.clock_calibration import ClockCalibration
+from dcipher.domain.dating.trip_dater import TripDater
+from dcipher.infrastructure.archive.sector_parser import FLAG_FIRST, PAYLOAD_MAX, SECTOR_SIZE
+from dcipher.infrastructure.captures.capture_store import SETTLE_SECONDS
 from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
+from dcipher.infrastructure.tripformat.trip_parser import HEADER, MAGIC
 from dcipher.server.ingest import make_ingest_server, token_access
 
 REELLES = Path(__file__).resolve().parents[1] / "definitions.yaml"
@@ -95,6 +98,12 @@ def sectors(body, first, session=1, card=CARD_ID):
 
 def bus_store(tmp_path):
     return TripStore(tmp_path / "data", DefinitionsFile(REELLES).read())
+
+
+def trip_start(trip, boot_id, uptime_ms, now, clock_offset=None):
+    """Time given to a recording that arrives at `now`."""
+    calibration = None if clock_offset is None else ClockCalibration(clock_offset)
+    return TripDater(calibration).date(trip, Arrival(boot_id, uptime_ms, now))
 
 
 def bins(store):

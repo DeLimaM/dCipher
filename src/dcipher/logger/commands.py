@@ -14,11 +14,11 @@ import can
 
 from .. import __version__
 from ..core.cli_support import DEFAULT_DEFS, DEFAULT_OUT, CliError, stop_on_signals
-from ..core.frames import print_frame_counts
-from ..core.storage import RawLog, SessionDb
 from ..domain.signals.definitions import Definitions
 from ..domain.signals.signal import UDS_READ_DID
 from ..infrastructure.definitions.definitions_file import DefinitionsFile
+from ..infrastructure.sessions.raw_log import RawLog
+from ..infrastructure.sessions.session_db import SessionDb
 from .dids import DidScan, compare_report, compare_with_base, report, scan_dids
 from .poller import Poller, PollStats
 from .recorder import Recorder
@@ -44,8 +44,8 @@ def check_emission_allowed(iface: str, kind: str, listen_only: bool, real_bus_ok
     )
 
 
-def _print_summary(defs: Definitions, recorder: Recorder, db: SessionDb, stats: PollStats | None) -> None:
-    print_frame_counts(recorder, db)
+def _print_summary(defs: Definitions, recorder: Recorder, stats: PollStats | None) -> None:
+    recorder.print_counts()
     if stats is None:
         return
     for s in defs.polled:
@@ -96,7 +96,7 @@ def cmd_record(args: argparse.Namespace) -> int:
         committer.join()
         raw.close()
         db.close()
-    _print_summary(defs, recorder, db, stats)
+    _print_summary(defs, recorder, stats)
     if identity is not None:
         print(identity.report())
     print(f"raw: {raw.path}\ndecoded: {db.path}")

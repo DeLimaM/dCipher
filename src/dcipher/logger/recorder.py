@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import can
 
-from ..core.frames import FrameRecorder
-from ..core.storage import RawFrame
 from ..domain.signals.event import Event
+from ..infrastructure.sessions.frame_recorder import FrameRecorder
+from ..infrastructure.sessions.raw_frame import RawFrame
 
 
 class Recorder(FrameRecorder, can.Listener):

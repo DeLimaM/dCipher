@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from ..core.tripfile import POLL_PAUSED, POLL_RESUMED, POLL_SENT_AGAIN, POLL_UNSENT, SIGNAL_DROPPED
+from ..domain.trip.trip_event import POLL_PAUSED, POLL_RESUMED, POLL_SENT_AGAIN, POLL_UNSENT, SIGNAL_DROPPED
 from .fuelcounter import CounterFlow, CounterRate
 from .measures import COUNTER_ML_PER_COUNT, VALID_RAW, Series
 from .timeseries import HOLD_CAP_SECONDS

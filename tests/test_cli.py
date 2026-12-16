@@ -8,9 +8,10 @@ from conftest import segment
 
 from dcipher import cli
 from dcipher.core import cli_support
-from dcipher.core.frames import print_frame_counts
-from dcipher.core.storage import RawFrame, RawLog
 from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
+from dcipher.infrastructure.sessions.frame_recorder import FrameRecorder
+from dcipher.infrastructure.sessions.raw_frame import RawFrame
+from dcipher.infrastructure.sessions.raw_log import RawLog
 from dcipher.logger import commands as logger_commands
 from dcipher.logger.poller import PollStats, SignalStats
 from dcipher.logger.sim import SimulatedEcu
@@ -219,9 +220,10 @@ def test_resume_affiche_les_refus(capsys):
     )
 
     class Rien:
-        frames = samples = events = error_frames = 0
+        def print_counts(self):
+            pass
 
-    logger_commands._print_summary(defs, Rien(), Rien(), stats)
+    logger_commands._print_summary(defs, Rien(), stats)
     sortie = capsys.readouterr().out
     assert "missed 0/3  refused 3" in sortie
     assert "missed 0/2\n" in sortie
@@ -231,5 +233,6 @@ def test_trames_d_erreur_comptees_dans_le_resume(capsys):
     class Compteurs:
         frames, samples, events, error_frames = 3, 2, 1, 4
 
-    print_frame_counts(Compteurs(), Compteurs())
+    Compteurs.db = Compteurs
+    FrameRecorder.print_counts(Compteurs())
     assert capsys.readouterr().out == "frames: 3  samples: 2  events: 1\nerror frames: 4\n"

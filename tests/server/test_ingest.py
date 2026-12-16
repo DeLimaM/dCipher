@@ -21,21 +21,18 @@ from tripdata import (
     ingest_server,
     publish,
     trip_bytes,
+    trip_start,
     varint,
 )
 
 from dcipher import cli
-from dcipher.core.tripfile import (
-    HEADER,
-    MAGIC,
-    TripFormatError,
-    TripFrame,
-    TripStream,
-    TripWriter,
-    parse_trip,
-)
-from dcipher.core.tripstore import trip_start
+from dcipher.domain.trip.trip_frame import TripFrame
 from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
+from dcipher.infrastructure.sessions.trip_decoder import TripDecoder
+from dcipher.infrastructure.tripformat.trip_format_error import TripFormatError
+from dcipher.infrastructure.tripformat.trip_parser import HEADER, MAGIC, TripParser
+from dcipher.infrastructure.tripformat.trip_stream import TripStream
+from dcipher.infrastructure.tripformat.trip_writer import TripWriter
 from dcipher.server import commands as server_commands
 from dcipher.server.ingest import Preparing, make_ingest_server, token_access
 from dcipher.viewer.sessions import SessionStore
@@ -44,7 +41,7 @@ from dcipher.viewer.sessions import SessionStore
 
 
 def test_lecture_d_un_trajet():
-    trip = parse_trip(trip_bytes(TRAJET))
+    trip = TripParser.parse(trip_bytes(TRAJET))
     assert trip.mode == "poll" and trip.boot_id == 7 and trip.session == 3 and trip.firmware == "t1"
     assert [f.can_id for f in trip.frames] == [0x186, 0x354, 0x186, 0x7E8, 0x5DE]
     assert [f.ms for f in trip.frames] == [0, 0, 100, 200, 300]
@@ -54,7 +51,7 @@ def test_lecture_d_un_trajet():
 
 @pytest.mark.parametrize("coupe", range(1, 11))
 def test_coupure_d_alimentation_garde_ce_qui_precede(coupe):
-    trip = parse_trip(trip_bytes(frame(10, 0x354, b"\x01\x02") + frame(10, 0x354, bytes(8)))[:-coupe])
+    trip = TripParser.parse(trip_bytes(frame(10, 0x354, b"\x01\x02") + frame(10, 0x354, bytes(8)))[:-coupe])
     assert trip.truncated and len(trip.frames) == 1
 
 
@@ -70,16 +67,16 @@ def test_coupure_d_alimentation_garde_ce_qui_precede(coupe):
 )
 def test_fichiers_illisibles(corps, message):
     with pytest.raises(TripFormatError, match=message):
-        parse_trip(corps)
+        TripParser.parse(corps)
 
 
 def test_evenement_et_mode_inconnus_ne_bloquent_pas():
-    trip = parse_trip(trip_bytes(event(0, 99), mode=8))
+    trip = TripParser.parse(trip_bytes(event(0, 99), mode=8))
     assert trip.mode == "unknown" and trip.events[0].kind == "event_99"
 
 
 def test_heure_du_trajet_donnee_par_le_serveur():
-    trip = parse_trip(trip_bytes(TRAJET, boot=7, start=1000))
+    trip = TripParser.parse(trip_bytes(TRAJET, boot=7, start=1000))
     assert trip_start(trip, 7, 61000, NOW)[:2] == (NOW - 60, False)
     assert trip_start(trip, 8, 61000, NOW)[:2] == (NOW - 0.3, True)  # restarted: only the duration stays reliable
     assert trip_start(trip, 7, 500, NOW)[:2] == (NOW - 0.3, True)  # inconsistent clock
@@ -87,7 +84,7 @@ def test_heure_du_trajet_donnee_par_le_serveur():
 
 def test_flux_coupe_n_importe_ou_donne_les_memes_enregistrements():
     corps = trip_bytes(TRAJET)
-    entier = parse_trip(corps)
+    entier = TripParser.parse(corps)
     for taille in (1, 3, 7, 41):
         flux, recus = TripStream(), []
         for i in range(0, len(corps), taille):
@@ -104,7 +101,7 @@ def test_flux_refuse_un_dlc_impossible():
 
 def test_encodage_relu_a_l_identique():
     corps = trip_bytes(TRAJET + event(5, 42, b"\x09"))
-    trip, out = parse_trip(corps), io.BytesIO()
+    trip, out = TripParser.parse(corps), io.BytesIO()
     writer = TripWriter(out, trip)
     for record in sorted([*trip.frames, *trip.events], key=lambda r: r.ms):
         writer.add(record)
@@ -119,7 +116,7 @@ def test_un_trajet_devient_une_session_lisible_par_le_tableau_de_bord(tmp_path):
     (session_id,), _ = publish(store, capture(TRAJET, mode=1))
     assert session_id == "20270115T075900Z"
     base = store.sessions / session_id
-    assert parse_trip(base.with_suffix(".bin").read_bytes()).frames == parse_trip(trip_bytes(TRAJET)).frames
+    assert TripParser.parse(base.with_suffix(".bin").read_bytes()).frames == TripParser.parse(trip_bytes(TRAJET)).frames
     assert "esp32 354#0FA0" in base.with_suffix(".log").read_text()
     with sqlite3.connect(base.with_suffix(".sqlite")) as db:
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"  # readable on a read-only mount
@@ -161,7 +158,7 @@ def test_echec_du_decodage_garde_l_original(tmp_path, monkeypatch, capsys):
     def echec(*_):
         raise sqlite3.OperationalError("disk full")
 
-    monkeypatch.setattr(store, "_decode", echec)
+    monkeypatch.setattr(TripDecoder, "decode", echec)
     (session_id,), _ = publish(store, capture(TRAJET))
     assert (store.sessions / f"{session_id}.bin").exists()
     assert f"cannot decode {session_id}: disk full" in capsys.readouterr().out

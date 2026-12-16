@@ -14,11 +14,11 @@ from pathlib import Path
 
 import pytest
 
-from dcipher.core.archive import FLAG_FIRST, SECTOR_SIZE
 from dcipher.core.boardconfig import BoardConfigFile
-from dcipher.core.tripfile import HEADER, MAGIC
 from dcipher.core.tripstore import TripStore
+from dcipher.infrastructure.archive.sector_parser import FLAG_FIRST, SECTOR_SIZE
 from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
+from dcipher.infrastructure.tripformat.trip_parser import HEADER, MAGIC
 from dcipher.server.ingest import make_ingest_server, token_access
 
 DEFS = Path(__file__).resolve().parents[2] / "definitions.yaml"

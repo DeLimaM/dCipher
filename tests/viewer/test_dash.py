@@ -15,10 +15,10 @@ from pathlib import Path
 import pytest
 
 from dcipher import cli
-from dcipher.core.storage import SessionDb
 from dcipher.domain.signals.event import Event
 from dcipher.domain.signals.sample import Sample
 from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
+from dcipher.infrastructure.sessions.session_db import SessionDb
 from dcipher.viewer import distributions, measures, sessions, tripdb, webserver
 from dcipher.viewer.analysis import AllTrips, Span, TripTotals
 from dcipher.viewer.distributions import Bands, EngineMap, GGCloud, SpeedProfile

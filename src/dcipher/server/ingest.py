@@ -15,13 +15,14 @@ import hashlib
 import queue
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .. import build_id
 from ..application.board.save_board_status import SaveBoardStatus
-from ..core.archive import CARD_ID, SECTOR_SIZE, ArchiveFormatError, Written
+from ..application.ports.archive_format_error import ArchiveFormatError
+from ..application.ports.written_piece import WrittenPiece
 from ..core.boardconfig import BoardConfigFile
 from ..core.firmware import IMAGE_NAME, FirmwareFile, FirmwareImage
 from ..core.tripstore import SHA256_HEX, TripStore
@@ -29,6 +30,7 @@ from ..domain.boardtables.live_table import LiveTable
 from ..domain.boardtables.live_table_error import LiveTableError
 from ..domain.boardtables.poll_plan import PollPlan
 from ..domain.boardtables.poll_plan_error import PollPlanError
+from ..infrastructure.archive.sector_parser import CARD_ID, SECTOR_SIZE
 from ..infrastructure.board.boot_journal import BootJournal
 from ..infrastructure.board.device_status_file import DeviceStatusFile
 from ..infrastructure.board.heap_journal import HeapJournal
@@ -83,7 +85,7 @@ class Cutting:
         self._thread = threading.Thread(target=self._run, name="cutting", daemon=True)
         self._thread.start()
 
-    def archive(self, card: str, written: Written, boot: int, uptime_ms: int, now: float) -> None:
+    def archive(self, card: str, written: Iterable[WrittenPiece], boot: int, uptime_ms: int, now: float) -> None:
         """What the archive just wrote, to cut (`TripStore.cut`)."""
         self._queue.put(lambda: self.store.cut(card, written, boot, uptime_ms, now))
 

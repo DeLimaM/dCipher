@@ -23,10 +23,11 @@ import pytest
 from simbuild import SIM_BUILD
 from tripdata import BOARD_TOKEN, bins, bus_store, ingest_server
 
-from dcipher.core.archive import ArchiveStore
-from dcipher.core.captures import SETTLE_SECONDS
-from dcipher.core.tripfile import Trip, parse_trip
 from dcipher.core.tripstore import TripStore
+from dcipher.domain.trip.trip import Trip
+from dcipher.infrastructure.archive.archive_store import ArchiveStore
+from dcipher.infrastructure.captures.capture_store import SETTLE_SECONDS
+from dcipher.infrastructure.tripformat.trip_parser import TripParser
 from dcipher.server import ingest
 from dcipher.web.http import service_handler
 
@@ -146,7 +147,7 @@ def stored_captures(out: Path, nas: Path) -> tuple[list[Trip], list[bytes]]:
         chunks.append(chunk.read_bytes())
         result = store.receive(card, int(first), chunks[-1])
         assert result.gaps == 0 and result.duplicate == 0
-    return [parse_trip(p.read_bytes()) for p in sorted(nas.glob("*/*.bin"))], chunks
+    return [TripParser.parse(p.read_bytes()) for p in sorted(nas.glob("*/*.bin"))], chunks
 
 
 def kept(frames: list[BusFrame]) -> list[tuple[int, int, bytes]]:
@@ -301,4 +302,4 @@ def run_net(
     device = json.loads(device_file.read_text(encoding="utf-8")) if device_file.exists() else None
     archive = json.loads("{" + lines[-1].removeprefix("status=") + "}")["archive"]
     boots = boots_of(lines)
-    return NetRun(boots[-1], boots, archive, [parse_trip(f) for f in files], files, device)
+    return NetRun(boots[-1], boots, archive, [TripParser.parse(f) for f in files], files, device)

@@ -10,16 +10,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from tripdata import NOW, TRAJET, bus_store, call, capture, event, frame, ingest_server, publish, trip_bytes
+from tripdata import NOW, TRAJET, bus_store, call, capture, event, frame, ingest_server, publish, trip_bytes, trip_start
 
 from dcipher import cli
-from dcipher.core.tripfile import MIN_ANCHOR_MS, parse_trip
-from dcipher.core.tripstore import TripStore, trip_start
+from dcipher.core.tripstore import TripStore
 from dcipher.domain.board import next_wake_up
 from dcipher.domain.board.board_status import BoardStatus
 from dcipher.domain.board.status_block import StatusBlock
+from dcipher.domain.dating.clock_calibration import ClockCalibration
+from dcipher.domain.trip.trip_event import MIN_ANCHOR_MS
 from dcipher.infrastructure.board.device_status_file import DeviceStatusFile
 from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
+from dcipher.infrastructure.tripformat.trip_parser import TripParser
 from dcipher.viewer.sessions import SessionStore
 from dcipher.viewer.webserver import STATIC_DIR, make_server
 from dcipher.web.dashboard.board.board_presenter import BoardPresenter
@@ -500,14 +502,14 @@ def test_option_de_la_commande(monkeypatch, tmp_path):
 
 
 def test_repere_donne_l_heure_du_debut():
-    trip = parse_trip(
+    trip = TripParser.parse(
         trip_bytes(frame(0, 0x354, b"\x01\x02") + repere(5000, HEURE_MS) + frame(1000, 0x354, b"\x03\x04"))
     )
     assert trip.anchored_start == (HEURE_MS - 5000) / 1000
 
 
 def test_repere_prime_sur_le_redemarrage():
-    trip = parse_trip(trip_bytes(repere(0, HEURE_MS) + TRAJET, boot=1))
+    trip = TripParser.parse(trip_bytes(repere(0, HEURE_MS) + TRAJET, boot=1))
     assert trip_start(trip, 99, 1000, NOW)[:2] == (HEURE_MS / 1000, False)
 
 
@@ -515,17 +517,17 @@ def test_le_premier_repere_valable_est_retenu():
     corps = (
         event(0, 5, b"\x01") + repere(0, MIN_ANCHOR_MS - 1) + repere(100, HEURE_MS) + repere(100, HEURE_MS + 999_000)
     )
-    assert parse_trip(trip_bytes(corps)).anchored_start == (HEURE_MS - 100) / 1000
+    assert TripParser.parse(trip_bytes(corps)).anchored_start == (HEURE_MS - 100) / 1000
 
 
 def test_sans_repere_valable():
-    assert parse_trip(trip_bytes(TRAJET)).anchored_start is None
-    assert parse_trip(trip_bytes(repere(0, 5))).anchored_start is None
+    assert TripParser.parse(trip_bytes(TRAJET)).anchored_start is None
+    assert TripParser.parse(trip_bytes(repere(0, 5))).anchored_start is None
 
 
 def test_repere_dans_le_futur_ignore():
     futur = int((NOW + 86_400) * 1000)
-    trip = parse_trip(trip_bytes(repere(0, futur) + TRAJET, boot=8))
+    trip = TripParser.parse(trip_bytes(repere(0, futur) + TRAJET, boot=8))
     assert trip_start(trip, 8, 61000, NOW)[1] is False and trip_start(trip, 8, 61000, NOW)[0] < NOW
     assert trip_start(trip, 9, 61000, NOW)[1] is True
 
@@ -562,31 +564,33 @@ def trame_350(delai=0, minutes=COMPTEUR):
 
 
 def test_releve_du_compteur_sur_une_vraie_trame():
-    trip = parse_trip(trip_bytes(frame(0, 0x354, b"\x01\x02") + frame(5000, 0x350, bytes.fromhex("C753AE5014989485"))))
+    trip = TripParser.parse(
+        trip_bytes(frame(0, 0x354, b"\x01\x02") + frame(5000, 0x350, bytes.fromhex("C753AE5014989485")))
+    )
     assert trip.clock_reading == (5000, COMPTEUR)
-    assert parse_trip(trip_bytes(frame(0, 0x350, b"\x01\x02"))).clock_reading is None  # frame too short
-    assert parse_trip(trip_bytes(TRAJET)).clock_reading is None
+    assert TripParser.parse(trip_bytes(frame(0, 0x350, b"\x01\x02"))).clock_reading is None  # frame too short
+    assert TripParser.parse(trip_bytes(TRAJET)).clock_reading is None
 
 
 def test_date_tiree_du_compteur_apres_redemarrage():
-    trip = parse_trip(trip_bytes(frame(0, 0x354, b"\x01\x02") + trame_350(30_000), boot=1))
+    trip = TripParser.parse(trip_bytes(frame(0, 0x354, b"\x01\x02") + trame_350(30_000), boot=1))
     resultat = trip_start(trip, 99, 1000, QUAND + 86_400, OFFSET)
     assert resultat == (QUAND - 30, False, "vehicle_clock")
 
 
 def test_ordre_des_sources():
     corps = repere(0, int(QUAND * 1000)) + trame_350() + TRAJET
-    assert trip_start(parse_trip(trip_bytes(corps, boot=1)), 99, 1000, QUAND + 9, OFFSET).source == "anchor"
+    assert trip_start(TripParser.parse(trip_bytes(corps, boot=1)), 99, 1000, QUAND + 9, OFFSET).source == "anchor"
     corps = trame_350() + TRAJET
-    assert trip_start(parse_trip(trip_bytes(corps, boot=7)), 7, 61000, QUAND + 9, OFFSET).source == "same_boot"
-    assert trip_start(parse_trip(trip_bytes(corps, boot=1)), 99, 1, QUAND + 9, OFFSET).source == "vehicle_clock"
-    assert trip_start(parse_trip(trip_bytes(corps, boot=1)), 99, 1, QUAND + 9, None).source == "reception"
+    assert trip_start(TripParser.parse(trip_bytes(corps, boot=7)), 7, 61000, QUAND + 9, OFFSET).source == "same_boot"
+    assert trip_start(TripParser.parse(trip_bytes(corps, boot=1)), 99, 1, QUAND + 9, OFFSET).source == "vehicle_clock"
+    assert trip_start(TripParser.parse(trip_bytes(corps, boot=1)), 99, 1, QUAND + 9, None).source == "reception"
 
 
 @pytest.mark.parametrize("ecart", [3 * 365 * 86_400.0, -86_400.0])
 def test_compteur_invraisemblable_ignore(ecart):
     """Counter reset, or stale calibration: "approximate time" is better than a wrong date."""
-    trip = parse_trip(trip_bytes(trame_350() + TRAJET, boot=1))
+    trip = TripParser.parse(trip_bytes(trame_350() + TRAJET, boot=1))
     assert trip_start(trip, 99, 1, QUAND + ecart, OFFSET)[1:] == (True, "reception")
 
 
@@ -603,7 +607,7 @@ def envoie(magasin, corps, boot, now, premier=1):
 
 
 def test_trajet_hors_wifi_date_par_le_compteur(magasin, tmp_path):
-    magasin.set_clock_offset(OFFSET)
+    magasin.clock.save(ClockCalibration(OFFSET))
     (session_id,), _ = envoie(magasin, trame_350(0) + TRAJET, 1, QUAND + 3600)
     assert session_id == datetime.fromtimestamp(QUAND, UTC).strftime("%Y%m%dT%H%M%SZ")
     lecteur = SessionStore(magasin.sessions, DefinitionsFile(REELLES).read())
@@ -612,7 +616,7 @@ def test_trajet_hors_wifi_date_par_le_compteur(magasin, tmp_path):
 
 
 def test_deux_trajets_hors_wifi_gardent_leur_ordre(magasin):
-    magasin.set_clock_offset(OFFSET)
+    magasin.clock.save(ClockCalibration(OFFSET))
     (ancien,), suivant = envoie(magasin, trame_350(0, COMPTEUR) + TRAJET, 1, QUAND + 7200)
     (recent,), _ = envoie(magasin, trame_350(0, COMPTEUR + 40) + TRAJET, 2, QUAND + 7200, suivant)
     assert ancien < recent
@@ -648,7 +652,7 @@ def test_sans_compteur_rien_a_caler(magasin):
 def test_calage_illisible(magasin, contenu):
     (magasin.status / "clock.json").write_text(contenu)
     assert magasin.clock_offset() == pytest.approx(OFFSET)
-    assert magasin._stored_clock_minutes() == 0
+    assert magasin.clock.read().minutes == 0
 
 
 def test_totalisateur_et_compteur_decodes_sur_une_vraie_capture():
