@@ -124,7 +124,7 @@ def test_records_are_the_nas_values(replay):
 
 
 def test_a_silent_bus_leaves_the_record_as_it_is(replay):
-    commands = ["t 100\n", "f 150 7E8 03410F5055555555\n", "t 200\n", "f 260 7E8 03410F5155555555\n", "t 300\n"]
+    commands = ["t 100\n", "f 150 7E8 0562242C0FA05555\n", "t 200\n", "f 260 7E8 0562242C10045555\n", "t 300\n"]
     commands += [f"t {ms}\n" for ms in range(400, 3000, 100)]
     blocks = run(replay, commands)
     records = [[line[2:] for line in block if line.startswith("r ")] for block in blocks]
@@ -132,5 +132,5 @@ def test_a_silent_bus_leaves_the_record_as_it_is(replay):
     assert records[0] == ["DCV1 1", "link_fps 0", "link_drops 0"]
     written = [r for r in records if r]
     assert [r[0] for r in written] == ["DCV1 1", "DCV1 2"]
-    assert written[1][1] == "intake_temp 41"
+    assert written[1][1] == "soot_g 41.00"
     assert all(not r for r in records[5:])  # nothing new: dash.exe turns stale by itself

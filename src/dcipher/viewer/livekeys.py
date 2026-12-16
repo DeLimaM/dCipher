@@ -3,8 +3,9 @@
 Each key of `dash.exe` is shown as a measure of the catalogue (`measures.py`): its sources in order, their factors,
 offsets, `valid` and `skip` values, its decimals and its cap, so that the board shows what the NAS dashboard shows.
 A few keys have no measure and show a raw signal. The keys stay those of `values.h`; a test checks the two lists.
-A source that needs a signal not polled (`poll: false`) is left out: it would never have a value. The fuel
-counter rate and the consumption it gives are computed by the board as the dashboard computes them (`DASHBOARD_FLOW`).
+A source that needs a signal not polled (`poll: false`) is left out: it would never have a value. So is a key left
+without any source, which `dash.exe` then shows as "--". The fuel counter rate and the consumption it gives are
+computed by the board as the dashboard computes them (`DASHBOARD_FLOW`).
 """
 
 from __future__ import annotations
@@ -46,7 +47,7 @@ KEYS: dict[str, str | None] = {
     "fuel_inj_lh": "fuel_lh",
     "coolant_can": "coolant",
     "speed_can": "speed",
-    "intake_temp": "intake",
+    "intake_temp": "engine_air_temp",  # the bus's sensor: the PID 0x0F one is not polled
     "rail_kpa": "rail",
     "battery": "battery",
     "soot_g": "soot",
@@ -72,9 +73,8 @@ def _unpolled(defs: Definitions) -> set[str]:
     return {name for name in {d.name for d in defs.derived} | dead if needed(defs, [name], DASHBOARD_FLOW) & dead}
 
 
-def measure_output(key: str, measure: dict, defs: Definitions) -> Output:
-    """A catalogue measure as a dashboard value under `key`, without the sources the board never receives."""
-    dead = _unpolled(defs)
+def _output(key: str, measure: dict, dead: set[str]) -> Output:
+    """A catalogue measure as a dashboard value under `key`, without its `dead` sources."""
     sources = tuple(
         Source(
             src["s"],
@@ -90,11 +90,14 @@ def measure_output(key: str, measure: dict, defs: Definitions) -> Output:
 
 
 def dashboard_outputs(defs: Definitions) -> list[Output]:
-    """The board's outputs, in the order of the dashboard's keys."""
-    return [
-        Output(key, 0, (Source(key),)) if measure is None else measure_output(key, MEASURE_BY_ID[measure], defs)
+    """The board's outputs, in the order of the dashboard's keys, without those no source can give (the board refuses
+    an output without a source)."""
+    dead = _unpolled(defs)
+    outputs = (
+        _output(key, {"digits": 0, "sources": [{"s": key}]} if measure is None else MEASURE_BY_ID[measure], dead)
         for key, measure in KEYS.items()
-    ]
+    )
+    return [output for output in outputs if output.sources]
 
 
 def dashboard_table(defs: Definitions) -> dict[str, Any]:

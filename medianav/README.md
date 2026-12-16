@@ -190,7 +190,7 @@ point.
 
 | Page | Content |
 |---|---|
-| Engine | coolant over the last 10 min (a sample every 10 s, 20 to 130 °C, COLD and WARM lines); boost minus its target, both written under the label, with the bar of the Drive page; intake air, rail pressure, DPF soot, regenerations, oil change, DPF (`OK`, or `CLOGGED` framed in red) |
+| Engine | coolant over the last 10 min (a sample every 10 s, 20 to 130 °C, COLD and WARM lines); boost minus its target, both written under the label, with the bar of the Drive page; engine air temperature (`intake_temp`, frame 0x65C), rail pressure and regenerations (`--`: not polled), DPF soot, oil change, DPF (`OK`, or `CLOGGED` framed in red) |
 | Trip | distance, average consumption, trip fuel, average speed (from the car); peak power and boost, time at idle (engine running under 3 km/h) with its share of the running time, warm-up to 60 °C (`so far` while cold, `warm at start`), fuel in tank |
 | Dynamics | the G-G diagram; yaw rate (±50 °/s), brake (raw, 0 to 255) and steering (±540°) with bars from 0; peak lateral with its side, peak braking, peak acceleration |
 | Link | records per second, time since the last record, bad reads; the producer's `link_*` values; the time a paint of the Drive page takes (last, longest, average) |

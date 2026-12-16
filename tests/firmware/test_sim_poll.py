@@ -1,7 +1,8 @@
-"""Polling with an engine computer on the simulated bus (tripcore.c, auto_mode.c): a request that had answered is never
-removed for the rest of the trip. The engine computer goes silent for 13 s: the requests asked
-often are paused, asked every 10 s, and each goes back to its period at its first answer. A PID the engine computer
-does not support is still removed. A request the CAN driver refuses is not a silence.
+"""Polling with an engine computer on the simulated bus (tripcore.c, auto_mode.c), with the project's list: a request
+that had answered is never removed for the rest of the trip. The engine computer goes silent for 30 s: the requests
+asked often are paused, asked every 10 s, and each goes back to its period at its first answer. A PID the engine
+computer does not support is still removed. A request the CAN driver refuses is not a silence. A silence of a few
+seconds, on the road or from the start of the trip, pauses and removes nothing.
 
 Times are seconds of world time.
 """
@@ -10,24 +11,29 @@ from __future__ import annotations
 
 from collections import Counter
 
-from simrun import BOOT_MS, BusFrame, local_nas, run_net
+import pytest
+from simrun import BOOT_MS, ROOT, BusFrame, NetRun, local_nas, run_net
 
+from dcipher.core.definitions import load
 from dcipher.core.tripfile import TripEvent
 
-TRIP_S = 70
-MUTE_S = (20, 33)
-REFUSED_S = (55, 57)
-UNSUPPORTED = "01000f"  # service, identifier: PID 0x0F, asked every 2 s
+TRIP_S = 120
+MUTE_S = (55, 85)
+REFUSED_S = (108, 110)
+TIMEOUT_S = load(ROOT / "definitions.yaml").timeout
+UNSUPPORTED = "010033"  # service, identifier: PID 0x33, asked every 10 s
+EVERY_PID = "00"  # --ecu: the PID left out is one the list does not ask
 ANSWER_ID = 0x7E8
 PAUSE_S = 10  # TC_POLL_PAUSE_MS
 UNSENT_HOLD_S = 0.5  # TC_POLL_UNSENT_HOLD_MS
-FAST = "222401"  # asked every 200 ms
+FAST = "222401"  # asked every 56 ms
+FAST_PER_S = 17  # at least: the other requests share the 50 ms between two requests
 
 
-def running_engine() -> list[BusFrame]:
+def running_engine(trip_s: int = TRIP_S) -> list[BusFrame]:
     """One capture: the engine speed frame every 10 ms, at 1 600 rpm, then 3 s with the engine stopped, as the car's
     bus goes on after the ignition is turned off: the board only polls a running engine."""
-    end = BOOT_MS + TRIP_S * 1000
+    end = BOOT_MS + trip_s * 1000
     rpm = (1600 * 8).to_bytes(2, "big") + bytes(6)
     frames = [BusFrame(t, 0x186, rpm) for t in range(BOOT_MS, end, 10)]
     return frames + [BusFrame(t, 0x186, bytes(8)) for t in range(end, end + 3000, 10)]
@@ -59,15 +65,15 @@ def test_a_request_that_answered_is_paused_then_resumes_and_an_unsupported_one_i
     start_s = trip.start_uptime_ms / 1000
     lines = tx.read_text().splitlines()
 
-    # never answered: removed, and it alone
+    # never answered: removed at its fifth silence, and it alone
     assert [e.detail for e in of_kind(trip.events, "signal_dropped")] == [UNSUPPORTED]
     assert asked(lines, UNSUPPORTED, 0, MUTE_S[0]) == 5 and asked(lines, UNSUPPORTED, MUTE_S[0], TRIP_S) == 0
 
-    # the silence: the requests asked at least every second are paused, none is removed. Every request waits 200 ms
-    # for its answer, one at a time: the fifth silence of each comes 6 to 7 s into the silence.
+    # the silence: the requests asked several times per second are paused, none is removed. Every request waits 2 s for
+    # its answer, one at a time: the fifth silence of each comes about 20 s into the silence.
     paused = {e.detail: start_s + e.ms / 1000 for e in of_kind(trip.events, "poll_paused")}
-    assert set(paused) == {"01000b", "010010", "010004", "010023", "222401", "222402"}
-    assert all(MUTE_S[0] + 5 < at < MUTE_S[0] + 8 for at in paused.values())
+    assert set(paused) == {"222401", "222402"}
+    assert all(MUTE_S[0] + 8 * TIMEOUT_S < at < MUTE_S[0] + 12 * TIMEOUT_S for at in paused.values())
     assert asked(lines, FAST, paused[FAST], MUTE_S[1]) == 0  # no longer several times per second
 
     # the engine computer answers again: each paused request resumes at its next try, 10 s after its pause
@@ -75,12 +81,12 @@ def test_a_request_that_answered_is_paused_then_resumes_and_an_unsupported_one_i
     assert set(resumed) == set(paused)
     for request, event in resumed.items():
         at = start_s + event.ms / 1000
-        assert MUTE_S[1] <= at < paused[request] + PAUSE_S + 0.1
+        assert MUTE_S[1] <= at < paused[request] + PAUSE_S + TIMEOUT_S + 0.1
         silent = int.from_bytes(bytes.fromhex(event.detail[6:]), "little")
         assert silent == 5 and asked(lines, request, paused[request], at) == 1  # the one that got its answer
     back = max(start_s + e.ms / 1000 for e in resumed.values())
-    before = asked(lines, FAST, 10, 15)
-    assert before >= 20 and abs(asked(lines, FAST, back + 1, back + 6) - before) <= 2  # its period again
+    before = asked(lines, FAST, 47, 52)  # once the unsupported PID no longer holds the line
+    assert before >= 5 * FAST_PER_S and abs(asked(lines, FAST, back + 1, back + 6) - before) <= 2  # its period again
 
     # the CAN driver refuses the requests for 2 s: noted once, no silence counted, then the number refused
     (unsent,) = of_kind(trip.events, "poll_unsent")
@@ -91,8 +97,8 @@ def test_a_request_that_answered_is_paused_then_resumes_and_an_unsupported_one_i
     assert refused == int(boot["tx_refused"]) == (REFUSED_S[1] - REFUSED_S[0]) / UNSENT_HOLD_S
     assert asked(lines, FAST, REFUSED_S[0], REFUSED_S[1]) == 0
     assert Counter(e.kind for e in trip.events if e.kind.startswith("poll_")) == {
-        "poll_paused": 6,
-        "poll_resumed": 6,
+        "poll_paused": 2,
+        "poll_resumed": 2,
         "poll_unsent": 1,
         "poll_sent_again": 1,
     }
@@ -103,5 +109,24 @@ def test_a_request_that_answered_is_paused_then_resumes_and_an_unsupported_one_i
     poll = result.device["poll"]
     assert poll["requests"] == int(boot["transmitted"]) and poll["answers"] == answers
     assert poll["timeouts"] == poll["requests"] - answers
-    assert (poll["unsent"], poll["pauses"], poll["refused"]) == (refused, 6, 0)
+    assert (poll["unsent"], poll["pauses"], poll["refused"]) == (refused, 2, 0)
     assert result.device["last_error"] == "request not sent"
+
+
+# On the road: between two turns of the slow requests (every 10 s and 30 s), so that the fast ones take every miss.
+@pytest.mark.parametrize("mute_s", [(0, 13), (24, 26)], ids=["from the start", "on the road"])
+def test_a_silence_of_a_few_seconds_pauses_and_removes_nothing(sim_trip, tmp_path, mute_s):
+    """The wait for an answer (`poll.timeout`) keeps the count of silences under 5, with as few requests as the list
+    has: the boost pressure is back within one wait of the engine computer's return, at its period."""
+    tx = tmp_path / "tx.txt"
+    options = ["--poll", "--tx-log", str(tx), "--ecu", f"{mute_s[0]}:{mute_s[1]}:{EVERY_PID}"]
+    with local_nas(tmp_path / "nas") as nas:
+        result: NetRun = run_net(sim_trip, tmp_path / "board", running_engine(45), nas, options=options)
+    (trip,) = result.trips
+    assert not [e for e in trip.events if e.kind == "signal_dropped" or e.kind.startswith("poll_")]
+    start_s = trip.start_uptime_ms / 1000
+    boost = [start_s + f.ms / 1000 for f in trip.frames if f.can_id == ANSWER_ID and f.data[1:4].hex() == "622401"]
+    back = next(at for at in boost if at >= mute_s[1])
+    assert back <= mute_s[1] + TIMEOUT_S + 0.2
+    assert sum(1 for at in boost if back <= at < back + 5) >= 5 * FAST_PER_S
+    assert result.device["poll"]["timeouts"] >= 1 and result.device["poll"]["pauses"] == 0

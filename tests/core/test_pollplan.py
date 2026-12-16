@@ -36,23 +36,23 @@ def test_liste_des_definitions_du_projet():
     defs = load(ROOT / "definitions.yaml")
     plan = poll_plan(defs)
     assert [r["name"] for r in plan["requests"]] == [s.name for s in defs.signals if s.poll]
-    # what the bus gives is not asked (fuel counter, battery voltage of the BCM), nor what is never answered
-    assert not {"fuel_rate", "battery", "fuel_qty_mg"} & {r["name"] for r in plan["requests"]}
+    # only what the bus cannot give
+    assert {r["name"] for r in plan["requests"]} == {"boost_mbar", "boost_sp_hpa", "baro_kpa", "soot_g"}
     assert plan["version"] == defs.version and plan["defs_sha256"] == defs.sha256
     assert plan["ecu"] == {"tx_id": 0x7E0, "rx_id": 0x7E8, "padding": 0x55}
     assert plan["engine"] == {"can_id": 0x186, "first_byte": 0, "bytes": 2, "min_raw": 2400}
-    assert plan["min_interval_ms"] == 50 and plan["timeout_ms"] == 200
+    assert plan["min_interval_ms"] == 50 and plan["timeout_ms"] == 2000
     assert re.fullmatch(r"[0-9a-f]{16}", plan["etag"])
 
 
 def test_charge_des_definitions_du_projet_sous_le_plafond_de_la_carte():
     """Requests per second asked by the project's list: below what min_interval lets the board send, so every
-    request keeps its period; boost polled at 5 Hz for the dashboard's gauge."""
+    request keeps its period; boost takes what the other requests leave."""
     plan = poll_plan(load(ROOT / "definitions.yaml"))
     rate = sum(1000 / r["period_ms"] for r in plan["requests"])
     assert rate < 1000 / plan["min_interval_ms"]
     periods = {r["name"]: r["period_ms"] for r in plan["requests"]}
-    assert periods["boost_mbar"] == 200 and periods["boost_sp_hpa"] == 500
+    assert periods == {"boost_mbar": 56, "boost_sp_hpa": 500, "baro_kpa": 10000, "soot_g": 30000}
 
 
 def test_requetes_et_periodes():

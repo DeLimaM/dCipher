@@ -27,7 +27,7 @@ def test_tables_a_jour():
 def test_liste_de_secours_identique_a_celle_du_nas():
     texte = generateur().render()
     assert '    "dcipher-poll 1\\n" \\' in texte
-    assert '    "req 01 0B 500\\n" \\' in texte and '"req 01 0C ' not in texte and '"req 22 2806 ' not in texte
+    assert '    "req 22 2401 56\\n" \\' in texte and '"req 01 0B ' not in texte and '"req 22 2806 ' not in texte
     assert '    "engine 186 0 2 2400\\n" \\' in texte and texte.rstrip().endswith('\\n"')
 
 

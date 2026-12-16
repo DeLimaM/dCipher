@@ -446,7 +446,11 @@ Error codes: 400 parameter, 401 token, 403 source address, 404 unknown, 405 meth
 
 **Polling list** (`GET /api/poll`, `core/pollplan.py`): the board's read requests, derived from `definitions.yaml`, so
 they can change without flashing. A signal marked `poll: false` stays in the definitions, to decode the answers older
-trips carry, and is not requested: what the bus gives (fuel counter, battery voltage) is never asked. Each request goes through the whitelist again; the board keeps its own, fixed in the
+trips carry, and is not requested: what the bus gives (fuel counter, battery voltage, engine load) is never asked.
+The list holds four requests: boost pressure (about 17 per second), its setpoint, barometric pressure and soot mass.
+The board sends one request at a time, `min_interval_ms` apart at least, and waits `timeout_ms` for its answer. After
+5 requests in a row without an answer it pauses a request that had answered, and drops for the trip one that never
+did: the shorter the list, the faster a silent ECU uses up those 5, hence a wait of 2 s. Each request goes through the whitelist again; the board keeps its own, fixed in the
 firmware, and checks each received line again. The NAS refuses to serve (503) a list the board could not hold: more
 than 48 requests, interval under 50 ms, period beyond 65,535 ms, a service other than 0x01 or 0x22, responses outside
 0x7E8-0x7EF, engine condition missing, a version that is not a word of 23 characters at most, text form beyond
@@ -456,9 +460,9 @@ than 48 requests, interval under 50 ms, period beyond 65,535 ms, a service other
 {
   "version": "2026-11-11.1", "defs_sha256": "…", "etag": "d6a0c2ccf70a2934",
   "ecu": {"tx_id": 2016, "rx_id": 2024, "padding": 85},
-  "min_interval_ms": 50, "timeout_ms": 200,
+  "min_interval_ms": 50, "timeout_ms": 2000,
   "engine": {"can_id": 390, "first_byte": 0, "bytes": 2, "min_raw": 2400},
-  "requests": [{"name": "rpm", "service": 1, "ident": 12, "period_ms": 500}, …]
+  "requests": [{"name": "baro_kpa", "service": 1, "ident": 51, "period_ms": 10000}, …]
 }
 ```
 
@@ -474,17 +478,18 @@ dcipher-poll 1
 etag d6a0c2ccf70a2934
 version 2026-11-11.1
 ecu 7E0 7E8 55
-timing 50 200
+timing 50 2000
 engine 186 0 2 2400
-req 01 0C 500
-req 22 2401 1000
+req 01 33 10000
+req 22 2401 56
 end 2
 ```
 
 **Decoding table** (`GET /api/decode`, `core/livetable.py`): what the board needs to decode the values of the MediaNav
 dashboard with the NAS decoder's meaning, so that a formula or a source can change without flashing. The values are the
 keys of `medianav/src/values.h`; each one is a measure of the catalogue (`viewer/measures.py`) chosen in
-`viewer/livekeys.py`, or a raw signal; a source that needs a signal not polled is left out. The table holds the
+`viewer/livekeys.py`, or a raw signal; a source that needs a signal not polled is left out, and a value left
+without any source too (the MediaNav shows `--`). The table holds the
 signals they need (polled, broadcast, derived, with their formulas in postfix form, and the fuel counter flow) and, per
 value, its decimals, its cap and its sources in order, each with factor, offset, `valid` and `skip` raw values. A
 source keeps its last raw value that passes its filter; the first source that has one gives the value, a value that is

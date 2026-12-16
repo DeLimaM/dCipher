@@ -1,4 +1,5 @@
 from pathlib import Path
+from statistics import median
 
 import pytest
 
@@ -29,6 +30,7 @@ def test_project_definitions(defs):
         "fuel_inj_lh",
         "fuel_inj_l100",
         "power_kw",
+        "load_can",
     }
     maf = defs.signal_for(0x01, 0x10)
     assert maf is not None and maf.request == b"\x01\x10"
@@ -98,13 +100,12 @@ def test_balises_python_refusees():
 
 
 def test_definitions_reelles_lisent_le_maximum_de_pression_collecteur():
-    """0x4F byte D × 10 kPa: used to validate the scale of PID 0x0B."""
+    """0x4F byte D × 10 kPa: the scale of PID 0x0B."""
     defs = load(Path(__file__).resolve().parents[2] / "definitions.yaml")
     signal = next(s for s in defs.signals if s.name == "map_max_kpa")
     assert signal.ident == 0x4F
     assert signal.nbytes == 4
     assert signal.formula(byte_variables(bytes([0, 0, 0, 255]))) == 2550
-    assert signal.period == 65.535  # a constant: the longest period the board accepts
 
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
@@ -534,7 +535,71 @@ def test_consommation_calculee_depuis_la_quantite_injectee():
     }
 
 
+# Readings of PID 0x04 on the car (its raw byte) with the engine speed, torque and friction torque the bus carried then:
+# drawn at random in each engine speed range, among trips that did not serve to fit the curve.
+LOAD_READINGS = [
+    (901.5, 4.5, 32.5, 73),
+    (902.0, 5.5, 30.0, 70),
+    (901.0, 4.0, 28.5, 64),
+    (985.0, -8.5, 39.5, 63),
+    (1070.5, 41.0, 32.0, 132),
+    (1237.0, 49.0, 31.0, 116),
+    (1053.5, 3.5, 38.5, 76),
+    (1114.5, -3.5, 31.0, 47),
+    (1286.0, 24.5, 53.0, 109),
+    (1339.0, 122.5, 35.5, 208),
+    (1439.5, 47.5, 28.0, 88),
+    (1413.5, 35.5, 25.0, 75),
+    (1509.0, -27.5, 27.5, 4),
+    (1610.5, -5.0, 27.5, 26),
+    (1672.0, 70.0, 26.5, 105),
+    (1725.5, 7.5, 32.0, 42),
+    (1840.0, -37.5, 37.5, 9),
+    (1826.0, 28.0, 27.0, 58),
+    (1962.5, 46.0, 50.5, 101),
+    (1868.0, 4.5, 26.0, 33),
+    (2044.0, 21.5, 33.5, 58),
+    (2004.5, -28.0, 28.5, 0),
+    (2007.5, -32.5, 32.5, 0),
+    (2035.0, 119.5, 30.0, 158),
+    (2667.5, 82.0, 29.0, 118),
+    (2664.5, 101.5, 29.0, 139),
+    (2664.0, 91.0, 29.0, 128),
+    (3117.0, 192.0, 32.0, 255),
+    (3508.5, 72.5, 34.5, 140),
+    (4207.0, 144.5, 40.5, 255),
+]
+
+
+def test_charge_calculee_contre_les_lectures_du_calculateur():
+    defs = load(REELLES)
+    charge = next(d for d in defs.derived if d.name == "load_can")
+    pid = next(s for s in defs.signals if s.name == "load")
+    assert charge.triggers == {"torque_can", "friction_torque"} and not pid.poll
+    gaps = []
+    for rpm, torque, friction, raw in LOAD_READINGS:
+        value = charge.formula({"rpm_can": rpm, "torque_can": torque, "friction_torque": friction})
+        gaps.append(abs(value - pid.formula(byte_variables(bytes([raw])))))
+    # points of load: wider for a moment when the torque changes fast, the frames and the answer not being simultaneous
+    assert median(gaps) < 0.5 and max(gaps) < 4
+
+
+def test_charge_calculee_bornee_et_nulle_moteur_coupe():
+    charge = next(d for d in load(REELLES).derived if d.name == "load_can").formula
+    assert charge({"rpm_can": 0.0, "torque_can": -18.5, "friction_torque": 18.5}) == 0
+    assert charge({"rpm_can": 2000.0, "torque_can": -60.0, "friction_torque": 30.0}) == 0
+    assert charge({"rpm_can": 2000.0, "torque_can": 300.0, "friction_torque": 30.0}) == 100
+
+
 def test_cadence_totale_sous_la_limite_du_poller():
     defs = load(REELLES)
-    absents = {"fuel_rate"}  # not announced by the car
-    assert sum(1 / s.period for s in defs.signals if s.name not in absents) < 1 / defs.min_interval
+    assert sum(1 / s.period for s in defs.polled) < 1 / defs.min_interval
+
+
+def test_signaux_de_conduite_enregistres_a_vingt_par_seconde():
+    """Recorded just under 50 ms apart, 40 ms for the 25 Hz frames (0x352, 0x354)."""
+    periods = {b.name: b.min_period for b in load(REELLES).broadcast}
+    driving = ["rpm_can", "torque_can", "friction_torque", "requested_torque", "pedal_pct", "powertrain_setpoint"]
+    driving += ["lat_g", "long_g", "yaw_rate", "steering_angle", "steering_rate", "battery_current", "speed_displayed"]
+    assert {periods[name] for name in driving} == {0.045}
+    assert periods["brake_pressure"] == periods["speed_can"] == 0.035

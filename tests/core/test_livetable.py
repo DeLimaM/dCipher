@@ -213,7 +213,17 @@ def test_dashboard_keys_are_those_of_values_h(defs):
     header = (ROOT / "medianav" / "src" / "values.h").read_text()
     keys = re.findall(r'X\(\w+, "(\w+)"', header)
     assert [k for k in keys if not k.startswith("link_")] == list(KEYS)
-    assert [o.key for o in dashboard_outputs(defs)] == list(KEYS)
+    unpolled = {"rail_kpa", "regen_ok"}  # no source left: the board refuses an output without one
+    assert [o.key for o in dashboard_outputs(defs)] == [k for k in KEYS if k not in unpolled]
+
+
+def test_a_key_comes_back_with_its_request(defs):
+    """A key without any live source is left out of the table, whatever its kind (measure or raw signal); polled again,
+    it is back at its place, and the table is one the board takes either way."""
+    raw = (ROOT / "definitions.yaml").read_text(encoding="utf-8")
+    again = parse(re.sub(r"(\{name: (?:rail_kpa|regen_ok),.*), poll: false\}", r"\1}", raw))
+    assert [o.key for o in dashboard_outputs(again)] == list(KEYS)
+    assert len(dashboard_table(again)["outputs"]) == len(dashboard_table(defs)["outputs"]) + 2
 
 
 ODD = """
@@ -414,7 +424,9 @@ def test_the_board_reads_no_signal_that_is_no_longer_polled(defs):
     assert [s.signal for s in outputs["battery"].sources] == ["battery_bcm"]
     table = dashboard_table(defs)
     dead = {s.name for s in defs.signals if not s.poll}
-    assert dead == {"fuel_rate", "battery", "fuel_qty_mg"}
+    assert dead >= {"fuel_rate", "battery", "fuel_qty_mg", "rail_kpa", "regen_ok", "intake_temp", "map_kpa"}
+    assert [s.signal for s in outputs["boost_rel_bar"].sources] == ["boost_rel_bar"]
+    assert [s.signal for s in outputs["intake_temp"].sources] == ["engine_air_temp"]
     assert not {s["name"] for s in table["signals"]} & dead
     assert [s["kind"] for s in table["signals"][-2:]] == ["rate", "per"]
 

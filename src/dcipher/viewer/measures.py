@@ -297,7 +297,7 @@ MEASURES: tuple[dict[str, Any], ...] = (
         "unit": "%",
         "digits": 0,
         "range": (0, 100),
-        "sources": [{"s": "load"}],
+        "sources": [{"s": "load_can"}, {"s": "load"}],
     },
     # Raw brake pressure brought to % by ÷ 2, capped at 100; the title flags the provisional scale.
     {
