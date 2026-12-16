@@ -44,7 +44,7 @@ class TripAnswers:
 
     def get(self, info: dict[str, Any], kind: str) -> Response:
         """The answer stored for this version of the trip, otherwise computed now."""
-        stored = self.store.disk.get_bytes(info["file"], kind, self._key(info))
+        stored = self.store.disk.get_bytes(info["file"], kind, self._key(info, self._context()))
         if stored is not None:
             etag, gz = stored
             return Response(content_type=JSON_TYPE, etag=etag, gz=gz)
@@ -60,9 +60,10 @@ class TripAnswers:
         store = self.store
         failed = []
         wanted = set()
+        context = self._context()  # once: it goes through every trip
         for info in store.complete_sessions():
             try:
-                wanted |= self._prepare_trip(info)
+                wanted |= self._prepare_trip(info, self._key(info, context))
                 if info["kind"] == "trip":
                     store.trip_totals(info)
             except sqlite3.Error as exc:
@@ -77,11 +78,11 @@ class TripAnswers:
         store.overall(trips)
         return len(trips)
 
-    def _prepare_trip(self, info: dict[str, Any]) -> set[Entry]:
+    def _prepare_trip(self, info: dict[str, Any], key: str) -> set[Entry]:
         """Stores the missing entries of a trip; returns all its entries."""
         file, disk = info["file"], self.store.disk
         writers: dict[Entry, Callable[[Entry], bool]] = {
-            (file, kind, self._key(info)): partial(self._store_answer, info) for kind in self._compute
+            (file, kind, key): partial(self._store_answer, info) for kind in self._compute
         }
         if info["samples"] >= SERIES_MIN_SAMPLES:
             samples = self.store.load_series
@@ -98,9 +99,12 @@ class TripAnswers:
         gz = response.gz if response.gz is not None else gzip.compress(response.body, GZIP_LEVEL, mtime=0)
         return self.store.disk.put_bytes(*entry, response.etag, gz)
 
-    def _key(self, info: dict[str, Any]) -> str:
-        """Everything an answer depends on besides the code: the trip's description (its file version included), the
-        definitions and their statuses."""
+    def _context(self) -> list[Any]:
+        """What every answer depends on besides its trip and the code: the definitions and their statuses."""
         version = self.store.defs.sha256 if self.store.defs else ""
-        content = json.dumps([info, version, sorted(self.store.statuses().items())], sort_keys=True)
-        return hashlib.sha256(content.encode()).hexdigest()[:24]
+        return [version, sorted(self.store.statuses().items())]
+
+    @staticmethod
+    def _key(info: dict[str, Any], context: list[Any]) -> str:
+        """Identifies an answer's content: the trip's description, its file version included, and the context."""
+        return hashlib.sha256(json.dumps([info, context], sort_keys=True).encode()).hexdigest()[:24]
