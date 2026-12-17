@@ -14,6 +14,8 @@ COMPUTED_SIGNALS = (
     RecordedSignal(QTY_SIGNAL, "Injected quantity from the fuel counter", "mg/stroke", "computed"),
 )
 SWITCH_VALUES = (1, 2)  # Renault two-bit switch: 1 = no, 2 = yes
+TANK_INVALID = (127,)  # seven bits all set
+ECO_OFF_SCALE = (125, 126, 127)  # codes above the 0-100 scale of the scores
 
 # Signals of Renault's CAN list and other broadcast frames.
 GROUPED: tuple[Measure, ...] = (
@@ -43,16 +45,30 @@ GROUPED: tuple[Measure, ...] = (
     Measure.of("Electrical", "alternator_load", "Alternator load", "pedal", "%", 0, "alternator_load", scale=(0, 100)),
     Measure.of("Electrical", "battery_soc", "Battery state of charge", "neutral", "%", 0, "battery_soc"),
     Measure.of("Electrical", "aux_power", "Accessory electrical power", "neutral", "W", 0, "aux_power_w"),
-    Measure.of("Trip computer", "fuel_tank", "Fuel in tank (displayed)", "fuel", "L", 0, "fuel_level_l", form="step"),
+    Measure.of(
+        "Trip computer",
+        "fuel_tank",
+        "Fuel in tank (displayed)",
+        "fuel",
+        "L",
+        0,
+        "fuel_level_l",
+        form="step",
+        skip=TANK_INVALID,
+    ),
     Measure.of("Trip computer", "oil_drain", "Distance to oil change", "neutral", "km", 0, "oil_drain_km", form="step"),
     Measure.of("Trip computer", "trip_km", "Trip distance", "neutral", "km", 1, "trip_km", form="step"),
     Measure.of("Trip computer", "trip_fuel", "Trip fuel", "fuel", "L", 1, "trip_fuel_l", form="step"),
     Measure.of("Trip computer", "trip_l100", "Trip average consumption", "fuel", "L/100 km", 1, "trip_l100"),
     Measure.of("Trip computer", "trip_avg_speed", "Trip average speed", "speed", "km/h", 1, "trip_avg_speed"),
-    Measure.of("Eco coaching", "eco_meter", "Econometer", "neutral", "%", 0, "eco_meter"),
-    Measure.of("Eco coaching", "eco_accel", "Eco score: acceleration", "neutral", "%", 0, "eco_accel"),
-    Measure.of("Eco coaching", "eco_fluency", "Eco score: anticipation", "neutral", "%", 0, "eco_fluency"),
-    Measure.of("Eco coaching", "eco_gear", "Eco score: gear shifts", "neutral", "%", 0, "eco_gear"),
+    Measure.of("Eco coaching", "eco_meter", "Econometer", "neutral", "%", 0, "eco_meter", skip=ECO_OFF_SCALE),
+    Measure.of(
+        "Eco coaching", "eco_accel", "Eco score: acceleration", "neutral", "%", 0, "eco_accel", skip=ECO_OFF_SCALE
+    ),
+    Measure.of(
+        "Eco coaching", "eco_fluency", "Eco score: anticipation", "neutral", "%", 0, "eco_fluency", skip=ECO_OFF_SCALE
+    ),
+    Measure.of("Eco coaching", "eco_gear", "Eco score: gear shifts", "neutral", "%", 0, "eco_gear", skip=ECO_OFF_SCALE),
 )
 
 
@@ -112,7 +128,6 @@ STATES: tuple[Measure, ...] = (
         {0: "Off", 1: "Warning", 2: "Warning"},
         (1, 2),
     ),
-    Measure.state_of("fuel_low", "Low fuel warning", "fuel_low", {0: "No", 1: "Low"}, (1,)),
     Measure.state_of("rear_defrost", "Rear window defrost", "rear_defrost", OFF_ON, (1,)),
     Measure.state_of("front_defrost", "Windscreen defrost", "front_defrost", OFF_ON, (1,)),
     Measure.state_of("ac_request", "A/C requested", "ac_request", {0: "No", 1: "Requested"}, (1,)),
@@ -522,6 +537,7 @@ DIAGNOSTIC_ONLY = frozenset(
         "boost_mbar",
         "boost_sp_hpa",
         "fuel_counter",
+        "fuel_low",  # a bus bit that is not the state of the cluster's lamp
         "map_kpa",
         "map_max_kpa",
         "map_mbar",

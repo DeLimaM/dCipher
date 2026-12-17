@@ -76,9 +76,10 @@ class Measure:
         factor: float = 1.0,
         form: str | None = None,
         scale: tuple[float, float] | None = None,
+        skip: tuple[int, ...] = (),
     ) -> Measure:
-        """A measure given by a single signal."""
-        source = MeasureSource(signal, factor=factor)
+        """A measure given by a single signal; `skip`: its raw values that are not a measurement."""
+        source = MeasureSource(signal, factor=factor, skip=skip)
         return cls(ident, title, kind, unit, digits, group, (source,), form=form, scale=scale)
 
     @classmethod
