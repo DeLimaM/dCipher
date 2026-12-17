@@ -87,172 +87,74 @@ flowchart TB
 
 ## 3. Deployment on the NAS
 
-TrueNAS app `dcipher`, two containers on the host network. The code is read from the dataset: updating it does not require rebuilding the image.
-
 ```mermaid
 flowchart TB
-    subgraph IMAGE["Image dcipher:2026-11-08.1"]
-        BASE["Python 3.12"]
+    subgraph NAS["«device» TrueNAS, app dcipher"]
+        subgraph INGEST["«container» ingest, user 568, read-only root"]
+            I1["«artifact» dcipher ingest<br/>0.0.0.0:30131, the board's token"]
+        end
+        subgraph DASH["«container» dash, user 568, read-only root"]
+            D1["«artifact» dcipher dash<br/>0.0.0.0:30130, read-only"]
+        end
+        subgraph DATASET["«dataset» apps/dCipher, SSD"]
+            TOKEN[("config/")]
+            OTHER[("data/archive/, data/bus/")]
+            SESSIONS[("data/sessions/, data/status/")]
+            SRC[("src/")]
+        end
     end
+    HETZNER[("«device» Hetzner<br/>encrypted, nightly, data/ only")]
 
-    subgraph DASH["dash container: user 568, read-only root"]
-        D1["python -m dcipher.cli dash<br/>0.0.0.0:30130, read-only"]
-    end
-
-    subgraph INGEST["ingest container: user 568, read-only root"]
-        I1["python -m dcipher.cli ingest<br/>0.0.0.0:30131, the board's token"]
-    end
-
-    subgraph DATASET["Dataset apps/dCipher on SSD"]
-        SRC[("src/<br/>copy of the repository")]
-        SESSIONS[("data/sessions/")]
-        STATUS[("data/status/")]
-        OTHER[("data/archive/, data/bus/")]
-        TOKEN[("config/ingest-token,<br/>config/board.env")]
-    end
-
-    HETZNER[("Hetzner<br/>cloudsync task 3, 00:00<br/>encrypted, data/ only")]
-
-    IMAGE -.-> DASH
-    IMAGE -.-> INGEST
-    SRC -->|"read-only"| D1
-    SRC -->|"read-only"| I1
-    SESSIONS -->|"read-only"| D1
-    STATUS -->|"read-only"| D1
-    I1 -->|"write"| SESSIONS
-    I1 -->|"write"| STATUS
-    I1 -->|"write"| OTHER
-    TOKEN -->|"read-only"| I1
-    SESSIONS --> HETZNER
-    STATUS --> HETZNER
+    I1 -->|"reads"| TOKEN
+    I1 -->|"writes"| OTHER
+    I1 -->|"writes"| SESSIONS
+    D1 -->|"reads"| SESSIONS
+    I1 -->|"runs"| SRC
+    D1 -->|"runs"| SRC
     OTHER --> HETZNER
+    SESSIONS --> HETZNER
 ```
 
-Only `ingest` writes to `data/`. Procedure: [`deploy/nas/README.md`](../deploy/nas/README.md).
+The image only provides Python: updating the code does not rebuild it. Procedure:
+[`deploy/nas/README.md`](../deploy/nas/README.md).
 
 ## 4. Network and access
 
 ```mermaid
 flowchart LR
-    subgraph CLIENTS["Clients"]
-        BOARD["ESP32 board<br/>known Wi-Fi or hotspot, always through its tunnel"]
-        USER["Browser"]
+    BOARD["«device» ESP32 board"]
+    USER["«device» Browser"]
+    subgraph NAS["«device» NAS"]
+        INGEST["«container» ingest :30131"]
+        DASH["«container» dash :30130"]
     end
 
-    subgraph ACCESS["Access to the NAS"]
-        LAN["LAN<br/>192.168.1.161"]
-        TS["Tailscale<br/>100.99.89.56, filtered by ACL"]
-    end
-
-    subgraph SERVICES["Services"]
-        direction TB
-        CHECKA{"Source in<br/>--allow-from?"}
-        CHECKH{"Host in<br/>--allowed-host?"}
-        CHECKT{"The board's<br/>Bearer token?"}
-        DASH["dash :30130<br/>no authentication"]
-        INGEST["ingest :30131"]
-        R403["403"]
-        R401["401"]
-        CHECKA -->|no| R403
-        CHECKA -->|"yes, dash"| CHECKH
-        CHECKA -->|"yes, ingest"| CHECKT
-        CHECKH -->|yes| DASH
-        CHECKH -->|no| R403
-        CHECKT -->|yes| INGEST
-        CHECKT -->|no| R401
-    end
-
-    BOARD --> TS
-    USER --> LAN
-    USER --> TS
-    LAN --> CHECKA
-    TS --> CHECKA
+    BOARD -->|"Tailscale, token"| INGEST
+    USER -->|"LAN, Tailscale (ACL) or reverse proxy"| DASH
 ```
 
-Both services share `web/http/`: declarative routes, source address filter, `Host` filter, token scopes, JSON
-errors, ETag and gzip. `GET /api/health` is the only `ingest` route without a token: the board reads the time from it.
-`ingest` accepts the tailnet and the NAS itself only: the board always comes through its tunnel; its token opens every
-other route. No route reads or writes the session files. The dashboard has no
-authentication: the source address filter (tailnet, LAN, the NAS itself, the reverse proxy's docker network), the
-Tailscale ACLs and the host name filter (DNS rebinding) restrict access.
+The board always goes through its tunnel, from a known Wi-Fi or the hotspot. The dashboard has no authentication:
+addresses, names and Tailscale ACLs restrict it. Checks in order, and refusals:
+[`nas/http-request.md`](nas/http-request.md).
 
 ## 5. Python modules
 
-The code of the NAS is in layers: an import only goes inwards, towards the rules. Any other dependency makes
-`tests/test_architecture.py` fail.
+The code of the NAS is in layers; the tools of the laptop, `logger` and `board`, stay apart.
 
-```mermaid
-flowchart TB
-    CLI["<b>cli.py</b><br/>loads the command modules"]
-    COMP["<b>composition</b>: builds the objects<br/>and wires them together"]
-    WEB["<b>web</b>: HTTP<br/>routes, controllers, presenters, pages"]
-    INFRA["<b>infrastructure</b>: files, SQLite,<br/>background threads"]
-    APP["<b>application</b>: one class per action,<br/>ports (what it needs from the storage)"]
-    DOMAIN["<b>domain</b>: rules and calculations,<br/>neither file nor network"]
-    LOGGER["<b>logger</b>: laptop<br/>the only one to reach the bus"]
-    BOARD["<b>board</b>: laptop<br/>board status over USB"]
-
-    CLI --> COMP
-    CLI --> LOGGER
-    CLI --> BOARD
-    COMP --> WEB
-    COMP --> INFRA
-    WEB --> APP
-    INFRA --> APP
-    APP --> DOMAIN
-    LOGGER --> INFRA
-```
-
-| Layer | Folder | What it holds |
-|---|---|---|
-| `domain` | `signals/` | Signals and formulas, decoding of frames and ISO-TP responses, whitelist |
-| | `trip/` | Trip, its events and description, splitting the bus into trips (`TripCutter`) |
-| | `dating/` | When a capture started: one class per source of the date, from the most reliable to the least |
-| | `analysis/` | Measurement catalogue, series, indicators, phases, bands, engine map, All trips totals |
-| | `board/` | Board status: state, alerts, next wake-up; settings and firmware image served to it |
-| | `boardtables/` | Polling list and decoding table sent to the board |
-| `application` | `reception/` | Receive a chunk of archive, cut it into trips, date, name and publish them |
-| | `trips/` | List the trips, show the data, statistics and events of one, All trips, prepare the answers |
-| | `board/` | Save and show the board status |
-| | `ports/` | What the actions expect from the outside, as protocols |
-| `infrastructure` | `archive/`, `captures/`, `tripformat/` | Sectors received, captures being cut, `.bin` trip format |
-| | `sessions/`, `tripcache/` | Session databases, answers and summaries kept on disk |
-| | `board/`, `definitions/`, `files/`, `background/` | Board files, `definitions.yaml`, atomic writing, threads |
-| `web` | `http/` | Routing, access, responses, cache; the only place that knows `http.server` |
-| | `reception/` | Routes of the board (`dcipher ingest`) |
-| | `dashboard/` | Routes of the pages (`dcipher dash`), presenters, `static/`: the pages themselves |
-| `composition` | | `ReceptionApp`, `DashboardApp`, the `ingest`, `dash` and `redecode` commands |
-
-Reading rules:
-
-- One class per file, named like the file, without free functions. Exceptions: `whitelist.py` (functions over tables,
-  read again by the firmware generator), `measure_catalog.py` (a table) and the command modules.
-- An **action** (`application/`) does one thing, through `execute`, and receives by its constructor the ports it uses.
-- A **controller** reads the request and calls an action; a **presenter** turns the result into the JSON of the pages.
-- A **port** (`application/ports/`) is a protocol; a class of `infrastructure` fulfils it; `composition` chooses which.
-- `web` and `infrastructure` do not know each other. Both may use `domain`.
-- `cli_error.py`, `default_paths.py` and `stop_signal.py`, next to `cli.py`, serve the command modules only.
-
-A chunk of archive, from the request to the trip:
-
-```mermaid
-flowchart LR
-    C["ArchiveController"] --> R["ReceiveArchive"] --> P1(["ArchiveRepository"])
-    P1 -.-> S1["ArchiveStore"]
-    C --> Q(["CuttingQueue"])
-    Q -.-> T["CuttingThread"] --> CUT["CutArchive"]
-    CUT --> TC["TripCutter<br/>rules of the cut"]
-    CUT --> D["DateCapture"]
-    CUT --> PUB["PublishTrip"]
-```
-
-Rounded: a port; dotted: the class that fulfils it.
+| Question | Page |
+|---|---|
+| Which packages, which classes? | [`nas/packages.md`](nas/packages.md), one page per package |
+| How does a trip arrive? | [`reception.md`](reception.md), [`nas/dating.md`](nas/dating.md) |
+| How does a trip open? | [`nas/open-a-trip.md`](nas/open-a-trip.md) |
+| How is a frame decoded? | [`nas/decoding.md`](nas/decoding.md) |
+| How is a request checked? | [`nas/http-request.md`](nas/http-request.md) |
+| What does the NAS give the board? | [tables](nas/board-tables.md), [settings](nas/board-settings.md), [firmware](nas/firmware-update.md) |
+| What does the board say? | [`board-status.md`](board-status.md), [fields](nas/device-status.md) |
 
 | External library | Reserved for |
 |---|---|
-| `python-can` | `logger` |
+| `python-can`, `AF_CAN` socket | `logger` |
 | `pyserial` | `board` |
-| `AF_CAN` socket | `logger` |
 
 ## 6. The `dcipher` command
 
@@ -329,44 +231,7 @@ The poller decodes nothing. Responses are decoded by the listener: the same path
 
 ## 8. From the bus to measurements
 
-```mermaid
-flowchart TB
-    FRAME["CAN frame<br/>id, data"] --> RAW["Raw layer<br/>candump format"]
-    FRAME --> KIND{"id?"}
-
-    KIND -->|"7E8 to 7EF"| ISO["PassiveIsoTp<br/>reassembles the message"]
-    KIND -->|"listed in broadcast"| BC["decode_broadcast<br/>min_period rate<br/>on every change"]
-    KIND -->|"other"| SKIP["raw only"]
-
-    ISO --> SVC{"service"}
-    SVC -->|"41"| M01["Mode 01: PID"]
-    SVC -->|"62"| U22["UDS 22: DID"]
-    SVC -->|"49"| M09["Mode 09: VIN, CALID"]
-    SVC -->|"43"| M03["Mode 03: faults"]
-    SVC -->|"7F"| NEG["Refusal: event"]
-
-    M01 --> FORMULA["Formula from definitions.yaml<br/>evaluated on the AST, no eval"]
-    U22 --> FORMULA
-    BC --> FORMULA
-    FORMULA --> SAMPLE["Sample<br/>ts, signal, value"]
-    SAMPLE -->|"one of its triggers"| DERIVED["Derived<br/>boost, L/100, power"]
-    DERIVED --> DB[("sample table")]
-    SAMPLE --> DB
-    M09 --> EVT[("event table, VIN")]
-    M03 --> EVT
-    NEG --> EVT
-```
-
-At display time, a **measurement** (`domain/analysis/measure_catalog.py`) picks the first source present in the trip:
-
-```mermaid
-flowchart LR
-    M["battery measurement"] --> Q1{"battery_bcm<br/>frame 4AC"}
-    Q1 -->|"present"| V1["used"]
-    Q1 -->|"missing"| Q2{"battery<br/>PID 42"}
-    Q2 -->|"present"| V2["used"]
-    Q2 -->|"missing"| V4["no tile"]
-```
+Sequence, frames read and choice of a source: [`nas/decoding.md`](nas/decoding.md).
 
 ## 9. Storage
 
@@ -428,51 +293,8 @@ One database per session, written in WAL mode. The `sample_signal_ts (signal, ts
 
 ## 10. Dashboard server
 
-A request's path through `web/http/` and the controllers of `web/dashboard/`:
-
-```mermaid
-flowchart TB
-    REQ["Request"] --> METHOD{"POST, DELETE?"}
-    METHOD -->|yes| F405["405: read-only"]
-    METHOD -->|"no, GET"| HOST{"Host allowed?"}
-    HOST -->|no| F403["403"]
-    HOST -->|yes| ROUTE{"Route"}
-
-    ROUTE -->|"UI file"| STAT["file stat<br/>key: name, date, size"]
-    ROUTE -->|"/api/sessions, /api/board"| DYN["Recomputed JSON<br/>gzip level 1"]
-    ROUTE -->|"data, stats, events, overall"| KEY["Key: action, file, version, range"]
-    KEY --> CACHE{"In ResponseCache?<br/>128 MB at most"}
-    STAT --> CACHE
-    CACHE -->|yes| PAYLOAD["Payload<br/>body, gzip, hash"]
-    CACHE -->|no| COMPUTE["Compute, gzip level 6,<br/>store in the cache"]
-    COMPUTE --> PAYLOAD
-    DYN --> PAYLOAD
-
-    PAYLOAD --> MATCH{"If-None-Match<br/>identical?"}
-    MATCH -->|yes| R304["304 without body"]
-    MATCH -->|no| R200["200, gzip if accepted"]
-```
-
-A trip's version (`stamp`: file date and size) is part of the key, and so are the current statuses: a trip the NAS is still receiving gets a new key with each chunk. A `redecode --overwrite` is therefore never served from the old response, nor is a badge that another session has since lifted (`unseen`). The last 4 trips also keep their measurements in memory for range statistics.
-
-How the classes fit together:
-
-```mermaid
-flowchart LR
-    TCO["TripController"] --> TA["TripAnswers"]
-    ACO["AllTripsController"] --> TA
-    TA -->|"kept on disk"| AC(["AnswerCache"])
-    AC -.-> AS["AnswerStore"]
-    TA -->|"otherwise"| TR["TripRenderer"]
-    TR --> ACT["ShowTripData, ShowTripStats,<br/>ShowTripEvents, ShowAllTrips"]
-    TR --> PR["Presenters"]
-    ACT --> AN["domain/analysis/<br/>Span, TripTotals, AllTrips"]
-    ACT --> RE(["TripRepository"])
-    RE -.-> SR["SqliteTripRepository"] --> TD["TripDatabase"]
-    TD --> SQ[("SQLite<br/>opened with mode=ro")]
-```
-
-Rounded: a port; dotted: the class that fulfils it.
+One request: [`nas/http-request.md`](nas/http-request.md). Opening a trip, answers prepared ahead:
+[`nas/open-a-trip.md`](nas/open-a-trip.md). Classes: [`web/dashboard`](nas/classes/web-dashboard.md).
 
 ## 11. Web UI
 

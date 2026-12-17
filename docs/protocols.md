@@ -424,187 +424,31 @@ On the laptop: `dcipher board status`, `sd`, `sd-check --erase` (`board/usb.py`)
 
 ## 13. HTTP reception
 
-`ingest` service, port 30131. Plain HTTP, `Authorization: Bearer …` token: the board's (`--token-file`). Checks, in order:
-source address (`--allow-from`, 403), method (405 with `Allow`), route (404), token (401).
+`ingest` service, port 30131, plain HTTP inside the tunnel. Checks and refusals:
+[`nas/http-request.md`](nas/http-request.md).
 
-| Method, route | Token | Body or parameters | Response |
+| Method, route | Sends | Receives | Detail |
 |---|---|---|---|
-| `GET /api/health` | no | | `ok`, `build`, `now_ms`, `clock_offset_s` |
-| `PUT /api/archive` | board | whole-bus archive: `card`, `first`, `count`, `sha256`, `boot` and `uptime_ms` (optional, for dating), `count` raw 4 KiB sectors, 1 MiB at most | `sha256`, `next` (next expected sector), `stored`, `duplicate`, `gaps`; 422: sector refused |
-| `POST /api/device` | board | JSON status, 8 KiB at most (`reset`, `crash`: boot reason, crash, `sleep_scheduled` after the wake-up every 6 h asleep; `phase`: what the board is doing, the state of its state machine (`tst_name`, `tripstate.c`), not to be confused with the upload's `state`; `sleep`: report of the sleep the board woke from, `reason` 1 voltage, 2 bus, 3 scheduled; `config`: etags of the settings `applied` and `stored`; `poll`: requests the CAN driver took, `answers`, `timeouts`, `refused` (negative responses), `unsent` (requests the driver refused), `pauses` (requests that had answered put on pause), since the boot; `heap`: internal RAM, see below; `cpu`: CPU load, see below; `ssid`: name of the network of the connection, known Wi-Fi and hotspot alike; `key`: the MediaNav key, see below; `wakes`: records of the wake-up log not yet stored, oldest first, `seq`, `boot`, `reset`, `woke`, `naps`, `enter_mv`, `wake_mv`, `min_mv`, `held`, `awake_ms`, `captures`, `net`, `passes`, `slept`, and `wakes_dropped`, records overwritten before the NAS stored them); new `boot`: line appended to `status/boots.jsonl`; `heap`: line appended to `status/heap.jsonl`; `wakes`: one line per boot in `status/wakes.jsonl` | `ok`, and `wakes_ack` (highest `seq` stored) if the status carried records |
-| `GET /api/poll` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the list held | polling list, `ETag` header; 304: unchanged; 400: unknown format; 503: list refused by the NAS |
-| `GET /api/decode` | board | `format`: `json` (default) or `text` (read by the board); `If-None-Match` (optional): `etag` of the table held | decoding table of the MediaNav dashboard, `ETag` header; 304: unchanged; 400: unknown format; 503: table refused by the NAS |
-| `GET /api/config` | board | `format=text` (required); `If-None-Match` (optional): `etag` of the settings held | board settings, `ETag` header; 304: unchanged; 400: other format; 404: no settings file; 503: settings refused by the NAS |
-| `GET /api/firmware` | board | `format=text` (required) | manifest of the published firmware image; 400: other format; 404: nothing published; 503: file that is not an ESP32 application image |
-| `GET /api/firmware/image` | board | | the image itself (`application/octet-stream`); 404, 503: as above |
+| `GET /api/health` | no token needed | `ok`, `build`, `now_ms`, `clock_offset_s` | the board's only clock |
+| `PUT /api/archive` | `card`, `first`, `count`, `sha256`, optional `boot` and `uptime_ms`; `count` sectors of 4 KiB, 1 MiB at most | `sha256`, `next`, `stored`, `duplicate`, `gaps` | [`reception.md`](reception.md) |
+| `POST /api/device` | JSON status, 8 KiB at most | `ok`, `wakes_ack` | [fields](nas/device-status.md), [use](board-status.md) |
+| `GET /api/poll` | `format`: `json` or `text` | what to ask the car | [`board-tables.md`](nas/board-tables.md) |
+| `GET /api/decode` | `format`: `json` or `text` | how to decode the MediaNav dashboard | [`board-tables.md`](nas/board-tables.md) |
+| `GET /api/config` | `format=text` | board settings | [`board-settings.md`](nas/board-settings.md) |
+| `GET /api/firmware` | `format=text` | manifest of the image | [`firmware-update.md`](nas/firmware-update.md) |
+| `GET /api/firmware/image` | | the image | [`firmware-update.md`](nas/firmware-update.md) |
 
-`PUT /api/archive` answers once the sectors are written and synced to disk; cutting them into trips, which can decode or
-rewrite a whole trip, runs afterwards on the service's cutting thread, in arrival order. Every response leaves in a single write,
-with `TCP_NODELAY`.
-
-Error codes: 400 parameter, 401 token, 403 source address, 404 unknown, 405 method, 411 length missing, 413 too large, 422 wrong hash. Errors are JSON: `{"error": "…"}`.
-
-**Polling list** (`GET /api/poll`, `domain/boardtables/poll_plan.py`): the board's read requests, derived from `definitions.yaml`, so
-they can change without flashing. A signal marked `poll: false` stays in the definitions, to decode the answers older
-trips carry, and is not requested: what the bus gives (fuel counter, battery voltage, engine load) is never asked.
-The list holds four requests: boost pressure (about 17 per second), its setpoint, barometric pressure and soot mass.
-The board sends one request at a time, `min_interval_ms` apart at least, and waits `timeout_ms` for its answer. After
-5 requests in a row without an answer it pauses a request that had answered, and drops for the trip one that never
-did: the shorter the list, the faster a silent ECU uses up those 5, hence a wait of 2 s. Each request goes through the whitelist again; the board keeps its own, fixed in the
-firmware, and checks each received line again.
-
-An answer must fit in one CAN frame: 7 bytes with the echoed service and identifier, so a value of 5 bytes at most for
-a PID, 4 for a UDS identifier. The board sends no flow control and ignores the first frame of a longer answer: it would
-count the request as unanswered. The NAS refuses to serve (503) a list the board could not hold: more
-than 48 requests, interval under 50 ms, period beyond 65,535 ms, a service other than 0x01 or 0x22, responses outside
-0x7E8-0x7EF, an answer longer than one CAN frame, engine condition missing, a version that is not a word of 23 characters at most, text form beyond
-4,096 bytes.
-
-```json
-{
-  "version": "2026-11-11.1", "defs_sha256": "…", "etag": "d6a0c2ccf70a2934",
-  "ecu": {"tx_id": 2016, "rx_id": 2024, "padding": 85},
-  "min_interval_ms": 50, "timeout_ms": 2000,
-  "engine": {"can_id": 390, "first_byte": 0, "bytes": 2, "min_raw": 2400},
-  "requests": [{"name": "baro_kpa", "service": 1, "ident": 51, "period_ms": 10000}, …]
-}
-```
-
-`engine`: the board only polls with the engine running, i.e. when the big-endian integer of `bytes` bytes read from
-`first_byte` in frame `can_id` is at least `min_raw`. `etag` only depends on the content served: a comment changed in
-`definitions.yaml` does not make the board reload.
-
-Text form (`?format=text`), read by `tc_poll_plan_parse` (`firmware/components/tripcore/include/tripcore.h`) and kept
-in NVS by the board; identifiers in hexadecimal without prefix, durations and thresholds in decimal:
-
-```
-dcipher-poll 1
-etag d6a0c2ccf70a2934
-version 2026-11-11.1
-ecu 7E0 7E8 55
-timing 50 2000
-engine 186 0 2 2400
-req 01 33 10000
-req 22 2401 56
-end 2
-```
-
-**Decoding table** (`GET /api/decode`, `domain/boardtables/live_table.py`): what the board needs to decode the values of the MediaNav
-dashboard with the NAS decoder's meaning, so that a formula or a source can change without flashing. The values are the
-keys of `medianav/src/values.h`; each one is a measure of the catalogue (`domain/analysis/measure_catalog.py`) chosen in
-`domain/boardtables/dashboard_table.py`, or a raw signal; a source that needs a signal not polled is left out, and a value left
-without any source too (the MediaNav shows `--`). The table holds the
-signals they need (polled, broadcast, derived, with their formulas in postfix form, and the fuel counter flow) and, per
-value, its decimals, its cap and its sources in order, each with factor, offset, `valid` and `skip` raw values. A
-source keeps its last raw value that passes its filter; the first source that has one gives the value, a value that is
-not finite giving way to the next.
-
-The counter flow (`Flow`, two lines `rate` and `per`) is the NAS dashboard's (`CounterFlow`, `domain/analysis/counter_flow.py`)
-computed live: the counter's steps over the last 2 s divided by the span covered, at most once a second, then that
-rate over the mean speed of the same span, NaN (no value) below 5 km/h. The NAS dates a point at the middle of its
-window and averages the speed around it; the board gives the same rate at the end of the window, and the same
-consumption once the window spans its full 2 s. With the counter still for 2 s (fuel cut-off, engine stopped) the rate
-drops to 0 on the next frame. The mean speed is summed as CPython 3.12 sums floats, so that both agree to the bit. `firmware/tools/gen_tables.py` generates the same table as a fallback header (`live_table.h`); the
-C core (`firmware/components/livecore/`) reads it in the MediaNav key, which builds that header in
-(`medianav/key/README.md`); the key runs in the WiCAN, so a change of the table means an update of its image. The NAS
-refuses to serve (503) a table the board could not hold (limits in `firmware/components/livecore/include/livecore.h`:
-160 signals, 2,048 formula tokens, 384 constants, 28 values with keys of 19 characters at most, 4 sources, 8
-filtered values per list) or a source missing from `definitions.yaml`. `etag` only depends on the content served.
-
-Text form (`?format=text`), read by `live_table_parse` (`livecore.h`), which gives the exact grammar; numbers as
-Python writes them, so that the board reads back the same doubles:
-
-```
-dcipher-decode 1
-etag 4aad2c9d8bf17b12
-version 2026-11-22.3
-signals 6
-sig map_kpa 01 0B 1 A 10 *
-sig baro_kpa 01 33 1 A
-sig boost_mbar 22 2401 2 A 256 * B +
-bc coolant_can 5DA 1 0.0 A 40 -
-der boost_kpa 2 0 1 #0 #1 -
-der boost_rel_bar 2 1 2 #2 1000 / #1 100 / -
-out coolant_can 0 - 1 3 1.0 0.0 0 1 215
-out boost_rel_bar 2 - 2 5 1.0 0.0 0 0 4 0.01 0.0 0 0
-end 2
-```
-
-Here the coolant temperature drops the raw 215 (the frame's 0xFF), and the boost comes from the derived
-`boost_rel_bar`, then from `boost_kpa` × 0.01 while the first has no value.
-
-`out <key> <digits> <cap or -> <sources>`, then per source `<signal index> <factor> <offset> <count> <valid>...
-<count> <skip>...`. The flow: `rate <name> <counter index> <modulo> <max step> <window> <min span> <emit every> <gap>
-<restart>` and `per <name> <rate index> <speed index> <factor> <scale> <min speed>`, after the other signals. The core also formats the values into a text packet (format in `livecore.h`).
-
-**Firmware update over the air** (`GET /api/firmware`, `infrastructure/board/firmware_file.py`; board: `firmware/main/ota.c`). Source:
-`<root>/firmware/dcipher.bin`, put there by `firmware/publish.sh`, read again when its date or size changes. Manifest
-(`tripota.h`), version taken from the image's `esp_app_desc_t`:
-
-```text
-dcipher-firmware 1
-version auto-27-wican
-size 1249280
-sha256 <64 lowercase hex>
-end
-```
-
-The board asks over any network, phone hotspot included, with nothing left to send and no capture, and installs when the version differs
-from the running one and from the one the bootloader rolled back, and the image fits a slot. It checks size and SHA-256
-as the image arrives, then the RSA-3072 signature (`esp_ota_end`): the NAS can offer an image, never make the board run
-one that is not signed with the key of the running firmware. A capture (or the head unit using the MediaNav key) that appears during the
-download stops it (asked again at the next connection). The new image restarts the board once no capture runs (`reset`: `update`) and
-confirms itself on the first answer of the NAS that accepts its token (`POST /api/device` or `GET /api/config`
-200 or 304, or an archive acknowledgement); any restart before that rolls it back, the bridge mode included (it never
-talks to the NAS). A status follows each check, so `ota.last` gives its outcome. Status fields: `ota.pending`,
-`ota.offered`, `ota.rejected`, `ota.last`.
-
-The same decision runs, without downloading, when a session opens (`ota.offered`: an image waits to
-be installed, `ota.last`: `install`): sleep then waits for it while the link holds, 10 min at most beyond the usual
-delay (`firmware/sleep.md`). Archive sectors left to send hold sleep back the same way, within the same limit, over
-any link, the phone hotspot included, and between two sessions once a known network was found since the capture
-closed, so that a failed session is followed by a second attempt.
-
-**Board settings** (`GET /api/config`, `infrastructure/board/board_config_file.py`): what may change without flashing, beyond the polling
-list. Source: the file given by `dcipher ingest --board-config` (on the NAS, `config/board.env`), in the format of the
-provisioning settings (`firmware/tools/provision.py`), read again when its date or size changes. The board keeps the
-text in NVS and applies it at boot, on top of its provisioned bootstrap: once received, over any network, the board
-restarts to apply it as soon as no capture runs. `etag`: hash of the
-content keyed with the ingest token (it shows on the dashboard):
-
-| Key in the file | Board side |
+| Code | Meaning |
 |---|---|
-| `WIFI_SSID` / `WIFI_PASS`, `WIFI_SSID_1` to `_3` / `WIFI_PASS_n` | known networks added after the provisioned ones, four in all; a provisioned name is never replaced |
-| `HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL` (all four or none) | replace the provisioned hotspot and Tailscale settings |
-| `POLL` | `0` turns polling off; `1` keeps it only if the provisioning allowed it: the NAS never turns transmission on |
-| `MEDIANAV_MAC`, `MEDIANAV_SECRET` (both or none) | a MediaNav key reached over ESP-NOW, used by no image of this repository (the firmware serves the key itself and ignores it): the key's station MAC (`aa:bb:cc:dd:ee:ff`) and 32 bytes in hexadecimal, ESP-NOW's primary master key then the key's local master key |
-| `INGEST_URL`, `INGEST_TOKEN`, `BENCH`, `SYNC_URL`, `SYNC_TOKEN` | ignored: provisioning only, so a mistake on the NAS cannot cut the board off from it, or read by nothing (older files) |
+| 304 | `If-None-Match` names what the NAS would send (`poll`, `decode`, `config`) |
+| 400, 411, 413 | Parameter or format; length missing; too large |
+| 401, 403, 404, 405 | Token; client address; unknown route, or nothing published; method |
+| 422 | Sector or hash wrong: nothing written |
+| 503 | The NAS refuses to serve a content the board could not hold |
 
-Unknown keys, a key given twice, a lone SSID or password, an SSID over 32 bytes, a password outside 8 to 64 bytes, a
-`TS_URL` other than `http://`, a malformed MAC or secret, or a text form beyond 2,048 bytes: refused (503, error naming the key, never its value).
-The whitelist, the bit rate and the polling bounds stay compiled into the firmware: no setting reaches them. The
-response holds the Wi-Fi passwords, the Tailscale key and the MediaNav secret: served only behind the token, no JSON
-form, never logged.
-It travels inside the WireGuard tunnel, over a known Wi-Fi as over the hotspot: a board without Tailscale settings
-never connects.
+### A connection of the board
 
-Text form, read by `tcfg_parse` (`firmware/components/tripcore/include/tripconf.h`); strings in hexadecimal (an SSID
-or a password may hold spaces or any byte), `MEDIANAV_MAC` and `MEDIANAV_SECRET` as `medianav <MAC> <secret>` in
-hexadecimal (ignored by the firmware, as any unknown line), `end` gives
-the number of `wifi` lines:
-
-```
-dcipher-config 1
-etag 4857ea1a65bf018b
-wifi 486f6d65 70617373776f726431
-hotspot 6950686f6e65206465204d 686f7473706f742d70617373
-tailnet 687474703a2f2f3130302e39392e38392e35363a3330313331 74736b65792d617574682d616263
-poll 1
-end 1
-```
-
-A board connection (`link_session`, `firmware/main/auto_net.c`), over known Wi-Fi as over the phone hotspot, both
-through Tailscale (the NAS at its tailnet address):
+`link_session`, `firmware/main/auto_net.c`: over known Wi-Fi as over the phone hotspot, always through Tailscale.
 
 ```mermaid
 sequenceDiagram
@@ -652,7 +496,9 @@ sequenceDiagram
 The board only marks as sent if the response contains its hash and a `next` at least equal to the last sector sent. A
 lost acknowledgement causes at worst a resend, which the NAS recognises (`duplicate`).
 
-**Raw bus to the MediaNav key.** The WiCAN serves the MediaNav's USB key itself, on its native USB
+### Raw bus to the MediaNav key
+
+The WiCAN serves the MediaNav's USB key itself, on its native USB
 (`firmware/main/medianav_key.c`, the key's code in `medianav/key/`): every frame the recorder receives, unfiltered,
 goes into packets of the buslink format (`firmware/components/buslink/include/buslink.h`), handed straight to the
 key's queue; the key counts them (lost packets and frames) and decodes their frames for the dashboard. A packet
@@ -668,43 +514,9 @@ boot); `reads` of the record, `late` (intervals over
 reading cases that differ from the laptop's), `stack_free` (bytes of the decoding task's stack never used);
 `psram_free` and `psram_min` (PSRAM left now and at its lowest since boot, the key taking about 2.6 MB of it).
 
-**Internal RAM report** (status field `heap`, `firmware/components/tripcore/include/tripheap.h`), in bytes:
-`internal_free` now; `internal_min`, lowest since boot; `largest`, largest free internal block now; `link_min`, lowest
-since the connection in progress started (Wi-Fi association to disconnection); `last_link_min`, lowest of the previous
-connection, whole; `refused`, allocations the allocator could not satisfy since boot, with `refused_size`,
-`refused_caps` (`MALLOC_CAP_*` flags) and `refused_in` (allocator function) for the last one. Each minimum adds up
-the lowest point of every heap region, possibly reached at different moments: a floor. When internal RAM runs out,
-ordinary `malloc` calls fall back to PSRAM, so a minimum near zero does not mean an allocation failed; `refused` does.
-
-**CPU load report** (status field `cpu`, `firmware/components/tripcore/include/tripcpu.h`), since boot, read once a
-second: `capture`, recording with no network activity (the MediaNav dashboard runs in this phase), and `link`, Wi-Fi
-scan then connection to a network; a phase with no second counted is absent. Each gives `seconds` counted; for cores 0
-and 1, `load_permille` (mean) and `peak_permille` (busiest second), in thousandths, and `over_500`, `over_800`, the
-seconds above those loads; the CAN frames received, `frames_per_s` (mean) and `peak_frames_per_s`. The load is the time not spent in the core's idle task;
-interrupts taken while it ran count as idle, so the figure is a floor. Every status of a boot repeats the figures.
-
 ## 14. Dating a trip
 
-The board has no set clock. `trip_start` picks the most reliable source:
-
-```mermaid
-flowchart TB
-    S["Trip received"] --> A{"Valid time_anchor:<br/>after 2020,<br/>less than 1 h in the future?"}
-    A -->|yes| R1["Exact time<br/>source anchor"]
-    A -->|no| B{"Same boot_id<br/>as at reception?"}
-    B -->|yes| R2["now - elapsed uptime<br/>source same_boot"]
-    B -->|no| C{"Minute counter 350<br/>present and plausible date:<br/>less than 2 years, not future?"}
-    C -->|yes| D{"Previous archive capture<br/>from another boot, counter<br/>agrees within 90 s?"}
-    D -->|yes| R5["end of the previous one + 4 s<br/>source chained"]
-    D -->|no| R3["offset + minutes × 60<br/>source vehicle_clock"]
-    C -->|no| R4["reception - duration<br/>source reception, marked approximate"]
-    R1 --> CAL["Recalibrates the counter offset<br/>status/clock.json"]
-    R2 --> CAL
-```
-
-Whole-bus archive: each capture is dated on its first received chunk, with the NAS time at the start of the request.
-The published trip then redates each capture on its `time_anchor` that arrived later (within 90 s), and a `chained`
-capture without an anchor follows the previous one's offset (`reception.md`, "Dating").
+Sources, from the most reliable to the least, and rules: [`nas/dating.md`](nas/dating.md).
 
 ## 15. Dashboard API
 
@@ -721,16 +533,4 @@ capture without an anchor follows the previous one's offset (`reception.md`, "Da
 | `GET /api/board` | board status, NAS only |
 | `POST`, `DELETE` (any route) | 405: read-only server |
 
-Revalidating a file or a finished trip:
-
-```mermaid
-sequenceDiagram
-    participant B as Browser
-    participant S as dash
-    B->>S: GET /api/session/id/data, Accept-Encoding gzip
-    S-->>B: 200, ETag "abc-gz", Content-Encoding gzip
-    Note over B: Cache-Control no-cache: kept, always revalidated
-    B->>S: same request, If-None-Match "abc-gz"
-    S-->>B: 304 without body
-```
-
+How a trip is answered: [`nas/open-a-trip.md`](nas/open-a-trip.md); cache and 304: [`nas/http-request.md`](nas/http-request.md).
