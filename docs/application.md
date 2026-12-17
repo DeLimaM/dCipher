@@ -78,6 +78,27 @@ missing. `tests/tooling/` covers the bench scripts with stubs and a simulated br
 
 Replay, pages, themes, measurements: [`dashboard.md`](dashboard.md).
 
-## Board over USB, reception on the NAS
+## Board plugged in over USB (`dcipher board`)
 
-See [`reception.md`](reception.md): `dcipher board`, "Board" button, `dcipher ingest`.
+Board plugged into the laptop, CAN channel closed (no recording running). Port found automatically (`--port`
+otherwise). `board/usb.py` talks to the firmware's `X` service commands (`../firmware/standalone.md`). Captures do not go
+over USB: they go to the NAS over the network.
+
+| Command | Effect |
+|---|---|
+| `dcipher board status` | Firmware, polling list version, archive storage (microSD or internal memory), sectors waiting for the NAS, overwritten, write errors; exit code 1 if nothing is kept |
+| `dcipher board sd`, `sd-check --erase` | WiCAN Pro microSD (`../firmware/microsd.md`) |
+
+## Listen-only fallback, access to the dashboard
+
+Listen-only, PIDs are missing: speed, engine speed, torque, pedal, coolant and ambient temperature come from the
+broadcast frames in every mode (no PID duplicates them), and so do the engine load and the injected quantity, computed
+from the torques and the fuel counter; only the polled quantities (boost and its target, barometric pressure, soot)
+stay empty.
+Dashboard on another address: `--allowed-host` restricts the accepted names (`Host` header), `--allow-from` the
+client networks (source address); on a non-writable folder, databases are
+opened with `immutable=1`.
+
+## Reception on the NAS
+
+`dcipher ingest`: [`reception.md`](reception.md). "Board" button: [`board-status.md`](board-status.md).

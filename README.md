@@ -61,7 +61,7 @@ Details: [`docs/architecture.md`](docs/architecture.md) for how it fits together
 
 `definitions.yaml` is the source of truth for signals: read by the Python code, it also generates the firmware tables (`firmware/tools/gen_tables.py`).
 Boundaries are checked by `tests/test_architecture.py`: a forbidden import makes the tests fail. Module diagram and
-reading rules: [`docs/architecture.md`, section 5](docs/architecture.md#5-python-modules).
+reading rules: [`docs/nas/packages.md`](docs/nas/packages.md).
 
 ## Protocols
 
@@ -79,7 +79,7 @@ CAN, ISO-TP, OBD-II, UDS on the bus; slcan, USB service commands and HTTP betwee
 | Canvas drawing | `web/dashboard/static/plot.js` (tracks), `cluster.js` (dials, add-on gauges), `gauges.js` (g ball, overview, engine map) | |
 | Trip indicators, All trips totals | `domain/analysis/`: `TripIndicators`, `TripTotals`, `AllTrips`, `Bands`, `EngineMap`; their JSON in the presenters of `web/dashboard/` | `docs/all-trips.md` |
 | An HTTP route | a controller in `web/dashboard/` or `web/reception/`, added to the routes of `composition/dashboard_app.py` or `reception_app.py`; shared layer `web/http/` | routes used by the firmware are pinned by `tests/reception/test_board_contract.py` |
-| Splitting into trips, dating | `domain/trip/trip_cutter.py`; `domain/dating/` | `docs/reception.md` |
+| Splitting into trips, dating | `domain/trip/trip_cutter.py`; `domain/dating/` | `docs/reception.md`, `docs/nas/dating.md` |
 | Board settings without a flash (networks, hotspot, polling off) | the NAS's `--board-config` file (`infrastructure/board/board_config_writer.py`) | `firmware/standalone.md` |
 | Firmware: CAN controller, recorder, upload, LED | `firmware/main/board_can.c` (the hardware: `board.h`), `auto_mode.c`, `auto_net.c`, the state machine (LED, sleep) in `components/tripcore/tripstate.c` | raise `PROJECT_VER` (`firmware/CMakeLists.txt`), then `firmware/publish.sh` (over the air) or `flash.sh`; `firmware/README.md` lists every file |
 | Deployment | `deploy/nas/`, `make deploy` | `deploy/nas/README.md` |
@@ -124,13 +124,20 @@ The laptop runs the working tree directly (`pip install -e`): nothing to deploy.
 
 ## Documentation
 
-- `docs/architecture.md`: stack diagrams: machines, NAS, network, modules, firmware
-- `docs/protocols.md`: protocol diagrams: CAN, ISO-TP, OBD, UDS, slcan, formats, API
-- `docs/application.md`: commands, recording, limits
-- `docs/dashboard.md`: dashboard (replay, pages, themes, measurements)
-- `docs/all-trips.md`: All trips, totals across every trip
-- `docs/reception.md`: reception on the NAS, splitting and dating, board over USB
-- `docs/performance.md`: cache, rendering, how to measure
+| Question | Page |
+|---|---|
+| How does it all fit together? | [`docs/architecture.md`](docs/architecture.md) |
+| NAS: packages and classes (UML) | [`docs/nas/packages.md`](docs/nas/packages.md) |
+| NAS: a trip arrives, its date | [`docs/reception.md`](docs/reception.md), [`docs/nas/dating.md`](docs/nas/dating.md) |
+| NAS: a trip opens, a request, a frame decoded | [`open-a-trip.md`](docs/nas/open-a-trip.md), [`http-request.md`](docs/nas/http-request.md), [`decoding.md`](docs/nas/decoding.md) |
+| NAS: what the board fetches and says | [tables](docs/nas/board-tables.md), [settings](docs/nas/board-settings.md), [firmware](docs/nas/firmware-update.md), [status](docs/board-status.md) and [its fields](docs/nas/device-status.md) |
+| Dashboard: use, pages, measures, look, speed | [`dashboard.md`](docs/dashboard.md), [`-pages`](docs/dashboard-pages.md), [`-measures`](docs/dashboard-measures.md), [`-look`](docs/dashboard-look.md), [`all-trips.md`](docs/all-trips.md), [`performance.md`](docs/performance.md) |
+| CAN, ISO-TP, OBD, UDS, slcan, formats, routes | [`docs/protocols.md`](docs/protocols.md) |
+| Commands, recording on the laptop, limits | [`docs/application.md`](docs/application.md) |
+
+The class and package diagrams are drawn from the code: `python tools/uml.py` after a change (a test fails otherwise).
+Each block says what it shows on its first line (`%% uml classes TB: …`); sequences are written by hand, and checked.
+
 - `firmware/README.md`: slcan bridge, safety, build and flash
 - `firmware/standalone.md`: standalone recorder, upload to the NAS, USB service
 - `firmware/wican.md`, `firmware/sleep.md`, `firmware/led.md`, `firmware/microsd.md`: WiCAN Pro, sleep, LED, microSD archive
