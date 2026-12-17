@@ -1,25 +1,26 @@
 # Reception on the NAS, board over USB
 
 Exchange diagrams: [`protocols.md`](protocols.md), sections 11 to 14. Code: `board/` (board over USB),
-`viewer/boardstatus.py`, `server/ingest.py`, `core/archive.py`, `core/captures.py`, `core/tripbuild.py`,
-`core/tripcut.py`, `core/tripstore.py`, `core/boardconfig.py`.
+`web/reception/` (routes), `application/reception/` (actions), `domain/trip/` and `domain/dating/` (rules),
+`infrastructure/archive/` and `infrastructure/captures/` (files); board status: `application/board/`,
+`domain/board/` and `web/dashboard/board/`.
 
 ## Receiving the board's archive (`dcipher ingest`)
 
 The board only sends the whole bus, as raw sectors of its archive (`../firmware/standalone.md`); **the NAS alone
 derives trips and signals from it**.
 
-- `server/ingest.py`: `PUT /api/archive?card&first&count&sha256&boot&uptime_ms`, with the board's token. Each chunk is checked
-  in full (CRC, identifier, consecutive numbers) before being written (`core/archive.py`); each capture becomes
-  `data/archive/<card>/<first sector>.bin`, in the `tripfile.py` format. A chunk sent again is recognised, no
+- `ArchiveController`: `PUT /api/archive?card&first&count&sha256&boot&uptime_ms`, with the board's token. Each chunk is checked
+  in full (CRC, identifier, consecutive numbers) before being written (`ArchiveStore`); each capture becomes
+  `data/archive/<card>/<first sector>.bin`, in the trip format (`infrastructure/tripformat/`). A chunk sent again is recognised, no
   duplicate. Formats: `protocols.md`, sections 10, 11 and 13.
-- Each received chunk is split and decoded as it arrives (`core/captures.py`, state in `data/bus/<card>/`): trips
+- Each received chunk is split and decoded as it arrives (`CutArchive`, `infrastructure/captures/`, state in `data/bus/<card>/`): trips
   and dashboard come from the whole bus. Dating a
   capture: on its first received chunk (time anchor, same board boot thanks to `boot` and `uptime_ms`, vehicle minute
   counter, reception time), redated on its time anchor in the published trip.
-- `GET /api/poll?format=text`: the board's polling list, derived from `definitions.yaml` (`core/pollplan.py`).
+- `GET /api/poll?format=text`: the board's polling list, derived from `definitions.yaml` (`domain/boardtables/poll_plan.py`).
 - `GET /api/config?format=text`: the board's settings that may change without flashing (networks, hotspot, Tailscale,
-  polling off), from `--board-config` (`core/boardconfig.py`, `protocols.md`).
+  polling off), from `--board-config` (`BoardConfigFile`, `protocols.md`).
 - `POST /api/device`: board status in `status/device.json`. `GET /api/health` returns `now_ms`.
 - One token, the board's (`--token-file`): it opens every route but `/api/health`. No route reads or writes the
   session files.
@@ -31,16 +32,16 @@ derives trips and signals from it**.
   memory does not depend on trip length.
 - Deployment: `../deploy/nas/README.md`.
 
-## Splitting into trips (`core/tripcut.py`, the only place)
+## Splitting into trips (`domain/trip/trip_cutter.py`, the only place)
 
 - Start: first rpm ≥ 300. End: engine off ≥ 2 min (`CUT_AFTER_S`), seen in the frames or through missing data. The
   trip ends 5 s after the last rpm (`TAIL_S`). A power cut is therefore not the end of a trip. Frames before the first
   rpm: kept in the capture, absent from the trip.
-- Cutting runs on the reception service's cutting thread (`server/ingest.py`, `Cutting`), after the board's
+- Cutting runs on the reception service's cutting thread (`CuttingThread`), after the board's
   acknowledgement; `settle` goes through the same queue. At startup, captures the archive holds after the last one cut
   are cut too, dated without the board's time (`CaptureStore.resume`).
 - A failure that is not the capture's fault (full disk, memory) stops the cutting of that card: 5 min later
-  (`RETRY_SECONDS`), then at that interval, it starts again from the archive the same way (`TripStore.settle`). The board
+  (`RETRY_SECONDS`), then at that interval, it starts again from the archive the same way (`CutArchive.settle`). The board
   keeps being acknowledged meanwhile: the archive has everything.
 - Nothing received for 150 s (`SETTLE_SECONDS`): the NAS closes the trip on its own (`settle`, for a board that loses
   power). If the same capture resumes less than 2 min after the last rpm (data time), it reopens the trip under the
@@ -48,12 +49,12 @@ derives trips and signals from it**.
   service restart. Capture without a reliable date (`approximate`): never rejoined.
 - Trips already published are not recomputed when the rule changes.
 
-## Dating (`core/tripstore.py`)
+## Dating (`domain/dating/`)
 
 A `TC_EV_TIME_ANCHOR` event (5, uint64 ms since 1970) in the capture sets the real time, even if the board restarted;
 it does not appear among the session's events. An anchor before 2020 or more than 1 h in the future is ignored.
 
-From the most reliable source to the least (`trip_start`): time anchor; NAS time if the board has not restarted
+From the most reliable source to the least (`TripDater`): time anchor; NAS time if the board has not restarted
 (`same_boot`); **vehicle minute counter `350`** (`time_vehicle_clock` event); reception time, marked approximate, only
 if the counter is missing or gives an implausible date (more than 2 years, or in the future).
 
@@ -71,7 +72,7 @@ The NAS time is taken at the start of the request, like `uptime_ms` on the board
 the phone hotspot, does not delay `same_boot` dating.
 
 A capture's first chunk often does not have its time anchor yet (written when the board gets the time from the NAS).
-Splitting keeps the first chunk's dating; the published trip (`core/tripbuild.py`, `write_trip`) redates each capture
+Splitting keeps the first chunk's dating; the published trip (`PublishTrip`) redates each capture
 on its anchor if it is within 90 s of that dating (`REDATE_MAX_S`), and a `chained` capture without an anchor follows
 the previous one's offset. A capture that would then overlap the previous one is pushed right after it. Metadata and
 manifests in `data/bus/` keep the splitting time: a replay lands on the same trips and the same session identifier,
@@ -91,7 +92,8 @@ over USB: they go to the NAS over the network.
 ## Board status on the dashboard
 
 "Board" button in the header, on the NAS only (`--board-status`, `/api/board`; absent without this option); a click
-opens the details. `boardstatus.py` decides everything, `board.js` displays it (refreshed every 10 s): one line per
+opens the details. `BoardStatus` (`domain/board/`) decides the state, `BoardPresenter` (`web/dashboard/board/`) writes
+the texts, `board.js` displays them (refreshed every 10 s): one line per
 fact, a name and its value (a number with its unit where there is one), in sections (Link, Archive, Bus, Board,
 Firmware, the fact's `group`), a fact's `tip` as the tooltip of its name. By priority:
 catch-up in progress, alert (archive failure, write errors, sectors overwritten before upload, lost records,

@@ -15,7 +15,7 @@ import subprocess
 import time
 from typing import Protocol
 
-from ..core.whitelist import check_request, check_tx_id
+from ..domain.signals.whitelist import check_request, check_tx_id
 
 SOL_CAN_ISOTP = 106  # SOL_CAN_BASE (100) + CAN_ISOTP (6)
 CAN_ISOTP_OPTS = 1

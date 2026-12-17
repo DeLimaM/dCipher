@@ -4,7 +4,7 @@ Commands, recording, limits: [`application.md`](application.md). Performance: [`
 All trips: [`all-trips.md`](all-trips.md).
 
 Local server with no added dependency (standard library), UI with no library and no network: everything is drawn
-on canvas by `viewer/web/plot.js`, `cluster.js` and `gauges.js`. Databases opened with `mode=ro`, listening on `127.0.0.1`, foreign hosts refused,
+on canvas by `web/dashboard/static/plot.js`, `cluster.js` and `gauges.js`. Databases opened with `mode=ro`, listening on `127.0.0.1`, foreign hosts refused,
 **read-only server** (POST and DELETE: 405): no path to the bus. A trip opens once recorded: a trip still being
 received by the NAS, or a recording cut off before its end, shows the **incomplete** mark (picker chip and trip list,
 `incomplete` in `/api/sessions`), is not added to All trips, and is read again only when opened again.
@@ -67,7 +67,7 @@ received by the NAS, or a recording cut off before its end, shows the **incomple
   first from the broadcast 66A counter (`CounterFlow`): its rate over 2 s, dated at the middle of the window, and that
   rate over the mean speed of the same window, none below 5 km/h; the polled quantities only for trips without the
   counter. The injected quantity is the ECU's reading where a trip polled it, otherwise the same counter rate over the
-  mean engine speed of the window (rpm / 30 injections a second, diesel at 0.83 kg/L), none below 300 rpm. The MediaNav board computes the flow and the consumption live (`Flow` in `core/livetable.py`). Warning, critical and low thresholds of the
+  mean engine speed of the window (rpm / 30 injections a second, diesel at 0.83 kg/L), none below 300 rpm. The MediaNav board computes the flow and the consumption live (`LiveFlow` in `domain/boardtables/`). Warning, critical and low thresholds of the
   catalogue show as hatched zones. The same forms apply to a Dashboard track holding a single measurement. The page scrolls inside the view. Last, the **States**
   section, one text chip per state (gear, pedal switches, lights, doors, A/C...), led by a large icon over both lines:
   the Sandero 2 cluster telltale when there is one (lights, indicators, (!) handbrake, ABS, seatbelt, low fuel,
@@ -102,7 +102,7 @@ received by the NAS, or a recording cut off before its end, shows the **incomple
 
 ## Measurements and colours
 
-- **One quantity = one measurement** (`MEASURES` in `viewer/measures.py`): title, unit, type, number of decimals,
+- **One quantity = one measurement** (`MEASURES` in `domain/analysis/measure_catalog.py`): title, unit, type, number of decimals,
   `range` scale (gauges, bars, curves) and sources tried in order (e.g. intake pressure: `2401`, otherwise PID `0B`).
   A broadcast frame always comes before a polled value of the same quantity, and a quantity the bus carries is not
   polled at all: speed, engine speed, torque, pedal, coolant and ambient temperature come from the frames only (`354`

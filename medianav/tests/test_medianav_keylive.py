@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from dcipher.core.definitions import load
-from dcipher.core.livetable import LiveReference, live_table_text
-from dcipher.viewer.livekeys import DASHBOARD_FLOW, DashboardTable
+from dcipher.domain.boardtables.dashboard_table import DASHBOARD_FLOW, DashboardTable
+from dcipher.domain.boardtables.live_reference import LiveReference
+from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
 
 ROOT = Path(__file__).resolve().parents[2]
 KEY = ROOT / "medianav" / "key"
@@ -24,7 +24,7 @@ pytestmark = pytest.mark.skipif(CC is None, reason="no C compiler")
 
 
 def livetable_tests():
-    spec = importlib.util.spec_from_file_location("livetable_tests", ROOT / "tests" / "core" / "test_livetable.py")
+    spec = importlib.util.spec_from_file_location("livetable_tests", ROOT / "tests" / "domain" / "test_livetable.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -46,8 +46,8 @@ def replay(tmp_path_factory):
     command = [CC, *flags, "-Wall", "-Wextra", "-Werror", *(f"-I{i}" for i in includes), *map(str, sources)]
     subprocess.run([*command, "-o", str(program), "-lm"], check=True)
     table = work / "table.txt"
-    defs = load(ROOT / "definitions.yaml")
-    table.write_text(live_table_text(DashboardTable(defs).table()))
+    defs = DefinitionsFile(ROOT / "definitions.yaml").read()
+    table.write_text(DashboardTable(defs).table().to_text())
     return program, table, defs
 
 
@@ -66,7 +66,7 @@ def drive(defs, seed, count):
     """Commands for random frames of the dashboard's signals, the board's tick and the key's record every 100 ms, and
     a packet the key's queue could not take now and then; with the frames, by number."""
     rnd = random.Random(seed)
-    needed = {s["name"] for s in DashboardTable(defs).table()["signals"]}
+    needed = {s["name"] for s in DashboardTable(defs).table().to_json()["signals"]}
     frames = livetable_tests().random_frames(defs, needed, seed=seed, count=count)
     commands, sent = [], []
     start = round(frames[0][0] * 1000)

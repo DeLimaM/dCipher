@@ -4,9 +4,8 @@ whitelist (whitelist.py)."""
 import importlib.util
 from pathlib import Path
 
-from dcipher.core import whitelist
-from dcipher.core.livetable import live_table_text
-from dcipher.viewer.livekeys import DashboardTable
+from dcipher.domain.boardtables.dashboard_table import DashboardTable
+from dcipher.domain.signals import whitelist
 
 FIRMWARE = Path(__file__).resolve().parents[2] / "firmware"
 
@@ -33,9 +32,9 @@ def test_liste_de_secours_identique_a_celle_du_nas():
 
 def test_fallback_decoding_table_is_the_nas_one(defs):
     table = DashboardTable(defs).table()
-    rows = live_table_text(table).splitlines()
+    rows = table.to_text().splitlines()
     text = generateur().render_live()
-    assert "#define LIVE_TABLE_DEFAULT \\\n" in text and rows[-1] == f"end {len(table['outputs'])}"
+    assert "#define LIVE_TABLE_DEFAULT \\\n" in text and rows[-1] == f"end {len(table.outputs)}"
     assert all(f'    "{row}\\n"' in text for row in rows)
 
 

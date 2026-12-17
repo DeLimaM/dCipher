@@ -13,7 +13,7 @@ from simrun import HOME, Wifi, local_nas, run_net
 from test_sim_boot import later_trip
 from test_sim_scheduled import END_S, FRAMES, SCHEDULED_S, SILENCE_MAX_S, run_end
 
-from dcipher.core import tripstore
+from dcipher.infrastructure.board.wake_journal import WakeJournal
 
 AWAY_FROM_S = END_S + SILENCE_MAX_S  # the car parked away from home after the first trip
 SECOND_S = AWAY_FROM_S + SCHEDULED_S + 3600  # a trip away, after one scheduled wake-up without network
@@ -57,7 +57,9 @@ def test_boots_without_network_reach_the_nas_with_the_next_contact(sim_trip, tmp
 def test_nas_without_the_log_loses_nothing(sim_trip, tmp_path, monkeypatch):
     """A NAS that does not answer `wakes_ack` (older code): the board keeps its records and sends them again."""
     received: list[list[dict]] = []
-    monkeypatch.setattr(tripstore.TripStore, "save_wakes", lambda self, wakes, stamp: received.append(wakes))
+    monkeypatch.setattr(
+        WakeJournal, "save", lambda self, records, stamp: received.append([r.content.values for r in records])
+    )
     end = END_S + SILENCE_MAX_S + 2 * SCHEDULED_S + 600
     with local_nas(tmp_path / "nas") as nas:
         result = run_net(sim_trip, tmp_path / "board", FRAMES, nas, options=run_end(end))

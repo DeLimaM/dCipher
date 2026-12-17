@@ -4,7 +4,7 @@ import zipfile
 import pytest
 
 from dcipher import cli
-from dcipher.core.whitelist import check_request
+from dcipher.domain.signals.whitelist import check_request
 from dcipher.logger import commands as logger_commands
 from dcipher.logger.dids import (
     MASK_DIDS,

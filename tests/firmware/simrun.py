@@ -21,14 +21,15 @@ from typing import Any
 
 import pytest
 from simbuild import SIM_BUILD
-from tripdata import BOARD_TOKEN, bins, bus_store, ingest_server
+from tripdata import BOARD_TOKEN, TripStore, bins, bus_store, ingest_server
 
-from dcipher.core import web
-from dcipher.core.archive import ArchiveStore
-from dcipher.core.captures import SETTLE_SECONDS
-from dcipher.core.tripfile import Trip, parse_trip
-from dcipher.core.tripstore import TripStore
-from dcipher.server import ingest
+from dcipher.domain.trip.trip import Trip
+from dcipher.infrastructure.archive.archive_store import ArchiveStore
+from dcipher.infrastructure.captures.capture_store import SETTLE_SECONDS
+from dcipher.infrastructure.tripformat.trip_parser import TripParser
+from dcipher.web.http import service_handler
+from dcipher.web.reception import health_controller
+from dcipher.web.reception import ingest_server as reception_server
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = SIM_BUILD
@@ -146,7 +147,7 @@ def stored_captures(out: Path, nas: Path) -> tuple[list[Trip], list[bytes]]:
         chunks.append(chunk.read_bytes())
         result = store.receive(card, int(first), chunks[-1])
         assert result.gaps == 0 and result.duplicate == 0
-    return [parse_trip(p.read_bytes()) for p in sorted(nas.glob("*/*.bin"))], chunks
+    return [TripParser.parse(p.read_bytes()) for p in sorted(nas.glob("*/*.bin"))], chunks
 
 
 def kept(frames: list[BusFrame]) -> list[tuple[int, int, bytes]]:
@@ -229,8 +230,9 @@ def local_nas(root: Path) -> Iterator[LocalNas]:
     root.mkdir(parents=True)
     clock = BoardClock(root / "clock")
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(ingest, "time", clock)
-        mp.setattr(web, "time", clock)
+        mp.setattr(health_controller, "time", clock)
+        mp.setattr(reception_server, "time", clock)
+        mp.setattr(service_handler, "time", clock)
         store = bus_store(root)
         with ingest_server(store, log=log.append) as server:
             yield LocalNas(store, server, log, clock)
@@ -301,4 +303,4 @@ def run_net(
     device = json.loads(device_file.read_text(encoding="utf-8")) if device_file.exists() else None
     archive = json.loads("{" + lines[-1].removeprefix("status=") + "}")["archive"]
     boots = boots_of(lines)
-    return NetRun(boots[-1], boots, archive, [parse_trip(f) for f in files], files, device)
+    return NetRun(boots[-1], boots, archive, [TripParser.parse(f) for f in files], files, device)

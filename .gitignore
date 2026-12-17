@@ -21,6 +21,7 @@ managed_components/
 board-nvs.bin
 data/
 sessions/
+!src/dcipher/infrastructure/sessions/
 
 # Written by the deployment
 BUILD

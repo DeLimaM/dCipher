@@ -18,7 +18,7 @@ class Node {
     return this.children.flatMap((child) => (child instanceof Node ? [...(child.tag === tag ? [child] : []), ...child.all(tag)] : []));
   }
 }
-const web = new URL("../../src/dcipher/viewer/web/", import.meta.url);
+const web = new URL("../../src/dcipher/web/dashboard/static/", import.meta.url);
 const nodes = new Map();
 const byId = (id) => nodes.get(id) || nodes.set(id, new Node("div")).get(id);
 const document = { addEventListener() {}, getElementById: byId, createElement: (tag) => new Node(tag) };

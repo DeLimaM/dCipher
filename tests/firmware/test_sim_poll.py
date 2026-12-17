@@ -14,13 +14,13 @@ from collections import Counter
 import pytest
 from simrun import BOOT_MS, ROOT, BusFrame, NetRun, local_nas, run_net
 
-from dcipher.core.definitions import load
-from dcipher.core.tripfile import TripEvent
+from dcipher.domain.trip.trip_event import TripEvent
+from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
 
 TRIP_S = 120
 MUTE_S = (55, 85)
 REFUSED_S = (108, 110)
-TIMEOUT_S = load(ROOT / "definitions.yaml").timeout
+TIMEOUT_S = DefinitionsFile(ROOT / "definitions.yaml").read().timeout
 UNSUPPORTED = "010033"  # service, identifier: PID 0x33, asked every 10 s
 EVERY_PID = "00"  # --ecu: the PID left out is one the list does not ask
 ANSWER_ID = 0x7E8

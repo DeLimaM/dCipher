@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from ..core.decoder import supported_pids
+from ..domain.signals.decoder import Decoder
 
 UDS_READ_DID = 0x22
 MAX_SILENT = 5  # silences in a row: ignition off or silent ECU
@@ -72,7 +72,7 @@ class DidScan:
         """Identifiers the support masks announce."""
         out: set[int] = set()
         for base, mask in self.masks.items():
-            out.update(supported_pids(base, bytes.fromhex(mask)))
+            out.update(Decoder.supported_pids(base, bytes.fromhex(mask)))
         return out
 
     def to_json(self) -> dict[str, Any]:

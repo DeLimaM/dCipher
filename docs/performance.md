@@ -19,12 +19,12 @@ Design choices that keep playback smooth and NAS responses fast.
 
 ## Server responses
 
-- **`ResponseCache`** (`viewer/webserver.py`): finished trips, 128 MB at most, key = file + version (`stamp`)
+- **`ResponseCache`** (`web/http/response_cache.py`): finished trips, 128 MB at most, key = file + version (`stamp`)
   + current statuses, so never served after a `redecode --overwrite` nor after an `unseen` status is lifted. Only the
   compressed form is kept. The last 4 trips (2.5 million samples at most) keep their measurements in memory for range
   statistics. An incomplete trip is cached per version like the others: each received chunk gives it a new `stamp`.
 - **gzip and ETag** on everything (`no-cache`: always revalidated, never stale, including after a deployment).
-- **Answers ready before they are asked** (`viewer/answers.py`): the reception service computes the curves, statistics
+- **Answers ready before they are asked** (`PrepareAnswers`, `TripAnswers`): the reception service computes the curves, statistics
   and diagnostics of every complete trip and keeps them compressed in `<sessions>/.cache/` (`*.data.bin`,
   `*.stats.bin`, `*.events.bin`). The dashboard only sends them: a trip of two hours opens like one of ten minutes.
   The key covers the trip file, the code, the definitions and their statuses; when one changes, the dashboard computes
@@ -32,13 +32,13 @@ Design choices that keep playback smooth and NAS responses fast.
 - **Samples of long trips** (`*.series.bin`, from 300,000 samples) kept as raw numbers: a selection is computed without
   reading the database.
 - **Statistics grouped by value** (`HeldValues`): a signal takes far fewer values than it has samples.
-- **Curves as steps** (`SessionStore.session_data`, `fromSteps` in `trips.js`): whole numbers, each the difference from
+- **Curves as steps** (`TripDataPresenter`, `fromSteps` in `trips.js`): whole numbers, each the difference from
   the one before; less than half the size of the plain numbers once compressed.
 - **Loading ring** (`.loading`, `.main.waiting`): shown after a quarter of a second without an answer.
-- **Trip descriptions and All trips** kept on disk in `<sessions>/.cache/` (`viewer/tripcache.py`, `docs/all-trips.md`):
+- **Trip descriptions and All trips** kept on disk in `<sessions>/.cache/` (`infrastructure/tripcache/`, `docs/all-trips.md`):
   a restarted dashboard reads small JSON files instead of querying every database (list of 47 trips: ~550 ms to compute,
   ~10 ms from disk; All trips: ~5 s, 2 ms). An incomplete trip is never stored there.
-- Looking up a trip walks the list (`find`, ~1 ms for 60 trips): linear, to revisit if trips number in the thousands.
+- Looking up a trip walks the list (`TripList.find`, ~1 ms for 60 trips): linear, to revisit if trips number in the thousands.
 
 ## Measuring
 

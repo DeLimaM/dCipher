@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copies from the NAS the real trips that tests/server/test_reference_trips.py replays, kept out of the repository.
+# Copies from the NAS the real trips that tests/reception/test_reference_trips.py replays, kept out of the repository.
 # The NAS keeps them, under these names, in <root>/reference-trips.
 # Usage: tools/fetch_reference.sh
 # Environment: DCIPHER_SSH (ssh host, default nas), DCIPHER_NAS_ROOT (default /mnt/apps/dCipher),

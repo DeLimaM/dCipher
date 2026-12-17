@@ -26,9 +26,9 @@ from simrun import (
     stored_captures,
 )
 
-from dcipher.core.definitions import load
-from dcipher.core.livetable import LiveReference
-from dcipher.viewer.livekeys import DASHBOARD_FLOW, DashboardTable
+from dcipher.domain.boardtables.dashboard_table import DASHBOARD_FLOW, DashboardTable
+from dcipher.domain.boardtables.live_reference import LiveReference
+from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
 
 READ = struct.Struct("<Q")
 RECORD_SIZE = 1024
@@ -46,9 +46,9 @@ def module(name: str, path: Path) -> ModuleType:
 
 
 def dashboard_trip(defs, seed: int, count: int) -> list[BusFrame]:
-    """Frames of the dashboard's signals (tests/core/test_livetable.py), from BOOT_MS of the board's uptime."""
-    needed = {s["name"] for s in DashboardTable(defs).table()["signals"]}
-    raw = module("livetable_tests", ROOT / "tests" / "core" / "test_livetable.py").random_frames(
+    """Frames of the dashboard's signals (tests/domain/test_livetable.py), from BOOT_MS of the board's uptime."""
+    needed = {s["name"] for s in DashboardTable(defs).table().to_json()["signals"]}
+    raw = module("livetable_tests", ROOT / "tests" / "domain" / "test_livetable.py").random_frames(
         defs, needed, seed=seed, count=count
     )
     start = raw[0][0]
@@ -80,7 +80,7 @@ def nas_values(defs, frames: list[BusFrame]) -> list[tuple[int, dict[str, str]]]
 
 
 def test_the_head_unit_reads_the_nas_values_and_holds_off_upload_and_sleep(sim_trip, tmp_path):
-    defs = load(ROOT / "definitions.yaml")
+    defs = DefinitionsFile(ROOT / "definitions.yaml").read()
     frames = dashboard_trip(defs, seed=5, count=3000)
     off_ms = frames[-1].t_ms + 400_000  # on longer than the 5 min of silence after which the board would sleep
     reads_file = tmp_path / "reads.bin"
