@@ -72,7 +72,6 @@ const LAMPS = [
   { k: "dpf", at: "check", g: "warn", c: "tt-amber", ids: ["dpf_warning"], on: lit("dpf_warning"), nm: "Particulate filter", tip: "Particulate filter clogged" },
   { k: "abs", at: "check", g: "warn", c: "tt-amber", ids: ["abs_fault"], on: lit("abs_fault"), nm: "ABS", tip: "ABS fault" },
   { k: "esp", at: "check", g: "warn", c: "tt-amber", ids: ["esp_fault"], on: lit("esp_fault"), nm: "ESC", tip: "ESC fault" },
-  { k: "fuel", at: "check", g: "warn", c: "tt-amber", ids: ["fuel_low"], on: lit("fuel_low"), nm: "Low fuel", tip: "Low fuel" },
   { k: "sidelight", at: "lights", g: "info", c: "tt-green", ids: ["position_lights"], on: lit("position_lights"), nm: "Position", tip: "Position lights" },
   { k: "lowbeam", at: "lights", g: "info", c: "tt-green", ids: ["low_beam"], on: lit("low_beam"), nm: "Low beam", tip: "Low beam" },
   { k: "highbeam", at: "lights", g: "info", c: "tt-blue", ids: ["high_beam"], on: lit("high_beam"), nm: "High beam", tip: "High beam" },

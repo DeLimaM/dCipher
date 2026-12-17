@@ -174,7 +174,7 @@ classDiagram
         +state: bool
         +labels: dict[int, str] | None
         +on: tuple[int, ...] | None
-        +of(group, ident, title, kind, unit, digits, signal, factor, form, scale) Measure$
+        +of(group, ident, title, kind, unit, digits, signal, factor, form, scale, skip) Measure$
         +state_of(ident, title, signal, labels, on) Measure$
         +scaled(source, value) float
         +to_json() dict[str, object]

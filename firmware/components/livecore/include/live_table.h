@@ -5,7 +5,7 @@
  * the board uses it as long as it has not received one. */
 #define LIVE_TABLE_DEFAULT \
     "dcipher-decode 1\n" \
-    "etag ce94f168be7d525b\n" \
+    "etag 696e15f996a20fe5\n" \
     "version 2026-12-16.1\n" \
     "signals 29\n" \
     "sig baro_kpa 01 33 1 A\n" \
@@ -53,7 +53,7 @@
     "out trip_l100 1 - 1 9 1.0 0.0 0 0\n" \
     "out trip_avg_speed 1 - 1 20 1.0 0.0 0 0\n" \
     "out trip_fuel_l 1 - 1 11 1.0 0.0 0 0\n" \
-    "out fuel_level_l 0 - 1 22 1.0 0.0 0 0\n" \
+    "out fuel_level_l 0 - 1 22 1.0 0.0 0 1 127\n" \
     "out oil_drain_km 0 - 1 19 1.0 0.0 0 0\n" \
     "out lat_g 2 - 1 12 1.0 0.0 0 0\n" \
     "out long_g 2 - 1 13 1.0 0.0 0 0\n" \

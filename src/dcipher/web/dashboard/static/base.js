@@ -142,7 +142,7 @@ const MEASURE_ICON = {
   abs: "abs", engine_status: "engine", vehicle_state: "key", blinker: "blink", indicator_lamps: "blink", low_beam: "lowbeam", high_beam: "highbeam",
   position_lights: "sidelight", front_fog: "fogfront", rear_fog: "fogrear", driver_door: "doorFL", passenger_door: "doorFR",
   rear_left_door: "doorRL", rear_right_door: "doorRR", tailgate: "tailgate", hood: "bonnet", locked_outside: "fob",
-  driver_door_locked: "lock", belt_driver: "belt", belt_passenger: "belt", fuel_low: "fuel", rear_defrost: "defrostR",
+  driver_door_locked: "lock", belt_driver: "belt", belt_passenger: "belt", rear_defrost: "defrostR",
   front_defrost: "defrostF", ac_request: "snow", ac_compressor: "pulley", engine_fan: "fan", washer: "washer",
   mil: "engine", preheat: "glow", coolant_warning: "coolantw", dpf_warning: "dpf", oil_warning: "oil", lamp_check: "grid",
   airbag: "airbag", abs_fault: "abs", esp_fault: "esp", battery_warning: "battlamp", vehicle_warning: "multi",

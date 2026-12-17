@@ -909,6 +909,26 @@ def test_charge_calculee_avant_celle_du_calculateur():
     assert TripSeries({"load": lue}).source_of(charge) == MeasureSource("load")
 
 
+def test_valeurs_invalides_du_reservoir_et_des_scores_eco_ecartees():
+    """127 L and the codes above 100 % are skipped, in the statistics as on the page; 100 % is a score."""
+    skipped = {"fuel_tank": ("fuel_level_l", (127,))} | {
+        ident: (ident, (125, 126, 127)) for ident in ("eco_meter", "eco_accel", "eco_fluency", "eco_gear")
+    }
+    for ident, (signal, codes) in skipped.items():
+        assert MEASURE_BY_ID[ident].sources == (MeasureSource(signal, skip=codes),)
+        values = [*map(float, codes), 49.0, 100.0]
+        series = TripSeries({signal: ([T0 + i for i in range(len(values))], values)}, frozenset({signal}))
+        row = table(series, T0, T0 + 10)[ident]
+        assert (row["min"], row["max"]) == (49.0, 100.0)
+
+
+def test_temoin_de_reserve_absent_du_tableau_de_bord():
+    """The bus bit `fuel_low` is not the cluster's lamp: diagnostics only, neither a telltale nor a state."""
+    dash, lampes = _dash_lamps()
+    assert "fuel_low" not in dash and "fuel" not in {lampe[0] for lampe in lampes}
+    assert "fuel_low" not in measures.MEASURE_BY_ID and "fuel_low" in measures.DIAGNOSTIC_ONLY
+
+
 def test_eau_sans_l_octet_a_0xff_de_la_trame_5da():
     """0x5DA sends 0xFF (215 °C) at key-on and now and then: skipped, in the statistics as on the page."""
     source = MEASURE_BY_ID["coolant"].sources[0]  # the broadcast frame first: refreshed more often than the PID
@@ -1711,7 +1731,7 @@ def _dash_lamps():
 def test_voyants_du_combine_dessines_et_relies_au_catalogue():
     """Each telltale has its drawing, a name, a place (a group or a dial's header), and reads the catalogue."""
     dash, lampes = _dash_lamps()
-    assert len(lampes) == 24
+    assert len(lampes) == 23
     base = (STATIC_DIR / "base.js").read_text(encoding="utf-8")
     dessinees = set(re.findall(r"^  (\w+): '<", re.search(r"const ICONS = \{(.*?)\n\};", base, re.S).group(1), re.M))
     portes = re.findall(r'"(\w+)"', re.search(r"const DOORS = \[(.*?)\];", dash).group(1))
