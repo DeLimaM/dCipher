@@ -135,6 +135,8 @@ void sim_nas_down(uint64_t from_ms, uint64_t to_ms);
 void sim_scan_fail(uint64_t from_ms, uint64_t to_ms);
 /* The `nth` archive upload (from 1) loses its link after `bytes` of its body. */
 void sim_http_cut(uint32_t nth, uint32_t bytes);
+/* The NAS predates compressed archive chunks: its health reply does not offer them. */
+void sim_http_no_deflate(void);
 /* The NAS's clock follows the board's: before each request the world time (ms, u64 little-endian) is written to `path`,
  * which the test's NAS reads as its time. */
 void sim_nas_clock(const char *path);
@@ -146,6 +148,7 @@ typedef struct {
     uint32_t requests, refused, cut; /* HTTP requests opened, refused (no link or NAS down), cut on purpose */
     uint32_t health, archive, poll, config, device, other; /* requests per route */
     uint32_t archive_bytes;                                 /* body bytes of the archive uploads that completed */
+    uint32_t archive_sectors;                               /* sectors those uploads carried */
     uint64_t first_scan_ms, first_request_ms;               /* world time of the first of each; 0 if none */
 } sim_net_stats_t;
 

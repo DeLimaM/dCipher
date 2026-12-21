@@ -42,6 +42,9 @@ void board_wifi_start(void)
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event, NULL);
     esp_wifi_set_mode(WIFI_MODE_STA);
     esp_wifi_start();
+    /* Radio always awake while on: with power save, each reply of the NAS waits for the next beacon after the board
+     * dozed off, a delay at every round trip of the upload. The Wi-Fi only runs while the board is on the network. */
+    esp_wifi_set_ps(WIFI_PS_NONE);
 }
 
 void board_wifi_stop(void)

@@ -111,6 +111,44 @@ def test_archive_acknowledged_with_hash_and_next(server):
     assert call(server, "PUT", f"/api/archive?{query.replace(sha, '0' * 64)}", chunk)[0] == 422
 
 
+def test_compressed_archive_acknowledged_like_the_raw_one(server):
+    chunk = archive_chunk()
+    sha = hashlib.sha256(chunk).hexdigest()
+    query = f"card={CARD}&first=1&count=1&sha256={sha}&enc=deflate"
+    status, _, body = call(server, "PUT", f"/api/archive?{query}", zlib.compress(chunk, 1))
+    reply = json.loads(body)
+    assert status == 200 and reply["sha256"] == sha and reply["next"] == 2 and reply["stored"] == 1
+    # The same sectors sent again raw: recognised.
+    raw = call(server, "PUT", f"/api/archive?{query.replace('&enc=deflate', '')}", chunk)
+    assert raw[0] == 200 and json.loads(raw[2])["duplicate"]
+
+
+@pytest.mark.parametrize(
+    ("enc", "body", "status"),
+    [
+        ("deflate", b"not a zlib stream", 400),
+        ("deflate", zlib.compress(archive_chunk()[:-1]), 400),  # one byte short of a sector
+        ("deflate", zlib.compress(archive_chunk() + b"\0"), 400),  # one byte more
+        ("deflate", zlib.compress(archive_chunk()) + b"tail", 400),  # data after the end of the stream
+        ("deflate", zlib.compress(archive_chunk())[:-6], 400),  # stream cut before its end
+        ("gzip", archive_chunk(), 400),
+    ],
+)
+def test_compressed_archive_refused(server, enc, body, status):
+    sha = hashlib.sha256(archive_chunk()).hexdigest()
+    assert call(server, "PUT", f"/api/archive?card={CARD}&first=1&count=1&sha256={sha}&enc={enc}", body)[0] == status
+
+
+def test_compressed_archive_with_a_wrong_hash_refused(server):
+    query = f"card={CARD}&first=1&count=1&sha256={'0' * 64}&enc=deflate"
+    assert call(server, "PUT", f"/api/archive?{query}", zlib.compress(archive_chunk()))[0] == 422
+
+
+def test_archive_of_more_than_256_sectors_refused(server):
+    query = f"card={CARD}&first=1&count=257&sha256={'0' * 64}&enc=deflate"
+    assert call(server, "PUT", f"/api/archive?{query}", zlib.compress(bytes(257 * SECTOR_SIZE)))[0] == 413
+
+
 def test_device_status_accepted(server):
     status, _, body = call(server, "POST", "/api/device", json.dumps({"firmware": "auto-26-wican"}).encode())
     assert status == 200 and json.loads(body) == {"ok": True}

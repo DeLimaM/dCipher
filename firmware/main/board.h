@@ -100,6 +100,9 @@ typedef void (*board_ram_refused_t)(size_t size, uint32_t caps, const char *func
 /* PSRAM, for buffers that no DMA and no flash-cache-off code touches. NULL if none left. */
 void *board_psram_alloc(size_t size);
 void *board_psram_calloc(size_t n, size_t size);
+/* `len` bytes of `in` compressed into a zlib stream (RFC 1950) in `out`: its size, 0 if it would not fit in `cap` or
+ * the compressor got no memory. Uses the ROM's compressor, its state in PSRAM: one task at a time. */
+size_t board_deflate(const void *in, size_t len, void *out, size_t cap);
 /* Internal RAM, where Wi-Fi, lwIP and mbedTLS live. */
 board_ram_t board_ram_internal(void);
 /* PSRAM (`largest` not read: 0). */

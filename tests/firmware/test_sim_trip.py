@@ -17,6 +17,7 @@ from simrun import (
     archived,
     fabricated_trip,
     kept,
+    long_trip,
     real_trips,
     run_trip,
 )
@@ -25,7 +26,7 @@ from dcipher.infrastructure.tripformat.trip_parser import TripParser
 
 
 def test_fabricated_trip_reaches_the_nas_frame_for_frame(sim_trip, tmp_path):
-    frames = fabricated_trip()
+    frames = long_trip()
     run = run_trip(sim_trip, tmp_path / "sd", frames, time_ms=UNIX_AT_BOOT)
     c = run.counters
     assert (c["delivered"], c["missed"], c["captures"], c["rx_dropped"], c["archive_lost"]) == (

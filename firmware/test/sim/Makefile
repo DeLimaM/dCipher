@@ -63,7 +63,7 @@ $(BUILD)/sim/%.o: %.c $(HEADERS)
 	$(CC) $(BASE) $(STRICT) -c $< -o $@
 
 $(BUILD)/sim_trip: $(MAIN_OBJS) $(CORE_OBJS) $(KEY_OBJS) $(SIM_OBJS) $(BUILD)/sim/sim_trip.o
-	$(CC) $(SANITIZE) --coverage $^ -o $@ -lpthread -lcrypto -lm
+	$(CC) $(SANITIZE) --coverage $^ -o $@ -lpthread -lcrypto -lz -lm
 
 $(BUILD)/test_kernel: $(BUILD)/sim/sim_kernel.o $(BUILD)/sim/test_kernel.o
 	$(CC) $(SANITIZE) $^ -o $@ -lpthread

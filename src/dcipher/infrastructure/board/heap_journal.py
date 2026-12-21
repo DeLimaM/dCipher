@@ -16,6 +16,7 @@ FIELDS = (
     "poll",
     "state",
     "upload_done",
+    "upload",
     "rssi",
     "ssid",
     "relay",

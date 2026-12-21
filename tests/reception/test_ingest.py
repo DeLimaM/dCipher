@@ -306,6 +306,7 @@ def test_chaque_releve_de_memoire_garde_dans_l_historique(serveur, tmp_path):
         "uptime_ms": 60000,
         "state": "uploading",
         "upload_done": 64,
+        "upload": {"raw_kb": 2048, "sent_kb": 650, "deflate_ms": 900, "put_ms": 9000, "plain": False},
         "rssi": -73,
         "ssid": "Martin’s iPhone",
         "relay": 8,
@@ -324,7 +325,7 @@ def test_chaque_releve_de_memoire_garde_dans_l_historique(serveur, tmp_path):
     assert [(x["uptime_ms"], x["upload_done"]) for x in lignes] == [(60000, 64), (90000, 128)]
     assert lignes[0]["heap"] == heap and lignes[0]["relay"] == 8 and lignes[0]["state"] == "uploading"
     assert lignes[0]["ssid"] == "Martin’s iPhone"
-    assert lignes[0]["cpu"] == envoi["cpu"]
+    assert lignes[0]["cpu"] == envoi["cpu"] and lignes[0]["upload"] == envoi["upload"]
     # what the board did since its boot: a wake-up with no frame stays readable after the next status
     assert (lignes[0]["frames"], lignes[0]["captures"], lignes[0]["phase"]) == (12, 1, "upload")
     assert lignes[0]["reset"] == "sleep_scheduled" and lignes[0]["poll"] == envoi["poll"]

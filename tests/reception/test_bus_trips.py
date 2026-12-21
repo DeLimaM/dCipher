@@ -606,3 +606,16 @@ def test_reprise_decoupe_seulement_les_captures_apres_la_derniere(tmp_path):
     store.archive.receive(CARD, suivant, raw)
     assert metas(bus_store(tmp_path)) == ["same_boot", "reception"]
     assert metas(bus_store(tmp_path)) == ["same_boot", "reception"]  # cut once: the next restart leaves it
+
+
+def test_captures_de_deux_demarrages_recues_ensemble_jamais_melangees(tmp_path):
+    """A capture of an earlier boot, without the board's time, and the next boot's capture arrive in one chunk: the
+    first is dated on the reception, the second on the board's uptime. Each keeps its own frames, in its own trip."""
+    store = bus_store(tmp_path)
+    a, suivant = sectors(capture(ROULAGE, session=1, boot=7), 1, session=1)
+    b, _ = sectors(capture(ROULAGE, session=2, boot=9, start=1000), suivant, session=2)
+    store.receive_archive(CARD, 1, a + b, boot=9, uptime_ms=1000 + 60_000 + 30_000, now=NOW)
+    store.settle(NOW + SETTLE_SECONDS)
+    trajets = [TripParser.parse(chemin.read_bytes()) for chemin in bins(store)]
+    assert [len(t.frames) for t in trajets] == [3 * 600] * 2  # each capture whole, nothing of the other
+    assert sorted(t.boot_id for t in trajets) == [7, 9]

@@ -18,7 +18,7 @@
  *                 [--head-unit ON_S:OFF_S [--reads FILE] | --laptop IN_S:OUT_S[:WVALUE] [--serial FILE] [--slcan AT_S:LINE]...]
  *                 [--nas URL --token TOKEN [--net SSID:PASS]... [--wifi SSID:PASS:RSSI:FROM_S:TO_S]...
  *                  [--nas-down FROM_S:TO_S]... [--scan-fail FROM_S:TO_S]... [--cut NTH:BYTES] [--rate BYTES_PER_S]
- *                  [--clock FILE]]
+ *                  [--clock FILE] [--old-nas]]
  * Times are seconds of world time (sim_kernel.h), the board's uptime until its first restart. --state: what outlives
  * a boot (sim_boot.c). Without --sd there is no card: the internal flash takes it (with --flash), or nothing records.
  * --sd-fail: the card fails for good from AT_S on.
@@ -27,6 +27,7 @@
  * write from AT_S, back OFF_S later. --net: a network
  * provisioned on the board; --wifi: a network around it, visible from FROM_S to TO_S (TO_S "-": until the end).
  * --clock: a file where world time is written before each request, for the NAS's clock to follow (sim_nas_clock).
+ * --old-nas: the NAS does not offer compressed archive chunks (sim_http_no_deflate).
  *
  * The board's USB (sim_usb.c), one host per run: --head-unit ON_S:OFF_S, the head unit powered over that window, its
  * reads of values.txt kept in --reads FILE; or --laptop IN_S:OUT_S[:WVALUE], the laptop plugged in over that window,
@@ -79,6 +80,7 @@ typedef struct {
     const char *net[MAX_REPEAT], *wifi[MAX_REPEAT], *down[MAX_REPEAT], *scan_fail[MAX_REPEAT];
     size_t nnet, nwifi, ndown, nscan_fail;
     const char *cut;
+    bool old_nas;
     uint32_t rate;
     bool poll;
 } args_t;
@@ -100,8 +102,9 @@ static args_t parse_args(int argc, char **argv)
 {
     args_t a = {.sd_mb = 64, .version = "sim"};
     for (int i = 1; i < argc; i += 2) {
-        if (strcmp(argv[i], "--poll") == 0) {
-            a.poll = true;
+        if (strcmp(argv[i], "--poll") == 0 || strcmp(argv[i], "--old-nas") == 0) {
+            a.poll = a.poll || strcmp(argv[i], "--poll") == 0;
+            a.old_nas = a.old_nas || strcmp(argv[i], "--old-nas") == 0;
             i--; /* no value */
             continue;
         }
@@ -257,6 +260,9 @@ static void world(const args_t *a)
     if (a->rate != 0) {
         sim_link_rate(a->rate);
     }
+    if (a->old_nas) {
+        sim_http_no_deflate();
+    }
     if (a->clock != NULL) {
         sim_nas_clock(a->clock);
     }
@@ -402,7 +408,7 @@ static void report(const char *end)
            " transceiver=%d wifi_stops=%" PRIu32 " scans=%" PRIu32 " scan_failures=%" PRIu32 " joins=%" PRIu32 " join_failures=%" PRIu32
            " drops=%" PRIu32 " tunnels=%" PRIu32 " requests=%" PRIu32 " refused=%" PRIu32 " cut=%" PRIu32
            " health=%" PRIu32 " archive=%" PRIu32 " poll=%" PRIu32 " config=%" PRIu32 " device=%" PRIu32
-           " other=%" PRIu32 " archive_bytes=%" PRIu32 " last_error=\"%s\"",
+           " other=%" PRIu32 " archive_bytes=%" PRIu32 " archive_sectors=%" PRIu32 " last_error=\"%s\"",
            end, sim_boot_number(), sim_boot_world_us() / 1000u, am_boot_id, esp_app_get_description()->version,
            boot.running_slot, boot.otadata_state, boot.warm, boot.rollbacks, boot.installed, boot.refused,
            boot.confirmed, boot.naps, delivered, bus.frames, bus.delivered, bus.missed, am_stats.frames,
@@ -411,7 +417,7 @@ static void report(const char *end)
            (double)boot.asleep_us / 1e6, (double)sim_now_us() / 1e6, sim_switches(), fakes.transceiver,
            sim_wifi_stops(), net.scans, net.scan_failures, net.joins, net.join_failures, net.drops, net.tunnels, net.requests,
            net.refused, net.cut, net.health, net.archive, net.poll, net.config, net.device, net.other,
-           net.archive_bytes, am_stats.last_error);
+           net.archive_bytes, net.archive_sectors, am_stats.last_error);
     printf(" usb_key=%d bridge=%d key_packets=%" PRIu32 " key_lost_packets=%" PRIu32 " key_queue_full=%" PRIu32
            " key_frames=%" PRIu32 " key_records=%" PRIu32 " key_in_use=%d mounts=%" PRIu32 " disconnects=%" PRIu32
            " head_unit_reads=%" PRIu32 " vendor_acked=%" PRIu32 " vendor_stalled=%" PRIu32 " serial_in=%" PRIu32

@@ -11,7 +11,8 @@ sequenceDiagram
     participant A as :ArchiveStore
     participant T as :CuttingThread
 
-    Board->>C: PUT /api/archive, 16 sectors
+    Board->>C: PUT /api/archive, 128 sectors, compressed
+    Note right of C: inflates, checks the count and the hash
     C->>R: execute(card, first, body, arrival)
     R->>A: receive(card, first, body)
     Note right of A: checks every sector, then writes
@@ -112,9 +113,13 @@ stateDiagram-v2
 | Engine off, or data missing, that ends a trip | 2 min | `TripCutter`, `CUT_AFTER_S` |
 | Kept after the last engine speed | 5 s | `TripCutter`, `TAIL_S` |
 | Time going back, that ends a trip | 1 s | `TripCutter`, `BACKWARDS_S` |
+| New capture starting before the open trip's last frame, that ends it before the capture joins | 1 s | `CaptureStore`, `BACKWARDS_S` |
 | Silence of the board, that settles a trip | 150 s | `CaptureStore`, `SETTLE_SECONDS` |
 
 - A power cut does not end a trip: the next capture continues it if it starts in time.
+- A capture of an earlier boot, without the board's time, is dated on its reception: sent in the same chunk as the next
+  boot's capture, it would end after that one starts. Such a capture never joins the open trip, whose own captures
+  would otherwise be rewritten with its frames.
 - Reopened, a trip keeps its identifier and is written again whole.
 - Frames before the engine starts stay in the capture, not in the trip.
 - The database of an open trip uses a classic journal, not WAL: the dashboard reads it from a read-only mount.

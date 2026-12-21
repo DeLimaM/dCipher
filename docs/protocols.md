@@ -429,8 +429,8 @@ On the laptop: `dcipher board status`, `sd`, `sd-check --erase` (`board/usb.py`)
 
 | Method, route | Sends | Receives | Detail |
 |---|---|---|---|
-| `GET /api/health` | no token needed | `ok`, `build`, `now_ms`, `clock_offset_s` | the board's only clock |
-| `PUT /api/archive` | `card`, `first`, `count`, `sha256`, optional `boot` and `uptime_ms`; `count` sectors of 4 KiB, 1 MiB at most | `sha256`, `next`, `stored`, `duplicate`, `gaps` | [`reception.md`](reception.md) |
+| `GET /api/health` | no token needed | `ok`, `build`, `now_ms`, `archive_deflate`, `clock_offset_s` | the board's only clock; `archive_deflate`: chunks may come compressed |
+| `PUT /api/archive` | `card`, `first`, `count`, `sha256`, optional `boot`, `uptime_ms` and `enc=deflate`; `count` sectors of 4 KiB, 256 at most, raw or in one zlib stream (`enc=deflate`); `sha256` of the raw sectors | `sha256`, `next`, `stored`, `duplicate`, `gaps` | [`reception.md`](reception.md) |
 | `POST /api/device` | JSON status, 8 KiB at most | `ok`, `wakes_ack` | [fields](nas/device-status.md), [use](board-status.md) |
 | `GET /api/poll` | `format`: `json` or `text` | what to ask the car | [`board-tables.md`](nas/board-tables.md) |
 | `GET /api/decode` | `format`: `json` or `text` | how to decode the MediaNav dashboard | [`board-tables.md`](nas/board-tables.md) |
@@ -441,7 +441,7 @@ On the laptop: `dcipher board status`, `sd`, `sd-check --erase` (`board/usb.py`)
 | Code | Meaning |
 |---|---|
 | 304 | `If-None-Match` names what the NAS would send (`poll`, `decode`, `config`) |
-| 400, 411, 413 | Parameter or format; length missing; too large |
+| 400, 411, 413 | Parameter or format (compressed body broken, or not `count` sectors once inflated); length missing; too large |
 | 401, 403, 404, 405 | Token; client address; unknown route, or nothing published; method |
 | 422 | Sector or hash wrong: nothing written |
 | 503 | The NAS refuses to serve a content the board could not hold |
@@ -479,8 +479,8 @@ sequenceDiagram
     end
     loop While the link holds, sectors remain and no capture runs
         C->>N: POST /api/device every 30 s (state uploading, upload_done, upload_total)
-        C->>C: reads up to 16 sectors through the tunnel, from the oldest unconfirmed, SHA-256
-        C->>N: PUT /api/archive?card&first&count&sha256&boot&uptime_ms
+        C->>C: reads up to 128 sectors (512 KiB), from the oldest unconfirmed, SHA-256, compressed if the NAS offers it
+        C->>N: PUT /api/archive?card&first&count&sha256&boot&uptime_ms[&enc=deflate]
         N->>N: checks each sector (CRC, identifier, consecutive numbers), then writes
         alt Accepted or already received
             N-->>C: 200, same sha256, next

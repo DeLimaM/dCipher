@@ -220,6 +220,10 @@ static void test_parse_time(void)
     CHECK(tn_parse_now_ms("{\"ok\": true, \"now_ms\": 1794154104150}", &v) && v == 1794154104150ull);
     CHECK(tn_parse_now_ms("{\"now_ms\":1794154104150}", &v));
     CHECK(!tn_parse_now_ms("{\"ok\": true}", &v));
+    CHECK(tn_parse_deflate("{\"now_ms\": 1794154104150, \"archive_deflate\": true}"));
+    CHECK(tn_parse_deflate("{\"archive_deflate\":true}"));
+    CHECK(!tn_parse_deflate("{\"archive_deflate\": false}"));
+    CHECK(!tn_parse_deflate("{\"ok\": true, \"now_ms\": 1794154104150}")); /* a NAS that predates it */
     CHECK(!tn_parse_now_ms("{\"now_ms\": \"x\"}", &v));
     CHECK(!tn_parse_now_ms("{\"now_ms\": 12}", &v)); /* before 2020 */
     CHECK(!tn_parse_now_ms("{\"now_ms\": 99999999999999999999999}", &v)); /* exceeds 64 bits */

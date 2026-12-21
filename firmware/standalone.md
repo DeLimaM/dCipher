@@ -106,10 +106,15 @@ so there is no restart loop, and the laptop asks again.
   naming a network not seen, each in turn (`tn_probe_next`): an iPhone may only answer a probe that names it. A link
   stays open as long as it holds: no switch to a stronger network meanwhile.
 - On every connection: time (`GET /api/health`), polling list, settings (`GET /api/config`, next section), then the archive **from the oldest sector to the
-  newest** (`PUT /api/archive`, chunks of 16 sectors through the tunnel, SHA-256 hash; marked as sent only when the
-  NAS returns the same one; body in one write, TCP send buffer of 16 KiB in `sdkconfig.defaults`). The NAS refuses a chunk: new attempt in 10 min. Format: `../docs/protocols.md`.
+  newest** (`PUT /api/archive`, chunks of 128 sectors (512 KiB) through the tunnel, SHA-256 hash of the raw sectors;
+  compressed by the ROM's deflate (`board_deflate`, state in PSRAM) when the NAS's health reply offers it
+  (`archive_deflate`), raw otherwise; marked as sent only when the NAS returns the same hash; body in one write, TCP
+  send buffer of 16 KiB in `sdkconfig.defaults`). The NAS refuses a chunk: new attempt in 10 min. Wi-Fi without power
+  save while it runs (`board_wifi_start`). Format: `../docs/protocols.md`.
+- An image still to confirm (`ota_confirm`) confirms itself on the NAS's acceptance of its token, but while sectors
+  wait only on the first chunk acknowledged: an image that cannot send its archive goes back to the previous one.
 - `POST /api/device`: board status, every 30 s during a lasting connection (`state: uploading`, `upload_done`,
-  `upload_total` in sectors): the only status feedback, no
+  `upload_total` in sectors; `upload`: bytes read and sent, time spent compressing and sending): the only status feedback, no
   console. `reset` gives the reason for the current boot (`esp_reset_reason` name, `sleep_bus` for a wake-up from
   sleep on bus activity, `sleep` on the battery voltage), and `sleep` the report of that sleep (`firmware/sleep.md`);
   after a crash, `crash` gives its cause and call stack (`main/reset_info.c`, `main/board_sys.c`: wrapped panic handler, RTC memory).

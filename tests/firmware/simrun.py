@@ -163,12 +163,14 @@ def archived(trips: list[Trip], boots: list[dict[str, str]] | None = None) -> li
     return [(at.get(t.boot_id, 0) + t.start_uptime_ms + f.ms, f.can_id, f.data) for t in ordered for f in t.frames]
 
 
-def fabricated_trip() -> list[BusFrame]:
+def fabricated_trip(lengths_ms: tuple[int, int] = (40_000, 25_000)) -> list[BusFrame]:
     """Two captures 15 s apart (more than the 10 s of silence that closes one), each of several sectors: engine speed,
-    frames of 0 to 8 bytes, bursts in the same millisecond, an extended and a remote frame the board must leave out."""
+    frames of 0 to 8 bytes, bursts in the same millisecond, an extended and a remote frame the board must leave out.
+    The default lengths fit in one upload; long_trip() takes several."""
     rng = random.Random(7)
     frames: list[BusFrame] = []
-    for start, length_ms in ((BOOT_MS, 40_000), (BOOT_MS + 55_000, 25_000)):
+    first, second = lengths_ms
+    for start, length_ms in ((BOOT_MS, first), (BOOT_MS + first + 15_000, second)):
         for t in range(start, start + length_ms, 7):
             frames.append(BusFrame(t, 0x186, (1600 * 8).to_bytes(2, "big") + bytes(6)))
             for _ in range(rng.randrange(0, 4)):  # same millisecond
@@ -177,6 +179,11 @@ def fabricated_trip() -> list[BusFrame]:
         frames.append(BusFrame(start + 500, 0x18DAF110, bytes(8), EXT))
         frames.append(BusFrame(start + 600, 0x7E8, b"", RTR))
     return sorted(frames, key=lambda f: f.t_ms)  # stable: a burst keeps its order
+
+
+def long_trip() -> list[BusFrame]:
+    """The fabricated trip over about 300 sectors: three uploads (ARCHIVE_CHUNK_SECTORS of archive.h)."""
+    return fabricated_trip((300_000, 100_000))
 
 
 def real_trips() -> list[Path]:

@@ -11,7 +11,7 @@ from ...application.ports.written_piece import WrittenPiece
 from ...domain.dating.arrival import Arrival
 from ...domain.dating.capture_chaining import CaptureChaining
 from ...domain.trip.trip import Trip
-from ...domain.trip.trip_cutter import CUT_AFTER_S
+from ...domain.trip.trip_cutter import BACKWARDS_S, CUT_AFTER_S
 from ...domain.trip.trip_time import TripTime
 from ..tripformat.trip_format_error import TripFormatError
 from ..tripformat.trip_parser import TripParser
@@ -107,7 +107,10 @@ class CaptureStore:
         """A new capture: dated, then attached to the open trip if its date allows it."""
         when = self._chained(capture, self._date(capture, arrival))
         self._settled = None
-        if when.approximate:  # uncertain date: impossible to know whether it extends the open trip
+        # Uncertain date: impossible to know whether it extends the open trip. A start before the open trip's last
+        # record: two captures badly dated against each other (one of an earlier boot dated on its reception, sent
+        # with the next one), which cannot follow each other.
+        if when.approximate or (self._trips.trip is not None and when.start < self._trips.last_ts - BACKWARDS_S):
             self._trips.stop()
         meta = CaptureMeta(
             capture.boot_id,

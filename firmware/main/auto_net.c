@@ -125,15 +125,18 @@ static board_http_t *client_for(const char *path, board_http_method_t method)
     return board_http_new(url, method, am_cfg.token);
 }
 
+static bool s_nas_deflate; /* the NAS takes compressed archive chunks (its health reply of this session) */
+
 /* Checks that the NAS answers, and takes the time from it once per boot. */
 static bool sync_time(void)
 {
-    char reply[160] = {0};
+    char reply[256] = {0};
     board_http_t *c = client_for("/api/health", BOARD_HTTP_GET);
     if (c == NULL) {
         return false;
     }
     bool ok = board_http_get_ok(c, reply, sizeof(reply));
+    s_nas_deflate = ok && tn_parse_deflate(reply);
     uint64_t unix_ms;
     if (ok && reply[0] != '\0' && tn_parse_now_ms(reply, &unix_ms) && !atomic_load(&am_time_known)) {
         am_time_offset_ms = unix_ms - am_now_ms();
@@ -145,8 +148,31 @@ static bool sync_time(void)
 
 /* ---------------------------------------------------------------------------------------- archive upload ---- */
 
-static uint8_t *s_arc_chunk; /* ARCHIVE_CHUNK_SECTORS sectors in PSRAM, network task only */
+static uint8_t *s_arc_chunk;  /* ARCHIVE_CHUNK_SECTORS sectors in PSRAM, network task only */
+static uint8_t *s_arc_packed; /* the same compressed, as large: NULL if no room, the chunk then goes raw */
 static uint64_t s_arc_retry_at;
+/* Since boot, for the status: bytes read from the archive and put on the link, time spent compressing and sending. */
+static uint64_t s_up_raw, s_up_sent, s_up_deflate_ms, s_up_put_ms;
+
+/* "upload" field of the status, with a leading comma. */
+static void upload_json(char *out, size_t size)
+{
+    snprintf(out, size,
+             ",\"upload\":{\"raw_kb\":%" PRIu64 ",\"sent_kb\":%" PRIu64 ",\"deflate_ms\":%" PRIu64
+             ",\"put_ms\":%" PRIu64 ",\"plain\":%s}",
+             s_up_raw / 1024u, s_up_sent / 1024u, s_up_deflate_ms, s_up_put_ms,
+             s_nas_deflate && s_arc_packed != NULL ? "false" : "true");
+}
+
+/* The image confirms itself once the NAS has accepted its token, but while sectors wait only once it has accepted
+ * some: an image that cannot send its archive then goes back to the previous one at the next restart, instead of
+ * being kept with an archive that never leaves. */
+static void confirm_unless_archive_waits(void)
+{
+    if (archive_unsent() == 0) {
+        ota_confirm();
+    }
+}
 
 /* Sectors to send now: 0 if the archive was refused recently. */
 static uint32_t archive_waiting(uint64_t t)
@@ -155,8 +181,9 @@ static uint32_t archive_waiting(uint64_t t)
 }
 
 /*
- * One chunk of the archive: the raw sectors, in order, which the NAS checks one by one. It returns the hash of what
- * it received and the number of the next expected sector: the board marks them sent only after seeing them.
+ * One chunk of the archive: the sectors, in order, compressed on the way (`enc=deflate`) unless that does not shrink
+ * them; the NAS checks them one by one. It returns the hash of the sectors and the number of the next expected one:
+ * the board marks them sent only after seeing them.
  * TN_ACK_REFUSED: the NAS answered without accepting, the link is not at fault. *sent: confirmed sectors.
  */
 static tn_ack_t archive_step(uint32_t *sent)
@@ -177,16 +204,29 @@ static tn_ack_t archive_step(uint32_t *sent)
     for (int i = 0; i < 32; i++) {
         snprintf(hex + 2 * i, 3, "%02x", digest[i]);
     }
+    const uint8_t *body = s_arc_chunk;
+    size_t body_len = bytes;
+    if (s_arc_packed != NULL && s_nas_deflate) {
+        uint64_t t0 = am_now_ms();
+        size_t packed = board_deflate(s_arc_chunk, bytes, s_arc_packed, bytes);
+        s_up_deflate_ms += am_now_ms() - t0;
+        if (packed > 0) {
+            body = s_arc_packed;
+            body_len = packed;
+        }
+    }
     snprintf(path, sizeof(path),
              "/api/archive?card=%08" PRIx32 "&first=%" PRIu32 "&count=%" PRIu32 "&sha256=%s&boot=%" PRIu32
-             "&uptime_ms=%" PRIu64,
-             card, first, n, hex, am_boot_id, am_now_ms());
+             "&uptime_ms=%" PRIu64 "%s",
+             card, first, n, hex, am_boot_id, am_now_ms(), body != s_arc_chunk ? "&enc=deflate" : "");
     board_http_t *c = client_for(path, BOARD_HTTP_PUT);
     if (c == NULL) {
         return TN_ACK_ERROR;
     }
     board_http_set_timeout(c, ARCHIVE_HTTP_TIMEOUT_MS);
-    int status = board_http_put(c, s_arc_chunk, bytes, reply, sizeof(reply));
+    uint64_t t0 = am_now_ms();
+    int status = board_http_put(c, body, body_len, reply, sizeof(reply));
+    s_up_put_ms += am_now_ms() - t0;
     /* Which step failed: no connection, a body cut while queued, or no answer once the body was queued (the link or
      * the NAS). */
     const char *failed = status == BOARD_HTTP_NOT_REACHED ? "archive: NAS not reached"
@@ -208,6 +248,8 @@ static tn_ack_t archive_step(uint32_t *sent)
         am_note_error("archive: upload not recorded"); /* sent again later, the NAS will recognise what it already has */
     }
     am_stats.archive_ok++;
+    s_up_raw += bytes;
+    s_up_sent += body_len;
     *sent = n;
     return TN_ACK_OK;
 }
@@ -287,7 +329,7 @@ static void fetch_config(void)
     int len;
     int status = board_http_get_text(c, s_config_text, TCFG_MAX_TEXT, &len);
     if (status == 200 || status == 304) {
-        ota_confirm(); /* the NAS accepted the token: this image works */
+        confirm_unless_archive_waits(); /* the NAS accepted the token */
     }
     if (status != 200) {
         return; /* 304: unchanged; 404: no settings on the NAS; otherwise, try again on the next connection */
@@ -332,8 +374,9 @@ static void post_status(const char *progress)
 {
     /* In PSRAM: only this task touches them, never with the flash cache off. */
     static EXT_RAM_BSS_ATTR char body[6144], reply[128], archive[640], reset[256], ota[160], key[448], sleep[192], heap[256],
-        cpu[512], ssid[TN_SSID_JSON_SIZE];
+        cpu[512], ssid[TN_SSID_JSON_SIZE], upload[160];
     archive_status_json(archive, sizeof(archive));
+    upload_json(upload, sizeof(upload));
     if (reset_info_json(reset, sizeof(reset)) == 0) {
         reset[0] = '\0';
     }
@@ -365,14 +408,14 @@ static void post_status(const char *progress)
                      ",\"answers\":%" PRIu32 ",\"timeouts\":%" PRIu32 ",\"refused\":%" PRIu32
                      ",\"unsent\":%" PRIu32 ",\"pauses\":%" PRIu32 "},\"archive_lost\":%" PRIu32 ",\"archive_uploads_ok\":%" PRIu32
                      ",\"archive_uploads_failed\":%" PRIu32
-                     "%s%s%s%s%s%s%s"
+                     "%s%s%s%s%s%s%s%s"
                      ",\"rssi\":%d,\"ssid\":%s,\"relay\":%u,\"time_known\":%s,\"last_error\":\"%s\"%s",
                      FW_VERSION, s_plan_version, s_plan_etag, s_plan_from_nas ? "nas" : "firmware", am_cfg.config_etag,
                      s_config_stored, am_boot_id,
                      am_now_ms(), am_cfg.poll ? "poll" : "listen", tst_name(machine_state()), am_stats.frames,
                      am_stats.captures, am_stats.rx_dropped, am_stats.bus_off, am_poll.requests, am_poll.answers,
                      am_poll.timeouts, am_poll.refused, am_poll.unsent, am_poll.pauses, am_stats.archive_lost, am_stats.archive_ok, am_stats.archive_fail,
-                     archive, reset, ota, key, sleep, heap, cpu, rssi, ssid, (unsigned)board_tunnel_relay(),
+                     archive, upload, reset, ota, key, sleep, heap, cpu, rssi, ssid, (unsigned)board_tunnel_relay(),
                      atomic_load(&am_time_known) ? "true" : "false", am_stats.last_error, progress);
     if (n < 0 || (size_t)n >= sizeof(body) - 1) {
         am_note_error("status too long");
@@ -392,7 +435,7 @@ static void post_status(const char *progress)
     if (status != BOARD_HTTP_NOT_REACHED) {
         s_status_posted = true;
         if (status == 200) {
-            ota_confirm(); /* the NAS accepted the token: this image works */
+            confirm_unless_archive_waits(); /* the NAS accepted the token */
             wake_log_ack(reply);
         }
     }
@@ -528,6 +571,7 @@ static void net_task(void *arg)
     if (s_arc_chunk == NULL) {
         am_note_error("no memory for the upload");
     }
+    s_arc_packed = board_psram_alloc((size_t)ARCHIVE_CHUNK_SECTORS * TA_SECTOR_SIZE); /* NULL: raw chunks */
     if (!configured) {
         wake_log_net(TW_NET_NOT_CONFIGURED);
         sleep_mode_net_done(true); /* no network to join: nothing for a scheduled wake-up to do */

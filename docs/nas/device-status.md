@@ -59,6 +59,7 @@ classDiagram
 | `reset`, `crash`, `sleep_scheduled` | Why it booted; cause and call stack of a crash; wake-up after 6 h asleep |
 | `phase` | What the board is doing: state of its state machine (`tst_name`, `tripstate.c`) |
 | `state`, `upload_done`, `upload_total` | `uploading`, and progress in sectors: not to be confused with `phase` |
+| `upload` | Since boot: `raw_kb` read from the archive and acknowledged, `sent_kb` of it on the link, `deflate_ms` spent compressing, `put_ms` spent in the uploads; `plain`: chunks go raw (NAS without `archive_deflate`, or no memory) |
 | `archive` | Whole bus kept by the board; `unsent`: sectors the NAS does not have |
 | `sleep` | Sleep it woke from; `reason`: 1 voltage, 2 bus, 3 scheduled |
 | `config`, `plan` | Settings `applied` and `stored` (etags); origin of the polling list |

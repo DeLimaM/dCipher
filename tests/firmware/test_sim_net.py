@@ -18,36 +18,41 @@ from simrun import (
     fabricated_trip,
     kept,
     local_nas,
+    long_trip,
     run_net,
 )
 
 FRAMES = fabricated_trip()
 END_S = FRAMES[-1].t_ms / 1000
+LONG = long_trip()  # several uploads
+LONG_END_S = LONG[-1].t_ms / 1000
 SLEEP_DELAY_S = 300  # TS_SLEEP_DELAY_MS
 SILENCE_MAX_S = 900  # TS_SLEEP_DELAY_MS + TS_HOLD_MAX_MS
 # TS_READ_PERIOD_MS: silence is seen at the first reading after the last frame, sleep decided at a later reading.
 LATE_S = 2 * 3
 
 
-def run(sim_trip, tmp_path, **kwargs):
+def run(sim_trip, tmp_path, frames=FRAMES, **kwargs):
     with local_nas(tmp_path / "nas") as nas:
-        return run_net(sim_trip, tmp_path / "board", FRAMES, nas, **kwargs)
+        return run_net(sim_trip, tmp_path / "board", frames, nas, **kwargs)
 
 
-def assert_everything_at_the_nas(result):
+def assert_everything_at_the_nas(result, frames=FRAMES):
     c = result.counters
     assert (c["unsent"], c["archive_lost"], c["rx_dropped"]) == ("0", "0", "0")
-    assert archived(result.trips) == kept(FRAMES)
+    assert archived(result.trips) == kept(frames)
     assert result.device is not None and result.device["archive"]["unsent"] == 0  # the last status says so
     assert result.device["archive_uploads_ok"] == int(c["uploads_ok"])
 
 
 def test_trip_uploaded_over_http_reaches_the_nas_frame_for_frame(sim_trip, tmp_path):
-    result = run(sim_trip, tmp_path)
+    result = run(sim_trip, tmp_path, LONG)
     c = result.counters
-    assert_everything_at_the_nas(result)
+    assert_everything_at_the_nas(result, LONG)
     assert int(c["uploads_ok"]) > 1 and c["uploads_failed"] == "0" and c["last_error"] == ""
-    assert c["archive_bytes"] == str(int(result.archive["written"]) * 4096)  # each sector sent once
+    assert int(c["archive_sectors"]) == result.archive["written"]  # each sector sent once
+    # Compressed on the way: random payloads here, about half the size (real bus data shrinks about threefold).
+    assert int(c["archive_bytes"]) < int(c["archive_sectors"]) * 4096 * 2 // 3
     assert result.device["ssid"] == "home"
     # The image flashed over USB runs from erased otadata: nothing to confirm (test_sim_boot.py confirms an update).
     assert (c["confirmed"], c["slot"], c["warm"]) == ("0", "0", "0")
@@ -55,7 +60,7 @@ def test_trip_uploaded_over_http_reaches_the_nas_frame_for_frame(sim_trip, tmp_p
     # answer took to come back (ROUND_TRIP_MS of sim_net.c), to the ms (float rounding on the NAS's side).
     assert c["time_known"] == "1" and abs(int(c["time_offset_ms"]) - (NAS_AT_BOOT * 1000 - 100)) <= 1
     # Nothing left to send: asleep after the plain sleep delay.
-    assert END_S + SLEEP_DELAY_S <= float(c["asleep_s"]) <= END_S + SLEEP_DELAY_S + LATE_S
+    assert LONG_END_S + SLEEP_DELAY_S <= float(c["asleep_s"]) <= LONG_END_S + SLEEP_DELAY_S + LATE_S
     assert c["wifi_stops"] == "2"
 
 
@@ -116,9 +121,9 @@ def test_nas_down_beyond_the_sleep_limit(sim_trip, tmp_path):
 
 def test_upload_cut_then_resumed(sim_trip, tmp_path):
     """The second archive upload loses its link 10 000 bytes into its body: sent again, nothing doubled at the NAS."""
-    result = run(sim_trip, tmp_path, cut=(2, 10_000))
+    result = run(sim_trip, tmp_path, LONG, cut=(2, 10_000))
     c = result.counters
-    assert_everything_at_the_nas(result)
+    assert_everything_at_the_nas(result, LONG)
     assert (c["cut"], c["uploads_failed"]) == ("1", "1")
     assert int(c["archive"]) == int(c["uploads_ok"]) + 1
     assert result.device["archive_uploads_failed"] == 1
@@ -147,3 +152,24 @@ def test_microsd_failing_mid_trip_the_internal_flash_takes_over(sim_trip, tmp_pa
     expected, got = kept(FRAMES), archived(result.trips)
     assert got == expected[len(expected) - len(got) :]
     assert 20_000 < got[0][0] < 25_000 and len(got) > len(expected) // 2
+
+
+def test_raw_chunks_to_a_nas_that_does_not_offer_compression(sim_trip, tmp_path):
+    """A NAS whose health reply does not offer compressed chunks (one rolled back to an older version) gets the
+    sectors raw, all of them, without a single refusal."""
+    result = run(sim_trip, tmp_path, LONG, options=["--old-nas"])
+    c = result.counters
+    assert_everything_at_the_nas(result, LONG)
+    assert c["uploads_failed"] == "0" and c["last_error"] == ""
+    assert int(c["archive_bytes"]) == int(c["archive_sectors"]) * 4096
+    assert result.device["upload"]["plain"] is True
+
+
+def test_upload_reported_in_the_status(sim_trip, tmp_path):
+    """The status says what the uploads read from the archive and put on the link, and the time they took."""
+    result = run(sim_trip, tmp_path, LONG)
+    upload, c = result.device["upload"], result.counters
+    assert upload["plain"] is False
+    assert upload["raw_kb"] == int(c["archive_sectors"]) * 4
+    assert upload["sent_kb"] == int(c["archive_bytes"]) // 1024
+    assert upload["put_ms"] > 0

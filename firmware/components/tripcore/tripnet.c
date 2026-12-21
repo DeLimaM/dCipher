@@ -190,6 +190,19 @@ bool tn_parse_now_ms(const char *json, uint64_t *out)
     return true;
 }
 
+bool tn_parse_deflate(const char *json)
+{
+    const char *p = strstr(json, "\"archive_deflate\":");
+    if (p == NULL) {
+        return false;
+    }
+    p += strlen("\"archive_deflate\":");
+    while (*p == ' ') {
+        p++;
+    }
+    return strncmp(p, "true", 4) == 0;
+}
+
 uint16_t tn_relay_follow(uint16_t used, uint16_t nas)
 {
     return nas != 0 && nas != used ? nas : 0;

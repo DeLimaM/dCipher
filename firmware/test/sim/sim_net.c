@@ -16,9 +16,11 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+#include <zlib.h>
 
 #include "freertos/FreeRTOS.h"
 #include "microlink.h"
+#include "miniz.h"
 #include "sim_hw.h"
 #include "sim_idf.h"
 #include "sim_kernel.h"
@@ -119,6 +121,13 @@ static bool scan_fails(uint64_t t)
         }
     }
     return false;
+}
+
+static bool g_no_deflate; /* the NAS predates compressed archive uploads: its health reply does not offer them */
+
+void sim_http_no_deflate(void)
+{
+    g_no_deflate = true;
 }
 
 void sim_http_cut(uint32_t nth, uint32_t bytes)
@@ -336,6 +345,14 @@ esp_err_t esp_wifi_init(const wifi_init_config_t *config)
 esp_err_t esp_wifi_set_storage(wifi_storage_t storage)
 {
     (void)storage;
+    return ESP_OK;
+}
+
+static wifi_ps_type_t g_wifi_ps = WIFI_PS_MIN_MODEM; /* ESP-IDF's default */
+
+esp_err_t esp_wifi_set_ps(wifi_ps_type_t type)
+{
+    g_wifi_ps = type;
     return ESP_OK;
 }
 
@@ -600,6 +617,7 @@ struct esp_http_client {
     int fd;
     bool archive;  /* PUT /api/archive */
     uint32_t nth;  /* its rank among the archive uploads */
+    uint32_t count; /* the sectors it carries (`count`) */
     int announced, to_write; /* body bytes announced, and not yet written */
     int status;
     char *body;
@@ -687,11 +705,16 @@ esp_err_t esp_http_client_open(esp_http_client_handle_t c, int write_len)
         return ESP_FAIL;
     }
     count_route(c);
+    if (g_wifi_ps != WIFI_PS_NONE) {
+        sim_fail("request to the NAS with Wi-Fi power save on: replies wait for the next beacon");
+    }
     /* Once per request, before it reaches the NAS: the NAS reads its clock when the request starts, at a moment of
      * real time the simulation does not control. */
     publish_clock();
     c->archive = strncmp(c->target, "/api/archive", 12) == 0 && c->method == HTTP_METHOD_PUT;
     c->nth = c->archive ? g_stats.archive : 0;
+    const char *count = c->archive ? strstr(c->target, "&count=") : NULL;
+    c->count = count != NULL ? (uint32_t)strtoul(count + 7, NULL, 10) : 0;
     c->fd = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(c->port)};
     struct timeval tv = {.tv_sec = SOCKET_TIMEOUT_S};
@@ -762,6 +785,12 @@ static bool receive(struct esp_http_client *c)
         sim_fail("out of memory");
     }
     memcpy(c->body, end + 4, c->body_len);
+    c->body[c->body_len] = '\0';
+    bool health = strncmp(c->target, "/api/health", 11) == 0;
+    char *offer = g_no_deflate && health ? strstr(c->body, "\"archive_deflate\"") : NULL;
+    if (offer != NULL) {
+        memcpy(offer, "\"archive_unknown\"", 17); /* same length: Content-Length still holds */
+    }
     c->body_pos = 0;
     return true;
 }
@@ -782,6 +811,7 @@ int64_t esp_http_client_fetch_headers(esp_http_client_handle_t c)
     }
     if (c->archive && c->status == 200) {
         g_stats.archive_bytes += (uint32_t)c->announced;
+        g_stats.archive_sectors += c->count;
     }
     return (int64_t)c->body_len;
 }
@@ -815,6 +845,37 @@ esp_err_t esp_http_client_cleanup(esp_http_client_handle_t c)
     free(c->body);
     free(c);
     return ESP_OK;
+}
+
+/* ------------------------------------------------------------------------------------ compression ---- */
+
+/* The ROM's tdefl, one call with TDEFL_FINISH as the board makes it: a zlib stream (the header asked by the flags) of
+ * the whole input, or no room. The level follows the probes, as miniz maps them. */
+tdefl_status tdefl_init(tdefl_compressor *d, tdefl_put_buf_func_ptr pPut_buf_func, void *pPut_buf_user, int flags)
+{
+    (void)pPut_buf_user;
+    if (pPut_buf_func != NULL || !(flags & TDEFL_WRITE_ZLIB_HEADER)) {
+        sim_fail("tdefl: only a zlib stream into a buffer");
+    }
+    d->flags = flags;
+    return TDEFL_STATUS_OKAY;
+}
+
+tdefl_status tdefl_compress(tdefl_compressor *d, const void *pIn_buf, size_t *pIn_buf_size, void *pOut_buf,
+                            size_t *pOut_buf_size, tdefl_flush flush)
+{
+    if (flush != TDEFL_FINISH) {
+        sim_fail("tdefl: only in one call");
+    }
+    int probes = d->flags & TDEFL_MAX_PROBES_MASK;
+    int level = probes <= 1 ? 1 : probes <= 6 ? 2 : probes <= 32 ? 3 : 6;
+    uLongf out = (uLongf)*pOut_buf_size;
+    if (compress2(pOut_buf, &out, pIn_buf, (uLong)*pIn_buf_size, level) != Z_OK) {
+        *pOut_buf_size = 0;
+        return TDEFL_STATUS_OKAY; /* the output buffer is full: not done */
+    }
+    *pOut_buf_size = (size_t)out;
+    return TDEFL_STATUS_DONE;
 }
 
 /* ---------------------------------------------------------------------------------------- hashing ---- */

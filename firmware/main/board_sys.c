@@ -20,6 +20,7 @@
 #include "esp_sleep.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "miniz.h"
 #include "xtensa_context.h"
 
 #define CRASH_MAGIC 0x43525348u /* "CRSH"; arbitrary content on a cold boot */
@@ -117,6 +118,25 @@ void *board_psram_alloc(size_t size)
 void *board_psram_calloc(size_t n, size_t size)
 {
     return heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+
+/* miniz's level 2: greedy parsing, 6 probes per match. CAN sectors shrink about threefold at the lowest levels; the
+ * higher ones gain little for much more time. */
+#define DEFLATE_FLAGS (6 | TDEFL_GREEDY_PARSING_FLAG | TDEFL_WRITE_ZLIB_HEADER)
+
+size_t board_deflate(const void *in, size_t len, void *out, size_t cap)
+{
+    static tdefl_compressor *s_deflate; /* about 150 KB: allocated once, on first use */
+    if (s_deflate == NULL) {
+        s_deflate = board_psram_alloc(sizeof(*s_deflate));
+    }
+    if (s_deflate == NULL || tdefl_init(s_deflate, NULL, NULL, DEFLATE_FLAGS) != TDEFL_STATUS_OKAY) {
+        return 0;
+    }
+    size_t in_len = len, out_len = cap;
+    return tdefl_compress(s_deflate, in, &in_len, out, &out_len, TDEFL_FINISH) == TDEFL_STATUS_DONE && in_len == len
+               ? out_len
+               : 0;
 }
 
 board_ram_t board_ram_internal(void)
