@@ -22,6 +22,11 @@ class DelayText:
         return f"{int(seconds // DAY)} d ago"
 
     @staticmethod
+    def lasting(seconds: float) -> str:
+        """A duration to the nearest minute: "under 1 min", "15 min"."""
+        return "under 1 min" if seconds < MINUTE else f"{round(seconds / MINUTE)} min"
+
+    @staticmethod
     def ahead(seconds: float) -> str:
         """A delay to come: "in 2 h 05 min", "in 7 min", "due now"."""
         minutes = int(seconds // MINUTE)

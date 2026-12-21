@@ -17,5 +17,5 @@ class BoardController:
 
     def get(self, request: Request) -> Response:
         """The state of the board, as the dashboard shows it."""
-        status = self._show_board_status.execute()
-        return Response.revalidated_json(request, self._presenter.present(status, time.time()))
+        status, upload = self._show_board_status.execute()
+        return Response.revalidated_json(request, self._presenter.present(status, upload, time.time()))

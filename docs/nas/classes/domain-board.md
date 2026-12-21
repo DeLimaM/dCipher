@@ -1,6 +1,6 @@
 # Package `domain/board`
 
-State of the board, its faults, its next wake-up.
+State of the board, its faults, its last upload, its next wake-up.
 
 ```mermaid
 %% uml packages TB: domain/board
@@ -13,7 +13,7 @@ It imports no other package.
 ## Classes
 
 ```mermaid
-%% uml classes TB: BoardStatus BoardState BoardAlert StatusBlock NextWakeUp WakeRecord
+%% uml classes TB: BoardStatus BoardState BoardAlert StatusBlock NextWakeUp UploadRun WakeRecord
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction TB
@@ -65,6 +65,14 @@ classDiagram
         +after(status, now) NextWakeUp | None$
         +is_exact: bool
     }
+    class UploadRun {
+        +started: float
+        +ended: float
+        +sent_sectors: int
+        +left_sectors: int
+        +network: str
+        +latest(statuses) UploadRun | None$
+    }
     class WakeRecord {
         +sent_in(message) list[WakeRecord]$
         +is_readable: bool
@@ -80,6 +88,7 @@ classDiagram
     BoardStatus --> "1" StatusBlock : +content
     WakeRecord --> "1" StatusBlock : +content
     NextWakeUp ..> BoardStatus : «use»
+    UploadRun ..> BoardStatus : «use»
 ```
 
 ## Served to the board

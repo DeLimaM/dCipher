@@ -112,7 +112,7 @@ classDiagram
 ## Board
 
 ```mermaid
-%% uml classes LR: BoardStatusRepository BoardJournal WakeRepository BoardConfigRepository FirmwareRepository | DeviceStatusFile BootJournal HeapJournal WakeJournal BoardConfigFile FirmwareFile
+%% uml classes LR: BoardStatusRepository BoardJournal UploadHistory WakeRepository BoardConfigRepository FirmwareRepository | DeviceStatusFile BootJournal HeapJournal WakeJournal BoardConfigFile FirmwareFile
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction LR
@@ -124,6 +124,10 @@ classDiagram
     class BoardJournal {
         <<interface>>
         +add(status: BoardStatus)
+    }
+    class UploadHistory {
+        <<interface>>
+        +last_upload() UploadRun | None
     }
     class WakeRepository {
         <<interface>>
@@ -146,6 +150,7 @@ classDiagram
     BoardStatusRepository <|.. DeviceStatusFile
     BoardJournal <|.. BootJournal
     BoardJournal <|.. HeapJournal
+    UploadHistory <|.. HeapJournal
     WakeRepository <|.. WakeJournal
     BoardConfigRepository <|.. BoardConfigFile
     FirmwareRepository <|.. FirmwareFile

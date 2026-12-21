@@ -1,6 +1,7 @@
 """A file of JSON lines."""
 
 import json
+from os import SEEK_END
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,22 @@ class JsonLinesFile:
             lines = self.path.read_text(encoding="utf-8").splitlines()
         except OSError:
             return []
-        values = [self._parse(line) for line in lines]
+        return self._objects(lines)
+
+    def read_end(self, size: int) -> list[dict[str, Any]]:
+        """The objects of the last `size` bytes, a line cut at the start left out: a long file stays quick to read."""
+        try:
+            with self.path.open("rb") as file:
+                start = max(0, file.seek(0, SEEK_END) - size)
+                file.seek(start)
+                lines = file.read().decode("utf-8", "replace").splitlines()
+        except OSError:
+            return []
+        return self._objects(lines[1:] if start else lines)
+
+    @classmethod
+    def _objects(cls, lines: list[str]) -> list[dict[str, Any]]:
+        values = [cls._parse(line) for line in lines]
         return [value for value in values if isinstance(value, dict)]
 
     def add(self, value: dict[str, Any]) -> None:

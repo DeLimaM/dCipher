@@ -25,7 +25,7 @@ classDiagram
         +get(request: Request) Response
     }
     class BoardPresenter {
-        +present(status, now) dict[str, Any]
+        +present(status, upload, now) dict[str, Any]
     }
     class ShowBoardStatus["application::board::ShowBoardStatus"]
     class LinkFacts
@@ -76,6 +76,7 @@ classDiagram
     }
     class DelayText {
         +ago(seconds: float | None) str$
+        +lasting(seconds: float) str$
         +ahead(seconds: float) str$
     }
     class NextWakeUp["domain::board::NextWakeUp"]
@@ -83,6 +84,7 @@ classDiagram
     LinkFacts ..> DelayText : «use»
     LinkFacts ..> NextWakeUp : «use»
     ArchiveFacts ..> Fact : «create»
+    ArchiveFacts ..> DelayText : «use»
     BusFacts ..> Fact : «create»
     BoardFacts ..> Fact : «create»
     FirmwareFacts ..> Fact : «create»
