@@ -5,6 +5,7 @@ from typing import Any
 from ....domain.board.board_alert import BoardAlert
 from ....domain.board.board_state import BoardState
 from ....domain.board.board_status import BoardStatus
+from ....domain.board.upload_run import UploadRun
 from .archive_facts import ArchiveFacts
 from .board_facts import BoardFacts
 from .bus_facts import BusFacts
@@ -26,7 +27,7 @@ ALERTS = {
 class BoardPresenter:
     """Turns the board's status into what the page displays: a state, a sentence, details by section."""
 
-    def present(self, status: BoardStatus | None, now: float) -> dict[str, Any]:
+    def present(self, status: BoardStatus | None, upload: UploadRun | None, now: float) -> dict[str, Any]:
         """The page at `now`; `status` is None as long as the board has not sent anything."""
         if status is None:
             return {"state": BoardState.NEVER, "label": "Board: no contact yet", "age": "", "facts": []}
@@ -35,7 +36,7 @@ class BoardPresenter:
             "state": state,
             "label": f"Board: {self._sentence(status, state)}",
             "age": DelayText.ago(status.age(now)),
-            "facts": [fact.to_json() for fact in self._details(status, now)],
+            "facts": [fact.to_json() for fact in self._details(status, upload, now)],
         }
 
     def _sentence(self, status: BoardStatus, state: BoardState) -> str:
@@ -50,10 +51,10 @@ class BoardPresenter:
         return "all sent"
 
     @staticmethod
-    def _details(status: BoardStatus, now: float) -> list[Fact]:
+    def _details(status: BoardStatus, upload: UploadRun | None, now: float) -> list[Fact]:
         return [
             *LinkFacts(status, now).facts(),
-            *ArchiveFacts(status).facts(),
+            *ArchiveFacts(status, upload, now).facts(),
             *BusFacts(status).facts(),
             *BoardFacts(status).facts(),
             *FirmwareFacts(status).facts(),

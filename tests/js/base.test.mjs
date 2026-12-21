@@ -234,5 +234,7 @@ test("factText: each {key} becomes the local hour of times[key], unknown keys st
   const hour = (t) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" }).format(new Date(t * 1000));
   const at = 1_790_000_000, until = at + 300;
   assert.equal(factText({ value: "between {at} and {until}, {x}", times: { at, until } }), `between ${hour(at)} and ${hour(until)}, {x}`);
+  const day = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short" }).format(new Date(at * 1000));
+  assert.equal(factText({ value: "sent {at:day}, {x:day}", times: { at } }), `sent ${day} ${hour(at)}, {x:day}`);
   assert.equal(factText({ value: "plain {at}" }), "plain {at}");
 });

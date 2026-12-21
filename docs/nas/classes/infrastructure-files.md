@@ -28,6 +28,7 @@ classDiagram
     class JsonLinesFile {
         +path: Path
         +read() list[dict[str, Any]]
+        +read_end(size: int) list[dict[str, Any]]
         +add(value: dict[str, Any])
         +replace(values: list[dict[str, Any]])
     }

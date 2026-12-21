@@ -15,7 +15,7 @@ flowchart TB
 ## Classes
 
 ```mermaid
-%% uml classes TB: application/board | BoardStatusRepository BoardJournal WakeRepository BoardStatus WakeRecord
+%% uml classes TB: application/board | BoardStatusRepository BoardJournal WakeRepository UploadHistory BoardStatus WakeRecord
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction TB
@@ -23,7 +23,7 @@ classDiagram
         +execute(message, now) int | None
     }
     class ShowBoardStatus {
-        +execute() BoardStatus | None
+        +execute() tuple[BoardStatus | None, UploadRun | None]
     }
     class BoardStatusRepository["application::ports::BoardStatusRepository"] {
         <<interface>>
@@ -32,6 +32,9 @@ classDiagram
         <<interface>>
     }
     class WakeRepository["application::ports::WakeRepository"] {
+        <<interface>>
+    }
+    class UploadHistory["application::ports::UploadHistory"] {
         <<interface>>
     }
     class BoardStatus["domain::board::BoardStatus"]
@@ -43,4 +46,5 @@ classDiagram
     SaveBoardStatus ..> BoardStatus : «use»
     SaveBoardStatus ..> WakeRecord : «use»
     ShowBoardStatus --> "1" BoardStatusRepository : -last_status
+    ShowBoardStatus --> "1" UploadHistory : -uploads
 ```

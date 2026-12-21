@@ -212,7 +212,7 @@ flowchart TB
         COMMIT["Commit thread<br/>every second"]
     end
 
-    LIST["core.whitelist<br/>check_request"]
+    LIST["domain/signals/whitelist.py<br/>check_request"]
     ISO["Kernel ISO-TP socket"]
     RAWS["Raw CAN socket"]
     BUS(("can0"))

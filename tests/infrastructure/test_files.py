@@ -30,5 +30,14 @@ def test_json_lines(tmp_path):
     with file.path.open("a") as text:
         text.write("{damaged\n[1]\n")
     assert file.read() == [{"ssid": "Martin’s iPhone"}, {"b": 2}]
+    assert file.read_end(10_000) == file.read()
     file.replace([{"c": 3}])
     assert file.read() == [{"c": 3}]
+
+
+def test_end_of_json_lines(tmp_path):
+    file = JsonLinesFile(tmp_path / "x.jsonl")
+    assert file.read_end(20) == []
+    for n in range(5):
+        file.add({"n": n})  # 9 bytes a line
+    assert file.read_end(20) == [{"n": 3}, {"n": 4}]

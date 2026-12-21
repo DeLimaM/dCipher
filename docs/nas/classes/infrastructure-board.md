@@ -17,7 +17,7 @@ flowchart TB
 ## Journals, one line per event
 
 ```mermaid
-%% uml classes TB: BootJournal HeapJournal WakeJournal | JsonLinesFile WakeRecord
+%% uml classes TB: BootJournal HeapJournal WakeJournal | JsonLinesFile UploadRun WakeRecord
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction TB
@@ -26,14 +26,17 @@ classDiagram
     }
     class HeapJournal {
         +add(status: BoardStatus)
+        +last_upload() UploadRun | None
     }
     class WakeJournal {
         +save(records, received) int | None
     }
     class JsonLinesFile["infrastructure::files::JsonLinesFile"]
+    class UploadRun["domain::board::UploadRun"]
     class WakeRecord["domain::board::WakeRecord"]
     BootJournal *--> "1" JsonLinesFile : -file
     HeapJournal *--> "1" JsonLinesFile : -file
+    HeapJournal ..> UploadRun : «use»
     WakeJournal *--> "1" JsonLinesFile : -file
     WakeJournal ..> WakeRecord : «create»
 ```

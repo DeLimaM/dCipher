@@ -37,14 +37,17 @@ sequenceDiagram
     participant C as :BoardController
     participant S as :ShowBoardStatus
     participant F as :DeviceStatusFile
+    participant H as :HeapJournal
     participant P as :BoardPresenter
 
     Browser->>C: GET /api/board, every 10 s
     C->>S: execute()
     S->>F: read()
     F-->>S: BoardStatus
-    S-->>C: BoardStatus
-    C->>P: present(status, now)
+    S->>H: last_upload()
+    H-->>S: UploadRun
+    S-->>C: BoardStatus, UploadRun
+    C->>P: present(status, upload, now)
     P-->>C: state, sentence, facts by section
     C-->>Browser: JSON
 ```
@@ -66,6 +69,14 @@ The first that applies:
 | `OK` | Everything sent |
 
 `last_error` alone is no alert: the board keeps it even after a successful upload.
+
+## Last upload
+
+Line of the "Archive" section, kept until the next upload: its end, and under it the megabytes sent, the duration,
+what was left and the network.
+`UploadRun` draws it from the end of `heap.jsonl`: consecutive `uploading` statuses of one boot, less than 2 min
+apart, then the status after them. The board sends one status every 30 s, hence the precision of the duration.
+An upload cut before its end shows `MB left`; a stop out of reach of any known Wi-Fi is no upload and shows nothing.
 
 ## Next scheduled wake-up
 

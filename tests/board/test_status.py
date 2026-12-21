@@ -31,6 +31,7 @@ from dcipher.composition.dashboard_app import STATIC_DIR, DashboardApp
 from dcipher.domain.board import next_wake_up
 from dcipher.domain.board.board_status import BoardStatus
 from dcipher.domain.board.status_block import StatusBlock
+from dcipher.domain.board.upload_run import UploadRun
 from dcipher.domain.dating.clock_calibration import ClockCalibration
 from dcipher.domain.trip.trip_event import MIN_ANCHOR_MS
 from dcipher.infrastructure.board.device_status_file import DeviceStatusFile
@@ -48,10 +49,10 @@ def etat(**champs):
     return {"received": RECU, **champs}
 
 
-def presente(statut, maintenant):
+def presente(statut, maintenant, envoi=None):
     """The page of a status as the board sent it, None for a board that never sent any."""
     recu = None if statut is None else BoardStatus(StatusBlock(statut))
-    return BoardPresenter().present(recu, maintenant)
+    return BoardPresenter().present(recu, envoi, maintenant)
 
 
 def archive(**champs):
@@ -177,6 +178,30 @@ def test_envoi_en_cours():
     )
     assert resume["state"] == "uploading" and resume["label"] == "Board: uploading 1.0 of 10.0 MB"
     assert presente(etat(state="uploading"), NOW)["label"] == "Board: uploading"
+
+
+@pytest.mark.parametrize(
+    ("envoi", "texte"),
+    [
+        (UploadRun(NOW - 878, NOW, 24464, 32958, "box"), "95.6 MB in 15 min, 128.7 MB left (box)"),
+        (UploadRun(NOW - 30, NOW, 256, 0, ""), "1.0 MB in under 1 min, all sent"),
+    ],
+)
+def test_dernier_envoi(envoi, texte):
+    ligne = faits(presente(etat(), NOW + 500, envoi))["Last upload"]
+    assert ligne == {
+        "group": "Archive",
+        "label": "Last upload",
+        "value": "{at:day}",
+        "tip": texte,
+        "times": {"at": NOW},
+    }
+
+
+def test_dernier_envoi_inconnu_ou_en_cours():
+    assert "Last upload" not in faits(presente(etat(), NOW))
+    envoi = UploadRun(NOW - 60, NOW, 1, 1, "box")
+    assert faits(presente(etat(state="uploading"), NOW + 5, envoi))["Last upload"]["value"] == "in progress"
 
 
 def test_envoi_coupe_ne_reste_pas_affiche_en_cours():
@@ -479,6 +504,11 @@ def test_route_seulement_si_configuree(lancer, tmp_path):
     chemin.write_text(json.dumps({"received": datetime.now(UTC).isoformat(), "archive": {"unsent": 2}}))
     resume = json.loads(demande(server, "/api/board")[1])
     assert resume["state"] == "waiting" and resume["age"] == "just now"
+    assert "Last upload" not in faits(resume)
+    ligne = {"received": RECU, "boot": 1, "state": "uploading", "upload_done": 0, "unsent": 256}
+    (tmp_path / "heap.jsonl").write_text(json.dumps(ligne) + "\n")
+    resume = json.loads(demande(server, "/api/board")[1])
+    assert faits(resume)["Last upload"]["tip"] == "0.0 MB in under 1 min, 1.0 MB left"
 
 
 def test_interface_chargee(lancer):

@@ -58,9 +58,9 @@ Standard Lawicel (`S6 O L C t T r R V N F Z M m`), with these differences:
 ## Safety built into the firmware
 
 - **Read-only guard** (`slcan_tx_allowed`): only transmits 11-bit frames to 0x7DF / 0x7E0–0x7E7, an ISO-TP single
-  frame for service 0x01, 0x03, 0x09, 0x19 or 0x22 with the lengths `core/whitelist.py` allows, or flow control.
+  frame for service 0x01, 0x03, 0x09, 0x19 or 0x22 with the lengths `domain/signals/whitelist.py` allows, or flow control.
   Everything else → BELL, nothing on the bus. Every frame of the firmware, bridge and recorder alike, goes through it
-  in `node_transmit` (`main/board_can.c`). The rules are generated from `src/dcipher/core/whitelist.py`
+  in `node_transmit` (`main/board_can.c`). The rules are generated from `src/dcipher/domain/signals/whitelist.py`
   (`components/slcan/include/slcan_whitelist.h`, `tools/gen_tables.py`), and the host tests replay a corpus of
   requests with the Python verdict (`test/host/whitelist_corpus.h`): the two cannot drift apart. Adding a service
   (e.g. 0x10, 0x3E if a DID requires it) is a deliberate decision, made in `whitelist.py` only.

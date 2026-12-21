@@ -15,7 +15,7 @@ class Fact:
     value: str
     alert: bool | None = None  # shown as a fault; None where the line can never be one
     tip: str | None = None  # explanation shown under the value
-    times: dict[str, float] | None = None  # Unix seconds the browser puts in `value` in local time, at `{name}`
+    times: dict[str, float] | None = None  # Unix seconds, shown in `value` in local time: `{name}`, `{name:day}`
 
     def to_json(self) -> dict[str, Any]:
         """The line as the browser receives it, unused fields left out."""

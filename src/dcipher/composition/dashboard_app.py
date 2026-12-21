@@ -7,6 +7,7 @@ from pathlib import Path
 from ..application.board.show_board_status import ShowBoardStatus
 from ..domain.signals.definitions import Definitions
 from ..infrastructure.board.device_status_file import DeviceStatusFile
+from ..infrastructure.board.heap_journal import HeapJournal
 from ..infrastructure.files.folder_files import FolderFiles
 from ..web.dashboard.all_trips_controller import AllTripsController
 from ..web.dashboard.board.board_controller import BoardController
@@ -77,5 +78,7 @@ class DashboardApp:
     def _board_routes(self) -> list[Route]:
         if self._board_status is None:
             return []
-        board = BoardController(ShowBoardStatus(DeviceStatusFile(self._board_status)), BoardPresenter())
+        last_status = DeviceStatusFile(self._board_status)
+        uploads = HeapJournal(self._board_status.with_name("heap.jsonl"))
+        board = BoardController(ShowBoardStatus(last_status, uploads), BoardPresenter())
         return [Route("GET", "/api/board", board.get)]
