@@ -150,28 +150,22 @@ static bool sync_time(void)
 
 static uint8_t *s_arc_chunk;  /* ARCHIVE_CHUNK_SECTORS sectors in PSRAM, network task only */
 static uint8_t *s_arc_packed; /* the same compressed, as large: NULL if no room, the chunk then goes raw */
+static bool s_arc_plain;      /* the NAS refused a compressed chunk: raw ones until the next boot */
+static bool s_arc_was_packed; /* the last chunk went compressed */
 static uint64_t s_arc_retry_at;
 /* Since boot, for the status: bytes read from the archive and put on the link, time spent compressing and sending. */
 static uint64_t s_up_raw, s_up_sent, s_up_deflate_ms, s_up_put_ms;
 
-/* "upload" field of the status, with a leading comma. */
+/* "upload" field of the status, with a leading comma. `stack_free`: the network task's lowest free stack since boot,
+ * compression included. */
 static void upload_json(char *out, size_t size)
 {
+    unsigned stack_free = (unsigned)uxTaskGetStackHighWaterMark(NULL);
     snprintf(out, size,
              ",\"upload\":{\"raw_kb\":%" PRIu64 ",\"sent_kb\":%" PRIu64 ",\"deflate_ms\":%" PRIu64
-             ",\"put_ms\":%" PRIu64 ",\"plain\":%s}",
+             ",\"put_ms\":%" PRIu64 ",\"plain\":%s,\"stack_free\":%u}",
              s_up_raw / 1024u, s_up_sent / 1024u, s_up_deflate_ms, s_up_put_ms,
-             s_nas_deflate && s_arc_packed != NULL ? "false" : "true");
-}
-
-/* The image confirms itself once the NAS has accepted its token, but while sectors wait only once it has accepted
- * some: an image that cannot send its archive then goes back to the previous one at the next restart, instead of
- * being kept with an archive that never leaves. */
-static void confirm_unless_archive_waits(void)
-{
-    if (archive_unsent() == 0) {
-        ota_confirm();
-    }
+             s_nas_deflate && s_arc_packed != NULL && !s_arc_plain ? "false" : "true", stack_free);
 }
 
 /* Sectors to send now: 0 if the archive was refused recently. */
@@ -206,7 +200,7 @@ static tn_ack_t archive_step(uint32_t *sent)
     }
     const uint8_t *body = s_arc_chunk;
     size_t body_len = bytes;
-    if (s_arc_packed != NULL && s_nas_deflate) {
+    if (s_arc_packed != NULL && s_nas_deflate && !s_arc_plain) {
         uint64_t t0 = am_now_ms();
         size_t packed = board_deflate(s_arc_chunk, bytes, s_arc_packed, bytes);
         s_up_deflate_ms += am_now_ms() - t0;
@@ -219,6 +213,7 @@ static tn_ack_t archive_step(uint32_t *sent)
              "/api/archive?card=%08" PRIx32 "&first=%" PRIu32 "&count=%" PRIu32 "&sha256=%s&boot=%" PRIu32
              "&uptime_ms=%" PRIu64 "%s",
              card, first, n, hex, am_boot_id, am_now_ms(), body != s_arc_chunk ? "&enc=deflate" : "");
+    s_arc_was_packed = body != s_arc_chunk;
     board_http_t *c = client_for(path, BOARD_HTTP_PUT);
     if (c == NULL) {
         return TN_ACK_ERROR;
@@ -258,7 +253,10 @@ static tn_ack_t archive_step(uint32_t *sent)
 static bool archive_send(uint32_t *sent)
 {
     tn_ack_t ack = archive_step(sent);
-    if (ack == TN_ACK_REFUSED) {
+    if (ack == TN_ACK_REFUSED && s_arc_was_packed) {
+        s_arc_plain = true; /* compressed chunks refused: the same sectors raw right away, and until the next boot */
+        am_note_error("compressed archive refused by the NAS");
+    } else if (ack == TN_ACK_REFUSED) {
         s_arc_retry_at = am_now_ms() + ARCHIVE_RETRY_MS;
     }
     return ack != TN_ACK_ERROR;
@@ -329,7 +327,7 @@ static void fetch_config(void)
     int len;
     int status = board_http_get_text(c, s_config_text, TCFG_MAX_TEXT, &len);
     if (status == 200 || status == 304) {
-        confirm_unless_archive_waits(); /* the NAS accepted the token */
+        ota_confirm(); /* the NAS accepted the token: this image works */
     }
     if (status != 200) {
         return; /* 304: unchanged; 404: no settings on the NAS; otherwise, try again on the next connection */
@@ -435,7 +433,7 @@ static void post_status(const char *progress)
     if (status != BOARD_HTTP_NOT_REACHED) {
         s_status_posted = true;
         if (status == 200) {
-            confirm_unless_archive_waits(); /* the NAS accepted the token */
+            ota_confirm(); /* the NAS accepted the token: this image works */
             wake_log_ack(reply);
         }
     }

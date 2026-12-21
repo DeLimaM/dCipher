@@ -137,6 +137,8 @@ void sim_scan_fail(uint64_t from_ms, uint64_t to_ms);
 void sim_http_cut(uint32_t nth, uint32_t bytes);
 /* The NAS predates compressed archive chunks: its health reply does not offer them. */
 void sim_http_no_deflate(void);
+/* Every compressed archive chunk reaches the NAS damaged: refused. */
+void sim_http_spoil_deflate(void);
 /* The NAS's clock follows the board's: before each request the world time (ms, u64 little-endian) is written to `path`,
  * which the test's NAS reads as its time. */
 void sim_nas_clock(const char *path);

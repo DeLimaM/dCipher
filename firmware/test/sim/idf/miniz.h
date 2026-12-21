@@ -1,6 +1,8 @@
 #pragma once
 /* The ROM's miniz compressor (esp_rom/include/miniz.h): the part the board uses, run by the host's zlib (sim_net.c). */
+#include <stdbool.h>
 #include <stddef.h>
+#include <zlib.h>
 
 enum {
     TDEFL_WRITE_ZLIB_HEADER = 0x01000,
@@ -17,7 +19,9 @@ typedef enum { TDEFL_NO_FLUSH = 0, TDEFL_SYNC_FLUSH = 2, TDEFL_FULL_FLUSH = 3, T
 typedef int (*tdefl_put_buf_func_ptr)(const void *pBuf, int len, void *pUser);
 typedef struct {
     int flags;
-    unsigned char state[160 * 1024]; /* the ROM's compressor is this large with TDEFL_LESS_MEMORY */
+    bool open; /* `zs` initialised */
+    z_stream zs;
+    unsigned char rom_size[160 * 1024]; /* the ROM's compressor is this large with TDEFL_LESS_MEMORY */
 } tdefl_compressor;
 
 tdefl_status tdefl_init(tdefl_compressor *d, tdefl_put_buf_func_ptr pPut_buf_func, void *pPut_buf_user, int flags);

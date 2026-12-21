@@ -130,6 +130,13 @@ void sim_http_no_deflate(void)
     g_no_deflate = true;
 }
 
+static bool g_deflate_spoilt; /* every compressed archive chunk reaches the NAS damaged */
+
+void sim_http_spoil_deflate(void)
+{
+    g_deflate_spoilt = true;
+}
+
 void sim_http_cut(uint32_t nth, uint32_t bytes)
 {
     g_cut_nth = nth;
@@ -754,7 +761,18 @@ int esp_http_client_write(esp_http_client_handle_t c, const char *buffer, int le
         drop_socket(c);
         return -1;
     }
-    send_all(c->fd, buffer, (size_t)n);
+    if (g_deflate_spoilt && c->archive && strstr(c->target, "&enc=deflate") != NULL && n > 2) {
+        char *spoilt = malloc((size_t)n);
+        if (spoilt == NULL) {
+            sim_fail("out of memory");
+        }
+        memcpy(spoilt, buffer, (size_t)n);
+        spoilt[2] = (char)(spoilt[2] ^ 0xFF); /* the first deflate block's header: the NAS cannot inflate it */
+        send_all(c->fd, spoilt, (size_t)n);
+        free(spoilt);
+    } else {
+        send_all(c->fd, buffer, (size_t)n);
+    }
     c->to_write -= n;
     if (cut) {
         g_stats.cut++;
@@ -849,33 +867,43 @@ esp_err_t esp_http_client_cleanup(esp_http_client_handle_t c)
 
 /* ------------------------------------------------------------------------------------ compression ---- */
 
-/* The ROM's tdefl, one call with TDEFL_FINISH as the board makes it: a zlib stream (the header asked by the flags) of
- * the whole input, or no room. The level follows the probes, as miniz maps them. */
+/* The ROM's tdefl as the board calls it, into a buffer: a zlib stream (the header asked by the flags), fed a piece at a
+ * time, DONE once TDEFL_FINISH has flushed everything. The level follows the probes, as miniz maps them. */
 tdefl_status tdefl_init(tdefl_compressor *d, tdefl_put_buf_func_ptr pPut_buf_func, void *pPut_buf_user, int flags)
 {
     (void)pPut_buf_user;
     if (pPut_buf_func != NULL || !(flags & TDEFL_WRITE_ZLIB_HEADER)) {
         sim_fail("tdefl: only a zlib stream into a buffer");
     }
+    if (d->open) {
+        deflateEnd(&d->zs);
+    }
+    int probes = flags & TDEFL_MAX_PROBES_MASK;
+    memset(&d->zs, 0, sizeof(d->zs));
+    d->open = deflateInit(&d->zs, probes <= 1 ? 1 : probes <= 6 ? 2 : probes <= 32 ? 3 : 6) == Z_OK;
     d->flags = flags;
-    return TDEFL_STATUS_OKAY;
+    return d->open ? TDEFL_STATUS_OKAY : TDEFL_STATUS_BAD_PARAM;
 }
 
 tdefl_status tdefl_compress(tdefl_compressor *d, const void *pIn_buf, size_t *pIn_buf_size, void *pOut_buf,
                             size_t *pOut_buf_size, tdefl_flush flush)
 {
-    if (flush != TDEFL_FINISH) {
-        sim_fail("tdefl: only in one call");
+    if (!d->open) {
+        return TDEFL_STATUS_BAD_PARAM;
     }
-    int probes = d->flags & TDEFL_MAX_PROBES_MASK;
-    int level = probes <= 1 ? 1 : probes <= 6 ? 2 : probes <= 32 ? 3 : 6;
-    uLongf out = (uLongf)*pOut_buf_size;
-    if (compress2(pOut_buf, &out, pIn_buf, (uLong)*pIn_buf_size, level) != Z_OK) {
-        *pOut_buf_size = 0;
-        return TDEFL_STATUS_OKAY; /* the output buffer is full: not done */
+    d->zs.next_in = (Bytef *)(uintptr_t)pIn_buf;
+    d->zs.avail_in = (uInt)*pIn_buf_size;
+    d->zs.next_out = pOut_buf;
+    d->zs.avail_out = (uInt)*pOut_buf_size;
+    int z = deflate(&d->zs, flush == TDEFL_FINISH ? Z_FINISH : Z_NO_FLUSH);
+    *pIn_buf_size -= d->zs.avail_in;
+    *pOut_buf_size -= d->zs.avail_out;
+    if (z == Z_STREAM_END) {
+        deflateEnd(&d->zs);
+        d->open = false;
+        return TDEFL_STATUS_DONE;
     }
-    *pOut_buf_size = (size_t)out;
-    return TDEFL_STATUS_DONE;
+    return z == Z_OK || z == Z_BUF_ERROR ? TDEFL_STATUS_OKAY : TDEFL_STATUS_BAD_PARAM;
 }
 
 /* ---------------------------------------------------------------------------------------- hashing ---- */

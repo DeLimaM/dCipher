@@ -20,6 +20,8 @@
 #include "esp_sleep.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "miniz.h"
 #include "xtensa_context.h"
 
@@ -123,20 +125,35 @@ void *board_psram_calloc(size_t n, size_t size)
 /* miniz's level 2: greedy parsing, 6 probes per match. CAN sectors shrink about threefold at the lowest levels; the
  * higher ones gain little for much more time. */
 #define DEFLATE_FLAGS (6 | TDEFL_GREEDY_PARSING_FLAG | TDEFL_WRITE_ZLIB_HEADER)
+/* Compressed a slice at a time, with a tick of pause in between: the idle task of the core gets the CPU, and the task
+ * watchdog stays fed however slow a whole chunk is. */
+#define DEFLATE_SLICE (32u * 1024u)
 
 size_t board_deflate(const void *in, size_t len, void *out, size_t cap)
 {
     static tdefl_compressor *s_deflate; /* about 150 KB: allocated once, on first use */
     if (s_deflate == NULL) {
-        s_deflate = board_psram_alloc(sizeof(*s_deflate));
+        s_deflate = board_psram_calloc(1, sizeof(*s_deflate));
     }
     if (s_deflate == NULL || tdefl_init(s_deflate, NULL, NULL, DEFLATE_FLAGS) != TDEFL_STATUS_OKAY) {
         return 0;
     }
-    size_t in_len = len, out_len = cap;
-    return tdefl_compress(s_deflate, in, &in_len, out, &out_len, TDEFL_FINISH) == TDEFL_STATUS_DONE && in_len == len
-               ? out_len
-               : 0;
+    size_t read = 0, written = 0;
+    for (;;) {
+        size_t in_len = len - read < DEFLATE_SLICE ? len - read : DEFLATE_SLICE, out_len = cap - written;
+        tdefl_flush flush = read + in_len == len ? TDEFL_FINISH : TDEFL_NO_FLUSH;
+        tdefl_status st = tdefl_compress(s_deflate, (const uint8_t *)in + read, &in_len, (uint8_t *)out + written,
+                                         &out_len, flush);
+        read += in_len;
+        written += out_len;
+        if (st == TDEFL_STATUS_DONE) {
+            return read == len ? written : 0;
+        }
+        if (st != TDEFL_STATUS_OKAY || (in_len == 0 && out_len == 0)) {
+            return 0; /* an error, or `out` full */
+        }
+        vTaskDelay(1);
+    }
 }
 
 board_ram_t board_ram_internal(void)

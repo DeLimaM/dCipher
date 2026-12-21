@@ -18,7 +18,7 @@
  *                 [--head-unit ON_S:OFF_S [--reads FILE] | --laptop IN_S:OUT_S[:WVALUE] [--serial FILE] [--slcan AT_S:LINE]...]
  *                 [--nas URL --token TOKEN [--net SSID:PASS]... [--wifi SSID:PASS:RSSI:FROM_S:TO_S]...
  *                  [--nas-down FROM_S:TO_S]... [--scan-fail FROM_S:TO_S]... [--cut NTH:BYTES] [--rate BYTES_PER_S]
- *                  [--clock FILE] [--old-nas]]
+ *                  [--clock FILE] [--old-nas] [--spoil-deflate]]
  * Times are seconds of world time (sim_kernel.h), the board's uptime until its first restart. --state: what outlives
  * a boot (sim_boot.c). Without --sd there is no card: the internal flash takes it (with --flash), or nothing records.
  * --sd-fail: the card fails for good from AT_S on.
@@ -27,7 +27,8 @@
  * write from AT_S, back OFF_S later. --net: a network
  * provisioned on the board; --wifi: a network around it, visible from FROM_S to TO_S (TO_S "-": until the end).
  * --clock: a file where world time is written before each request, for the NAS's clock to follow (sim_nas_clock).
- * --old-nas: the NAS does not offer compressed archive chunks (sim_http_no_deflate).
+ * --old-nas: the NAS does not offer compressed archive chunks (sim_http_no_deflate). --spoil-deflate: compressed
+ * chunks reach it damaged (sim_http_spoil_deflate).
  *
  * The board's USB (sim_usb.c), one host per run: --head-unit ON_S:OFF_S, the head unit powered over that window, its
  * reads of values.txt kept in --reads FILE; or --laptop IN_S:OUT_S[:WVALUE], the laptop plugged in over that window,
@@ -80,7 +81,7 @@ typedef struct {
     const char *net[MAX_REPEAT], *wifi[MAX_REPEAT], *down[MAX_REPEAT], *scan_fail[MAX_REPEAT];
     size_t nnet, nwifi, ndown, nscan_fail;
     const char *cut;
-    bool old_nas;
+    bool old_nas, spoil_deflate;
     uint32_t rate;
     bool poll;
 } args_t;
@@ -102,9 +103,11 @@ static args_t parse_args(int argc, char **argv)
 {
     args_t a = {.sd_mb = 64, .version = "sim"};
     for (int i = 1; i < argc; i += 2) {
-        if (strcmp(argv[i], "--poll") == 0 || strcmp(argv[i], "--old-nas") == 0) {
+        if (strcmp(argv[i], "--poll") == 0 || strcmp(argv[i], "--old-nas") == 0 ||
+            strcmp(argv[i], "--spoil-deflate") == 0) {
             a.poll = a.poll || strcmp(argv[i], "--poll") == 0;
             a.old_nas = a.old_nas || strcmp(argv[i], "--old-nas") == 0;
+            a.spoil_deflate = a.spoil_deflate || strcmp(argv[i], "--spoil-deflate") == 0;
             i--; /* no value */
             continue;
         }
@@ -262,6 +265,9 @@ static void world(const args_t *a)
     }
     if (a->old_nas) {
         sim_http_no_deflate();
+    }
+    if (a->spoil_deflate) {
+        sim_http_spoil_deflate();
     }
     if (a->clock != NULL) {
         sim_nas_clock(a->clock);

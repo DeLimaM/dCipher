@@ -172,4 +172,16 @@ def test_upload_reported_in_the_status(sim_trip, tmp_path):
     assert upload["plain"] is False
     assert upload["raw_kb"] == int(c["archive_sectors"]) * 4
     assert upload["sent_kb"] == int(c["archive_bytes"]) // 1024
-    assert upload["put_ms"] > 0
+    assert upload["put_ms"] > 0 and upload["stack_free"] >= 0
+
+
+def test_compressed_chunk_refused_then_sent_raw(sim_trip, tmp_path):
+    """The NAS refuses the first compressed chunk (it reaches it damaged): the same sectors go again raw right away,
+    the rest of the boot too, and nothing is missing at the NAS."""
+    result = run(sim_trip, tmp_path, LONG, options=["--spoil-deflate"])
+    c = result.counters
+    assert_everything_at_the_nas(result, LONG)
+    assert c["uploads_failed"] == "1" and c["last_error"] == "compressed archive refused by the NAS"
+    assert int(c["archive"]) == int(c["uploads_ok"]) + 1  # one refused, none waiting the 10 min of a refusal
+    assert int(c["archive_bytes"]) == int(c["archive_sectors"]) * 4096
+    assert result.device["upload"]["plain"] is True
