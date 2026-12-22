@@ -474,6 +474,7 @@ MEASURES: tuple[Measure, ...] = (
         unit="g",
         digits=2,
         scale=(-0.7, 0.7),
+        smooth=True,
         sources=(MeasureSource("lat_g"),),
     ),
     Measure(
@@ -486,6 +487,7 @@ MEASURES: tuple[Measure, ...] = (
         unit="g",
         digits=2,
         scale=(-0.4, 0.4),
+        smooth=True,
         sources=(MeasureSource("long_g"),),
     ),
     Measure(

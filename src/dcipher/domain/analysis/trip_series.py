@@ -85,23 +85,6 @@ class TripSeries:
         return out
 
     @staticmethod
-    def downsample(ts: list[float], vs: list[float], limit: int) -> Curve:
-        """Keeps the minimum and maximum of each interval: extremes stay visible."""
-        if len(ts) <= limit:
-            return ts, vs
-        size = max(len(ts) * 2 // limit, 2)
-        out_t: list[float] = []
-        out_v: list[float] = []
-        for i in range(0, len(ts), size):
-            part = range(i, min(i + size, len(ts)))
-            low = min(part, key=vs.__getitem__)
-            high = max(part, key=vs.__getitem__)
-            for k in sorted({low, high}):
-                out_t.append(ts[k])
-                out_v.append(vs[k])
-        return out_t, out_v
-
-    @staticmethod
     def _keep(curve: Curve, source: MeasureSource) -> Curve:
         ts, vs = curve
         values = set(vs)

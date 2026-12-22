@@ -10,7 +10,7 @@ import re
 import sqlite3
 import threading
 import time
-from itertools import pairwise
+from itertools import accumulate, pairwise
 from pathlib import Path
 
 import pytest
@@ -51,6 +51,7 @@ from dcipher.infrastructure.sessions.trip_database import TripDatabase
 from dcipher.web.dashboard.bands_presenter import BandsPresenter
 from dcipher.web.dashboard.heat_map_presenter import HeatMapPresenter
 from dcipher.web.dashboard.static_controller import FONTS, SCRIPTS, STATIC_FILES
+from dcipher.web.dashboard.trip_data_presenter import TripDataPresenter
 from dcipher.web.http.access import Access
 from dcipher.web.http.response import Response
 from dcipher.web.http.response_cache import ResponseCache
@@ -353,14 +354,13 @@ def test_carte_de_chaleur():
     assert HeatMapPresenter().present(couple.of_trip([1000.0], [5.0]))["max"] == 1  # a single value in y
 
 
-def test_reduction_garde_les_extremes():
-    ts = [float(i) for i in range(1000)]
-    vs = [0.0] * 1000
-    vs[500] = 99.0
-    petit_t, petit_v = TripSeries.downsample(ts, vs, 50)
-    assert len(petit_t) <= 60 and 99.0 in petit_v
-    assert petit_t == sorted(petit_t)
-    assert TripSeries.downsample(ts[:5], vs[:5], 50) == (ts[:5], vs[:5])
+def test_courbes_envoyees_sans_reduction():
+    """A three-hour trip at 20 samples a second: every sample reaches the page, whatever the length of the trip."""
+    n = 3 * 3600 * 20
+    ts, vs = [i / 20 for i in range(n)], [round((i % 200 - 100) / 200, 3) for i in range(n)]
+    curve = TripDataPresenter()._curve((ts, vs), 0.0)
+    assert [t / 1000 for t in accumulate(curve["t"])] == pytest.approx(ts)
+    assert [v / 10 ** curve["p"] for v in accumulate(curve["v"])] == pytest.approx(vs)
 
 
 def series_of(rows):
@@ -1835,7 +1835,7 @@ def test_trames_diffusees_avant_le_pid_et_mesures_continues_lissees():
     premieres = {m["id"]: m["sources"][0]["s"] for m in measures.MEASURES}
     assert premieres["speed"] == "speed_can" and premieres["rpm"] == "rpm_can" and premieres["torque"] == "torque_can"
     lisses = {m["id"] for m in measures.MEASURES if m.get("smooth")}
-    assert lisses == {"speed", "rpm", "power", "torque", "boost", "boost_sp"}
+    assert lisses == {"speed", "rpm", "power", "torque", "boost", "boost_sp", "lat_g", "long_g"}
     for mesure in measures.MEASURES:
         if mesure.get("smooth"):
             assert not mesure.get("state") and not any("valid" in s or "skip" in s for s in mesure["sources"])
