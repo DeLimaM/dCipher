@@ -526,7 +526,7 @@ Sources, from the most reliable to the least, and rules: [`nas/dating.md`](nas/d
 |---|---|
 | `GET /` and UI files | page, scripts, styles |
 | `GET /api/sessions` | trips (`incomplete`: no recorded end yet), catalogue of signals and measurements |
-| `GET /api/session/id/data` | measurements reduced to 20,000 points per signal |
+| `GET /api/session/id/data` | every sample of every signal |
 | `GET /api/session/id/stats?from=&to=` | indicators, phases (`[offset_s, length_s, phase]`), histograms and speed per 5 km/h, measurement ranges with their shape and extreme instants, engine map, g-g cells and 95 % radius |
 | `GET /api/session/id/events` | events, achieved rates |
 | `GET /api/overall` | every complete trip added up: totals, bands, speed per 5 km/h, engine map, ranges with percentiles and shape, extremes and their trip, one line per trip |

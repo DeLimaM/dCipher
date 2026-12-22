@@ -41,7 +41,6 @@ classDiagram
         +signal_column(name, start, seconds) Column
         +measure_column(measure, start, seconds) Column
         +hold(ts, vs, start, n, step, cap) Column$
-        +downsample(ts, vs, limit) Curve$
     }
     class TripIndicators {
         +duration_s: int

@@ -6,7 +6,7 @@ const G_RANGE = 0.6;
 function drawG(canvas) {
   const t = cursorT();
   const size = sizes.get(canvas);
-  const key = [size && size.w, size && size.h, themeStamp, Math.round(t * 10), S.version].join("|");
+  const key = [size && size.w, size && size.h, themeStamp, t, S.version].join("|");
   if (canvas._key === key) return;
   const box = prep(canvas);
   if (!box) return;
