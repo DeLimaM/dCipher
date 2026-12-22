@@ -6,6 +6,7 @@ services:
     pull_policy: never
     network_mode: host
     restart: unless-stopped
+    mem_limit: 512m  # the NAS has no swap: a runaway service is killed before the others run short
     user: "568:568"
     read_only: true
     # Unprivileged ports, no file owned by another user: no capability needed, none can be gained.
@@ -14,6 +15,9 @@ services:
     tmpfs:
       - /tmp
     environment:
+      # Memory of a long trip given back to the system once it is computed, instead of kept by the process.
+      MALLOC_ARENA_MAX: "1"
+      MALLOC_TRIM_THRESHOLD_: "1000000"
       HOME: /tmp
       XDG_CACHE_HOME: /tmp
       PYTHONPATH: /src/src  # the code comes from the dataset, the image only brings Python
@@ -36,12 +40,16 @@ services:
     pull_policy: never
     network_mode: host
     restart: unless-stopped
+    mem_limit: 768m
     user: "568:568"
     read_only: true
     # Unprivileged ports, no file owned by another user: no capability needed, none can be gained.
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
+      # Memory of a long trip given back to the system once it is computed, instead of kept by the process.
+      MALLOC_ARENA_MAX: "1"
+      MALLOC_TRIM_THRESHOLD_: "1000000"
       PYTHONPATH: /src/src
     # All interfaces, like dash, but only the tailnet and the NAS itself are accepted: the board always comes through
     # its tunnel. ingest-token is the board's token.

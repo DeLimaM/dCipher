@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from bisect import bisect_left
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from .held_values import HOLD_CAP_SECONDS, HeldValues
@@ -29,7 +30,7 @@ class ValueStats:
 
     @classmethod
     def over(
-        cls, ts: list[float], vs: list[float], start: float, end: float, cap: float = HOLD_CAP_SECONDS
+        cls, ts: Sequence[float], vs: Sequence[float], start: float, end: float, cap: float = HOLD_CAP_SECONDS
     ) -> ValueStats | None:
         """Statistics of [start, end], None if no value holds there; each one holds `cap` seconds at most."""
         if not ts or end <= start:

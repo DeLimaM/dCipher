@@ -154,6 +154,7 @@ classDiagram
     SqliteTripRepository ..> TripSeries : «create»
     SeriesCache *--> "*" TripSeries : -series
     TripDatabase ..> SessionHeader : «create»
+    TripDatabase ..> TripSeries : «use»
     TripDescriber ..> TripDatabase : «create»
 ```
 

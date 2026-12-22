@@ -1,6 +1,6 @@
 """The curves of a trip, in the form the browser reads."""
 
-from itertools import pairwise
+from itertools import chain, pairwise
 
 from ...application.trips.trip_data import TripData
 from ...domain.analysis.trip_series import Curve
@@ -37,4 +37,4 @@ class TripDataPresenter:
 
     @staticmethod
     def _steps(numbers: list[int]) -> list[int]:
-        return [after - before for before, after in pairwise([0, *numbers])]
+        return [after - before for before, after in pairwise(chain((0,), numbers))]

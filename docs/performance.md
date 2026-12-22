@@ -26,7 +26,7 @@ Classes it goes through: [`nas/open-a-trip.md`](nas/open-a-trip.md).
 | Where | What | Stale when |
 |---|---|---|
 | Memory (`ResponseCache`) | Compressed responses, incomplete trips included | Trip file, statuses |
-| Memory (`SeriesCache`) | Samples of the last 4 trips, 2.5 million at most | Trip file |
+| Memory (`SeriesCache`) | Samples of the last 4 trips, 2.5 million at most: compact arrays (`TripSeries.empty_curve`), 40 MB | Trip file |
 | `<sessions>/.cache/` `*.data.bin`, `*.stats.bin`, `*.events.bin` | Answers of every complete trip, All trips | Trip file, code (`CodeFingerprint`), definitions, statuses |
 | `*.series.bin` | Samples as numbers, from 300,000 samples | Trip file, code |
 | JSON files | Trip descriptions, totals of each trip | Trip file, code |

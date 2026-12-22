@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from array import array
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import quote
 
 from ...domain.analysis.counter_flow import CounterFlow
 from ...domain.analysis.held_values import HOLD_CAP_SECONDS
-from ...domain.analysis.trip_series import Samples
+from ...domain.analysis.trip_series import Samples, TripSeries
 from ...domain.trip.logged_event import LoggedEvent
 from ...domain.trip.recorded_signal import RecordedSignal
 from ...domain.trip.signal_rate import SignalRate
@@ -91,18 +92,17 @@ class TripDatabase:
 
     def samples(self) -> Samples:
         """Every sample by signal, and the series computed from the fuel counter."""
-        samples: Samples = {}
+        curves: dict[str, tuple[array[float], array[float]]] = {}
         flow_rows: list[tuple[float, str, float]] = []
         for name, ts, value in self._db.execute("SELECT signal, ts, value FROM sample ORDER BY ts"):
-            entry = samples.get(name)
+            entry = curves.get(name)
             if entry is None:
-                entry = samples[name] = ([], [])
+                entry = curves[name] = TripSeries.empty_curve()
             entry[0].append(ts)
             entry[1].append(value)
             if name in CounterFlow.INPUTS:
                 flow_rows.append((ts, name, value))
-        samples.update(CounterFlow.over(flow_rows))
-        return samples
+        return {**curves, **CounterFlow.over(flow_rows)}
 
     def events_of(self, kinds: tuple[str, ...]) -> list[tuple[float, str, str | None]]:
         """Time, kind and detail of the events of these kinds, in order."""

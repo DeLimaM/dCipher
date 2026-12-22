@@ -2,6 +2,7 @@
 
 import contextlib
 import sqlite3
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -27,6 +28,7 @@ class SqliteTripRepository:
         self._describer = describer
         self._store = store
         self._memory = SeriesCache()
+        self._reading = threading.Lock()
 
     def all(self) -> TripList:
         """Every readable trip of the folder."""
@@ -39,11 +41,12 @@ class SqliteTripRepository:
 
     def series(self, trip: TripDescription) -> TripSeries:
         """The samples of a trip, shared between requests: do not modify."""
-        found = self._memory.get(trip.version)
-        if found is None:
-            found = self._read_series(trip)
-            self._memory.put(trip.version, found)
-        return found
+        with self._reading:  # a page asks for several answers at once: the trip is read once, not once per answer
+            found = self._memory.get(trip.version)
+            if found is None:
+                found = self._read_series(trip)
+                self._memory.put(trip.version, found)
+            return found
 
     def series_once(self, trip: TripDescription) -> TripSeries:
         """The samples of a trip, without taking the place of those in memory."""

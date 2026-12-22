@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from itertools import accumulate
 from operator import sub
 
@@ -26,7 +26,7 @@ class HeldValues:
 
     @classmethod
     def within(
-        cls, ts: list[float], vs: list[float], start: float, end: float, cap: float = HOLD_CAP_SECONDS
+        cls, ts: Sequence[float], vs: Sequence[float], start: float, end: float, cap: float = HOLD_CAP_SECONDS
     ) -> tuple[HeldValues, range]:
         """How long each value is valid within [start, end], and the indices of the samples seen."""
         first = max(bisect_right(ts, start) - 1, 0)
