@@ -30,3 +30,5 @@ LoadLibraryW
 FreeLibrary
 GetProcAddress
 GetLocalTime
+GetThreadTimes
+SetThreadPriority

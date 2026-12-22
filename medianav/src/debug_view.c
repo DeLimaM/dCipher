@@ -12,7 +12,14 @@ void debug_memory_read(DebugMemory *m, int good, unsigned long seq)
     m->seq = seq;
 }
 
-void debug_memory_draw(DebugMemory *m, unsigned ms, int fresh, Reading frame_age, unsigned wait)
+void debug_memory_read_time(DebugMemory *m, unsigned ms)
+{
+    m->reads_timed = 1;
+    if (ms > m->read_worst)
+        m->read_worst = ms;
+}
+
+void debug_memory_draw(DebugMemory *m, unsigned ms, unsigned own, int fresh, Reading frame_age, unsigned wait)
 {
     m->draws++;
     m->last_draws[m->draw_count++ % DRAW_BARS] = (unsigned short)(ms < 9999 ? ms : 9999);
@@ -21,6 +28,7 @@ void debug_memory_draw(DebugMemory *m, unsigned ms, int fresh, Reading frame_age
     if (ms > m->draw_worst)
         m->draw_worst = ms;
     m->slow += ms > SLOW_MS;
+    m->held += ms > SLOW_MS && own * 2 < ms;
     if (!fresh || !frame_age.have)
         return;
     unsigned box = (unsigned)frame_age.value / 100, age = box + wait + ms;
@@ -52,10 +60,8 @@ void debug_memory_second(DebugMemory *m, const DebugInput *in, int live, int dri
     m->have_rates = 1;
     m->read_rate = per_second(m->reads, elapsed);
     m->record_rate = per_second(m->records, elapsed);
-    if (drive_open && m->drive_was_open) { /* open for the whole second */
-        m->have_draw_rate = 1;
-        m->draw_rate = per_second(m->draws, elapsed);
-    }
+    if (drive_open && m->drive_was_open) /* open for the whole second */
+        m->draw_rates[m->drive_seconds++ % RATE_SECONDS] = (unsigned short)per_second(m->draws, elapsed);
     m->drive_was_open = drive_open;
     m->reads = m->records = m->draws = 0;
     if (!live || !in->cores[0].have || !in->cores[1].have)
@@ -94,13 +100,21 @@ static void bars(short *out, unsigned size, const unsigned short *ring, unsigned
         out[i] = count + i < size ? NOTHING : (short)ring[(count + i - size) % size];
 }
 
+static unsigned draw_rate(const DebugMemory *m)
+{
+    unsigned count = m->drive_seconds < RATE_SECONDS ? m->drive_seconds : RATE_SECONDS, sum = 0;
+    for (unsigned i = 0; i < count; i++)
+        sum += m->draw_rates[i];
+    return count ? (sum + count / 2) / count : 0;
+}
+
 static void route(DebugView *v, const DebugMemory *m, const DebugInput *in, int live)
 {
     int frames = live && in->frames.have;
     drive_text(v->route.rates[STOP_CAR].text, frames, in->frames.value, 0);
     number(&v->route.rates[STOP_BOX], m->have_rates, m->record_rate);
     number(&v->route.rates[STOP_KEY], m->have_rates, m->read_rate);
-    number(&v->route.rates[STOP_SCREEN], m->have_draw_rate, m->draw_rate);
+    number(&v->route.rates[STOP_SCREEN], m->drive_seconds != 0, draw_rate(m));
     v->route.stopped = -1;
     if (m->have_rates)
         v->route.stopped = !m->read_rate ? STOP_KEY : !m->record_rate ? STOP_BOX : -1;
@@ -138,7 +152,8 @@ void debug_view(DebugView *v, const DebugMemory *m, const DebugInput *in, int st
     bars(v->draws.bars, DRAW_BARS, m->last_draws, m->draw_count);
     number(&v->figures.slow, 1, m->slow);
     number(&v->figures.worst, m->draw_count != 0, m->draw_worst);
-    number(&v->figures.load, m->loads != 0, m->load_last);
+    number(&v->figures.held, 1, m->held);
+    number(&v->figures.read_worst, m->reads_timed, m->read_worst);
     number(&v->figures.load_worst, m->loads != 0, m->load_worst);
     for (unsigned c = 0; c < CORES; c++) {
         Reading now = in->cores[c];

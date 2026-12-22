@@ -106,11 +106,12 @@ static void draws(HDC dc, const DebugView *v)
 
 static void figures(HDC dc, const DebugView *v)
 {
-    static const LPCWSTR names[] = {L"slow draws", L"worst draw", L"tab load", L"worst load"};
-    const NumberView *numbers[] = {&v->figures.slow, &v->figures.worst, &v->figures.load, &v->figures.load_worst};
-    for (int i = 0; i < 4; i++) {
-        text_at(dc, names[i], FONT_16, C_LIGHT, 716, 246 + i * 21, ALIGN_RIGHT);
-        text_at(dc, numbers[i]->text, FONT_20, C_WHITE, 788, 247 + i * 21, ALIGN_RIGHT);
+    static const LPCWSTR names[] = {L"slow draws", L"held by unit", L"worst draw", L"worst read", L"worst load"};
+    const NumberView *numbers[] = {&v->figures.slow, &v->figures.held, &v->figures.worst, &v->figures.read_worst,
+                                   &v->figures.load_worst};
+    for (int i = 0; i < 5; i++) {
+        text_at(dc, names[i], FONT_16, C_LIGHT, 728, 240 + i * 18, ALIGN_RIGHT);
+        text_at(dc, numbers[i]->text, FONT_18, C_WHITE, 788, 240 + i * 18, ALIGN_RIGHT);
     }
 }
 

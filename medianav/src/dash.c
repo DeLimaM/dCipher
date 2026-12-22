@@ -35,7 +35,7 @@
 #include "tabbar.h"
 #include "values.h"
 
-#define OPEN_TICK_MS 50
+#define OPEN_TICK_MS 25 /* half the time between two records: each one is seen, whatever the two clocks do */
 #define HIDDEN_TICK_MS 100
 #define WATCH_MS 250
 #define STALE_MS 2000
@@ -55,7 +55,9 @@ enum { P_DRIVE, P_STATS, P_DEBUG, PAGE_COUNT };
 
 static const char *const state_names[] = {"no file", "bad file", "live", "stale", "no data"};
 
-static HDC memory_dc;
+static HDC memory_dc, backdrop_dc;
+static HBITMAP backdrop_bitmap;
+static HGDIOBJ backdrop_previous;
 static HBITMAP memory_bitmap;
 static HGDIOBJ memory_previous;
 static int width, height;
@@ -193,24 +195,34 @@ static void show_zones(const RECT *rects, unsigned zones)
     ReleaseDC(panel, dc);
 }
 
+/* Processor time of this thread, in units of 100 ns: a draw that takes much longer than it was held up by the unit's programs. */
+static DWORD own_time(void)
+{
+    FILETIME created, ended, kernel, user;
+    if (!GetThreadTimes(GetCurrentThread(), &created, &ended, &kernel, &user))
+        return 0;
+    return kernel.dwLowDateTime + user.dwLowDateTime; /* wraps after 7 min: differences stay right */
+}
+
 /* Brings the open tab on screen up to date, zone by zone, without waiting for a WM_PAINT. `fresh`: a new record was
  * read, `wait` ms after the read before. */
 static void update_drive(int fresh, DWORD wait)
 {
     static const RECT whole = {0, 0, SCREEN_W, TAB_BAR_TOP};
     static DriveView next;
-    DWORD started = GetTickCount();
+    static RECT boxes[ZONE_COUNT];
+    DWORD started = GetTickCount(), worked = own_time();
     drive_picture(&next);
     unsigned zones = drive_view_changes(&drive_shown, &next);
     if (!zones)
         return;
-    drive_draw(memory_dc, &next, zones);
+    drive_update(memory_dc, backdrop_dc, &drive_shown, &next, zones, boxes);
     drive_shown = next;
     if (zones == ZONES_ALL)
         show_zones(&whole, 1);
     else
-        show_zones(drive_zones, zones);
-    debug_memory_draw(&debug_memory, GetTickCount() - started, fresh, reading(V_LINK_AGE), wait);
+        show_zones(boxes, zones);
+    debug_memory_draw(&debug_memory, GetTickCount() - started, (own_time() - worked) / 10000, fresh, reading(V_LINK_AGE), wait);
 }
 
 static void update_stats(DWORD now)
@@ -295,6 +307,7 @@ static int read_values(DWORD now)
     } else {
         outcome = values_parse(record, got, &values);
     }
+    debug_memory_read_time(&debug_memory, GetTickCount() - now);
     if (outcome != VALUES_OK) {
         debug_memory_read(&debug_memory, 0, 0);
         if (failures_logged < LOGGED_FAILURES) {
@@ -396,9 +409,11 @@ static void show_tile(int show)
     log_line(show ? "tile shown" : "tile hidden");
 }
 
-/* The timer at the pace of the dashboard, shown or hidden: set again, it takes the new period. */
+/* The timer at the pace of the dashboard, shown or hidden: set again, it takes the new period. While shown, the
+ * dashboard goes just before the programs of ordinary priority, so that they do not hold up a draw. */
 static void set_pace(void)
 {
+    SetThreadPriority(GetCurrentThread(), panel_open ? THREAD_PRIORITY_ABOVE_NORMAL : THREAD_PRIORITY_NORMAL);
     SetTimer(panel, TIMER_ID, panel_open ? OPEN_TICK_MS : HIDDEN_TICK_MS, NULL);
 }
 
@@ -606,6 +621,15 @@ int app_main(HINSTANCE instance)
         DeleteDC(memory_dc);
         memory_dc = NULL;
     }
+    backdrop_dc = memory_dc ? CreateCompatibleDC(screen) : NULL;
+    backdrop_bitmap = backdrop_dc ? CreateCompatibleBitmap(screen, BACKDROP, BACKDROP) : NULL;
+    if (backdrop_bitmap) {
+        backdrop_previous = SelectObject(backdrop_dc, backdrop_bitmap);
+        drive_backdrop(backdrop_dc);
+    } else if (backdrop_dc) {
+        DeleteDC(backdrop_dc);
+        backdrop_dc = NULL;
+    }
     if (screen)
         ReleaseDC(window, screen);
     log_line(memory_dc ? "window created, off-screen drawing" : "window created, direct drawing");
@@ -627,6 +651,11 @@ int app_main(HINSTANCE instance)
     }
     if (values_file != INVALID_HANDLE_VALUE)
         CloseHandle(values_file);
+    if (backdrop_dc) {
+        SelectObject(backdrop_dc, backdrop_previous);
+        DeleteObject(backdrop_bitmap);
+        DeleteDC(backdrop_dc);
+    }
     if (memory_dc) {
         SelectObject(memory_dc, memory_previous);
         DeleteObject(memory_bitmap);

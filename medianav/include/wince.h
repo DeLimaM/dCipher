@@ -326,6 +326,17 @@ BOOL WINAPI FlushFileBuffers(HANDLE);
 BOOL WINAPI CloseHandle(HANDLE);
 DWORD WINAPI GetModuleFileNameW(HINSTANCE, LPWSTR, DWORD);
 DWORD WINAPI GetTickCount(void);
+BOOL WINAPI GetThreadTimes(HANDLE, FILETIME *, FILETIME *, FILETIME *, FILETIME *);
+BOOL WINAPI SetThreadPriority(HANDLE, int);
+#ifdef UNDER_CE /* kfuncs.h, winbase.h: a constant handle, and priorities from 0 (the highest) to 7 */
+#define GetCurrentThread() ((HANDLE)65)
+#define THREAD_PRIORITY_NORMAL 3
+#define THREAD_PRIORITY_ABOVE_NORMAL 2
+#else
+#define GetCurrentThread() ((HANDLE)(LONG_PTR)-2)
+#define THREAD_PRIORITY_NORMAL 0
+#define THREAD_PRIORITY_ABOVE_NORMAL 1
+#endif
 DWORD WINAPI GetLastError(void);
 BOOL WINAPI ReadFile(HANDLE, void *, DWORD, DWORD *, void *);
 BOOL WINAPI SetCommTimeouts(HANDLE, COMMTIMEOUTS *);

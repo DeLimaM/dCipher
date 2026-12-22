@@ -33,6 +33,9 @@
 #define NET_TICK_MS 1000u
 #define SCAN_MAX_AP 32
 #define NET_PRIORITY 4
+/* Bytes. The compressor in ROM needs about 6.4 KB on top of the task's own frames: 5,584 in
+ * tdefl_optimize_huffman_table alone. */
+#define NET_STACK 12288
 #define TAILNET_TIMEOUT_MS 45000u
 #define STATUS_PERIOD_MS 30000u  /* status to the NAS during a long connection */
 #define LINK_MAX_FAILS 5u
@@ -647,5 +650,5 @@ void auto_net_start(const tc_poll_plan_t *plan, bool plan_from_nas)
     snprintf(s_plan_version, sizeof(s_plan_version), "%s", plan->version);
     th_init(&s_heap);
     board_ram_on_refused(on_alloc_failed);
-    xTaskCreatePinnedToCore(net_task, "net", 8192, NULL, NET_PRIORITY, NULL, 0);
+    xTaskCreatePinnedToCore(net_task, "net", NET_STACK, NULL, NET_PRIORITY, NULL, 0);
 }

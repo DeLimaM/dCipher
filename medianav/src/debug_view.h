@@ -17,7 +17,8 @@
 #define DRAW_BARS 120
 #define CORES 2
 #define CORE_BARS 90 /* one a second */
-#define SLOW_MS 100  /* a longer draw is slow */
+#define RATE_SECONDS 10 /* of the draw rate, a mean */
+#define SLOW_MS 100  /* a longer draw is slow; held if the dashboard itself worked for less than half of it */
 #define AGE_GOAL_MS 100
 #define AGE_SCALE_MS 200
 #define AGE_WATCH_MS 120
@@ -26,10 +27,14 @@ typedef struct {
     unsigned reads, records, draws; /* since the last second */
     unsigned long seq;
     unsigned bad_reads;
-    int have_rates, have_draw_rate, drive_was_open;
-    unsigned read_rate, record_rate, draw_rate;
+    int have_rates, drive_was_open;
+    unsigned read_rate, record_rate;
+    unsigned short draw_rates[RATE_SECONDS]; /* ring: of the last whole seconds on the Drive tab */
+    unsigned drive_seconds;
     unsigned ages, box_sum, wait_sum, draw_age_sum, age_worst;
-    unsigned draw_count, draw_sum, draw_last, draw_worst, slow;
+    unsigned draw_count, draw_sum, draw_last, draw_worst, slow, held;
+    unsigned read_worst;
+    int reads_timed;
     unsigned short last_draws[DRAW_BARS]; /* ring: draw n is at n % DRAW_BARS */
     unsigned loads, load_last, load_worst;
     unsigned seconds;                            /* of core loads kept */
@@ -44,8 +49,11 @@ typedef struct {
 
 /* A read of the values file; `seq` is the record's number, whether new or not. */
 void debug_memory_read(DebugMemory *memory, int good, unsigned long seq);
-/* A partial draw of the Drive tab. `fresh`: it showed a new record, `wait` ms after the read before. */
-void debug_memory_draw(DebugMemory *memory, unsigned ms, int fresh, Reading frame_age, unsigned wait);
+/* Time a read took, good or not. */
+void debug_memory_read_time(DebugMemory *memory, unsigned ms);
+/* A partial draw of the Drive tab, `own` ms of it on the processor. `fresh`: it showed a new record, `wait` ms after
+ * the read before. */
+void debug_memory_draw(DebugMemory *memory, unsigned ms, unsigned own, int fresh, Reading frame_age, unsigned wait);
 /* A whole drawing: a tab opened. */
 void debug_memory_load(DebugMemory *memory, unsigned ms);
 /* About once a second, `elapsed` ms after the last time. */
@@ -79,7 +87,7 @@ typedef struct {
         short bars[DRAW_BARS]; /* ms, the last one on the right; NOTHING */
     } draws;
     struct {
-        NumberView slow, worst, load, load_worst;
+        NumberView slow, held, worst, read_worst, load_worst;
     } figures;
     struct {
         NumberView now;
