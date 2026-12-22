@@ -1,7 +1,7 @@
 /*
  * Drive tab drawn without a window, for Wine: a made-up drive goes through the tab's memory and picture, and each
- * picture is drawn twice, zone by zone over the previous one and whole on a black screen. The two must agree to the
- * pixel. Each scene's last picture is written next to the program as SCENE.bmp; the log has one line per scene and a
+ * picture is drawn twice: only what changed, over the previous one, then copied to a screen as the dashboard does, and
+ * whole on a black screen. The two must agree to the pixel. Each scene's last picture is written next to the program as SCENE.bmp; the log has one line per scene and a
  * last line with the differences counted. The bitmap has 16 bits a pixel, as the unit's screen.
  */
 #include "app.h"
@@ -142,6 +142,16 @@ static unsigned differing(const Canvas *a, const Canvas *b)
     return different;
 }
 
+/* The boxes a partial drawing says it changed, copied as the dashboard copies them to its window. */
+static void copy_boxes(const Canvas *to, const Canvas *from, unsigned zones, const RECT *boxes)
+{
+    for (int zone = 0; zone < ZONE_COUNT; zone++) {
+        const RECT *r = &boxes[zone];
+        if (zones & 1u << zone)
+            BitBlt(to->dc, r->left, r->top, r->right - r->left, r->bottom - r->top, from->dc, r->left, r->top, SRCCOPY);
+    }
+}
+
 /* The Stats tab over half an hour of driving: a picture every 20 s, then one per measure of its trace. */
 static unsigned stats_scene(const Canvas *zoned, const Canvas *whole)
 {
@@ -209,8 +219,9 @@ static unsigned debug_scene(const Canvas *zoned, const Canvas *whole)
             in.frame_age = some((12 + noise(10)) * 100);
             debug_memory_read(&memory, second < 127, second < 124 ? ++seq : seq);
             if (second < 124 && k % 5)
-                debug_memory_draw(&memory, second % 17 == 4 && k == 9 ? 160 : (unsigned)(38 + noise(16)), 1, in.frame_age,
-                                  50);
+                debug_memory_draw(&memory, second % 17 == 4 && k == 9 ? 160 : (unsigned)(38 + noise(16)),
+                                  second % 2 ? 70 : 90, 1, in.frame_age, 50);
+            debug_memory_read_time(&memory, (unsigned)(6 + noise(4)));
         }
         if (second)
             debug_memory_second(&memory, &in, state == S_LIVE, second < 124, 1000);
@@ -247,9 +258,11 @@ int app_main(HINSTANCE instance)
     (void)instance;
     log_init(L"\\drawtest.log");
     paint_fonts_create();
-    Canvas zoned = canvas(), whole = canvas();
-    if (!zoned.bits || !whole.bits)
+    static RECT boxes[ZONE_COUNT];
+    Canvas zoned = canvas(), whole = canvas(), screen = canvas(), backdrop = canvas();
+    if (!zoned.bits || !whole.bits || !screen.bits || !backdrop.bits)
         return 1;
+    drive_backdrop(backdrop.dc);
     unsigned differences = 0, pictures = 0;
     DWORD now = 1000;
     int first = 1;
@@ -274,17 +287,18 @@ int app_main(HINSTANCE instance)
             drive_view(&next, &in, &memory, scene->state, battery, 14, 32 + (int)(now / 60000));
             unsigned zones = first ? ZONES_ALL : drive_view_changes(&shown, &next);
             first = 0;
-            drive_draw(zoned.dc, &next, zones);
+            drive_update(zoned.dc, backdrop.dc, &shown, &next, zones, boxes);
+            copy_boxes(&screen, &zoned, zones, boxes);
             shown = next;
             for (; zones; zones &= zones - 1)
                 zones_drawn++;
             fill(whole.dc, 0, 0, SCREEN_W, SCREEN_H, C_BLACK);
             drive_draw(whole.dc, &next, ZONES_ALL);
-            GetPixel(zoned.dc, 0, 0); /* ends the drawing still queued before the bits are read */
+            GetPixel(screen.dc, 0, 0); /* ends the drawing still queued before the bits are read */
             GetPixel(whole.dc, 0, 0);
             unsigned different = 0;
             for (unsigned i = 0; i < SCREEN_W * TAB_BAR_TOP; i++) {
-                if (zoned.bits[i] == whole.bits[i])
+                if (screen.bits[i] == whole.bits[i])
                     continue;
                 if (!different++ && differences + wrong < 20) {
                     WCHAR place[64];

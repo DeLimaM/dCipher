@@ -426,9 +426,9 @@ def test_dash_closed_then_reopened_from_the_tile(dash):
     assert report.texts.count("Value age") == 2 and report.texts.count("1717") >= 2
 
 
-def test_dash_reads_faster_while_the_dashboard_is_open(dash):
+def test_dash_reads_faster_and_goes_first_while_the_dashboard_is_open(dash):
     report, log = run_dash(dash, [TIMER, TILE_TAP, TIMER, tap("Home"), TIMER], {VALUES: values_file.encode(1, DRIVING)})
-    assert "closed" in log and report.timers == [100, 50, 100]
+    assert "closed" in log and report.timers == [100, 25, 100] and report.priorities == [3, 2, 3]
 
 
 def test_dash_covered_by_a_screen_of_the_unit_is_closed_when_home_shows(dash):

@@ -214,9 +214,9 @@ Debug has what tells how fresh the values are and why:
 | Place | Content |
 |---|---|
 | Header | versions of the firmware and of the decoding table, the state word when the values are not live, the clock |
-| Way of a value | CAN frames, records written, reads and draws a second, from the car to the screen; the stop that gives nothing is framed in red, with a cross after it |
+| Way of a value | CAN frames, records written, reads and draws a second (draws: mean of the last 10 s on the Drive tab), from the car to the screen; the stop that gives nothing is framed in red, with a cross after it |
 | Value age | average and worst age of a value when the Drive tab shows it, split between the box, the wait for the read and the draw, against a goal of 100 ms |
-| Drive draw | the last 120 partial draws of the Drive tab, over 100 ms in orange; the last, the average, the worst, how many were slow; the time a tab takes to open |
+| Drive draw | the last 120 partial draws of the Drive tab, over 100 ms in orange; the last, the average, the worst; how many were slow, and how many of these were held by the unit (the dashboard itself worked for less than half of the time); the longest read; the longest time a tab took to open |
 | Bottom | load of the box's two cores over 90 s, age of the last frame, lowest free RAM, uptime, bad reads |
 
 Ages and draws are counted on the Drive tab and stay as they were while another tab is open. The clocks of the box and of
@@ -224,10 +224,13 @@ the unit are not set to each other: the worst age is an upper bound, the average
 (`src/debug_view.h`). `link_cpu0`, `link_cpu1`,
 `link_ram_kb`, `link_uptime_min`, `link_firmware` and `link_table` show "--" or nothing when the record leaves them out.
 
-Every 50 ms while the dashboard shows, every 100 ms while it is hidden, it reads `values.txt`, next to the executable, with `FILE_FLAG_NO_BUFFERING`, so that CE goes back to
+Every 25 ms while the dashboard shows (half the time between two records), every 100 ms while it is hidden, it reads `values.txt`, next to the executable, with `FILE_FLAG_NO_BUFFERING`, so that CE goes back to
 the key; a record is shown when its sequence changes, and a record that does not parse is counted and skipped, the
 previous one staying on screen; reading goes on while the dashboard is hidden. It draws into an off-screen
-bitmap, then copies it to the window.
+bitmap, then copies it to the window. On the Drive tab only what moved is drawn again: around the accelerations, over
+a copy of the empty field kept in a second bitmap, around the ends of the arcs, and the numbers without their
+names and units (`drive_update`). While it shows, its
+thread goes just before those of ordinary priority.
 
 The program runs from the key's launch until its own file no longer answers (the key pulled out). The dashboard
 starts hidden: at power on the unit's home screen comes up after the launch and would cover it anyway. A second

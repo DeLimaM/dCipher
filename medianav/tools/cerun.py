@@ -41,6 +41,7 @@ from pathlib import Path
 STUB_BASE = 0x00200000  # one 8-byte trap per import
 LIBRARY_STUB_BASE = 0x00240000  # one 8-byte trap per export looked up with GetProcAddressW
 LIBRARY_STUBS = 256
+CURRENT_THREAD = 65  # GetCurrentThread() of CE, a constant
 LIBRARY_ARGUMENTS = 10  # argument words read for a library export: a0-a3, then six from the stack
 CALLBACK_RETURN = 0x00280000  # return address given to guest callbacks
 EXIT_RETURN = 0x00280010  # return address of the entry point
@@ -278,6 +279,7 @@ class Report:
     library_calls: list[tuple[str, list[int]]] = field(default_factory=list)  # export name, argument words
     escapes: list[tuple[int, bytes]] = field(default_factory=list)  # ExtEscape calls: escape code, input bytes
     timers: list[int] = field(default_factory=list)  # periods asked to SetTimer, in milliseconds
+    priorities: list[int] = field(default_factory=list)  # asked to SetThreadPriority: CE's, 0 the highest, 3 normal
     exit_code: int | None = None
     waiting: bool = False  # the run ended with the program waiting for a message (Conditions.waits)
 
@@ -987,6 +989,19 @@ class FakeCE:
         self.tick += self.conditions.tick_step
         return self.tick
 
+    def GetThreadTimes(self, args):
+        """The program works for half of the time that goes by, all of it in the kernel."""
+        for address in (args[1], args[2], args[4]):
+            self.gdb.write(address, bytes(8))
+        self.gdb.write(args[3], struct.pack("<Q", self.tick * 5000))
+        return 1
+
+    def SetThreadPriority(self, args):
+        if args[0] != CURRENT_THREAD:
+            raise RunError(f"SetThreadPriority on 0x{args[0]:x}: only the current thread is emulated")
+        self.report.priorities.append(args[1])
+        return 1
+
     def wsprintfW(self, args):
         fmt = self.wide(args[1])
         stack = iter(args[2:])
@@ -1091,6 +1106,8 @@ ARGUMENTS = {
     "GetModuleFileNameW": 3,
     "GetTickCount": 0,
     "GetLocalTime": 1,
+    "GetThreadTimes": 5,
+    "SetThreadPriority": 2,
     "wsprintfW": 18,
     "memset": 3,
     "memcpy": 3,
