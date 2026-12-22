@@ -6,6 +6,9 @@ import gzip
 import json
 import os
 import sqlite3
+import time
+from array import array
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -232,8 +235,28 @@ def test_mesures_d_un_long_trajet_gardees_a_part(racine, defs, monkeypatch):
     relu = SessionStore(racine, defs)
     info = relu.find("20261107T100000Z")
     monkeypatch.setattr(TripDatabase, "samples", None)  # the database is not read
-    assert relu.load_series(info).samples == store.load_series(info).samples
+    from_disk, from_database = relu.load_series(info).samples, store.load_series(info).samples
+    assert from_disk == from_database
+    for samples in (from_disk, from_database):  # numbers, not objects: a long trip has millions
+        assert all(isinstance(column, array) for curve in samples.values() for column in curve)
     assert SeriesStore(relu.cache).find(relu.described({**info, "stamp": "1-1"})) is None
+
+
+def test_reponses_demandees_ensemble_lisent_le_trajet_une_fois(racine, defs, monkeypatch):
+    store = SessionStore(racine, defs)
+    info = store.find("20261107T100000Z")
+    lectures = []
+    lire = TripDatabase.samples
+
+    def lente(self):
+        lectures.append(1)
+        time.sleep(0.05)  # long enough for the other requests to arrive
+        return lire(self)
+
+    monkeypatch.setattr(TripDatabase, "samples", lente)
+    with ThreadPoolExecutor(3) as pool:
+        series = list(pool.map(store.load_series, [info] * 3))
+    assert len(lectures) == 1 and all(found is series[0] for found in series)
 
 
 def test_un_nouveau_trajet_ne_recalcule_que_lui(racine, defs, lectures):

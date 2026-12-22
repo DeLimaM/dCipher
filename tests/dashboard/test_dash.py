@@ -363,6 +363,12 @@ def test_courbes_envoyees_sans_reduction():
     assert [v / 10 ** curve["p"] for v in accumulate(curve["v"])] == pytest.approx(vs)
 
 
+def columns(curve):
+    """The times and the values of a curve, as lists."""
+    times, values = curve
+    return list(times), list(values)
+
+
 def series_of(rows):
     out = {}
     for t, name, value in rows:
@@ -891,7 +897,7 @@ def test_embrayage_lu_sur_le_contacteur_de_fond_de_course():
     assert embrayage.scaled(source, 1.0) == 0.0 and embrayage.scaled(source, 2.0) == 100.0
     # 3 = invalid on a Renault switch: the sample is skipped, as if not received.
     series = {"clutch_full": ([T0, T0 + 4, T0 + 5, T0 + 10], [1.0, 3.0, 2.0, 1.0])}
-    assert TripSeries(series).of_source(source) == ([T0, T0 + 5, T0 + 10], [1.0, 2.0, 1.0])
+    assert columns(TripSeries(series).of_source(source)) == ([T0, T0 + 5, T0 + 10], [1.0, 2.0, 1.0])
     ligne = table(TripSeries(series, frozenset({"clutch_full"})), T0, T0 + 20)["clutch"]
     assert ligne["min"] == 0.0 and ligne["max"] == 100.0 and ligne["mean"] == pytest.approx(25.0)
     assert ligne["stddev"] == pytest.approx(43.30, abs=0.01)
@@ -933,7 +939,7 @@ def test_eau_sans_l_octet_a_0xff_de_la_trame_5da():
     """0x5DA sends 0xFF (215 °C) at key-on and now and then: skipped, in the statistics as on the page."""
     source = MEASURE_BY_ID["coolant"].sources[0]  # the broadcast frame first: refreshed more often than the PID
     series = {"coolant_can": ([T0, T0 + 1, T0 + 5, T0 + 6], [215.0, 50.0, 215.0, 51.0])}
-    assert TripSeries(series).of_source(source) == ([T0 + 1, T0 + 6], [50.0, 51.0])
+    assert columns(TripSeries(series).of_source(source)) == ([T0 + 1, T0 + 6], [50.0, 51.0])
     ligne = table(TripSeries(series, frozenset({"coolant_can"})), T0, T0 + 10)["coolant"]
     assert ligne["max"] == 51.0 and ligne["min"] == 50.0
 

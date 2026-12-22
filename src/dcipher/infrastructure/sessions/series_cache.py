@@ -6,7 +6,7 @@ from collections import OrderedDict
 from ...domain.analysis.trip_series import TripSeries
 
 MAX_CACHED_SERIES = 4  # trips kept in memory for the statistics of a span
-MAX_CACHED_SAMPLES = 2_500_000  # about 200 MB: the NAS has little memory to spare; the trip being read always stays
+MAX_CACHED_SAMPLES = 2_500_000  # 40 MB: the NAS has little memory to spare; the trip being read always stays
 
 
 class SeriesCache:

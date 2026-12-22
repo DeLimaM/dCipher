@@ -1,14 +1,15 @@
 """The samples of a trip."""
 
 import math
-from collections.abc import Iterable
+from array import array
+from collections.abc import Iterable, Sequence
 
 from ..trip.recorded_signal import RecordedSignal
 from .held_values import HOLD_CAP_SECONDS
 from .measure import Measure
 from .measure_source import MeasureSource
 
-Curve = tuple[list[float], list[float]]  # times and values
+Curve = tuple[Sequence[float], Sequence[float]]  # times and values
 Samples = dict[str, Curve]  # by signal
 Column = list[float | None]  # one value per second
 
@@ -27,6 +28,11 @@ class TripSeries:
 
     def __len__(self) -> int:
         return sum(len(ts) for ts, _ in self.samples.values())
+
+    @staticmethod
+    def empty_curve() -> tuple[array[float], array[float]]:
+        """A curve to fill: 16 bytes per sample, where lists take 64. A long trip has millions."""
+        return array("d"), array("d")
 
     @staticmethod
     def on_change_among(signals: Iterable[RecordedSignal]) -> frozenset[str]:
@@ -72,7 +78,13 @@ class TripSeries:
 
     @staticmethod
     def hold(
-        ts: list[float], vs: list[float], start: float, n: int, *, step: float = 1.0, cap: float = HOLD_CAP_SECONDS
+        ts: Sequence[float],
+        vs: Sequence[float],
+        start: float,
+        n: int,
+        *,
+        step: float = 1.0,
+        cap: float = HOLD_CAP_SECONDS,
     ) -> Column:
         """Resamples keeping the last value, without extending it beyond the ceiling."""
         out: Column = []
@@ -91,5 +103,9 @@ class TripSeries:
         wanted = {v for v in values if (source.valid is None or v in source.valid) and v not in source.skip}
         if len(wanted) == len(values):
             return curve
-        kept = [(t, v) for t, v in zip(ts, vs, strict=True) if v in wanted]
-        return [t for t, _ in kept], [v for _, v in kept]
+        kept_ts, kept_vs = TripSeries.empty_curve()
+        for t, v in zip(ts, vs, strict=True):
+            if v in wanted:
+                kept_ts.append(t)
+                kept_vs.append(v)
+        return kept_ts, kept_vs

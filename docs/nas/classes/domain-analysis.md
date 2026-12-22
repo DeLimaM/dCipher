@@ -33,6 +33,7 @@ classDiagram
     class TripSeries {
         +samples: Samples
         +on_change: frozenset[str]
+        +empty_curve() tuple[array[float], array[float]]$
         +on_change_among(signals) frozenset[str]$
         +cap(signal: str) float
         +of_source(source: MeasureSource) Curve

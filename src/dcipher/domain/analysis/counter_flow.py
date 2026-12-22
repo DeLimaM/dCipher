@@ -1,10 +1,11 @@
 """What the fuel counter gives: rate, consumption, injected quantity."""
 
+from array import array
 from collections import deque
 from collections.abc import Iterable
 
 from .counter_rate import ML_PER_COUNT, CounterRate
-from .trip_series import Samples
+from .trip_series import Samples, TripSeries
 
 RATE_SIGNAL = "fuel_rate_cps"
 L100_SIGNAL = "fuel_counter_l100"
@@ -37,13 +38,13 @@ class CounterFlow:
     def over(cls, rows: Iterable[tuple[float, str, float]]) -> Samples:
         """The computed series of a trip, from its samples (time, signal, value) in time order."""
         flow = cls()
-        out: Samples = {}
+        out: dict[str, tuple[array[float], array[float]]] = {}
         for ts, name, value in rows:
             for signal, t, v in flow.feed(ts, name, value):
-                entry = out.setdefault(signal, ([], []))
+                entry = out.setdefault(signal, TripSeries.empty_curve())
                 entry[0].append(t)
                 entry[1].append(v)
-        return out
+        return {**out}
 
     def feed(self, ts: float, name: str, value: float) -> list[tuple[str, float, float]]:
         """Computed points (signal, time, value) completed by one sample of any signal."""

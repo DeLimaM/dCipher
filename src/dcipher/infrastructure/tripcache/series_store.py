@@ -30,7 +30,7 @@ class SeriesStore:
         samples: Samples = {}
         at = 0
         for name, count in lengths:
-            samples[name] = (values[at : at + count].tolist(), values[at + count : at + 2 * count].tolist())
+            samples[name] = (values[at : at + count], values[at + count : at + 2 * count])
             at += 2 * count
         return samples
 
