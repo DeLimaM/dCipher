@@ -110,7 +110,10 @@ test("records: longest, top speed at its instant, consumption over 3 km only, co
     trip("eco", "2026-11-16T10:00:00Z", 4, { l100: 4.5, duration_s: 900 }),
   ], [{ id: "speed", max: 96, max_trip: "long", max_t: 321 }]);
   assert.deepEqual(row.children.map((r) => r.all("big")[0].textContent), ["12.0", "15 min", "96", "4.5", "7.0", "5"]);
-  assert.match(row.children[2].attributes["data-tip"], /^Top speed · Mon, 16 Nov · \d\d:00 · click: open it$/);
+  // The comma after the weekday depends on the ICU version of Node.
+  const day = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short" }).format(new Date("2026-11-16T08:00:00Z"));
+  const tip = row.children[2].attributes["data-tip"].replace(/\d\d:00/, "HH:00");
+  assert.equal(tip, `Top speed · ${day} · HH:00 · click: open it`);
   row.children[2].listeners.click();
   row.children[3].listeners.click();
   assert.deepEqual(opened, [["long", 321], ["eco", 0]]);
