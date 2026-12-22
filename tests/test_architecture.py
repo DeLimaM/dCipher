@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from dcipher import cli
-from dcipher.composition import trip_actions
-from dcipher.infrastructure.tripcache import CodeFingerprint
+from dcipher.composition import recorded_trips
+from dcipher.infrastructure.tripcache import modules_among
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "dcipher"
 LAYERS = ("domain", "application", "infrastructure", "web", "composition")
@@ -147,7 +147,7 @@ def test_pas_de_dictionnaire_anonyme_dans_les_regles_ni_les_actions():
         ("web", "dcipher.infrastructure.board.journals", False),
         ("web", "dcipher.domain.board.status", True),
         ("web", "dcipher.web.http.messages", True),
-        ("infrastructure", "dcipher.composition.trip_actions", False),
+        ("infrastructure", "dcipher.composition.recorded_trips", False),
         ("web", "dcipher.cli_error", False),
         ("composition", "dcipher.cli_error", True),
         ("composition", "dcipher.logger.recorder", False),
@@ -199,7 +199,7 @@ def test_la_ligne_de_commande_ne_connait_que_l_assemblage():
 def test_l_empreinte_couvre_tout_le_code_qui_faconne_les_reponses():
     """A calculation left out would keep serving old results after a correction: every module the answers reach is in
     ANSWER_CODE, or among those that cannot change a stored answer."""
-    couverts = {path.resolve() for path in CodeFingerprint(SRC / code for code in trip_actions.ANSWER_CODE).files}
+    couverts = {path.resolve() for path in modules_among(SRC / code for code in recorded_trips.ANSWER_CODE)}
     a_voir, vus = (
         [SRC / "web/dashboard/answers.py", SRC / "infrastructure/sessions/trip_repository.py"],
         set(),

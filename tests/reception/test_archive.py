@@ -18,10 +18,10 @@ from dcipher.infrastructure.archive import (
     SECTOR_SIZE,
     STATE,
     ArchiveStore,
-    SectorParser,
+    parse_sector,
 )
-from dcipher.infrastructure.definitions import DefinitionsFile
-from dcipher.infrastructure.tripformat import HEADER, MAGIC, TripParser
+from dcipher.infrastructure.definitions import read_definitions
+from dcipher.infrastructure.tripformat import HEADER, MAGIC, parse_trip
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
 TOKEN = BOARD_TOKEN
@@ -57,7 +57,7 @@ BUS = b"".join(frame(1, 0x100 + (i % 40), bytes([i % 256] * 8)) for i in range(9
 def test_meme_format_que_le_firmware():
     """Bytes written by test_tcarchive.c (test_reference_sector): signature, card, number, capture, CRC."""
     raw = bytes.fromhex("44434152040302010500000009000000070001004b476d56") + b"\xff" * 8 + b"dCipher"
-    s = SectorParser(0x01020304).parse(raw + bytes(SECTOR_SIZE - len(raw)))
+    s = parse_sector(0x01020304, raw + bytes(SECTOR_SIZE - len(raw)))
     assert (s.seq, s.session, s.flags, s.payload) == (5, 9, FLAG_FIRST, b"dCipher")
     assert sector(5, b"dCipher", 9, FLAG_FIRST, 0x01020304) == raw + bytes(SECTOR_SIZE - len(raw))
 
@@ -73,7 +73,7 @@ def test_meme_format_que_le_firmware():
 )
 def test_secteurs_refuses(raw, message):
     with pytest.raises(ArchiveFormatError, match=message):
-        SectorParser(CARD_ID).parse(raw)
+        parse_sector(CARD_ID, raw)
 
 
 def test_capture_recomposee_en_deux_morceaux(tmp_path):
@@ -86,7 +86,7 @@ def test_capture_recomposee_en_deux_morceaux(tmp_path):
     assert (r1.next_seq, r1.stored, r2.next_seq, r2.stored) == (3, 2, 4, 1)
     fichier = tmp_path / CARD / "0000000001.bin"
     assert fichier.read_bytes() == body
-    trip = TripParser.parse(fichier.read_bytes())
+    trip = parse_trip(fichier.read_bytes())
     assert len(trip.frames) == 900 and not trip.truncated and trip.firmware == "auto-18-wican"
 
 
@@ -112,9 +112,9 @@ def test_trou_ferme_la_capture_et_la_suite_orpheline_est_ecartee(tmp_path):
     assert (r.gaps, r.stored) == (1, 1)
     state = json.loads((tmp_path / CARD / STATE).read_text())
     assert (state["gaps"], state["orphans"], state["open"]) == (2, 1, "0000000010.bin")
-    premiere = TripParser.parse((tmp_path / CARD / "0000000001.bin").read_bytes())
+    premiere = parse_trip((tmp_path / CARD / "0000000001.bin").read_bytes())
     assert premiere.truncated and 0 < len(premiere.frames) < 900  # cut in the middle of a record
-    assert TripParser.parse((tmp_path / CARD / "0000000010.bin").read_bytes()).session == 2
+    assert parse_trip((tmp_path / CARD / "0000000010.bin").read_bytes()).session == 2
 
 
 def test_capture_d_une_autre_session_sans_debut_ecartee(tmp_path):
@@ -164,7 +164,7 @@ def test_morceaux_refuses(tmp_path, card, first, body, message):
 
 @pytest.fixture
 def serveur(tmp_path):
-    store = TripStore(tmp_path / "data", DefinitionsFile(REELLES).read())
+    store = TripStore(tmp_path / "data", read_definitions(REELLES))
     with ingest_server(store) as server:
         yield server, store
 

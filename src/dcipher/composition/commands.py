@@ -8,55 +8,49 @@ from ..cli_error import CliError
 from ..default_paths import DEFAULT_DEFS, DEFAULT_OUT
 from ..domain.signals.definitions import Definitions
 from ..infrastructure.board.settings import BoardConfigFile
-from ..infrastructure.definitions import DefinitionsFile
-from ..infrastructure.sessions.recording import FrameRecorder, RawFrame, RawLog, SessionDb
-from ..web.http.messages import Access
-from .dashboard_app import STATIC_DIR, DashboardApp
-from .reception_app import ReceptionApp, ReceptionStorage
+from ..infrastructure.definitions import read_definitions
+from ..infrastructure.sessions.recording import FrameRecorder, SessionDb, read_raw_log, utc_iso
+from ..web.http.messages import parse_networks
+from .dashboard_app import STATIC_DIR, dashboard_access, dashboard_server
+from .reception_app import ReceptionStorage, board_access, preparing_thread, reception_server
 
 SUFFIX = ".redecode.sqlite"
 
 
-class Redecode:
-    """Decodes a session again from its raw log, with the current definitions."""
+def redecode(defs: Definitions, raw: Path, out: Path | None = None, *, overwrite: bool = False) -> Path:
+    """Decodes a session again from its raw log, with the current definitions.
 
-    def __init__(self, defs: Definitions) -> None:
-        self._defs = defs
+    Writes the new session in `out`, next to the raw log by default; returns its path.
+    """
+    frames = list(read_raw_log(raw))
+    if not frames:
+        raise CliError(f"no readable frame in {raw}")
+    target = out or raw.with_suffix(SUFFIX)
+    if overwrite:
+        _remove_redecoded(target)
+    first, last = frames[0], frames[-1]
+    db = SessionDb(
+        target,
+        defs,
+        iface=first.iface,
+        mode="redecode",
+        raw_file=raw.name,
+        tool_version=__version__,
+        started_utc=utc_iso(first.ts),
+    )
+    recorder = FrameRecorder(defs, None, db, first.iface)
+    for frame in frames:
+        recorder.handle(frame)
+    db.close(ended_utc=utc_iso(last.ts))
+    recorder.print_counts()
+    return target
 
-    def execute(self, raw: Path, out: Path | None, overwrite: bool) -> Path:
-        """Writes the new session in `out`, next to the raw log by default; returns its path."""
-        frames = list(RawLog.read(raw))
-        if not frames:
-            raise CliError(f"no readable frame in {raw}")
-        target = out or raw.with_suffix(SUFFIX)
-        if overwrite:
-            self._remove(target)
-        self._decode(frames, raw, target)
-        return target
 
-    def _decode(self, frames: list[RawFrame], raw: Path, target: Path) -> None:
-        first, last = frames[0], frames[-1]
-        db = SessionDb(
-            target,
-            self._defs,
-            iface=first.iface,
-            mode="redecode",
-            raw_file=raw.name,
-            tool_version=__version__,
-            started_utc=SessionDb.utc_iso(first.ts),
-        )
-        recorder = FrameRecorder(self._defs, None, db, first.iface)
-        for frame in frames:
-            recorder.handle(frame)
-        db.close(ended_utc=SessionDb.utc_iso(last.ts))
-        recorder.print_counts()
-
-    @staticmethod
-    def _remove(target: Path) -> None:
-        if not target.name.endswith(SUFFIX):
-            raise CliError(f"--overwrite only replaces a .redecode.sqlite file, not {target.name}")
-        for suffix in ("", "-wal", "-shm"):
-            target.with_name(target.name + suffix).unlink(missing_ok=True)
+def _remove_redecoded(target: Path) -> None:
+    if not target.name.endswith(SUFFIX):
+        raise CliError(f"--overwrite only replaces a .redecode.sqlite file, not {target.name}")
+    for suffix in ("", "-wal", "-shm"):
+        target.with_name(target.name + suffix).unlink(missing_ok=True)
 
 
 MIN_TOKEN_LENGTH = 32
@@ -73,12 +67,12 @@ def read_token(path: Path) -> str:
 def cmd_ingest(args: argparse.Namespace) -> int:
     """`dcipher ingest`: the NAS reception service."""
     board_token = read_token(args.token_file)
-    access = ReceptionApp.access(board_token, Access.parse_networks(args.allow_from))
-    storage = ReceptionStorage(args.root, DefinitionsFile(args.defs).read())
-    app = ReceptionApp(storage, BoardConfigFile(args.board_config, board_token.encode()))
-    server = app.server((args.host, args.port), access)
+    access = board_access(board_token, parse_networks(args.allow_from))
+    storage = ReceptionStorage(args.root, read_definitions(args.defs))
+    settings = BoardConfigFile(args.board_config, board_token.encode())
+    server = reception_server((args.host, args.port), access, storage, settings)
     print(f"trip reception on http://{args.host}:{server.server_address[1]}/ → {args.root}", flush=True)
-    preparing = app.preparing()
+    preparing = preparing_thread(storage)
     preparing.start()
     try:
         server.serve_forever()
@@ -114,7 +108,7 @@ def _add_reception(sub: argparse._SubParsersAction) -> None:
 
 def cmd_redecode(args: argparse.Namespace) -> int:
     """`dcipher redecode`: a session decoded again from its raw log with the current definitions."""
-    out = Redecode(DefinitionsFile(args.defs).read()).execute(args.raw, args.out, args.overwrite)
+    out = redecode(read_definitions(args.defs), args.raw, args.out, overwrite=args.overwrite)
     print(f"decoded: {out}")
     return 0
 
@@ -123,9 +117,9 @@ def cmd_dash(args: argparse.Namespace) -> int:
     """`dcipher dash`: the dashboard web server."""
     if not (STATIC_DIR / "index.html").is_file():
         raise CliError(f"interface files missing from {STATIC_DIR}")
-    access = DashboardApp.access(args.host, tuple(args.allowed_host), Access.parse_networks(args.allow_from))
-    app = DashboardApp(args.out, DefinitionsFile(args.defs).read(), args.board_status)
-    server = app.server((args.host, args.port), access)
+    access = dashboard_access(args.host, tuple(args.allowed_host), parse_networks(args.allow_from))
+    definitions = read_definitions(args.defs)
+    server = dashboard_server((args.host, args.port), access, args.out, definitions, args.board_status)
     print(f"dashboard: http://{args.host}:{server.server_address[1]}/ (read-only, Ctrl-C to stop)")
     print(f"sessions: {args.out}")
     try:

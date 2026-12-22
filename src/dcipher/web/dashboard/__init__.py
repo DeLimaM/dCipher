@@ -1,1 +1,1 @@
-"""Controllers and presenters of the dashboard, called by the browser."""
+"""The dashboard: the requests of the browser and the answers they get."""

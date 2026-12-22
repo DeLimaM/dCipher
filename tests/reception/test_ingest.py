@@ -28,18 +28,19 @@ from tripdata import (
 )
 
 from dcipher import cli
-from dcipher.composition.reception_app import ReceptionApp
+from dcipher.composition import commands
+from dcipher.composition.reception_app import board_access
 from dcipher.domain.recording import TripFrame
 from dcipher.infrastructure.background import PreparingThread
-from dcipher.infrastructure.definitions import DefinitionsFile
-from dcipher.infrastructure.sessions.decoding import TripDecoder
-from dcipher.infrastructure.tripformat import HEADER, MAGIC, TripFormatError, TripParser, TripStream, TripWriter
+from dcipher.infrastructure.definitions import read_definitions
+from dcipher.infrastructure.sessions import decoding
+from dcipher.infrastructure.tripformat import HEADER, MAGIC, TripFormatError, TripStream, TripWriter, parse_trip
 
 # ------------------------------------------------------------ board records ----
 
 
 def test_lecture_d_un_trajet():
-    trip = TripParser.parse(trip_bytes(TRAJET))
+    trip = parse_trip(trip_bytes(TRAJET))
     assert trip.mode == "poll" and trip.boot_id == 7 and trip.session == 3 and trip.firmware == "t1"
     assert [f.can_id for f in trip.frames] == [0x186, 0x354, 0x186, 0x7E8, 0x5DE]
     assert [f.ms for f in trip.frames] == [0, 0, 100, 200, 300]
@@ -49,7 +50,7 @@ def test_lecture_d_un_trajet():
 
 @pytest.mark.parametrize("coupe", range(1, 11))
 def test_coupure_d_alimentation_garde_ce_qui_precede(coupe):
-    trip = TripParser.parse(trip_bytes(frame(10, 0x354, b"\x01\x02") + frame(10, 0x354, bytes(8)))[:-coupe])
+    trip = parse_trip(trip_bytes(frame(10, 0x354, b"\x01\x02") + frame(10, 0x354, bytes(8)))[:-coupe])
     assert trip.truncated and len(trip.frames) == 1
 
 
@@ -65,16 +66,16 @@ def test_coupure_d_alimentation_garde_ce_qui_precede(coupe):
 )
 def test_fichiers_illisibles(corps, message):
     with pytest.raises(TripFormatError, match=message):
-        TripParser.parse(corps)
+        parse_trip(corps)
 
 
 def test_evenement_et_mode_inconnus_ne_bloquent_pas():
-    trip = TripParser.parse(trip_bytes(event(0, 99), mode=8))
+    trip = parse_trip(trip_bytes(event(0, 99), mode=8))
     assert trip.mode == "unknown" and trip.events[0].kind == "event_99"
 
 
 def test_heure_du_trajet_donnee_par_le_serveur():
-    trip = TripParser.parse(trip_bytes(TRAJET, boot=7, start=1000))
+    trip = parse_trip(trip_bytes(TRAJET, boot=7, start=1000))
     assert trip_start(trip, 7, 61000, NOW)[:2] == (NOW - 60, False)
     assert trip_start(trip, 8, 61000, NOW)[:2] == (NOW - 0.3, True)  # restarted: only the duration stays reliable
     assert trip_start(trip, 7, 500, NOW)[:2] == (NOW - 0.3, True)  # inconsistent clock
@@ -82,7 +83,7 @@ def test_heure_du_trajet_donnee_par_le_serveur():
 
 def test_flux_coupe_n_importe_ou_donne_les_memes_enregistrements():
     corps = trip_bytes(TRAJET)
-    entier = TripParser.parse(corps)
+    entier = parse_trip(corps)
     for taille in (1, 3, 7, 41):
         flux, recus = TripStream(), []
         for i in range(0, len(corps), taille):
@@ -99,7 +100,7 @@ def test_flux_refuse_un_dlc_impossible():
 
 def test_encodage_relu_a_l_identique():
     corps = trip_bytes(TRAJET + event(5, 42, b"\x09"))
-    trip, out = TripParser.parse(corps), io.BytesIO()
+    trip, out = parse_trip(corps), io.BytesIO()
     writer = TripWriter(out, trip)
     for record in sorted([*trip.frames, *trip.events], key=lambda r: r.ms):
         writer.add(record)
@@ -114,12 +115,12 @@ def test_un_trajet_devient_une_session_lisible_par_le_tableau_de_bord(tmp_path):
     (session_id,), _ = publish(store, capture(TRAJET, mode=1))
     assert session_id == "20270115T075900Z"
     base = store.sessions / session_id
-    assert TripParser.parse(base.with_suffix(".bin").read_bytes()).frames == TripParser.parse(trip_bytes(TRAJET)).frames
+    assert parse_trip(base.with_suffix(".bin").read_bytes()).frames == parse_trip(trip_bytes(TRAJET)).frames
     assert "esp32 354#0FA0" in base.with_suffix(".log").read_text()
     with sqlite3.connect(base.with_suffix(".sqlite")) as db:
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"  # readable on a read-only mount
         assert db.execute("SELECT tool_version FROM session").fetchone()[0].endswith("board auto-20-wican")
-    lecteur = SessionStore(store.sessions, DefinitionsFile(REELLES).read())
+    lecteur = SessionStore(store.sessions, read_definitions(REELLES))
     info = lecteur.find(session_id)
     assert info["mode"] == "poll" and info["ended"]
     donnees = lecteur.session_data(info)["signals"]
@@ -135,7 +136,7 @@ def test_session_en_ecoute_seule_sans_pid(tmp_path):
     routes = frame(0, 0x186, bytes.fromhex("3200")) + frame(0, 0x354, bytes.fromhex("1770"))
     routes += frame(15000, 0x186, bytes.fromhex("3200")) + frame(14900, 0x186, bytes.fromhex("3200"))
     (session_id,), _ = publish(store, capture(routes + frame(100, 0x354, bytes.fromhex("1771"))))
-    lecteur = SessionStore(store.sessions, DefinitionsFile(REELLES).read())
+    lecteur = SessionStore(store.sessions, read_definitions(REELLES))
     info = lecteur.find(session_id)
     assert info["mode"] == "listen" and info["kind"] == "trip" and info["top_speed"] == pytest.approx(60.01)
     stats = lecteur.session_stats(info, info["t0"], info["t1"])
@@ -146,7 +147,7 @@ def test_session_en_ecoute_seule_sans_pid(tmp_path):
 def test_redemarrage_signale_dans_les_evenements(tmp_path):
     store = bus_store(tmp_path)
     (session_id,), _ = publish(store, capture(TRAJET, boot=1), boot=2, uptime_ms=1000)
-    lecteur = SessionStore(store.sessions, DefinitionsFile(REELLES).read())
+    lecteur = SessionStore(store.sessions, read_definitions(REELLES))
     assert lecteur.session_events(lecteur.find(session_id))["counts"]["time_approx"] == 1
 
 
@@ -156,7 +157,7 @@ def test_echec_du_decodage_garde_l_original(tmp_path, monkeypatch, capsys):
     def echec(*_):
         raise sqlite3.OperationalError("disk full")
 
-    monkeypatch.setattr(TripDecoder, "decode", echec)
+    monkeypatch.setattr(decoding, "decode_trip", echec)
     (session_id,), _ = publish(store, capture(TRAJET))
     assert (store.sessions / f"{session_id}.bin").exists()
     assert f"cannot decode {session_id}: disk full" in capsys.readouterr().out
@@ -167,7 +168,7 @@ def test_lecture_seule_sur_dossier_non_inscriptible(tmp_path):
     (session_id,), _ = publish(store, capture(TRAJET))
     store.sessions.chmod(0o555)
     try:
-        assert SessionStore(store.sessions, DefinitionsFile(REELLES).read()).find(session_id)["samples"] > 0
+        assert SessionStore(store.sessions, read_definitions(REELLES)).find(session_id)["samples"] > 0
     finally:
         store.sessions.chmod(0o755)
 
@@ -395,7 +396,7 @@ def test_parametres_invalides(serveur, requete):
 
 def test_serveur_referme_les_trajets_et_survit_a_une_erreur(tmp_path, monkeypatch, capsys):
     store = bus_store(tmp_path)
-    server = make_ingest_server(store, ReceptionApp.access(BOARD_TOKEN))
+    server = make_ingest_server(store, board_access(BOARD_TOKEN))
     appels = []
     monkeypatch.setattr(store.cutting, "settle", appels.append)
     server.service_actions()
@@ -536,11 +537,11 @@ def jetons(tmp_path):
 def test_commande_ingest(monkeypatch, tmp_path, capsys, jetons):
     vus = {}
 
-    def faux(app, address, access):
-        vus.update(access=access, config=app._settings, root=app._storage.root)
+    def faux(address, access, storage, settings):
+        vus.update(access=access, config=settings, root=storage.root)
         return FauxServeur()
 
-    monkeypatch.setattr(ReceptionApp, "server", faux)
+    monkeypatch.setattr(commands, "reception_server", faux)
     racine = tmp_path / "d"
     args = ["ingest", "--root", str(racine), *jetons, "--allow-from", "192.168.1.0/24", "--allow-from", "100.64.0.0/10"]
     assert cli.main([*args, "--board-config", str(tmp_path / "board.env")]) == 0
@@ -549,20 +550,19 @@ def test_commande_ingest(monkeypatch, tmp_path, capsys, jetons):
     assert acces.client_allowed("192.168.1.20") and acces.client_allowed("100.99.89.56")
     assert not acces.client_allowed("10.0.0.1")
     assert acces.scopes(f"Bearer {BOARD_TOKEN}") == {"board"} and not acces.scopes(f"Bearer {OTHER_TOKEN}")
-    assert vus["config"]._path == tmp_path / "board.env" and vus["root"] == racine
+    assert vus["config"].path == tmp_path / "board.env" and vus["root"] == racine
 
 
 def test_preparation_du_cache_du_tableau_de_bord_continue_apres_une_erreur():
     journal, tours = [], []
 
-    class Prepare:
-        def execute(self):
-            tours.append(1)
-            if len(tours) == 1:
-                raise OSError("disk full")
-            preparation.stop()
+    def prepare():
+        tours.append(1)
+        if len(tours) == 1:
+            raise OSError("disk full")
+        preparation.stop()
 
-    preparation = PreparingThread(Prepare(), journal.append, every=0)
+    preparation = PreparingThread(prepare, journal.append, every=0)
     preparation.start()
     preparation.join()
     assert len(tours) == 2 and journal == ["ingest: cannot prepare the dashboard cache: disk full"]

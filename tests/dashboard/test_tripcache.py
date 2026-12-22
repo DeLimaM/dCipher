@@ -2,7 +2,6 @@
 
 import dataclasses
 import errno
-import gzip
 import json
 import os
 import sqlite3
@@ -15,12 +14,14 @@ import pytest
 from dashdata import SessionStore
 
 from dcipher.application import answers
-from dcipher.application.answers import SignalStatuses
+from dcipher.application.answers import TripPages
+from dcipher.composition import recorded_trips
 from dcipher.domain.signals.decoder import Sample
-from dcipher.infrastructure.definitions import DefinitionsFile
+from dcipher.infrastructure.definitions import read_definitions
 from dcipher.infrastructure.sessions.recording import SessionDb
 from dcipher.infrastructure.sessions.trip_database import TripDatabase
-from dcipher.infrastructure.tripcache import CACHE_DIR, CodeFingerprint, SeriesStore, TripCache
+from dcipher.infrastructure.tripcache import CACHE_DIR, SeriesStore, TripCache
+from dcipher.web.dashboard.answers import TripRenderer
 
 DEFS = Path(__file__).resolve().parents[2] / "definitions.yaml"
 T0 = 1_794_000_000.0
@@ -37,7 +38,7 @@ TRAJET = [
 
 @pytest.fixture
 def defs():
-    return DefinitionsFile(DEFS).read()
+    return read_definitions(DEFS)
 
 
 def trajet(path, defs, rows=TRAJET, *, ended=True):
@@ -98,7 +99,7 @@ def test_un_fichier_modifie_est_recalcule(racine, defs, lectures):
 
 def test_un_code_modifie_rend_le_cache_perime(racine, defs, lectures, monkeypatch):
     calcul(racine, defs)
-    monkeypatch.setattr(CodeFingerprint, "value", lambda self: "autre-code")
+    monkeypatch.setattr(recorded_trips, "code_fingerprint", lambda code: "autre-code")
     lectures.clear()
     calcul(racine, defs)
     assert len(set(lectures)) == 2
@@ -189,8 +190,7 @@ def test_reponses_pretes_servies_sans_calcul(racine, defs, lectures):
     info = relu.find("20261107T100000Z")
     for genre, attendue in direct.items():
         prete = relu.answer(info, genre)
-        assert prete.body == b"" and prete.etag == attendue.etag
-        assert gzip.decompress(prete.gz) == attendue.body
+        assert prete.etag == attendue.etag and prete.gz == attendue.gz
     assert lectures == []
 
 
@@ -198,14 +198,20 @@ def test_reponses_pretes_servies_sans_calcul(racine, defs, lectures):
 def test_reponse_prete_perimee_recalculee(racine, defs, monkeypatch, change):
     SessionStore(racine, defs).prepare()
     if change == "statuses":
-        monkeypatch.setattr(SignalStatuses, "current", lambda self: {"rpm_can": "refuted"})
+        monkeypatch.setattr(TripPages, "statuses", lambda self: {"rpm_can": "refuted"})
     elif change == "definitions":
         defs = dataclasses.replace(defs, sha256="other")
     store = SessionStore(racine, defs)
     info = store.find("20261107T100000Z")
     if change == "trip":
         info = {**info, "stamp": "1-1"}
-    assert store.answer(info, "stats").body != b""  # computed now
+    calculees = []
+    calculer = TripRenderer.of_trip
+    monkeypatch.setattr(
+        TripRenderer, "of_trip", lambda self, trip, genre: calculees.append(genre) or calculer(self, trip, genre)
+    )
+    assert store.answer(info, "stats").gz
+    assert calculees == ["stats"]  # computed now
 
 
 @pytest.mark.parametrize("contenu", [b"", b"not json\n123", b'["key"]\nxyz', b'{"key": "other"}\nxyz'])
@@ -220,8 +226,8 @@ def test_statuts_lus_une_fois_par_passe(racine, defs, monkeypatch):
     store = SessionStore(racine, defs)
     store.prepare()
     appels = []
-    lire = SignalStatuses.current
-    monkeypatch.setattr(SignalStatuses, "current", lambda self: appels.append(1) or lire(self))
+    lire = TripPages.statuses
+    monkeypatch.setattr(TripPages, "statuses", lambda self: appels.append(1) or lire(self))
     store.prepare()
     assert len(appels) == 2  # the answers, then All trips
 
@@ -276,7 +282,7 @@ def test_un_statut_change_la_cle_du_resume(racine, defs, monkeypatch):
         return next(m["status"] for m in resume["table"] if m["id"] == "rpm")
 
     assert statut(calcul(racine, defs)[1]) == ""
-    monkeypatch.setattr(SignalStatuses, "current", lambda self: {"rpm_can": "refuted"})
+    monkeypatch.setattr(TripPages, "statuses", lambda self: {"rpm_can": "refuted"})
     assert statut(calcul(racine, defs)[1]) == "refuted"
 
 

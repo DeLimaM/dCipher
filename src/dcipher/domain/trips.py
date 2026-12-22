@@ -102,16 +102,16 @@ class TripDescription:
         end = self.start + (self.end - self.start if to_s is None else to_s)
         return max(start, self.start), min(max(end, start), self.end)
 
-    @staticmethod
-    def kind_of(distance_km: float, samples: int) -> str:
-        """A trip, a stationary recording, or nothing."""
-        if distance_km >= TRIP_MIN_KM:
-            return TRIP
-        return STOPPED if samples else EMPTY
-
     def to_json(self) -> dict[str, object]:
         """The form the browser reads, also kept on disk."""
         return {**vars(self), "silenced": [silence.to_json() for silence in self.silenced]}
+
+
+def kind_of(distance_km: float, samples: int) -> str:
+    """A trip, a stationary recording, or nothing."""
+    if distance_km >= TRIP_MIN_KM:
+        return TRIP
+    return STOPPED if samples else EMPTY
 
 
 class TripList:
@@ -126,13 +126,7 @@ class TripList:
         by_id: dict[str, list[TripDescription]] = {}
         for version in versions:
             by_id.setdefault(version.id, []).append(version)
-        return cls(sorted(map(cls._chosen, by_id.values()), key=lambda trip: trip.started or "", reverse=True))
-
-    @staticmethod
-    def _chosen(versions: list[TripDescription]) -> TripDescription:
-        incomplete = [version for version in versions if version.incomplete]
-        redecoded = [version for version in versions if version.redecoded]
-        return (incomplete or redecoded or versions)[0]
+        return cls(sorted(map(_chosen_version, by_id.values()), key=lambda trip: trip.started or "", reverse=True))
 
     def __iter__(self) -> Iterator[TripDescription]:
         return iter(self._trips)
@@ -151,6 +145,12 @@ class TripList:
     def finished(self) -> TripList:
         """What the All trips tab adds up: the complete trips, not stationary tests."""
         return TripList(trip for trip in self.complete() if trip.kind == TRIP)
+
+
+def _chosen_version(versions: list[TripDescription]) -> TripDescription:
+    incomplete = [version for version in versions if version.incomplete]
+    redecoded = [version for version in versions if version.redecoded]
+    return (incomplete or redecoded or versions)[0]
 
 
 class RecordedSignal(NamedTuple):

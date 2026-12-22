@@ -8,8 +8,8 @@ from dcipher.infrastructure.board.settings import (
     MAX_TEXT,
     BoardConfigError,
     BoardConfigFile,
-    BoardConfigWriter,
-    BoardEnvParser,
+    parse_board_env,
+    write_board_config,
 )
 
 SECRET = b"t" * 40
@@ -39,7 +39,7 @@ def lignes(texte):
 
 
 def test_texte_complet_au_format_de_la_carte():
-    config = BoardConfigWriter(SECRET).write(BoardEnvParser.parse(COMPLET))
+    config = write_board_config(parse_board_env(COMPLET), SECRET)
     texte = lignes(config.text)
     assert texte[0] == "dcipher-config 1" and texte[1] == f"etag {config.etag}" and len(config.etag) == 16
     assert texte[2] == f"wifi {b'Home'.hex()} {b'password1'.hex()}"
@@ -53,29 +53,28 @@ def test_texte_complet_au_format_de_la_carte():
 
 
 def test_minimal_et_stable():
-    vide = BoardConfigWriter(SECRET).write(BoardEnvParser.parse(""))
+    vide = write_board_config(parse_board_env(""), SECRET)
     assert lignes(vide.text) == ["dcipher-config 1", f"etag {vide.etag}", "end 0"]
-    assert BoardConfigWriter(SECRET).write(BoardEnvParser.parse("POLL=0")).text.endswith("poll 0\nend 0\n")
+    assert write_board_config(parse_board_env("POLL=0"), SECRET).text.endswith("poll 0\nend 0\n")
     # Same settings, same etag: a comment or the order of the keys does not make the board reload.
-    a = BoardConfigWriter(SECRET).write(BoardEnvParser.parse("WIFI_SSID=Home\nWIFI_PASS=password1\n"))
-    b = BoardConfigWriter(SECRET).write(BoardEnvParser.parse("# note\nWIFI_PASS=password1\n\nWIFI_SSID=Home\n"))
+    a = write_board_config(parse_board_env("WIFI_SSID=Home\nWIFI_PASS=password1\n"), SECRET)
+    b = write_board_config(parse_board_env("# note\nWIFI_PASS=password1\n\nWIFI_SSID=Home\n"), SECRET)
     assert a == b
-    assert BoardConfigWriter(SECRET).write(BoardEnvParser.parse("WIFI_SSID=Home\nWIFI_PASS=password2\n")).etag != a.etag
+    assert write_board_config(parse_board_env("WIFI_SSID=Home\nWIFI_PASS=password2\n"), SECRET).etag != a.etag
     # Keyed etag: without the token, the hash cannot be used to test candidate passwords.
-    assert (
-        BoardConfigWriter(b"other").write(BoardEnvParser.parse("WIFI_SSID=Home\nWIFI_PASS=password1\n")).etag != a.etag
-    )
+    assert write_board_config(parse_board_env("WIFI_SSID=Home\nWIFI_PASS=password1\n"), b"other").etag != a.etag
 
 
 def test_meme_texte_que_le_test_de_la_carte():
     # Same inputs as test_nas_text (firmware/test/host/test_tripconf.c), which holds this text: if the format changes
     # here, that test must change too.
-    config = BoardConfigWriter(SECRET).write(
-        BoardEnvParser.parse(
+    config = write_board_config(
+        parse_board_env(
             "WIFI_SSID=Home\nWIFI_PASS=password1\nWIFI_SSID_1=Box de Café\nWIFI_PASS_1=pass word 2\n"
             "HOTSPOT_SSID=iPhone de M\nHOTSPOT_PASS=hotspot-pass\nTS_AUTHKEY=tskey-auth-abc\n"
             "TS_URL=http://100.99.89.56:30131\nPOLL=1\n"
-        )
+        ),
+        SECRET,
     )
     texte = config.text.splitlines()
     assert texte[1] == f"etag {config.etag}"
@@ -91,8 +90,8 @@ def test_meme_texte_que_le_test_de_la_carte():
 
 
 def test_cle_medianav():
-    config = BoardConfigWriter(SECRET).write(
-        BoardEnvParser.parse(f"MEDIANAV_MAC=A4:cb:8f:00:CF:4c\nMEDIANAV_SECRET={LINK}\nPOLL=0")
+    config = write_board_config(
+        parse_board_env(f"MEDIANAV_MAC=A4:cb:8f:00:CF:4c\nMEDIANAV_SECRET={LINK}\nPOLL=0"), SECRET
     )
     assert lignes(config.text)[2:] == ["poll 0", f"medianav a4cb8f00cf4c {LINK.lower()}", "end 0"]
     # Same line as the board's test (firmware/test/host/test_tripconf.c, MEDIANAV).
@@ -102,7 +101,7 @@ def test_cle_medianav():
 
 
 def test_ssid_utf8():
-    config = BoardConfigWriter(SECRET).write(BoardEnvParser.parse("WIFI_SSID=Café\nWIFI_PASS=password1"))
+    config = write_board_config(parse_board_env("WIFI_SSID=Café\nWIFI_PASS=password1"), SECRET)
     assert f"wifi {'Café'.encode().hex()} " in config.text
 
 
@@ -135,19 +134,19 @@ def test_ssid_utf8():
 )
 def test_reglages_refuses(texte, message):
     with pytest.raises(BoardConfigError, match=message):
-        BoardConfigWriter(SECRET).write(BoardEnvParser.parse(texte))
+        write_board_config(parse_board_env(texte), SECRET)
 
 
 def test_message_d_erreur_sans_valeur():
     with pytest.raises(BoardConfigError) as exc:
-        BoardConfigWriter(SECRET).write(BoardEnvParser.parse("WIFI_SSID=Home\nWIFI_PASS=secret"))
+        write_board_config(parse_board_env("WIFI_SSID=Home\nWIFI_PASS=secret"), SECRET)
     assert "secret" not in str(exc.value)
 
 
 def test_texte_trop_long(monkeypatch):
     monkeypatch.setattr("dcipher.infrastructure.board.settings.MAX_TEXT", 100)
     with pytest.raises(BoardConfigError, match="over 100 bytes"):
-        BoardConfigWriter(SECRET).write(BoardEnvParser.parse(COMPLET))
+        write_board_config(parse_board_env(COMPLET), SECRET)
 
 
 def test_le_plus_long_tient_dans_la_carte():
@@ -157,7 +156,7 @@ def test_le_plus_long_tient_dans_la_carte():
     valeurs |= {"HOTSPOT_SSID": "h" * 32, "HOTSPOT_PASS": "q" * 64, "TS_AUTHKEY": "k" * 127}
     valeurs |= {"TS_URL": "http://" + "u" * 88, "POLL": "1"}
     valeurs |= {"MEDIANAV_MAC": "a4:cb:8f:00:cf:4c", "MEDIANAV_SECRET": LINK}
-    assert len(BoardConfigWriter(SECRET).write(valeurs).text.encode()) <= MAX_TEXT
+    assert len(write_board_config(valeurs, SECRET).text.encode()) <= MAX_TEXT
 
 
 def test_fichier_relu_quand_il_change(tmp_path, capsys):

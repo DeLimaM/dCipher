@@ -47,7 +47,7 @@ class Formula:
         names: set[str] = set()
         self._check(self._body, names)
         self.names = frozenset(names)
-        self._evaluate = self._compile(self._body)
+        self._evaluate = _compile(self._body)
 
     def _check(self, node: ast.AST, names: set[str]) -> None:
         if isinstance(node, ast.Constant):
@@ -79,25 +79,25 @@ class Formula:
             missing = sorted(self.names - variables.keys())
             raise FormulaError(f"missing variables {missing} for {self.text!r}") from None
 
-    @staticmethod
-    def _compile(node: ast.AST) -> Callable[[Mapping[str, float]], float]:
-        """The checked tree turned into nested closures: no tree walk on each answer."""
-        if isinstance(node, ast.Constant):
-            value = cast(float, node.value)  # int or float, checked by _check
-            return lambda variables: value
-        if isinstance(node, ast.Name):
-            return operator.itemgetter(node.id)
-        if isinstance(node, ast.BinOp):
-            op, left, right = BINARY_OPERATORS[type(node.op)], Formula._compile(node.left), Formula._compile(node.right)
-            return lambda variables: op(left(variables), right(variables))
-        if isinstance(node, ast.UnaryOp):
-            unary, operand = UNARY_OPERATORS[type(node.op)], Formula._compile(node.operand)
-            return lambda variables: unary(operand(variables))
-        assert isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-        func, args = FUNCTIONS[node.func.id], [Formula._compile(arg) for arg in node.args]
-        return lambda variables: func(*[arg(variables) for arg in args])
 
-    @staticmethod
-    def byte_variables(data: bytes) -> dict[str, float]:
-        """Data bytes → variables A, B, C… (SAE J1979 convention)."""
-        return dict(zip(BYTE_NAMES, data, strict=False))
+def _compile(node: ast.AST) -> Callable[[Mapping[str, float]], float]:
+    """The checked tree turned into nested closures: no tree walk on each answer."""
+    if isinstance(node, ast.Constant):
+        value = cast(float, node.value)  # int or float, checked by _check
+        return lambda variables: value
+    if isinstance(node, ast.Name):
+        return operator.itemgetter(node.id)
+    if isinstance(node, ast.BinOp):
+        op, left, right = BINARY_OPERATORS[type(node.op)], _compile(node.left), _compile(node.right)
+        return lambda variables: op(left(variables), right(variables))
+    if isinstance(node, ast.UnaryOp):
+        unary, operand = UNARY_OPERATORS[type(node.op)], _compile(node.operand)
+        return lambda variables: unary(operand(variables))
+    assert isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    func, args = FUNCTIONS[node.func.id], [_compile(arg) for arg in node.args]
+    return lambda variables: func(*[arg(variables) for arg in args])
+
+
+def byte_variables(data: bytes) -> dict[str, float]:
+    """Data bytes → variables A, B, C… (SAE J1979 convention)."""
+    return dict(zip(BYTE_NAMES, data, strict=False))

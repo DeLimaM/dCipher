@@ -1,8 +1,10 @@
 """Order of the writes when a status arrives, without any file."""
 
+from functools import partial
+
 import pytest
 
-from dcipher.application.board import SaveBoardStatus
+from dcipher.application.board import save_board_status
 from dcipher.domain.board.status import StatusBlock
 
 NOW = 1_800_000_000.0
@@ -28,13 +30,14 @@ class Memory:
         return note
 
     def action(self):
-        return SaveBoardStatus(*(self.port(name) for name in ("wakes", "boots", "memory", "status")))
+        ports = {name: self.port(name) for name in ("wakes", "boots", "memory")}
+        return partial(save_board_status, **ports, last_status=self.port("status"))
 
 
 def test_last_status_kept_after_everything_drawn_from_it():
     memory = Memory()
     action = memory.action()
-    assert action.execute(StatusBlock({"boot": 1, "heap": {}, "wakes": []}), NOW) == 5
+    assert action(StatusBlock({"boot": 1, "heap": {}, "wakes": []}), NOW) == 5
     assert memory.calls == ["wakes", "boots", "memory", "status"]
     assert memory.last.content.values == {"boot": 1, "heap": {}, "received": "2027-01-15T08:00:00.000+00:00"}
 
@@ -51,7 +54,7 @@ def test_last_status_kept_after_everything_drawn_from_it():
 def test_histories_only_get_what_concerns_them(message, calls):
     memory = Memory()
     action = memory.action()
-    action.execute(StatusBlock({"boot": 1}), NOW)
+    action(StatusBlock({"boot": 1}), NOW)
     memory.calls.clear()
-    action.execute(StatusBlock(message), NOW + 30)
+    action(StatusBlock(message), NOW + 30)
     assert memory.calls == calls

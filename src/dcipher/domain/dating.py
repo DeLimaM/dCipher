@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import NamedTuple, Protocol
+from typing import NamedTuple
 
 from .recording import ClockReading, Trip
 
@@ -24,6 +24,14 @@ class TripTime(NamedTuple):
 
 
 MAX_AHEAD_SECONDS = 3600.0  # a start in the future: wrong source, not trusted
+MAX_AGE_SECONDS = 2 * 365 * 86400.0  # counter reset (battery?): the computed date would be absurd
+CLOCK_RESET_SECONDS = 86400.0  # a jump larger than this: the counter was reset
+# Board restarted with the engine running: its next capture starts ~4 s after the last record of the previous one
+# (boot, then bus reopened).
+CHAIN_GAP_S = 4.0
+# Allowed gap between the chained time and the vehicle minute counter: one-minute resolution, plus calibration drift.
+# Beyond that, the board stayed off longer than a restart: no chaining.
+CHAIN_TOLERANCE_S = 90.0
 
 
 @dataclass(frozen=True)
@@ -37,9 +45,6 @@ class Arrival:
     def allows(self, start: float) -> bool:
         """Whether a recording that just arrived can have started at `start`."""
         return start <= self.now + MAX_AHEAD_SECONDS
-
-
-CLOCK_RESET_SECONDS = 86400.0  # a jump larger than this: the counter was reset
 
 
 @dataclass(frozen=True)
@@ -69,106 +74,47 @@ class ClockCalibration:
         return ClockCalibration(offset, reading.minutes)
 
 
-class DatingSource(Protocol):
-    """Strategy: one of the ways `TripDater` tries."""
-
-    def date(self, trip: Trip, arrival: Arrival) -> TripTime | None:
-        """Start of `trip`, None if this source cannot tell."""
-
-
-class AnchorDating:
-    """The time anchor the board wrote in the recording."""
-
-    @staticmethod
-    def date(trip: Trip, arrival: Arrival) -> TripTime | None:
-        """The anchored start, unless it is in the future."""
-        start = trip.anchored_start
-        return TripTime(start, False, ANCHOR) if start is not None and arrival.allows(start) else None
+def date_trip(trip: Trip, arrival: Arrival, calibration: ClockCalibration | None) -> TripTime:
+    """Start of `trip`, which just arrived, on the most reliable source that can tell."""
+    return (
+        _from_anchor(trip, arrival)
+        or _from_same_boot(trip, arrival)
+        or _from_vehicle_clock(trip, arrival, calibration)
+        # Last resort, as if the recording had just ended: only the duration is reliable.
+        or TripTime(arrival.now - trip.duration_s, True, RECEPTION)
+    )
 
 
-class SameBootDating:
-    """The NAS time, counted back by the board's uptime if it has not restarted since the recording."""
+def chain(when: TripTime, boot_id: int, previous_boot: int | None, previous_end: float) -> TripTime:
+    """`when`, or the time right after the previous capture if the board restarted in between.
 
-    @staticmethod
-    def date(trip: Trip, arrival: Arrival) -> TripTime | None:
-        """The start counted back, None if the board restarted."""
-        if arrival.boot_id != trip.boot_id or arrival.uptime_ms < trip.start_uptime_ms:
-            return None
-        return TripTime(arrival.now - (arrival.uptime_ms - trip.start_uptime_ms) / 1000, False, SAME_BOOT)
-
-
-MAX_AGE_SECONDS = 2 * 365 * 86400.0  # counter reset (battery?): the computed date would be absurd
-
-
-class VehicleClockDating:
-    """The vehicle's minute counter, to the nearest minute, once its offset to real time is known."""
-
-    def __init__(self, calibration: ClockCalibration | None) -> None:
-        self._calibration = calibration
-
-    def date(self, trip: Trip, arrival: Arrival) -> TripTime | None:
-        """The start read on the counter, None without a reading or if the date is absurd."""
-        reading = trip.clock_reading
-        if self._calibration is None or reading is None:
-            return None
-        start = self._calibration.start_of(reading)
-        if start < arrival.now - MAX_AGE_SECONDS or not arrival.allows(start):
-            return None
-        return TripTime(start, False, VEHICLE_CLOCK)
-
-
-class ReceptionDating:
-    """Last resort, the reception time: only the duration is reliable."""
-
-    @staticmethod
-    def date(trip: Trip, arrival: Arrival) -> TripTime:
-        """The start if the recording had just ended when it arrived."""
-        return TripTime(arrival.now - trip.duration_s, True, RECEPTION)
-
-
-class TripDater:
-    """Dates a recording on the most reliable source that can tell."""
-
-    def __init__(self, calibration: ClockCalibration | None) -> None:
-        self._sources: tuple[DatingSource, ...] = (
-            AnchorDating(),
-            SameBootDating(),
-            VehicleClockDating(calibration),
-        )
-        self._last_resort = ReceptionDating()
-
-    def date(self, trip: Trip, arrival: Arrival) -> TripTime:
-        """Start of `trip`, which just arrived."""
-        for source in self._sources:
-            if (when := source.date(trip, arrival)) is not None:
-                return when
-        return self._last_resort.date(trip, arrival)
-
-
-# Board restarted with the engine running: its next capture starts ~4 s after the last record of the previous one
-# (boot, then bus reopened).
-CHAIN_GAP_S = 4.0
-# Allowed gap between the chained time and the vehicle minute counter: one-minute resolution, plus calibration drift.
-# Beyond that, the board stayed off longer than a restart: no chaining.
-CHAIN_TOLERANCE_S = 90.0
-
-
-class CaptureChaining:
-    """Places a capture right after the previous one of the archive, when the board restarted in between.
-
-    A board that restarts on the road often sends its capture after another restart, hence without an exact time; to the
-    nearest minute, it would overlap or leave a gap with its neighbours, and the trip would be cut.
+    A board that restarts on the road often sends its capture after another restart, hence without an exact time: to
+    the nearest minute, it would overlap its neighbours or leave a gap, and the trip would be cut. The minute counter,
+    its only source, must confirm the chaining.
     """
+    if when.source != VEHICLE_CLOCK or previous_boot in (None, boot_id) or not previous_end:
+        return when
+    start = previous_end + CHAIN_GAP_S
+    return when if abs(start - when.start) > CHAIN_TOLERANCE_S else TripTime(start, False, CHAINED)
 
-    def __init__(self, previous_boot: int | None, previous_end: float) -> None:
-        self._previous_boot = previous_boot
-        self._previous_end = previous_end
 
-    def chain(self, boot_id: int, when: TripTime) -> TripTime:
-        """`when`, or the time right after the previous capture if the minute counter, its only source, confirms it."""
-        if when.source != VEHICLE_CLOCK or self._previous_boot in (None, boot_id) or not self._previous_end:
-            return when
-        start = self._previous_end + CHAIN_GAP_S
-        if abs(start - when.start) > CHAIN_TOLERANCE_S:
-            return when
-        return TripTime(start, False, CHAINED)
+def _from_anchor(trip: Trip, arrival: Arrival) -> TripTime | None:
+    """The time anchor the board wrote in the recording, unless it is in the future."""
+    start = trip.anchored_start
+    return TripTime(start, False, ANCHOR) if start is not None and arrival.allows(start) else None
+
+
+def _from_same_boot(trip: Trip, arrival: Arrival) -> TripTime | None:
+    """The NAS time counted back by the board's uptime, None if the board restarted since."""
+    if arrival.boot_id != trip.boot_id or arrival.uptime_ms < trip.start_uptime_ms:
+        return None
+    return TripTime(arrival.now - (arrival.uptime_ms - trip.start_uptime_ms) / 1000, False, SAME_BOOT)
+
+
+def _from_vehicle_clock(trip: Trip, arrival: Arrival, calibration: ClockCalibration | None) -> TripTime | None:
+    """The vehicle's minute counter, None without a reading or if the date is absurd."""
+    if calibration is None or trip.clock_reading is None:
+        return None
+    start = calibration.start_of(trip.clock_reading)
+    plausible = start >= arrival.now - MAX_AGE_SECONDS and arrival.allows(start)
+    return TripTime(start, False, VEHICLE_CLOCK) if plausible else None

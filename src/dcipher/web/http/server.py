@@ -38,53 +38,50 @@ class Router:
         return HttpError(HTTPStatus.METHOD_NOT_ALLOWED, "method not allowed", {"Allow": ", ".join(sorted(allowed))})
 
 
-class ResponseWriter:
-    """Writes responses: choice of the compressed body, entity tag, headers.
+def write_response(handler: BaseHTTPRequestHandler, request: Request | None, response: Response) -> None:
+    """Sends `response` on the connection of `handler`: choice of the compressed body, entity tag, headers.
 
     `request` is None for a sender refused before its request is read: nothing of it is used, and the connection closes.
     """
+    headers = {"X-Content-Type-Options": "nosniff", **response.headers}
+    body, etag = _representation(request, response, headers)
+    status = response.status
+    if etag:
+        headers["ETag"] = f'"{etag}"'
+        if request is not None and status == HTTPStatus.OK and etag in request.if_none_match():
+            status, body = HTTPStatus.NOT_MODIFIED, b""
+    # After an unread body the connection cannot be reused.
+    if request is None or (not request.body_read and request.method in ("PUT", "POST")):
+        headers["Connection"] = "close"  # also sets close_connection
+    if status != HTTPStatus.NOT_MODIFIED and (body or handler.command != "HEAD"):
+        headers["Content-Type"] = response.content_type
+    headers["Content-Length"] = str(len(body))
+    _send(handler, status, headers, b"" if handler.command == "HEAD" else body)
 
-    def write(self, handler: BaseHTTPRequestHandler, request: Request | None, response: Response) -> None:
-        """Sends `response` on the connection of `handler`."""
-        headers = {"X-Content-Type-Options": "nosniff", **response.headers}
-        body, etag = self._representation(request, response, headers)
-        status = response.status
-        if etag:
-            headers["ETag"] = f'"{etag}"'
-            if request is not None and status == HTTPStatus.OK and etag in request.if_none_match():
-                status, body = HTTPStatus.NOT_MODIFIED, b""
-        # After an unread body the connection cannot be reused.
-        if request is None or (not request.body_read and request.method in ("PUT", "POST")):
-            headers["Connection"] = "close"  # also sets close_connection
-        if status != HTTPStatus.NOT_MODIFIED and (body or handler.command != "HEAD"):
-            headers["Content-Type"] = response.content_type
-        headers["Content-Length"] = str(len(body))
-        self._send(handler, status, headers, b"" if handler.command == "HEAD" else body)
 
-    @staticmethod
-    def _representation(request: Request | None, response: Response, headers: dict[str, str]) -> tuple[bytes, str]:
-        """The body this client can read and its entity tag; completes `headers` accordingly."""
-        if response.gz is None:
-            return response.body, response.etag
-        body, etag = response.body, response.etag
-        if request is not None and request.accepts_gzip():
-            headers["Content-Encoding"] = "gzip"
-            body, etag = response.gz, f"{etag}-gz"
-        headers["Vary"] = "Accept-Encoding"
-        return body or gzip.decompress(response.gz), etag
+def _representation(request: Request | None, response: Response, headers: dict[str, str]) -> tuple[bytes, str]:
+    """The body this client can read and its entity tag; completes `headers` accordingly."""
+    if response.gz is None:
+        return response.body, response.etag
+    body, etag = response.body, response.etag
+    if request is not None and request.accepts_gzip():
+        headers["Content-Encoding"] = "gzip"
+        body, etag = response.gz, f"{etag}-gz"
+    headers["Vary"] = "Accept-Encoding"
+    return body or gzip.decompress(response.gz), etag
 
-    @staticmethod
-    def _send(handler: BaseHTTPRequestHandler, status: HTTPStatus, headers: dict[str, str], payload: bytes) -> None:
-        handler.send_response(status)
-        for key, value in headers.items():
-            handler.send_header(key, value)
-        if handler.request_version == "HTTP/0.9":  # no headers at all: http.server keeps none
-            handler.wfile.write(payload)
-            return
-        # Headers and body in a single write: written apart, the body waits for the client to acknowledge the headers,
-        # up to its delayed-ack timer. `_headers_buffer`: filled by send_header, written by flush_headers.
-        handler._headers_buffer.append(b"\r\n" + payload)  # type: ignore[attr-defined]
-        handler.flush_headers()
+
+def _send(handler: BaseHTTPRequestHandler, status: HTTPStatus, headers: dict[str, str], payload: bytes) -> None:
+    handler.send_response(status)
+    for key, value in headers.items():
+        handler.send_header(key, value)
+    if handler.request_version == "HTTP/0.9":  # no headers at all: http.server keeps none
+        handler.wfile.write(payload)
+        return
+    # Headers and body in a single write: written apart, the body waits for the client to acknowledge the headers,
+    # up to its delayed-ack timer. `_headers_buffer`: filled by send_header, written by flush_headers.
+    handler._headers_buffer.append(b"\r\n" + payload)  # type: ignore[attr-defined]
+    handler.flush_headers()
 
 
 IDLE_TIMEOUT_S = 120.0  # an idle keep-alive connection is closed: one thread per connection
@@ -101,7 +98,7 @@ class ServiceHandler(BaseHTTPRequestHandler):
 
     protocol_version = "HTTP/1.1"
     timeout = IDLE_TIMEOUT_S
-    # TCP_NODELAY: a response is written in one piece (`ResponseWriter`); Nagle would only hold back its last segment
+    # TCP_NODELAY: a response is written in one piece (`write_response`); Nagle would only hold back its last segment
     # until the client acknowledges the others.
     disable_nagle_algorithm = True
 
@@ -112,7 +109,6 @@ class ServiceHandler(BaseHTTPRequestHandler):
         self._router = router
         self._access = access
         self._log = log
-        self._writer = ResponseWriter()
         self.server_version = f"dcipher-{name}"
         super().__init__(*connection)  # serves the whole connection
 
@@ -140,7 +136,7 @@ class ServiceHandler(BaseHTTPRequestHandler):
         try:
             self._check_sender()
         except HttpError as refusal:
-            self._writer.write(self, None, self._refused(refusal))
+            write_response(self, None, self._refused(refusal))
             return
         request = self._request(started)
         try:
@@ -151,7 +147,7 @@ class ServiceHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         try:
-            self._writer.write(self, request, response)
+            write_response(self, request, response)
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
 

@@ -12,19 +12,15 @@ class LiveTableError(ValueError):
 MAX_EXACT_INT = 2**53  # integers the board keeps exact in a double
 
 
-class TableNumber:
-    """Writes the numbers of the table so that the board reads back exactly the same ones."""
-
-    @staticmethod
-    def text(value: object) -> str:
-        """A constant as Python wrote it: an int without a dot, a float by its repr (read back exactly by strtod)."""
-        if isinstance(value, int) and not isinstance(value, bool):
-            if abs(value) >= MAX_EXACT_INT:
-                raise LiveTableError(f"constant {value} (not exact in a double)")
-            return str(value)
-        if not isinstance(value, float) or not math.isfinite(value):
-            raise LiveTableError(f"constant {value!r}")
-        return repr(value)
+def number_text(value: object) -> str:
+    """A constant as Python wrote it: an int without a dot, a float by its repr (read back exactly by strtod)."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        if abs(value) >= MAX_EXACT_INT:
+            raise LiveTableError(f"constant {value} (not exact in a double)")
+        return str(value)
+    if not isinstance(value, float) or not math.isfinite(value):
+        raise LiveTableError(f"constant {value!r}")
+    return repr(value)
 
 
 BINARY_TOKENS = {
@@ -67,7 +63,7 @@ class RpnFormula:
 
     def _walk(self, node: ast.AST) -> None:
         if isinstance(node, ast.Constant):
-            self.tokens.append(TableNumber.text(node.value))
+            self.tokens.append(number_text(node.value))
         elif isinstance(node, ast.Name):
             self.tokens.append(self._variable(node.id))
         elif isinstance(node, ast.BinOp) and type(node.op) in BINARY_TOKENS:

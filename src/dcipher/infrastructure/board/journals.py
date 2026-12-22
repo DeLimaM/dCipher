@@ -8,7 +8,7 @@ from ...domain.board.status import BoardStatus, StatusBlock
 from ...domain.board.uploads import UploadRun
 from ...domain.board.wakes import WakeRecord
 from ...domain.dating import ClockCalibration
-from ..files import AtomicFile, JsonLinesFile
+from ..files import JsonLinesFile, write_atomically
 
 
 class DeviceStatusFile:
@@ -27,7 +27,7 @@ class DeviceStatusFile:
 
     def save(self, status: BoardStatus) -> None:
         """Keeps `status` in place of the previous one."""
-        AtomicFile(self.path).write(json.dumps(status.content.values, ensure_ascii=False, indent=1).encode())
+        write_atomically(self.path, json.dumps(status.content.values, ensure_ascii=False, indent=1).encode())
 
 
 BOOT_FIELDS = ("received", "boot", "uptime_ms", "reset", "crash", "sleep", "firmware")
@@ -90,13 +90,13 @@ class HeapJournal:
 
     def last_upload(self) -> UploadRun | None:
         """The last upload, finished or not; None if the end of the file tells none."""
-        return UploadRun.latest([self._status(line) for line in self._file.read_end(END_BYTES)])
+        return UploadRun.latest([_status_of_line(line) for line in self._file.read_end(END_BYTES)])
 
-    @staticmethod
-    def _status(line: dict[str, Any]) -> BoardStatus:
-        """The status a line was drawn from, its archive reduced to what the line keeps."""
-        archive = {"unsent": line["unsent"]} if "unsent" in line else {}
-        return BoardStatus(StatusBlock({**line, "archive": archive}))
+
+def _status_of_line(line: dict[str, Any]) -> BoardStatus:
+    """The status a line was drawn from, its archive reduced to what the line keeps."""
+    archive = {"unsent": line["unsent"]} if "unsent" in line else {}
+    return BoardStatus(StatusBlock({**line, "archive": archive}))
 
 
 class WakeJournal:
@@ -141,18 +141,16 @@ class ClockCalibrationFile:
             content = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             content = None
-        return ClockCalibration(
-            self._number(content, "offset_s", SEED_OFFSET_S), int(self._number(content, "minutes", 0))
-        )
+        return ClockCalibration(_number(content, "offset_s", SEED_OFFSET_S), int(_number(content, "minutes", 0)))
 
     def save(self, calibration: ClockCalibration) -> None:
         """Keeps `calibration` in place of the previous one."""
         content = {"offset_s": calibration.offset_s, "minutes": calibration.minutes}
-        AtomicFile(self.path).write(json.dumps(content).encode())
+        write_atomically(self.path, json.dumps(content).encode())
 
-    @staticmethod
-    def _number(content: Any, key: str, default: float) -> float:
-        try:
-            return float(content[key])
-        except (ValueError, KeyError, TypeError):
-            return default
+
+def _number(content: Any, key: str, default: float) -> float:
+    try:
+        return float(content[key])
+    except (ValueError, KeyError, TypeError):
+        return default

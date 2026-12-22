@@ -36,7 +36,7 @@ from dcipher.infrastructure.archive import FLAG_FIRST, PAYLOAD_MAX, SECTOR_SIZE
 from dcipher.infrastructure.background import CuttingThread
 from dcipher.infrastructure.captures import folder
 from dcipher.infrastructure.captures.capture_store import SETTLE_SECONDS
-from dcipher.infrastructure.tripformat import EVENT_FLAG, HEADER, TripFormatError, TripParser, TripReader, TripWriter
+from dcipher.infrastructure.tripformat import EVENT_FLAG, HEADER, TripFormatError, TripReader, TripWriter, parse_trip
 
 
 def rows(store, session_id):
@@ -59,7 +59,7 @@ def test_lecture_par_blocs_identique_a_la_lecture_entiere(tmp_path, petits_blocs
     chemin = tmp_path / "c.bin"
     chemin.write_bytes(corps)
     lecteur = TripReader(chemin)
-    attendu = TripParser.parse(corps)
+    attendu = parse_trip(corps)
     assert lecteur.header.boot_id == 7 and lecteur.header.firmware == "auto-20-wican"
     assert list(lecteur) == attendu.frames and not lecteur.truncated
 
@@ -83,7 +83,7 @@ def test_ecriture_au_fil_de_l_eau_et_temps_qui_recule():
     writer.add(TripFrame(100, 0x186, b"\x01"))
     writer.add(TripFrame(90, 0x187, b"\x02"))  # goes backwards: brought back to 100
     writer.add(TripEvent(150, "bus_off", "00"))
-    relu = TripParser.parse(out.getvalue())
+    relu = parse_trip(out.getvalue())
     assert [f.ms for f in relu.frames] == [100, 100] and relu.events == [TripEvent(150, "bus_off", "00")]
     assert relu.mode == "poll" and relu.session == 3
 
@@ -126,7 +126,7 @@ def test_trajet_tire_de_l_archive_garde_tout_le_bus(tmp_path, petits_blocs):
     store.settle(NOW + 1 + SETTLE_SECONDS)
     (publie,) = bins(store)
     assert publie.stem == ouvert and store.session_ids() == set()
-    trajet = TripParser.parse(publie.read_bytes())
+    trajet = parse_trip(publie.read_bytes())
     assert {f.can_id for f in trajet.frames} == {0x186, 0x123, 0x7FF}  # unfiltered
     assert len(trajet.frames) == 3 * 600 + 1  # all but what follows the last engine speed by more than TAIL_S
     assert (store.sessions / f"{ouvert}.sqlite").exists() and (store.sessions / f"{ouvert}.log").exists()
@@ -159,7 +159,7 @@ def test_trajet_recolle_quand_l_archive_reprend_apres_un_silence(tmp_path):
     assert store.session_ids() == {premier.stem}  # same capture, engine never off: reopened
     store.settle(NOW + 4 * SETTLE_SECONDS)
     assert [b.stem for b in bins(store)] == [premier.stem]
-    assert len(TripParser.parse(premier.read_bytes()).frames) == 3 * 600
+    assert len(parse_trip(premier.read_bytes()).frames) == 3 * 600
 
 
 def horloge(delai, minutes):
@@ -201,7 +201,7 @@ def test_capture_d_un_redemarrage_en_route_datee_a_la_suite_de_la_precedente(tmp
     assert metas(store) == ["same_boot", "chained", "same_boot"]
     store.settle(debut_c + 70 + SETTLE_SECONDS)
     (trajet,) = bins(store)  # without chaining, B would overlap C by 9 s: trip cut in two
-    frames = TripParser.parse(trajet.read_bytes()).frames
+    frames = parse_trip(trajet.read_bytes()).frames
     assert len(frames) == 3 * 3 * 600 + 1
     assert frames[-1].ms / 1000 == pytest.approx(debut_c + 60 - (debut_a + 0.05), abs=0.01)
 
@@ -341,7 +341,7 @@ def test_trajet_publie_redate_sur_les_reperes_arrives_apres_la_datation(tmp_path
     store.settle(NOW + SETTLE_SECONDS)
     (publie,) = bins(store)
     assert publie.stem == ouvert  # same identifier: the replayed trip lands on its manifest
-    frames = TripParser.parse(publie.read_bytes()).frames
+    frames = parse_trip(publie.read_bytes()).frames
     assert ecarts(frames) == [2.85]  # last record of A at 60 s, first engine speed of B at 50 ms
     assert len(frames) == 2 * 3 * 600
     assert debut_publie(store, ouvert) == datetime.fromtimestamp(debut_a + 0.05, UTC).isoformat(timespec="milliseconds")
@@ -363,7 +363,7 @@ def test_capture_enchainee_sans_repere_suit_le_decalage_de_la_precedente(tmp_pat
     assert metas(store) == ["same_boot", "chained"]
     store.settle(NOW + SETTLE_SECONDS)
     (publie,) = bins(store)
-    frames = TripParser.parse(publie.read_bytes()).frames
+    frames = parse_trip(publie.read_bytes()).frames
     assert ecarts(frames) == [4.0]  # B stays CHAIN_GAP_S from A, both moved back by 5 s
     assert debut_publie(store, publie.stem) == datetime.fromtimestamp(debut_a + 0.05, UTC).isoformat(
         timespec="milliseconds"
@@ -390,7 +390,7 @@ def test_capture_redatee_sur_la_precedente_repoussee_a_sa_suite(tmp_path):
     envoie_en_retard(store, capture_avec_repere(debut_b, 8, erreur=-3.0), suivant, debut_b, 8, retard=0.0)
     store.settle(NOW + SETTLE_SECONDS)
     (publie,) = bins(store)
-    frames = TripParser.parse(publie.read_bytes()).frames
+    frames = parse_trip(publie.read_bytes()).frames
     assert ecarts(frames, seuil=0.06) == [] and all(a.ms <= b.ms for a, b in itertools.pairwise(frames))
     assert len(frames) == 2 * 3 * 600
 
@@ -434,7 +434,7 @@ def morceaux(first, session, *payloads):
 
 
 def frames_publiees(store):
-    return [[f.ms for f in TripParser.parse(b.read_bytes()).frames] for b in bins(store)]
+    return [[f.ms for f in parse_trip(b.read_bytes()).frames] for b in bins(store)]
 
 
 def test_trajet_a_cheval_sur_deux_captures_survit_a_un_redemarrage_du_service(tmp_path):
@@ -474,7 +474,7 @@ def test_redemarrage_du_service_pendant_la_pause_recolle_aussi(tmp_path):
     assert relance.session_ids() == {premier.stem}
     relance.settle(NOW + 4 * SETTLE_SECONDS)
     assert [b.stem for b in bins(relance)] == [premier.stem]
-    assert len(TripParser.parse(premier.read_bytes()).frames) == 3 * 600
+    assert len(parse_trip(premier.read_bytes()).frames) == 3 * 600
 
 
 def test_morceau_sans_trame_entiere_attend_le_suivant_pour_recoller(tmp_path):
@@ -610,6 +610,6 @@ def test_captures_de_deux_demarrages_recues_ensemble_jamais_melangees(tmp_path):
     b, _ = sectors(capture(ROULAGE, session=2, boot=9, start=1000), suivant, session=2)
     store.receive_archive(CARD, 1, a + b, boot=9, uptime_ms=1000 + 60_000 + 30_000, now=NOW)
     store.settle(NOW + SETTLE_SECONDS)
-    trajets = [TripParser.parse(chemin.read_bytes()) for chemin in bins(store)]
+    trajets = [parse_trip(chemin.read_bytes()) for chemin in bins(store)]
     assert [len(t.frames) for t in trajets] == [3 * 600] * 2  # each capture whole, nothing of the other
     assert sorted(t.boot_id for t in trajets) == [7, 9]

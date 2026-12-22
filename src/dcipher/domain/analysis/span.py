@@ -4,8 +4,25 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
 
-from .driving import HISTOGRAMS, Bands, EngineMap, GGCloud, HeatMap, Movement, SpeedProfile, SwitchPresses, TripPhases
-from .fuel import ML_PER_COUNT, RATE_SIGNAL, CounterRate
+from .driving import (
+    CUT,
+    HISTOGRAMS,
+    GGCloud,
+    HeatMap,
+    band_seconds,
+    distance_km,
+    heat_map,
+    heat_measure,
+    idle_runs,
+    moving_s,
+    press_count,
+    pressed_s,
+    running_s,
+    speed_profile,
+    stop_count,
+    trip_phases,
+)
+from .fuel import ML_PER_COUNT, RATE_SIGNAL, counter_total
 from .measure_catalog import MEASURE_BY_ID, MEASURES
 from .measures import Measure
 from .series import Column, TripSeries
@@ -61,10 +78,10 @@ class Span:
         self.seconds = max(int(end - start), 0)
 
     @cached_property
-    def phases(self) -> TripPhases:
+    def phases(self) -> list[str]:
         """What the car does, second by second."""
         injection = (self._signal(name) for name in (RATE_SIGNAL, "fuel_qty_mg", "load"))
-        return TripPhases(self._speed, self._rpm, *injection)
+        return trip_phases(self._speed, self._rpm, *injection)
 
     @cached_property
     def band_columns(self) -> dict[str, Column]:
@@ -73,18 +90,17 @@ class Span:
 
     def indicators(self) -> TripIndicators:
         """Summary of the span."""
-        movement = Movement(self._speed, self._rpm)
-        distance, moving = movement.distance_km(), movement.moving_s()
+        distance, moving = distance_km(self._speed), moving_s(self._speed)
+        idle = idle_runs(self._speed, self._rpm)
         counts = self._counts()
         fuel, fuel_source = self._fuel(counts)
         eco = [v for v in self._signal("eco_mode") if v is not None]
-        clutch, reverse = SwitchPresses(self.series, "clutch_full"), SwitchPresses(self.series, "reverse_gear")
         return TripIndicators(
             duration_s=self.seconds,
             moving_s=moving,
-            running_s=movement.running_s(),
-            idle_s=movement.idle_s(),
-            cut_s=self.phases.cut_s(),
+            running_s=running_s(self._rpm),
+            idle_s=sum(idle),
+            cut_s=self.phases.count(CUT),
             distance_km=distance,
             avg_speed_moving=distance / (moving / 3600) if moving else None,
             fuel_calc_l=fuel,
@@ -95,31 +111,29 @@ class Span:
             trip_fuel_delta=self._change("trip_fuel_l"),
             eco_share=sum(1 for v in eco if v == 1) / len(eco) if eco else None,
             eco_known_s=len(eco),
-            stops=movement.stops(),
-            longest_idle_s=movement.longest_idle_s(),
-            clutch_presses=clutch.count(self.start, self.end),
-            clutch_s=clutch.held_s(self.start, self.seconds),
-            reverse_count=reverse.count(self.start, self.end),
+            stops=stop_count(self._speed),
+            longest_idle_s=max(idle, default=0),
+            clutch_presses=press_count(self.series, "clutch_full", self.start, self.end),
+            clutch_s=pressed_s(self.series, "clutch_full", self.start, self.seconds),
+            reverse_count=press_count(self.series, "reverse_gear", self.start, self.end),
         )
 
     def band_counts(self) -> dict[str, list[int]]:
         """Seconds per band of each measure of HISTOGRAMS."""
-        return {ident: Bands(ident).count(column) for ident, column in self.band_columns.items()}
+        return {ident: band_seconds(ident, column) for ident, column in self.band_columns.items()}
 
     def heat_map(self) -> HeatMap | None:
         """The engine map, None without any of its quantities."""
-        engine_map = EngineMap.of(self.series)
-        if engine_map is None:
-            return None
-        return engine_map.of_trip(self.band_columns["rpm"], self.map_column(engine_map))
+        measure = heat_measure(self.series)
+        return None if measure is None else heat_map(measure, self.band_columns["rpm"], self.map_column(measure))
 
-    def map_column(self, engine_map: EngineMap) -> Column:
-        """The quantity an engine map has on its vertical axis."""
-        return self.band_columns.get(engine_map.measure.id) or self._measure(engine_map.measure)
+    def map_column(self, measure: Measure) -> Column:
+        """The quantity on the vertical axis of an engine map."""
+        return self.band_columns.get(measure.id) or self._measure(measure)
 
     def speed_profile(self) -> list[float]:
         """The continuous speed histogram."""
-        return SpeedProfile.of_trip(self.band_columns["speed"])
+        return speed_profile(self.band_columns["speed"])
 
     def gg_cloud(self) -> GGCloud | None:
         """The g-g diagram."""
@@ -162,7 +176,7 @@ class Span:
         ts, vs = self.series.samples.get("fuel_counter", ([], []))
         if not ts:
             return None
-        return CounterRate.total([v for t, v in zip(ts, vs, strict=True) if self.start <= t <= self.end])
+        return counter_total([v for t, v in zip(ts, vs, strict=True) if self.start <= t <= self.end])
 
     def _fuel(self, counts: float | None) -> tuple[float | None, str | None]:
         """Litres used and where they come from: the 66A counter, broadcast; the injected quantity for trips without

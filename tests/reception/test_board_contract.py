@@ -15,10 +15,10 @@ from pathlib import Path
 import pytest
 from tripdata import TripStore, make_ingest_server
 
-from dcipher.composition.reception_app import ReceptionApp
+from dcipher.composition.reception_app import board_access
 from dcipher.infrastructure.archive import FLAG_FIRST, SECTOR_SIZE
 from dcipher.infrastructure.board.settings import BoardConfigFile
-from dcipher.infrastructure.definitions import DefinitionsFile
+from dcipher.infrastructure.definitions import read_definitions
 from dcipher.infrastructure.tripformat import HEADER, MAGIC
 
 DEFS = Path(__file__).resolve().parents[2] / "definitions.yaml"
@@ -44,8 +44,8 @@ def server(tmp_path):
     config = tmp_path / "config" / "board.env"
     config.parent.mkdir()
     config.write_text("WIFI_SSID=Home\nWIFI_PASS=secret-password\n")
-    store = TripStore(tmp_path / "data", DefinitionsFile(DEFS).read())
-    access = ReceptionApp.access(BOARD_TOKEN)
+    store = TripStore(tmp_path / "data", read_definitions(DEFS))
+    access = board_access(BOARD_TOKEN)
     srv = make_ingest_server(store, access, BoardConfigFile(config))
     threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     yield srv

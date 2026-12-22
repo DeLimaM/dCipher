@@ -6,12 +6,11 @@ from http import HTTPStatus
 from typing import Protocol
 
 from ... import build_id
-from ...application.answers import STATS, ListTrips
+from ...application.answers import STATS, TripRepository
 from ...domain.analysis.measure_catalog import MEASURES
-from ...domain.trips import TripDescription
 from ..http.cache import ResponseCache
 from ..http.messages import HttpError, Request, Response, Route
-from .answers import TripAnswers, VersionedResponses
+from .answers import TripAnswers
 
 
 class InterfaceFiles(Protocol):
@@ -51,93 +50,69 @@ STATIC_FILES = {
 }
 
 
-class StaticController:
-    """Serves the interface files, read again when they change."""
+def static_routes(files: InterfaceFiles, memory: ResponseCache) -> list[Route]:
+    """One route per file of the interface, read again when it changes."""
 
-    def __init__(self, files: InterfaceFiles, responses: ResponseCache) -> None:
-        self._files = files
-        self._responses = responses
-
-    def routes(self) -> list[Route]:
-        """One route per file."""
-        return [Route("GET", re.escape(path), self.get) for path in STATIC_FILES]
-
-    def get(self, request: Request) -> Response:
-        """The file of this path."""
+    def get_file(request: Request) -> Response:
         name, content_type = STATIC_FILES[request.path]
-        return self._responses.fetch(
-            ("static", name, *self._files.version(name)),
-            lambda: Response.hashed(self._files.read(name), content_type, GZIP_LEVEL),
+        return memory.fetch(
+            ("static", name, *files.version(name)),
+            lambda: Response.hashed(files.read(name), content_type, GZIP_LEVEL),
         )
 
-
-class HealthController:
-    """Answers with the running version: `GET /api/health`."""
-
-    def get(self, request: Request) -> Response:
-        """Alive, and the build."""
-        return Response.revalidated_json(request, {"ok": True, "build": build_id()})
+    return [Route("GET", re.escape(path), get_file) for path in STATIC_FILES]
 
 
-class TripsController:
-    """Answers with every trip and the measures the pages show: `GET /api/sessions`."""
+def get_health(request: Request) -> Response:
+    """`GET /api/health`: alive, and the build."""
+    return Response.revalidated_json(request, {"ok": True, "build": build_id()})
 
-    def __init__(self, list_trips: ListTrips, defs_version: str | None) -> None:
-        self._list_trips = list_trips
+
+class TripRoutes:
+    """The requests about the recorded trips."""
+
+    def __init__(self, trips: TripRepository, answers: TripAnswers, defs_version: str | None) -> None:
+        self._trips = trips
+        self._answers = answers
         self._defs_version = defs_version
 
-    def get(self, request: Request) -> Response:
-        """Trips, version of the definitions, measures."""
+    def routes(self) -> list[Route]:
+        """The route of each request."""
+        return [
+            Route("GET", "/api/sessions", self.get_list),
+            Route("GET", "/api/overall", self.get_all_trips),
+            Route("GET", r"/api/session/([^/]+)/(data|stats|events)", self.get_trip),
+        ]
+
+    def get_list(self, request: Request) -> Response:
+        """`GET /api/sessions`: every trip, the version of the definitions, and the measures the pages show."""
         value = {
-            "sessions": [trip.to_json() for trip in self._list_trips.execute()],
+            "sessions": [trip.to_json() for trip in self._trips.all()],
             "defs_version": self._defs_version,
             "measures": [measure.to_json() for measure in MEASURES],
         }
         return Response.revalidated_json(request, value)
 
+    def get_all_trips(self, _: Request) -> Response:
+        """`GET /api/overall`: the sum of the finished trips."""
+        return self._answers.of_all(self._trips.all().finished())
 
-class TripController:
-    """Answers about one trip: `GET /api/session/<trip>/(data|stats|events)`, `stats` with optional bounds."""
-
-    def __init__(self, list_trips: ListTrips, answers: TripAnswers, responses: VersionedResponses) -> None:
-        self._list_trips = list_trips
-        self._answers = answers
-        self._responses = responses
-
-    def get(self, request: Request) -> Response:
-        """The whole trip, or its statistics between `from` and `to` (seconds since its start)."""
+    def get_trip(self, request: Request) -> Response:
+        """`GET /api/session/<trip>/(data|stats|events)`: the whole trip, or its statistics between `from` and `to`
+        (seconds since its start)."""
         session_id, kind = request.params
-        trip = self._find(session_id)
-        if kind == STATS and ("from" in request.query or "to" in request.query):
-            window = trip.window(self._seconds(request, "from"), self._seconds(request, "to"))
-            return self._responses.fetch([trip], (kind, window), lambda: self._answers.of_window(trip, *window))
-        return self._responses.fetch([trip], (kind,), lambda: self._answers.of_trip(trip, kind))
-
-    def _find(self, session_id: str) -> TripDescription:
-        trip = self._list_trips.execute().find(session_id)
+        trip = self._trips.all().find(session_id)
         if trip is None:
             raise HttpError(HTTPStatus.NOT_FOUND, "unknown session")
-        return trip
-
-    @staticmethod
-    def _seconds(request: Request, name: str) -> float | None:
-        """A bound of the query string, None if missing or invalid."""
-        try:
-            value = float(request.arg(name, ""))
-        except ValueError:
-            return None
-        return value if math.isfinite(value) else None
+        if kind == STATS and ("from" in request.query or "to" in request.query):
+            return self._answers.of_window(trip, *trip.window(_seconds(request, "from"), _seconds(request, "to")))
+        return self._answers.of_trip(trip, kind)
 
 
-class AllTripsController:
-    """Answers with the sum of the finished trips: `GET /api/overall`."""
-
-    def __init__(self, list_trips: ListTrips, answers: TripAnswers, responses: VersionedResponses) -> None:
-        self._list_trips = list_trips
-        self._answers = answers
-        self._responses = responses
-
-    def get(self, _: Request) -> Response:
-        """The All trips page."""
-        trips = self._list_trips.execute().finished()
-        return self._responses.fetch(trips, ("overall",), lambda: self._answers.of_all(trips))
+def _seconds(request: Request, name: str) -> float | None:
+    """A bound of the query string, None if missing or invalid."""
+    try:
+        value = float(request.arg(name, ""))
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None

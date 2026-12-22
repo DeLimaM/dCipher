@@ -27,8 +27,8 @@ from simrun import (
 )
 
 from dcipher.domain.boardtables.live_reference import LiveReference
-from dcipher.domain.boardtables.live_table import DASHBOARD_FLOW, DashboardTable
-from dcipher.infrastructure.definitions import DefinitionsFile
+from dcipher.domain.boardtables.live_table import DASHBOARD_FLOW, dashboard_outputs, dashboard_table
+from dcipher.infrastructure.definitions import read_definitions
 
 READ = struct.Struct("<Q")
 RECORD_SIZE = 1024
@@ -47,7 +47,7 @@ def module(name: str, path: Path) -> ModuleType:
 
 def dashboard_trip(defs, seed: int, count: int) -> list[BusFrame]:
     """Frames of the dashboard's signals (tests/domain/test_livetable.py), from BOOT_MS of the board's uptime."""
-    needed = {s["name"] for s in DashboardTable(defs).table().to_json()["signals"]}
+    needed = {s["name"] for s in dashboard_table(defs).to_json()["signals"]}
     raw = module("livetable_tests", ROOT / "tests" / "domain" / "test_livetable.py").random_frames(
         defs, needed, seed=seed, count=count
     )
@@ -72,7 +72,7 @@ def head_unit_reads(path: Path) -> list[tuple[int, int, dict[str, str], dict[str
 
 def nas_values(defs, frames: list[BusFrame]) -> list[tuple[int, dict[str, str]]]:
     """What the NAS's decoder shows after each frame (a packet to the key may end within a millisecond)."""
-    ref = LiveReference(defs, DashboardTable(defs).outputs(), DASHBOARD_FLOW)
+    ref = LiveReference(defs, dashboard_outputs(defs), DASHBOARD_FLOW)
     states: list[tuple[int, dict[str, str]]] = []
     for f in frames:
         ref.frame(f.t_ms / 1000, f.can_id, f.data)
@@ -81,7 +81,7 @@ def nas_values(defs, frames: list[BusFrame]) -> list[tuple[int, dict[str, str]]]
 
 
 def test_the_head_unit_reads_the_nas_values_and_holds_off_upload_and_sleep(sim_trip, tmp_path):
-    defs = DefinitionsFile(ROOT / "definitions.yaml").read()
+    defs = read_definitions(ROOT / "definitions.yaml")
     frames = dashboard_trip(defs, seed=5, count=3000)
     off_ms = frames[-1].t_ms + 400_000  # on longer than the 5 min of silence after which the board would sleep
     reads_file = tmp_path / "reads.bin"
@@ -117,7 +117,7 @@ def test_the_head_unit_reads_the_nas_values_and_holds_off_upload_and_sleep(sim_t
     assert "link_cpu0" not in reads[0][3] and int(reads[0][3]["link_uptime_min"]) == 0
     board = reads[-1][3]
     assert (board["link_cpu0"], board["link_cpu1"]) == ("40", "60") and int(board["link_ram_kb"]) > 0
-    table = DashboardTable(defs).table()
+    table = dashboard_table(defs)
     assert c["version"].startswith(board["link_firmware"]) and board["link_table"] == table.version.replace("-", "")
     assert int(board["link_uptime_min"]) == times[-1] // 60_000 and int(board["link_age_ms"]) <= RECORD_LAG_MS
 

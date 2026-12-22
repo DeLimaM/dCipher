@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from ..domain.signals.decoder import Decoder, Event
+from ..domain.signals.decoder import Event, supported_pids
 from ..domain.signals.definitions import OBD_CURRENT_DATA, UDS_READ_DID, Definitions, Signal
 from ..domain.signals.identification import UDS_ID_RANGE, Identification
 
@@ -112,7 +112,7 @@ class Poller:
                     self._event("no_answer", "01 00 (supported PIDs): all signals will be polled")
                     return None
                 break
-            pids = Decoder.supported_pids(base, resp[2:6])
+            pids = supported_pids(base, resp[2:6])
             supported.update(pids)
             if base + 0x20 not in pids:
                 break

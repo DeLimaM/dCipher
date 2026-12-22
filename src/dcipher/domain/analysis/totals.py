@@ -7,11 +7,20 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from ..trips import TripDescription
-from .driving import HEAT_MEASURES, HISTOGRAMS, Cells, EngineMap, HeatMap, SpeedProfile
+from .driving import (
+    HEAT_MEASURES,
+    HISTOGRAMS,
+    Cells,
+    HeatMap,
+    fine_cells,
+    heat_map_of_cells,
+    heat_measure,
+    speed_profile_of_bins,
+)
 from .measure_catalog import MEASURE_BY_ID, MEASURES
 from .measures import Measure
 from .span import MIN_DISTANCE_FOR_L100_KM, MeasureRow, Span, TripIndicators
-from .statistics import Extreme, HeldValues, ValueBins
+from .statistics import Extreme, HeldValues, ValueBins, bin_step
 
 
 @dataclass(frozen=True)
@@ -46,7 +55,7 @@ class MeasureMoments:
             min_ts=ts[vs.index(low)],
             max=measure.scaled(source, high),
             max_ts=ts[vs.index(high)],
-            bins=ValueBins.of(scaled, ValueBins.step_of(measure)),
+            bins=ValueBins.of(scaled, bin_step(measure)),
         )
 
 
@@ -59,7 +68,7 @@ class MeasureTotal:
         self.covered_s = 0.0
         self.low = Extreme(math.inf, "", 0.0)
         self.high = Extreme(-math.inf, "", 0.0)
-        self.bins = ValueBins(ValueBins.step_of(measure))
+        self.bins = ValueBins(bin_step(measure))
         self._sum = self._squares = 0.0
         self._sources: list[str] = []
 
@@ -106,15 +115,13 @@ class TripTotals:
     @classmethod
     def of(cls, span: Span) -> TripTotals:
         """The summary of a whole trip."""
-        engine_map = EngineMap.of(span.series)
-        cells = {}
-        if engine_map is not None:
-            cells = engine_map.fine_cells(span.band_columns["rpm"], span.map_column(engine_map))
+        measure = heat_measure(span.series)
+        cells = {} if measure is None else fine_cells(measure, span.band_columns["rpm"], span.map_column(measure))
         return cls(
             kpis=span.indicators(),
             bands=span.band_counts(),
             coolant_start=span.series.first(MEASURE_BY_ID["coolant"]),
-            heat_y=engine_map.measure.id if engine_map else None,
+            heat_y=measure.id if measure else None,
             heat=cells,
             measures={row.measure.id: MeasureMoments.of(span, row) for row in span.table({})},
         )
@@ -189,7 +196,7 @@ class AllTrips:
         """The engine map and its number of trips. A single quantity on the vertical axis: the one with the most trips,
         torque first on a tie."""
         ident = max(HEAT_MEASURES, key=lambda m: (self._heat_trips[m], -HEAT_MEASURES.index(m)))
-        heat = EngineMap(ident).of_cells(self._heat[ident])
+        heat = heat_map_of_cells(MEASURE_BY_ID[ident], self._heat[ident])
         return None if heat is None else (heat, self._heat_trips[ident])
 
     def measures(self) -> list[MeasureTotal]:
@@ -198,4 +205,4 @@ class AllTrips:
 
     def speed_profile(self) -> list[float]:
         """The continuous speed histogram."""
-        return SpeedProfile.of_bins(self._measures["speed"].bins) if "speed" in self._measures else []
+        return speed_profile_of_bins(self._measures["speed"].bins) if "speed" in self._measures else []

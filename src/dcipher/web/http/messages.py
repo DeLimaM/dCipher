@@ -105,6 +105,11 @@ GZIP_LEVEL_ON_THE_FLY = 1  # recomputed on each request
 REVALIDATED = {"Cache-Control": "no-cache", "Vary": "Accept-Encoding"}
 
 
+def content_tag(body: bytes) -> str:
+    """The entity tag of this content."""
+    return hashlib.blake2b(body, digest_size=12).hexdigest()
+
+
 @dataclass
 class Response:
     """A response. `gz`: compressed body sent instead when the client accepts gzip; alone, `body` is read from it for
@@ -131,8 +136,7 @@ class Response:
     def hashed(cls, body: bytes, content_type: str, level: int | None) -> Self:
         """A response revalidated by its hash: compressed at `level` if worth it (None: never)."""
         gz = gzip.compress(body, level, mtime=0) if level is not None and len(body) >= GZIP_MIN_BYTES else None
-        etag = hashlib.blake2b(body, digest_size=12).hexdigest()
-        return cls(body, content_type=content_type, etag=etag, gz=gz)
+        return cls(body, content_type=content_type, etag=content_tag(body), gz=gz)
 
     @classmethod
     def revalidated_json(cls, request: Request, value: Any) -> Self:
@@ -207,7 +211,7 @@ class Access:
                 return scopes
         return frozenset()
 
-    @staticmethod
-    def parse_networks(specs: Iterable[str]) -> tuple[Network, ...]:
-        """The networks of `--allow-from` values (`100.64.0.0/10`, `127.0.0.1`)."""
-        return tuple(ipaddress.ip_network(spec, strict=False) for spec in specs)
+
+def parse_networks(specs: Iterable[str]) -> tuple[Network, ...]:
+    """The networks of `--allow-from` values (`100.64.0.0/10`, `127.0.0.1`)."""
+    return tuple(ipaddress.ip_network(spec, strict=False) for spec in specs)

@@ -39,6 +39,9 @@ _.warn
 _.crit
 _.length_s
 _.counter_counts
+_.idle_s
+_.cut_s
+_.longest_idle_s
 _.trip_km_delta
 _.trip_fuel_delta
 _.clutch_presses

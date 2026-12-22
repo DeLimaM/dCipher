@@ -34,9 +34,8 @@ from dcipher.application.reception import RETRY_SECONDS
 from dcipher.cli import main
 from dcipher.infrastructure.captures.assembly import LiveSession, TripRebuilder
 from dcipher.infrastructure.captures.capture_store import SETTLE_SECONDS
-from dcipher.infrastructure.definitions import DefinitionsFile
-from dcipher.infrastructure.files import AtomicFile
-from dcipher.infrastructure.tripformat import TripParser
+from dcipher.infrastructure.definitions import read_definitions
+from dcipher.infrastructure.tripformat import parse_trip
 
 BATCH = 64  # sectors the board sends at a time
 NOW = float(int(time.time()) - 86400)  # yesterday: a time ahead of the NAS is refused
@@ -66,7 +65,7 @@ class Nas:
     def __init__(self, root):
         self.root = root
         self.sessions = root / "sessions"
-        self.defs = DefinitionsFile(REELLES).read()
+        self.defs = read_definitions(REELLES)
         self._stack = contextlib.ExitStack()
         self.start()
 
@@ -202,7 +201,7 @@ def test_disk_full_while_storing_keeps_the_sectors_on_the_board(nas, monkeypatch
     board.record(capture(drive(anchored_at=NOW)))
     held = len(board.pending)
     with monkeypatch.context() as broken:
-        broken.setattr(AtomicFile, "write", _full_disk)
+        broken.setattr("dcipher.infrastructure.archive.write_atomically", _full_disk)
         assert not board.send_one()
     assert len(board.pending) == held and nas.trips() == []
     board.send()
@@ -232,7 +231,7 @@ def test_disk_full_while_cutting_the_trip_comes_back_whole(nas, monkeypatch, res
 
 def test_chunk_waiting_while_the_cutting_is_taken_up_again_counted_once(tmp_path, monkeypatch):
     """The archive already holds it when the recovery reads its files: cut then, skipped when its turn comes."""
-    store = TripStore(tmp_path / "data", DefinitionsFile(REELLES).read())
+    store = TripStore(tmp_path / "data", read_definitions(REELLES))
     raw, _ = sectors(capture(drive(minutes=25, anchored_at=NOW)), 1)
     card, half, at = f"{CARD_ID:08x}", BATCH * SECTOR_SIZE, time.time()
     with monkeypatch.context() as broken:
@@ -244,8 +243,8 @@ def test_chunk_waiting_while_the_cutting_is_taken_up_again_counted_once(tmp_path
     store.cut(card, waiting.written, now=at + RETRY_SECONDS)
     store.settle(at + RETRY_SECONDS + SETTLE_SECONDS)
     (published,) = store.sessions.glob("*.bin")
-    sent = TripParser.parse(capture(drive(minutes=25, anchored_at=NOW))).frames
-    assert [f.can_id for f in TripParser.parse(published.read_bytes()).frames] == [f.can_id for f in sent]
+    sent = parse_trip(capture(drive(minutes=25, anchored_at=NOW))).frames
+    assert [f.can_id for f in parse_trip(published.read_bytes()).frames] == [f.can_id for f in sent]
 
 
 def test_disk_full_at_the_end_of_a_trip_published_once_there_is_room(nas, monkeypatch):
@@ -274,10 +273,10 @@ def test_new_definitions_mark_then_recompute_an_old_trip(nas):
     (trip,) = nas.trips()
     newer = nas.root / "definitions.yaml"
     newer.write_text(
-        REELLES.read_text(encoding="utf-8").replace(DefinitionsFile(REELLES).read().version, "2099-01-01.1"),
+        REELLES.read_text(encoding="utf-8").replace(read_definitions(REELLES).version, "2099-01-01.1"),
         encoding="utf-8",
     )
-    nas.defs = DefinitionsFile(newer).read()
+    nas.defs = read_definitions(newer)
     nas.restart()
     assert nas.trips()[0]["stale_defs"]
     assert main(["redecode", str(nas.sessions / f"{trip['id']}.log"), "--defs", str(newer)]) == 0

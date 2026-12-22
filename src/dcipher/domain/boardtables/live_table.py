@@ -188,34 +188,32 @@ KEYS: dict[str, str] = {
 }
 
 
-class DashboardTable:
-    """The board's decoding table for the dashboard (`LiveTable`), drawn from the definitions."""
+def dashboard_table(defs: Definitions) -> LiveTable:
+    """The board's decoding table for the dashboard, drawn from the definitions."""
+    return LiveTable.of(defs, dashboard_outputs(defs), DASHBOARD_FLOW)
 
-    def __init__(self, defs: Definitions) -> None:
-        self._defs = defs
-        # Signals that would never have a value on the board: those not polled, and what is computed from them.
-        dead = {signal.name for signal in defs.signals if not signal.poll}
-        names = {derived.name for derived in defs.derived} | dead
-        dependencies = SignalDependencies(defs, DASHBOARD_FLOW)
-        self._dead = {name for name in names if dependencies.of([name]) & dead}
 
-    def outputs(self) -> list[Output]:
-        """The board's outputs, in the order of the dashboard's keys, without those no source can give (the board
-        refuses an output without a source)."""
-        outputs = (self._output(key, MEASURE_BY_ID[ident]) for key, ident in KEYS.items())
-        return [output for output in outputs if output.sources]
+def dashboard_outputs(defs: Definitions) -> list[Output]:
+    """The board's outputs, in the order of the dashboard's keys, without those no source can give (the board refuses an
+    output without a source)."""
+    dead = _dead_signals(defs)
+    outputs = (_output(key, MEASURE_BY_ID[ident], dead) for key, ident in KEYS.items())
+    return [output for output in outputs if output.sources]
 
-    def table(self) -> LiveTable:
-        """The table served to the board."""
-        return LiveTable.of(self._defs, self.outputs(), DASHBOARD_FLOW)
 
-    def _output(self, key: str, measure: Measure) -> Output:
-        """A catalogue measure as a dashboard value under `key`, without its dead sources."""
-        sources = tuple(
-            Source(source.signal, source.factor, source.offset, valid=source.valid or (), skip=source.skip)
-            for source in measure.sources
-        )
-        return Output(key, measure.digits, self._alive(sources), measure.cap)
+def _dead_signals(defs: Definitions) -> set[str]:
+    """Signals that would never have a value on the board: those not polled, and what is computed from them."""
+    silent = {signal.name for signal in defs.signals if not signal.poll}
+    names = {derived.name for derived in defs.derived} | silent
+    dependencies = SignalDependencies(defs, DASHBOARD_FLOW)
+    return {name for name in names if dependencies.of([name]) & silent}
 
-    def _alive(self, sources: tuple[Source, ...]) -> tuple[Source, ...]:
-        return tuple(source for source in sources if source.signal not in self._dead)
+
+def _output(key: str, measure: Measure, dead: set[str]) -> Output:
+    """A catalogue measure as a dashboard value under `key`, without its dead sources."""
+    sources = tuple(
+        Source(source.signal, source.factor, source.offset, valid=source.valid or (), skip=source.skip)
+        for source in measure.sources
+        if source.signal not in dead
+    )
+    return Output(key, measure.digits, sources, measure.cap)

@@ -5,7 +5,7 @@ from collections import deque
 from collections.abc import Iterable
 from itertools import pairwise
 
-from .series import Samples, TripSeries
+from .series import Samples, empty_curve
 
 ML_PER_COUNT = 0.080  # 66A FuelConsumption: 80 mm³ per count in Renault's CAN list
 COUNTER_MODULO = 256
@@ -55,11 +55,11 @@ class CounterRate:
             self._last_emit = ts
         return out
 
-    @staticmethod
-    def total(values: list[float]) -> float:
-        """Total count over the readings, wraps included, jumps too large left out."""
-        steps = ((b - a) % COUNTER_MODULO for a, b in pairwise(values))
-        return sum(step for step in steps if step <= COUNTER_MAX_STEP)
+
+def counter_total(values: list[float]) -> float:
+    """Total count over the readings, wraps included, jumps too large left out."""
+    steps = ((b - a) % COUNTER_MODULO for a, b in pairwise(values))
+    return sum(step for step in steps if step <= COUNTER_MAX_STEP)
 
 
 RATE_SIGNAL = "fuel_rate_cps"
@@ -89,18 +89,6 @@ class CounterFlow:
         self._speeds: deque[tuple[float, float]] = deque()
         self._rpms: deque[tuple[float, float]] = deque()
 
-    @classmethod
-    def over(cls, rows: Iterable[tuple[float, str, float]]) -> Samples:
-        """The computed series of a trip, from its samples (time, signal, value) in time order."""
-        flow = cls()
-        out: dict[str, tuple[array[float], array[float]]] = {}
-        for ts, name, value in rows:
-            for signal, t, v in flow.feed(ts, name, value):
-                entry = out.setdefault(signal, TripSeries.empty_curve())
-                entry[0].append(t)
-                entry[1].append(v)
-        return {**out}
-
     def feed(self, ts: float, name: str, value: float) -> list[tuple[str, float, float]]:
         """Computed points (signal, time, value) completed by one sample of any signal."""
         if name in ("speed_can", "rpm_can"):
@@ -115,15 +103,27 @@ class CounterFlow:
         for t, cps in self._rate.feed(ts, value):
             out.append((RATE_SIGNAL, t, cps))
             start, end = t - CounterRate.WINDOW / 2, t + CounterRate.WINDOW / 2
-            speed = self._mean(self._speeds, start, end)
+            speed = _mean(self._speeds, start, end)
             if speed is not None and speed >= self.MIN_KMH:
                 out.append((L100_SIGNAL, t, cps * LH_PER_CPS * 100 / speed))
-            rpm = self._mean(self._rpms, start, end)
+            rpm = _mean(self._rpms, start, end)
             if rpm is not None and rpm >= self.MIN_RPM:
                 out.append((QTY_SIGNAL, t, cps * MG_PER_STROKE / rpm))
         return out
 
-    @staticmethod
-    def _mean(kept: deque[tuple[float, float]], start: float, end: float) -> float | None:
-        values = [v for t, v in kept if start <= t <= end]
-        return sum(values) / len(values) if values else None
+
+def counter_series(rows: Iterable[tuple[float, str, float]]) -> Samples:
+    """The computed series of a trip, from its samples (time, signal, value) in time order."""
+    flow = CounterFlow()
+    out: dict[str, tuple[array[float], array[float]]] = {}
+    for ts, name, value in rows:
+        for signal, t, v in flow.feed(ts, name, value):
+            entry = out.setdefault(signal, empty_curve())
+            entry[0].append(t)
+            entry[1].append(v)
+    return {**out}
+
+
+def _mean(kept: deque[tuple[float, float]], start: float, end: float) -> float | None:
+    values = [v for t, v in kept if start <= t <= end]
+    return sum(values) / len(values) if values else None

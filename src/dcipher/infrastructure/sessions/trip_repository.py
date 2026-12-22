@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from ...application.answers import UnreadableTripError
-from ...domain.analysis.series import TripSeries
+from ...domain.analysis.series import TripSeries, broadcast_among
 from ...domain.trips import RecordedSignal, TripDescription, TripDiagnostics, TripList
 from ..tripcache import SeriesStore
 from .describing import TripDescriber
@@ -113,7 +113,7 @@ class SqliteTripRepository:
 
     def _read_series(self, trip: TripDescription) -> TripSeries:
         with self._open(trip.file) as db:
-            on_change = TripSeries.on_change_among(db.signals())
+            on_change = broadcast_among(db.signals())
             samples = self._store.find(trip)
             return TripSeries(db.samples() if samples is None else samples, on_change)
 

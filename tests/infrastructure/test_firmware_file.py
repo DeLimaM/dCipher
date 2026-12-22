@@ -11,7 +11,7 @@ from dcipher.infrastructure.board.firmware import (
     MAX_IMAGE_BYTES,
     FirmwareError,
     FirmwareFile,
-    FirmwareParser,
+    parse_firmware,
 )
 
 
@@ -26,7 +26,7 @@ def image(version=b"auto-27-wican", size=4096, magic=0xE9, desc=APP_DESC_MAGIC):
 
 def test_version_et_manifeste():
     donnees = image()
-    lu = FirmwareParser.parse(donnees)
+    lu = parse_firmware(donnees)
     sha = hashlib.sha256(donnees).hexdigest()
     assert lu.version == "auto-27-wican" and lu.sha256 == sha and lu.etag == sha[:24]
     assert lu.manifest == f"dcipher-firmware 1\nversion auto-27-wican\nsize 4096\nsha256 {sha}\nend\n"
@@ -46,7 +46,7 @@ def test_version_et_manifeste():
 )
 def test_image_refusee(donnees, message):
     with pytest.raises(FirmwareError, match=message):
-        FirmwareParser.parse(donnees)
+        parse_firmware(donnees)
 
 
 def test_fichier_relu_quand_il_change(tmp_path, capsys):

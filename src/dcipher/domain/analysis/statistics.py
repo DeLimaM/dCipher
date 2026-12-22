@@ -175,11 +175,6 @@ class ValueBins:
             bins._count(math.floor(value / step + 1e-9), duration)
         return bins
 
-    @staticmethod
-    def step_of(measure: Measure) -> float:
-        """Width of the cells a measure is counted in: PERCENTILE_STEP, otherwise its last displayed digit."""
-        return PERCENTILE_STEP.get(measure.id, 10.0**-measure.digits)
-
     def add(self, other: ValueBins) -> None:
         """Adds the cells of another trip."""
         for key, seconds in other.cells.items():
@@ -204,6 +199,11 @@ class ValueBins:
 
     def _count(self, key: int, seconds: float) -> None:
         self.cells[key] = self.cells.get(key, 0.0) + seconds
+
+
+def bin_step(measure: Measure) -> float:
+    """Width of the cells a measure is counted in: PERCENTILE_STEP, otherwise its last displayed digit."""
+    return PERCENTILE_STEP.get(measure.id, 10.0**-measure.digits)
 
 
 @dataclass(frozen=True)

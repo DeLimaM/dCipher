@@ -8,8 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
-from ..domain.dating import Arrival, ClockCalibration, TripDater, TripTime
-from ..domain.recording import ClockReading, Trip
+from ..domain.dating import Arrival, ClockCalibration, TripTime
+from ..domain.recording import ClockReading
 
 
 class ArchiveFormatError(ValueError):
@@ -186,58 +186,25 @@ class CutArchive:
         print(f"ingest: cutting of {card} taken up again from the archive", flush=True)
 
 
-class DateCapture:
-    """Dates a capture with the last calibration of the vehicle's minute counter."""
-
-    def __init__(self, clock: ClockRepository) -> None:
-        self._clock = clock
-
-    def execute(self, capture: Trip, arrival: Arrival) -> TripTime:
-        """Start of `capture`."""
-        return TripDater(self._clock.read()).date(capture, arrival)
-
-
-class NameTrip:
-    """Names a trip after its start time (UTC)."""
-
-    def __init__(self, trips: PublishedTrips, open_trips: Callable[[], set[str]]) -> None:
-        self._trips = trips
-        self._open_trips = open_trips
-
-    def execute(self, start: float) -> str:
-        """A free identifier. One more second if it is taken: two trips never overwrite each other."""
-        while True:
-            session_id = datetime.fromtimestamp(start, UTC).strftime("%Y%m%dT%H%M%SZ")
-            if not self._trips.holds(session_id) and session_id not in self._open_trips():
-                return session_id
-            start += 1.0
+def free_name(start: float, trips: PublishedTrips, open_trips: set[str]) -> str:
+    """The identifier of a trip, its start time (UTC): one more second if it is taken, two trips never overwrite each
+    other."""
+    while True:
+        session_id = datetime.fromtimestamp(start, UTC).strftime("%Y%m%dT%H%M%SZ")
+        if not trips.holds(session_id) and session_id not in open_trips:
+            return session_id
+        start += 1.0
 
 
-class PublishTrip:
-    """Publishes a trip, then measures the vehicle's minute counter again if the trip is well dated."""
+def publish_trip(
+    trips: PublishedTrips, clock: ClockRepository, session_id: str, built: Path, truncated: bool, when: TripTime
+) -> None:
+    """Publishes the trip rebuilt in the file `built`; `truncated`: its last record was cut.
 
-    def __init__(self, trips: PublishedTrips, clock: ClockRepository) -> None:
-        self._trips = trips
-        self._clock = clock
-
-    def execute(self, session_id: str, built: Path, truncated: bool, when: TripTime) -> None:
-        """Publishes the trip rebuilt in the file `built`; `truncated`: its last record was cut."""
-        reading = self._trips.publish(session_id, built, truncated, when)
-        calibration = self._clock.read()
-        updated = calibration.updated(reading, when)
-        if updated is not calibration:
-            self._clock.save(updated)
-
-
-class ReceiveArchive:
-    """Keeps a chunk, and has it cut into trips afterwards: the board does not wait for the cutting."""
-
-    def __init__(self, archive: ArchiveRepository, cutting: CuttingQueue) -> None:
-        self._archive = archive
-        self._cutting = cutting
-
-    def execute(self, card: str, first: int, body: bytes, arrival: Arrival) -> ArchiveResult:
-        """What to acknowledge to the board."""
-        result = self._archive.receive(card, first, body)
-        self._cutting.cut(card, result.written, arrival)
-        return result
+    A well-dated trip then measures the vehicle's minute counter again.
+    """
+    reading = trips.publish(session_id, built, truncated, when)
+    calibration = clock.read()
+    updated = calibration.updated(reading, when)
+    if updated is not calibration:
+        clock.save(updated)

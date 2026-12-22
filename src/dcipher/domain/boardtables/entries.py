@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from ..signals.definitions import UDS_READ_DID, Broadcast, Definitions, Signal
-from .rpn import LiveTableError, RpnFormula, TableNumber
+from .rpn import LiveTableError, RpnFormula, number_text
 
 FLOW_RING = 64  # LIVE_FLOW_RING: counter steps and speed samples a flow keeps
 
@@ -73,9 +73,9 @@ class Source:
 
     def to_text(self, positions: Mapping[str, int]) -> str:
         """The source in the text form of the table."""
-        words = [str(positions[self.signal]), TableNumber.text(self.factor), TableNumber.text(self.offset)]
-        words += [str(len(self.valid)), *map(TableNumber.text, self.valid)]
-        words += [str(len(self.skip)), *map(TableNumber.text, self.skip)]
+        words = [str(positions[self.signal]), number_text(self.factor), number_text(self.offset)]
+        words += [str(len(self.valid)), *map(number_text, self.valid)]
+        words += [str(len(self.skip)), *map(number_text, self.skip)]
         return " ".join(words)
 
 
@@ -112,7 +112,7 @@ class Output:
 
     def to_text(self, positions: Mapping[str, int]) -> str:
         """The output in the text form of the table."""
-        cap = "-" if self.cap is None else TableNumber.text(self.cap)
+        cap = "-" if self.cap is None else number_text(self.cap)
         sources = [source.to_text(positions) for source in self.sources]
         return " ".join(["out", self.key, str(self.digits), cap, str(len(self.sources)), *sources])
 
@@ -220,8 +220,8 @@ class RateEntry:
 
     def to_text(self) -> str:
         """The entry in the text form of the table."""
-        durations = " ".join(map(TableNumber.text, self._durations().values()))
-        steps = f"{TableNumber.text(self.flow.modulo)} {TableNumber.text(self.flow.max_step)}"
+        durations = " ".join(map(number_text, self._durations().values()))
+        steps = f"{number_text(self.flow.modulo)} {number_text(self.flow.max_step)}"
         return f"rate {self.name} {self.counter} {steps} {durations}"
 
 
@@ -247,7 +247,7 @@ class PerDistanceEntry:
 
     def to_text(self) -> str:
         """The entry in the text form of the table."""
-        numbers = " ".join(map(TableNumber.text, self._numbers().values()))
+        numbers = " ".join(map(number_text, self._numbers().values()))
         return f"per {self.name} {self.rate} {self.speed} {numbers}"
 
 

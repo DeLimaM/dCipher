@@ -18,9 +18,17 @@ from dashdata import SessionStore, described, kpis, make_server, measures, phase
 
 from dcipher import cli
 from dcipher.composition import commands
-from dcipher.composition.dashboard_app import STATIC_DIR, DashboardApp
+from dcipher.composition.dashboard_app import STATIC_DIR
 from dcipher.domain.analysis import driving
-from dcipher.domain.analysis.driving import Bands, EngineMap, GGCloud, SpeedProfile
+from dcipher.domain.analysis.driving import (
+    GGCloud,
+    band_seconds,
+    fine_cells,
+    heat_map,
+    heat_map_of_cells,
+    speed_profile,
+    speed_profile_of_bins,
+)
 from dcipher.domain.analysis.fuel import (
     L100_SIGNAL,
     LH_PER_CPS,
@@ -29,24 +37,26 @@ from dcipher.domain.analysis.fuel import (
     RATE_SIGNAL,
     CounterFlow,
     CounterRate,
+    counter_series,
+    counter_total,
 )
 from dcipher.domain.analysis.measure_catalog import MEASURE_BY_ID
 from dcipher.domain.analysis.measures import MeasureSource
-from dcipher.domain.analysis.series import TripSeries
+from dcipher.domain.analysis.series import TripSeries, broadcast_among, hold
 from dcipher.domain.analysis.span import Span
 from dcipher.domain.analysis.statistics import HOLD_CAP_SECONDS, HeldValues, ValueBins
 from dcipher.domain.analysis.totals import TripTotals
 from dcipher.domain.signals.decoder import Event, Sample
 from dcipher.domain.trips import RecordedSignal
-from dcipher.infrastructure.definitions import DefinitionsFile
+from dcipher.infrastructure.definitions import read_definitions
 from dcipher.infrastructure.sessions import describing, trip_repository
 from dcipher.infrastructure.sessions.recording import SessionDb
 from dcipher.infrastructure.sessions.trip_database import TripDatabase
 from dcipher.infrastructure.sessions.trip_repository import SqliteTripRepository
-from dcipher.web.dashboard.presenters import BandsPresenter, HeatMapPresenter, TripDataPresenter
+from dcipher.web.dashboard.presenters import present_bands, present_curve, present_heat_map
 from dcipher.web.dashboard.routes import FONTS, SCRIPTS, STATIC_FILES
 from dcipher.web.http.cache import ResponseCache
-from dcipher.web.http.messages import Access, Response
+from dcipher.web.http.messages import Response, parse_networks
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
 T0 = 1_000_000.0
@@ -85,7 +95,7 @@ TRAJET = [
 
 @pytest.fixture
 def defs():
-    return DefinitionsFile(REELLES).read()
+    return read_definitions(REELLES)
 
 
 @pytest.fixture
@@ -182,9 +192,9 @@ def test_stats_sans_donnee(ts, vs, debut, fin):
 
 
 def test_reechantillonnage_garde_la_derniere_valeur_avec_plafond():
-    assert TripSeries.hold([1.0, 3.0], [10.0, 30.0], 0.0, 5) == [None, 10.0, 10.0, 30.0, 30.0]
-    assert TripSeries.hold([0.0], [1.0], 0.0, 3, step=20.0) == [1.0, 1.0, None]
-    assert TripSeries.hold([0.0], [1.0], 0.0, 3, step=20.0, cap=math.inf) == [1.0, 1.0, 1.0]
+    assert hold([1.0, 3.0], [10.0, 30.0], 0.0, 5) == [None, 10.0, 10.0, 30.0, 30.0]
+    assert hold([0.0], [1.0], 0.0, 3, step=20.0) == [1.0, 1.0, None]
+    assert hold([0.0], [1.0], 0.0, 3, step=20.0, cap=math.inf) == [1.0, 1.0, 1.0]
 
 
 def test_taux_du_compteur():
@@ -313,44 +323,40 @@ def test_quantite_injectee_du_calculateur_d_abord_puis_du_compteur():
 
 def test_series_calculees_d_un_trajet():
     rows = [(i * 0.1, "speed_can", 50.0) for i in range(31)] + [(i * 0.1, "fuel_counter", float(i)) for i in range(31)]
-    series = CounterFlow.over(sorted(rows))
+    series = counter_series(sorted(rows))
     assert set(series) == {RATE_SIGNAL, L100_SIGNAL}
     assert series[L100_SIGNAL][1][-1] == pytest.approx(2.88 * 100 / 50)
-    assert CounterFlow.over([(0.0, "rpm_can", 800.0)]) == {}
+    assert counter_series([(0.0, "rpm_can", 800.0)]) == {}
 
 
 def test_total_du_compteur_gere_le_modulo_et_la_remise_a_zero():
-    assert CounterRate.total([250.0, 255.0, 3.0]) == 9.0
-    assert CounterRate.total([100.0, 0.0, 2.0]) == 2.0
+    assert counter_total([250.0, 255.0, 3.0]) == 9.0
+    assert counter_total([100.0, 0.0, 2.0]) == 2.0
 
 
 def test_bandes(monkeypatch):
     monkeypatch.setitem(driving.HISTOGRAMS, "rpm", ("Time by engine speed", (0, 800, 1200)))
-    regime = Bands("rpm")
-    resultat = BandsPresenter("rpm").present(regime.count([0.0, 500.0, 900.0, 900.0, None, 99999.0]))["bands"]
+    resultat = present_bands("rpm", band_seconds("rpm", [0.0, 500.0, 900.0, 900.0, None, 99999.0]))["bands"]
     assert [b["seconds"] for b in resultat] == [2, 2]
     assert resultat[0]["share"] == 0.5 and resultat[0]["label"] == "0–800"
-    pedale = Bands("pedal")
-    assert BandsPresenter("pedal").present(pedale.count([95.0]))["bands"][-1]["label"] == "90–100"
-    assert BandsPresenter("pedal").present(pedale.count([]))["bands"][0]["share"] == 0
+    assert present_bands("pedal", band_seconds("pedal", [95.0]))["bands"][-1]["label"] == "90–100"
+    assert present_bands("pedal", band_seconds("pedal", []))["bands"][0]["share"] == 0
 
 
 def test_carte_de_chaleur():
-    couple = EngineMap("torque")
-    carte = HeatMapPresenter().present(
-        couple.of_trip([1000.0, 1000.0, 100.0, None, 99999.0], [10.0, 10.0, 50.0, 1.0, 30.0])
-    )
+    couple = MEASURE_BY_ID["torque"]
+    carte = present_heat_map(heat_map(couple, [1000.0, 1000.0, 100.0, None, 99999.0], [10.0, 10.0, 50.0, 1.0, 30.0]))
     assert carte["max"] == 2 and carte["y_min"] == 10.0
     assert carte["cells"][0][4] == 2 and carte["cells"][-1][-1] == 1
-    assert couple.of_trip([100.0], [1.0]) is None
-    assert HeatMapPresenter().present(couple.of_trip([1000.0], [5.0]))["max"] == 1  # a single value in y
+    assert heat_map(couple, [100.0], [1.0]) is None
+    assert present_heat_map(heat_map(couple, [1000.0], [5.0]))["max"] == 1  # a single value in y
 
 
 def test_courbes_envoyees_sans_reduction():
     """A three-hour trip at 20 samples a second: every sample reaches the page, whatever the length of the trip."""
     n = 3 * 3600 * 20
     ts, vs = [i / 20 for i in range(n)], [round((i % 200 - 100) / 200, 3) for i in range(n)]
-    curve = TripDataPresenter()._curve((ts, vs), 0.0)
+    curve = present_curve((ts, vs), 0.0)
     assert [t / 1000 for t in accumulate(curve["t"])] == pytest.approx(ts)
     assert [v / 10 ** curve["p"] for v in accumulate(curve["v"])] == pytest.approx(vs)
 
@@ -595,7 +601,7 @@ def test_stats_ponderees_situent_les_extremes():
 
 def test_signaux_a_changement():
     sources = {"a": "can:5DE:H & 3", "b": "01:0C", "c": None}
-    noms = TripSeries.on_change_among(RecordedSignal(name, None, None, source) for name, source in sources.items())
+    noms = broadcast_among(RecordedSignal(name, None, None, source) for name, source in sources.items())
     assert noms == {"a"}
     assert TripSeries({}, noms).cap("a") == math.inf and TripSeries({}, noms).cap("b") == HOLD_CAP_SECONDS
 
@@ -688,16 +694,16 @@ def test_cumul_sans_trajet():
 
 
 def test_cases_fines_de_la_carte_regroupees_sans_chevauchement():
-    couple = EngineMap("torque")  # fine rows of 5 Nm
-    cases = couple.fine_cells([1000.0, 1000.0, 2100.0, 100.0, None, 99999.0], [12.0, 13.0, -7.0, 50.0, 1.0, 0.0])
+    couple = MEASURE_BY_ID["torque"]  # fine rows of 5 Nm
+    cases = fine_cells(couple, [1000.0, 1000.0, 2100.0, 100.0, None, 99999.0], [12.0, 13.0, -7.0, 50.0, 1.0, 0.0])
     assert cases == {(4, 2): 2, (8, -2): 1, (19, 0): 1}  # below 300 rpm or without a value: nothing
-    carte = HeatMapPresenter().present(couple.of_cells(cases))
+    carte = present_heat_map(heat_map_of_cells(couple, cases))
     assert (carte["y_min"], carte["y_step"], len(carte["cells"]), carte["max"]) == (-10.0, 5.0, 5, 2)
     assert carte["cells"][4][4] == 2 and carte["cells"][0][8] == 1
-    large = HeatMapPresenter().present(couple.of_cells({(0, -9): 3, (1, 40): 4}))  # 50 fine cells: grouped by 4
+    large = present_heat_map(heat_map_of_cells(couple, {(0, -9): 3, (1, 40): 4}))  # 50 fine cells: grouped by 4
     assert len(large["cells"]) == 13 and large["y_step"] == 20.0 and large["y_min"] == -45.0
     assert sum(map(sum, large["cells"])) == 7
-    assert couple.of_cells({}) is None
+    assert heat_map_of_cells(couple, {}) is None
 
 
 SUIE = [(0.0, "soot_g", 5.0), (60.0, "soot_g", 5.5)]
@@ -742,7 +748,7 @@ def test_stats_globales_oublient_l_ancienne_version_d_un_trajet(garage, defs):
     session(garage / "20261107T110000Z.redecode.sqlite", defs, [(t + 0.0, "speed_can", 90.0) for t in range(0, 121)])
     apres = magasin.overall(magasin.finished_trips())
     assert apres["totals"]["distance_km"] == pytest.approx(avant["totals"]["distance_km"] + 1.2)
-    assert len(magasin.actions.totals) == 2
+    assert len(magasin.recorded.totals) == 2
 
 
 # ------------------------------------------------------------------ fields not seen changing yet ----
@@ -1097,7 +1103,7 @@ def test_en_cours_prioritaire_sur_un_ancien_recalcul(tmp_path, defs):
 
 def test_cache_de_description_pour_session_finie(store):
     def trouver(session_id):
-        return store.actions.list_trips.execute().find(session_id)
+        return store.recorded.trips.all().find(session_id)
 
     assert trouver("20261107T100000Z") is trouver("20261107T100000Z")
 
@@ -1312,7 +1318,7 @@ def test_commande_dash(monkeypatch, tmp_path, capsys):
         def server_close(self):
             arrete.append(True)
 
-    monkeypatch.setattr(DashboardApp, "server", lambda *args, **kwargs: FauxServeur())
+    monkeypatch.setattr(commands, "dashboard_server", lambda *args, **kwargs: FauxServeur())
     assert cli.main(["dash", "--out", str(tmp_path)]) == 0
     assert "http://127.0.0.1:8765/" in capsys.readouterr().out and arrete
 
@@ -1708,7 +1714,7 @@ def test_health_reports_the_build(serveur):
 
 
 def test_client_hors_des_reseaux_permis_refuse_et_journalise(store, capsys):
-    server = make_server(store, "0.0.0.0", 0, allow_from=Access.parse_networks(["100.64.0.0/10"]))
+    server = make_server(store, "0.0.0.0", 0, allow_from=parse_networks(["100.64.0.0/10"]))
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
@@ -1813,9 +1819,9 @@ def test_forme_d_une_plage():
 
 def test_histogramme_continu_de_vitesse():
     """Seconds per 5 km/h from 0; over all trips, the 1 km/h cells regrouped; negative cells left aside."""
-    assert SpeedProfile.of_trip([0.0, 0.5, None, 4.9, 5.0, 12.0]) == [3.0, 1.0, 1.0]
-    assert SpeedProfile.of_trip([None]) == []
-    assert SpeedProfile.of_bins(ValueBins(1.0, {0: 10.0, 4: 2.0, 7: 1.5, 12: 4.0, -1: 9.0})) == [12.0, 1.5, 4.0]
+    assert speed_profile([0.0, 0.5, None, 4.9, 5.0, 12.0]) == [3.0, 1.0, 1.0]
+    assert speed_profile([None]) == []
+    assert speed_profile_of_bins(ValueBins(1.0, {0: 10.0, 4: 2.0, 7: 1.5, 12: 4.0, -1: 9.0})) == [12.0, 1.5, 4.0]
 
 
 def test_nuage_g_g():

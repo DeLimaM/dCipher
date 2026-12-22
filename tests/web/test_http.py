@@ -12,7 +12,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from dcipher.web.http.messages import Access, HttpError, Response, Route
+from dcipher.web.http.messages import Access, HttpError, Response, Route, parse_networks
 from dcipher.web.http.server import ServiceHandler
 
 TOKEN = "k" * 40
@@ -95,7 +95,7 @@ def test_portee_du_jeton(serve):
 
 def test_refus_journalise_sans_le_jeton(serve):
     lines = []
-    server = serve(Access(networks=Access.parse_networks(["10.0.0.0/8"])), lines.append)
+    server = serve(Access(networks=parse_networks(["10.0.0.0/8"])), lines.append)
     assert request(server, "GET", "/echo/a")[0].status == 403
     server = serve(log=lines.append)
     request(server, "PUT", "/upload", b"abc", {"Authorization": "Bearer secret-value"})
@@ -110,13 +110,13 @@ def test_refus_journalise_sans_le_jeton(serve):
 
 
 def test_filtre_par_adresse_source():
-    access = Access(networks=Access.parse_networks(["100.64.0.0/10", "127.0.0.1"]))
+    access = Access(networks=parse_networks(["100.64.0.0/10", "127.0.0.1"]))
     assert access.client_allowed("100.99.89.56") and access.client_allowed("127.0.0.1")
     assert access.client_allowed("::ffff:100.64.0.1")  # IPv4 seen through an IPv6 socket
     assert not access.client_allowed("192.168.1.20") and not access.client_allowed("::1")
     assert not access.client_allowed("not an address")
     assert Access().client_allowed("8.8.8.8")  # no network given: everyone
-    assert Access.parse_networks(["192.168.1.7/24"]) == (ipaddress.ip_network("192.168.1.0/24"),)
+    assert parse_networks(["192.168.1.7/24"]) == (ipaddress.ip_network("192.168.1.0/24"),)
 
 
 def test_filtre_par_nom_d_hote(serve):

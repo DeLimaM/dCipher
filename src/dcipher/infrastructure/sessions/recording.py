@@ -58,15 +58,6 @@ class RawLog:
         self._lock = threading.Lock()
         self.count = 0
 
-    @staticmethod
-    def read(path: Path) -> Iterator[RawFrame]:
-        """Frames of a raw log; unreadable lines skipped."""
-        with path.open(encoding="ascii", errors="replace") as file:
-            for line in file:
-                frame = RawFrame.of_line(line)
-                if frame is not None:
-                    yield frame
-
     def write(self, frame: RawFrame) -> None:
         """Appends one frame."""
         with self._lock:
@@ -82,6 +73,15 @@ class RawLog:
         """Closes the file."""
         with self._lock:
             self._fh.close()
+
+
+def read_raw_log(path: Path) -> Iterator[RawFrame]:
+    """Frames of a raw log; unreadable lines skipped."""
+    with path.open(encoding="ascii", errors="replace") as file:
+        for line in file:
+            frame = RawFrame.of_line(line)
+            if frame is not None:
+                yield frame
 
 
 SCHEMA = """
@@ -131,18 +131,12 @@ class SessionDb:
         self._db.execute(
             "INSERT INTO session (id, started_utc, iface, mode, defs_version, defs_sha256, raw_file, tool_version)"
             " VALUES (1, ?, ?, ?, ?, ?, ?, ?)",
-            (started_utc or self.utc_iso(), iface, mode, defs.version, defs.sha256, raw_file, tool_version),
+            (started_utc or utc_iso(), iface, mode, defs.version, defs.sha256, raw_file, tool_version),
         )
-        self._db.executemany("INSERT INTO signal VALUES (?, ?, ?, ?)", self._signal_rows(defs))
+        self._db.executemany("INSERT INTO signal VALUES (?, ?, ?, ?)", _signal_rows(defs))
         self._db.commit()
         self.samples = 0
         self.events = 0
-
-    @staticmethod
-    def utc_iso(ts: float | None = None) -> str:
-        """ISO 8601 UTC time to the millisecond, of `ts` or now."""
-        moment = datetime.now(UTC) if ts is None else datetime.fromtimestamp(ts, UTC)
-        return moment.isoformat(timespec="milliseconds")
 
     def add(self, samples: Iterable[Sample], events: Iterable[Event]) -> None:
         """Adds samples and events (committed by `commit`)."""
@@ -173,20 +167,25 @@ class SessionDb:
     def close(self, ended_utc: str | None = None) -> None:
         """Marks the end of the session and folds the WAL into the database."""
         with self._lock:
-            self._db.execute("UPDATE session SET ended_utc = ? WHERE id = 1", (ended_utc or self.utc_iso(),))
+            self._db.execute("UPDATE session SET ended_utc = ? WHERE id = 1", (ended_utc or utc_iso(),))
             self._db.commit()
             self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             self._db.close()
 
-    @staticmethod
-    def _signal_rows(defs: Definitions) -> list[tuple[str, str, str, str]]:
-        rows = [
-            (s.name, s.label, s.unit, f"{s.service:02X}:{s.ident:0{2 if s.service == 0x01 else 4}X}")
-            for s in defs.signals
-        ]
-        rows += [(d.name, d.label, d.unit, f"derived:{d.formula.text}") for d in defs.derived]
-        rows += [(b.name, b.label, b.unit, f"can:{b.can_id:03X}:{b.formula.text}") for b in defs.broadcast]
-        return rows
+
+def utc_iso(ts: float | None = None) -> str:
+    """ISO 8601 UTC time to the millisecond, of `ts` or now."""
+    moment = datetime.now(UTC) if ts is None else datetime.fromtimestamp(ts, UTC)
+    return moment.isoformat(timespec="milliseconds")
+
+
+def _signal_rows(defs: Definitions) -> list[tuple[str, str, str, str]]:
+    rows = [
+        (s.name, s.label, s.unit, f"{s.service:02X}:{s.ident:0{2 if s.service == 0x01 else 4}X}") for s in defs.signals
+    ]
+    rows += [(d.name, d.label, d.unit, f"derived:{d.formula.text}") for d in defs.derived]
+    rows += [(b.name, b.label, b.unit, f"can:{b.can_id:03X}:{b.formula.text}") for b in defs.broadcast]
+    return rows
 
 
 class FrameRecorder:

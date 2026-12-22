@@ -4,7 +4,6 @@ import queue
 import threading
 from collections.abc import Callable, Iterable
 
-from ..application.answers import PrepareAnswers
 from ..application.reception import CutArchive, WrittenPiece
 from ..domain.dating import Arrival
 
@@ -70,7 +69,9 @@ class PreparingThread:
     The NAS dashboard reads the sessions folder read-only and cannot fill this cache itself.
     """
 
-    def __init__(self, prepare: PrepareAnswers, log: Callable[[str], None], every: float = PREPARE_SECONDS) -> None:
+    def __init__(
+        self, prepare: Callable[[], object], log: Callable[[str], None], every: float = PREPARE_SECONDS
+    ) -> None:
         self._prepare = prepare
         self._every = every
         self._log = log
@@ -92,7 +93,7 @@ class PreparingThread:
     def _run(self) -> None:
         while True:
             try:
-                self._prepare.execute()
+                self._prepare()
             except Exception as exc:
                 self._log(f"ingest: cannot prepare the dashboard cache: {exc}")
             if self._stop.wait(self._every):

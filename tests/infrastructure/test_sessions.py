@@ -3,12 +3,12 @@ import sqlite3
 import pytest
 
 from dcipher.application.answers import UnreadableTripError
-from dcipher.composition.trip_actions import TripActions
+from dcipher.composition.recorded_trips import RecordedTrips
 from dcipher.domain.recording import POLL_PAUSED
 from dcipher.domain.signals.decoder import Event, Sample
-from dcipher.infrastructure.definitions import DefinitionsParser
+from dcipher.infrastructure.definitions import parse_definitions
 from dcipher.infrastructure.sessions.describing import SilenceFinder
-from dcipher.infrastructure.sessions.recording import RawFrame, RawLog, SessionDb
+from dcipher.infrastructure.sessions.recording import RawFrame, RawLog, SessionDb, read_raw_log, utc_iso
 from dcipher.infrastructure.sessions.trip_database import TripDatabase
 
 
@@ -28,7 +28,7 @@ def test_raw_roundtrip(tmp_path):
     log.close()
     assert log.count == 4
     (tmp_path / "s.log").open("a").write("\nligne invalide\n(1.0) vcan0 7E0#ABC\n(1.0) vcan0 7E0#" + "00" * 9 + "\n")
-    assert list(RawLog.read(tmp_path / "s.log")) == frames
+    assert list(read_raw_log(tmp_path / "s.log")) == frames
 
 
 def test_parse_raw_candump_variants():
@@ -61,7 +61,7 @@ def test_session_db(tmp_path, defs):
 
 
 def test_session_db_uds_source(tmp_path):
-    d = DefinitionsParser().parse(
+    d = parse_definitions(
         "version: 1\necu: {tx_id: 0x7E0, rx_id: 0x7E8}\nsignals: [{name: x, uds_did: 0x2001, bytes: 1, formula: A}]"
     )
     db = SessionDb(tmp_path / "u.sqlite", d, iface="vcan0", mode="poll", raw_file=None, tool_version="0")
@@ -72,8 +72,8 @@ def test_session_db_uds_source(tmp_path):
 
 
 def test_utc_iso():
-    assert SessionDb.utc_iso(0) == "1970-01-01T00:00:00.000+00:00"
-    assert SessionDb.utc_iso().endswith("+00:00")
+    assert utc_iso(0) == "1970-01-01T00:00:00.000+00:00"
+    assert utc_iso().endswith("+00:00")
 
 
 def test_a_database_that_fails_is_an_unreadable_trip(tmp_path, defs):
@@ -82,7 +82,7 @@ def test_a_database_that_fails_is_an_unreadable_trip(tmp_path, defs):
     db = SessionDb(path, defs, iface="can0", mode="t", raw_file=None, tool_version="0", started_utc="2027-01-15T08:00Z")
     db.add([Sample(1_800_000_000.0, "maf", 8.0)], [])
     db.close(ended_utc="2027-01-15T08:01Z")
-    trips = TripActions(tmp_path, defs).trips
+    trips = RecordedTrips(tmp_path, defs).trips
     (trip,) = trips.all()
     path.write_bytes(b"no longer a database" * 100)
     for read in (trips.series, trips.series_once, trips.signals, trips.diagnostics):
@@ -95,7 +95,7 @@ def test_a_database_without_its_session_line_is_not_a_trip(tmp_path, defs):
     SessionDb(path, defs, iface="can0", mode="t", raw_file=None, tool_version="0").close()
     with sqlite3.connect(path) as con:
         con.execute("DELETE FROM session")
-    assert not list(TripActions(tmp_path, defs).trips.all())
+    assert not list(RecordedTrips(tmp_path, defs).trips.all())
 
 
 def test_a_polling_pause_without_a_known_signal(tmp_path, defs):

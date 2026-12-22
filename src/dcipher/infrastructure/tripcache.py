@@ -15,7 +15,7 @@ from ..application.answers import AnswerEntry, RenderedAnswer
 from ..domain.analysis.measure_catalog import MEASURE_BY_ID
 from ..domain.analysis.series import Samples
 from ..domain.analysis.span import TripIndicators
-from ..domain.analysis.statistics import ValueBins
+from ..domain.analysis.statistics import ValueBins, bin_step
 from ..domain.analysis.totals import MeasureMoments, TripTotals
 from ..domain.trips import Silence, TripDescription, TripList
 
@@ -154,18 +154,17 @@ class AnswerStore:
         self._cache.purge(subjects)
 
 
-class CodeFingerprint:
+def modules_among(code: Iterable[Path]) -> list[Path]:
+    """The modules of these folders, and those given one by one."""
+    return [file for path in code for file in (sorted(path.glob("*.py")) if path.is_dir() else [path])]
+
+
+def code_fingerprint(code: Iterable[Path]) -> str:
     """A short hash of some modules, given one by one or by folder: changes with any edit of one of them."""
-
-    def __init__(self, code: Iterable[Path]) -> None:
-        self.files = [file for path in code for file in (sorted(path.glob("*.py")) if path.is_dir() else [path])]
-
-    def value(self) -> str:
-        """The hash, as hexadecimal digits."""
-        digest = hashlib.sha256()
-        for path in self.files:
-            digest.update(path.name.encode() + b"\0" + path.read_bytes())
-        return digest.hexdigest()[:16]
+    digest = hashlib.sha256()
+    for path in modules_among(code):
+        digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    return digest.hexdigest()[:16]
 
 
 INFO = "info"
@@ -233,31 +232,27 @@ class SeriesStore:
         return self._cache.put_bytes(trip.file, SERIES, trip.stamp, lengths, values.tobytes())
 
 
-class TotalsCodec:
-    """Writes a summary as JSON, reads it back: map cells and value bins become lists, their keys are not strings."""
+def _totals_to_json(totals: TripTotals) -> dict[str, Any]:
+    """The JSON form of `totals`."""
+    return {
+        **vars(totals),
+        "kpis": vars(totals.kpis),
+        "heat": [[column, row, seconds] for (column, row), seconds in totals.heat.items()],
+        "measures": {
+            ident: {**vars(moments), "bins": list(moments.bins.cells.items())}
+            for ident, moments in totals.measures.items()
+        },
+    }
 
-    @staticmethod
-    def to_json(totals: TripTotals) -> dict[str, Any]:
-        """The JSON form of `totals`."""
-        return {
-            **vars(totals),
-            "kpis": vars(totals.kpis),
-            "heat": [[column, row, seconds] for (column, row), seconds in totals.heat.items()],
-            "measures": {
-                ident: {**vars(moments), "bins": list(moments.bins.cells.items())}
-                for ident, moments in totals.measures.items()
-            },
-        }
 
-    @staticmethod
-    def from_json(stored: dict[str, Any]) -> TripTotals:
-        """The summary written by `to_json`."""
-        measures = {}
-        for ident, moments in stored["measures"].items():
-            bins = ValueBins(ValueBins.step_of(MEASURE_BY_ID[ident]), dict(moments["bins"]))
-            measures[ident] = MeasureMoments(**{**moments, "bins": bins})
-        heat = {(column, row): seconds for column, row, seconds in stored["heat"]}
-        return TripTotals(**{**stored, "kpis": TripIndicators(**stored["kpis"]), "heat": heat, "measures": measures})
+def _totals_from_json(stored: dict[str, Any]) -> TripTotals:
+    """The summary written by `to_json`."""
+    measures = {}
+    for ident, moments in stored["measures"].items():
+        bins = ValueBins(bin_step(MEASURE_BY_ID[ident]), dict(moments["bins"]))
+        measures[ident] = MeasureMoments(**{**moments, "bins": bins})
+    heat = {(column, row): seconds for column, row, seconds in stored["heat"]}
+    return TripTotals(**{**stored, "kpis": TripIndicators(**stored["kpis"]), "heat": heat, "measures": measures})
 
 
 TOTALS = "totals"
@@ -283,11 +278,11 @@ class TotalsStore:
         stored = self._cache.get(trip.file, TOTALS, trip.stamp)
         if stored is None:
             return None
-        return self._remember(trip, TotalsCodec.from_json(stored))
+        return self._remember(trip, _totals_from_json(stored))
 
     def save(self, trip: TripDescription, totals: TripTotals) -> None:
         """Keeps a summary."""
-        self._cache.put(trip.file, TOTALS, trip.stamp, TotalsCodec.to_json(totals))
+        self._cache.put(trip.file, TOTALS, trip.stamp, _totals_to_json(totals))
         self._remember(trip, totals)
 
     def forget_others(self, trips: TripList) -> None:

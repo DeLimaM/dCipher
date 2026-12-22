@@ -32,70 +32,66 @@ EVENT_NAMES = {
 }
 
 
-class TripParser:
-    """Reads a recording from its bytes."""
+def parse_trip(body: bytes) -> Trip:
+    """The whole recording. A power cut can truncate the last record: what precedes it is kept."""
+    trip = parse_header(body)
+    pos, ms = HEADER.size, 0
+    try:
+        while pos < len(body):
+            pos, ms, record = parse_record(body, pos, ms)
+            (trip.frames if isinstance(record, TripFrame) else trip.events).append(record)  # type: ignore[arg-type]
+    except IndexError:
+        trip.truncated = True
+    return trip
 
-    @classmethod
-    def parse(cls, body: bytes) -> Trip:
-        """The whole recording. A power cut can truncate the last record: what precedes it is kept."""
-        trip = cls.header(body)
-        pos, ms = HEADER.size, 0
-        try:
-            while pos < len(body):
-                pos, ms, record = cls.record(body, pos, ms)
-                (trip.frames if isinstance(record, TripFrame) else trip.events).append(record)  # type: ignore[arg-type]
-        except IndexError:
-            trip.truncated = True
-        return trip
 
-    @staticmethod
-    def header(body: bytes | bytearray) -> Trip:
-        """The header only: a trip without its records."""
-        if len(body) < HEADER.size:
-            raise TripFormatError("file shorter than its header")
-        magic, version, mode, _, boot_id, session, start_uptime_ms, firmware = HEADER.unpack_from(body)
-        if magic != MAGIC:
-            raise TripFormatError("signature absente")
-        if version != VERSION:
-            raise TripFormatError(f"version {version} unknown")
-        name = firmware.split(b"\0", 1)[0].decode("ascii", "replace")
-        return Trip(MODES.get(mode, "unknown"), boot_id, session, start_uptime_ms, name)
+def parse_header(body: bytes | bytearray) -> Trip:
+    """The header only: a trip without its records."""
+    if len(body) < HEADER.size:
+        raise TripFormatError("file shorter than its header")
+    magic, version, mode, _, boot_id, session, start_uptime_ms, firmware = HEADER.unpack_from(body)
+    if magic != MAGIC:
+        raise TripFormatError("signature absente")
+    if version != VERSION:
+        raise TripFormatError(f"version {version} unknown")
+    name = firmware.split(b"\0", 1)[0].decode("ascii", "replace")
+    return Trip(MODES.get(mode, "unknown"), boot_id, session, start_uptime_ms, name)
 
-    @classmethod
-    def record(cls, body: bytes, pos: int, ms: int) -> tuple[int, int, TripFrame | TripEvent]:
-        """One record from `pos`: (next position, time, content). IndexError if it is incomplete."""
-        delay, pos = cls._varint(body, pos)
-        if pos + 2 > len(body):
+
+def parse_record(body: bytes, pos: int, ms: int) -> tuple[int, int, TripFrame | TripEvent]:
+    """One record from `pos`: (next position, time, content). IndexError if it is incomplete."""
+    delay, pos = _read_varint(body, pos)
+    if pos + 2 > len(body):
+        raise IndexError
+    word = int.from_bytes(body[pos : pos + 2], "little")
+    pos += 2
+    ms += delay
+    if word & EVENT_FLAG:
+        size = body[pos]
+        pos += 1
+        if pos + size > len(body):
             raise IndexError
-        word = int.from_bytes(body[pos : pos + 2], "little")
-        pos += 2
-        ms += delay
-        if word & EVENT_FLAG:
-            size = body[pos]
-            pos += 1
-            if pos + size > len(body):
-                raise IndexError
-            kind = word & ~EVENT_FLAG
-            return pos + size, ms, TripEvent(ms, EVENT_NAMES.get(kind, f"event_{kind}"), body[pos : pos + size].hex())
-        dlc = word >> 11
-        if dlc > 8:
-            raise TripFormatError(f"dlc {dlc} impossible")
-        if pos + dlc > len(body):
-            raise IndexError
-        return pos + dlc, ms, TripFrame(ms, word & 0x7FF, body[pos : pos + dlc])
+        kind = word & ~EVENT_FLAG
+        return pos + size, ms, TripEvent(ms, EVENT_NAMES.get(kind, f"event_{kind}"), body[pos : pos + size].hex())
+    dlc = word >> 11
+    if dlc > 8:
+        raise TripFormatError(f"dlc {dlc} impossible")
+    if pos + dlc > len(body):
+        raise IndexError
+    return pos + dlc, ms, TripFrame(ms, word & 0x7FF, body[pos : pos + dlc])
 
-    @staticmethod
-    def _varint(body: bytes, pos: int) -> tuple[int, int]:
-        value = shift = 0
-        while True:
-            byte = body[pos]  # IndexError: end of file in the middle of a record
-            pos += 1
-            value |= (byte & 0x7F) << shift
-            if not byte & 0x80:
-                return value, pos
-            shift += 7
-            if shift > 35:
-                raise TripFormatError("unreadable delay")
+
+def _read_varint(body: bytes, pos: int) -> tuple[int, int]:
+    value = shift = 0
+    while True:
+        byte = body[pos]  # IndexError: end of file in the middle of a record
+        pos += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value, pos
+        shift += 7
+        if shift > 35:
+            raise TripFormatError("unreadable delay")
 
 
 class TripStream:
@@ -112,12 +108,12 @@ class TripStream:
         if self.trip is None:
             if len(self._pending) < HEADER.size:
                 return []
-            self.trip = TripParser.header(self._pending)
+            self.trip = parse_header(self._pending)
             del self._pending[: HEADER.size]
         body, pos, records = bytes(self._pending), 0, []
         try:
             while pos < len(body):
-                pos, self._ms, record = TripParser.record(body, pos, self._ms)
+                pos, self._ms, record = parse_record(body, pos, self._ms)
                 records.append(record)
         except IndexError:
             pass  # the rest arrives with the next chunk
@@ -136,14 +132,14 @@ READ_BLOCK = 1 << 20  # reading a file in blocks: memory use does not depend on 
 class TripReader:
     """A file in the board format, read in blocks. `limit`: only its first bytes.
 
-    `truncated` is, once reading is finished, what `TripParser.parse` would give on the same content.
+    `truncated` is, once reading is finished, what `parse_trip` would give on the same content.
     """
 
     def __init__(self, path: Path, limit: int | None = None) -> None:
         self.path = path
         self.limit = limit
         with path.open("rb") as fh:
-            self.header = TripParser.header(fh.read(HEADER.size))
+            self.header = parse_header(fh.read(HEADER.size))
         self.truncated = False
 
     def __iter__(self) -> Iterator[TripFrame | TripEvent]:
@@ -178,28 +174,28 @@ class TripWriter:
     def add(self, record: TripFrame | TripEvent) -> None:
         """Writes one record."""
         ms = max(record.ms, self._last)
-        out = bytearray(self._varint(ms - self._last))
+        out = bytearray(_varint(ms - self._last))
         self._last = ms
         if isinstance(record, TripFrame):
             out += (len(record.data) << 11 | record.can_id).to_bytes(2, "little") + record.data
         else:
             payload = bytes.fromhex(record.detail)
-            out += (EVENT_FLAG | self._event_code(record.kind)).to_bytes(2, "little") + bytes([len(payload)]) + payload
+            out += (EVENT_FLAG | _event_code(record.kind)).to_bytes(2, "little") + bytes([len(payload)]) + payload
         self._out.write(out)
 
-    @staticmethod
-    def _varint(value: int) -> bytes:
-        out = bytearray()
-        while True:
-            byte = value & 0x7F
-            value >>= 7
-            out.append(byte | (0x80 if value else 0))
-            if not value:
-                return bytes(out)
 
-    @staticmethod
-    def _event_code(kind: str) -> int:
-        for code, name in EVENT_NAMES.items():
-            if name == kind:
-                return code
-        return int(kind.removeprefix("event_"))
+def _varint(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        out.append(byte | (0x80 if value else 0))
+        if not value:
+            return bytes(out)
+
+
+def _event_code(kind: str) -> int:
+    for code, name in EVENT_NAMES.items():
+        if name == kind:
+            return code
+    return int(kind.removeprefix("event_"))

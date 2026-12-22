@@ -15,7 +15,7 @@ from ...domain.recording import TIME_ANCHOR, Trip, TripEvent, TripFrame
 from ...domain.signals.decoder import Event
 from ...domain.signals.definitions import Definitions
 from ..sessions.decoding import IFACE
-from ..sessions.recording import FrameRecorder, RawFrame, RawLog, SessionDb
+from ..sessions.recording import FrameRecorder, RawFrame, RawLog, SessionDb, utc_iso
 from ..tripformat import TripReader, TripWriter
 from .folder import Capture, CaptureFolder, CaptureMeta, CurrentCapture, TripManifest, TripState
 
@@ -35,7 +35,7 @@ class LiveSession:
             mode=capture.mode,
             raw_file=f"{session_id}.log",
             tool_version=f"{__version__} board {capture.firmware}",
-            started_utc=SessionDb.utc_iso(t0),
+            started_utc=utc_iso(t0),
             rollback_journal=True,
         )
         self._raw = RawLog(base.with_suffix(".log"))
@@ -158,7 +158,7 @@ class TripRebuilder:
         for capture in self._captures:
             start, source = capture.start, capture.source
             if source != ANCHOR:
-                anchored = self._anchored_start(capture.path)
+                anchored = _anchored_start(capture.path)
                 if anchored is not None and abs(anchored - capture.start) <= REDATE_MAX_S:
                     start, source = anchored, ANCHOR
                 elif source == CHAINED:
@@ -167,11 +167,11 @@ class TripRebuilder:
             starts.append((start, source))
         return starts
 
-    @staticmethod
-    def _anchored_start(path: Path) -> float | None:
-        """Real start time of a capture, from its first valid anchor, if any."""
-        events = (record for record in TripReader(path) if isinstance(record, TripEvent))
-        return next((start for event in events if (start := event.anchored_start) is not None), None)
+
+def _anchored_start(path: Path) -> float | None:
+    """Real start time of a capture, from its first valid anchor, if any."""
+    events = (record for record in TripReader(path) if isinstance(record, TripEvent))
+    return next((start for event in events if (start := event.anchored_start) is not None), None)
 
 
 Name = Callable[[float], str]  # start time → free identifier

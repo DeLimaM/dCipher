@@ -7,7 +7,7 @@ import pytest
 from conftest import segment
 
 from dcipher import cli, stop_signal
-from dcipher.infrastructure.definitions import DefinitionsParser
+from dcipher.infrastructure.definitions import parse_definitions
 from dcipher.infrastructure.sessions.recording import FrameRecorder, RawFrame, RawLog
 from dcipher.logger import commands as logger_commands
 from dcipher.logger.poller import PollStats, SignalStats
@@ -205,7 +205,7 @@ def test_identify_refuses_real_bus(monkeypatch, tmp_path, capsys):
 
 
 def test_resume_affiche_les_refus(capsys):
-    defs = DefinitionsParser().parse(
+    defs = parse_definitions(
         'version: "1"\necu: {tx_id: 0x7E0, rx_id: 0x7E8}\n'
         "signals:\n  - {name: a, uds_did: 0x2001, bytes: 1, formula: A}\n"
         "  - {name: b, obd_pid: 0x0C, bytes: 1, formula: A}\n"

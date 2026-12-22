@@ -28,16 +28,6 @@ class TripSeries:
     def __len__(self) -> int:
         return sum(len(ts) for ts, _ in self.samples.values())
 
-    @staticmethod
-    def empty_curve() -> tuple[array[float], array[float]]:
-        """A curve to fill: 16 bytes per sample, where lists take 64. A long trip has millions."""
-        return array("d"), array("d")
-
-    @staticmethod
-    def on_change_among(signals: Iterable[RecordedSignal]) -> frozenset[str]:
-        """Those of `signals` the car broadcasts."""
-        return frozenset(signal.name for signal in signals if (signal.source or "").startswith("can:"))
-
     def cap(self, signal: str) -> float:
         """How long a value of `signal` may be held."""
         return math.inf if signal in self.on_change else HOLD_CAP_SECONDS
@@ -49,7 +39,7 @@ class TripSeries:
             return curve
         found = self._filtered.get(source)
         if found is None:
-            found = self._filtered[source] = self._keep(curve, source)
+            found = self._filtered[source] = _without_invalid(curve, source)
         return found
 
     def source_of(self, measure: Measure) -> MeasureSource | None:
@@ -65,46 +55,56 @@ class TripSeries:
         """A raw signal at 1 Hz, None throughout if the trip does not have it."""
         if name not in self.samples:
             return [None] * seconds
-        return self.hold(*self.samples[name], start, seconds, cap=self.cap(name))
+        return hold(*self.samples[name], start, seconds, cap=self.cap(name))
 
     def measure_column(self, measure: Measure, start: float, seconds: int) -> Column:
         """A measure at 1 Hz, in its unit."""
         source = self.source_of(measure)
         if source is None:
             return [None] * seconds
-        column = self.hold(*self.of_source(source), start, seconds, cap=self.cap(source.signal))
+        column = hold(*self.of_source(source), start, seconds, cap=self.cap(source.signal))
         return [None if value is None else measure.scaled(source, value) for value in column]
 
-    @staticmethod
-    def hold(
-        ts: Sequence[float],
-        vs: Sequence[float],
-        start: float,
-        n: int,
-        *,
-        step: float = 1.0,
-        cap: float = HOLD_CAP_SECONDS,
-    ) -> Column:
-        """Resamples keeping the last value, without extending it beyond the ceiling."""
-        out: Column = []
-        i = 0
-        for k in range(n):
-            t = start + k * step
-            while i < len(ts) and ts[i] <= t:
-                i += 1
-            out.append(vs[i - 1] if i and t - ts[i - 1] <= cap else None)
-        return out
 
-    @staticmethod
-    def _keep(curve: Curve, source: MeasureSource) -> Curve:
-        ts, vs = curve
-        values = set(vs)
-        wanted = {v for v in values if (source.valid is None or v in source.valid) and v not in source.skip}
-        if len(wanted) == len(values):
-            return curve
-        kept_ts, kept_vs = TripSeries.empty_curve()
-        for t, v in zip(ts, vs, strict=True):
-            if v in wanted:
-                kept_ts.append(t)
-                kept_vs.append(v)
-        return kept_ts, kept_vs
+def empty_curve() -> tuple[array[float], array[float]]:
+    """A curve to fill: 16 bytes per sample, where lists take 64. A long trip has millions."""
+    return array("d"), array("d")
+
+
+def broadcast_among(signals: Iterable[RecordedSignal]) -> frozenset[str]:
+    """Those of `signals` the car broadcasts."""
+    return frozenset(signal.name for signal in signals if (signal.source or "").startswith("can:"))
+
+
+def hold(
+    ts: Sequence[float],
+    vs: Sequence[float],
+    start: float,
+    n: int,
+    *,
+    step: float = 1.0,
+    cap: float = HOLD_CAP_SECONDS,
+) -> Column:
+    """Resamples keeping the last value, without extending it beyond the ceiling."""
+    out: Column = []
+    i = 0
+    for k in range(n):
+        t = start + k * step
+        while i < len(ts) and ts[i] <= t:
+            i += 1
+        out.append(vs[i - 1] if i and t - ts[i - 1] <= cap else None)
+    return out
+
+
+def _without_invalid(curve: Curve, source: MeasureSource) -> Curve:
+    ts, vs = curve
+    values = set(vs)
+    wanted = {v for v in values if (source.valid is None or v in source.valid) and v not in source.skip}
+    if len(wanted) == len(values):
+        return curve
+    kept_ts, kept_vs = empty_curve()
+    for t, v in zip(ts, vs, strict=True):
+        if v in wanted:
+            kept_ts.append(t)
+            kept_vs.append(v)
+    return kept_ts, kept_vs

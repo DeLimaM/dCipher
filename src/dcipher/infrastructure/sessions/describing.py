@@ -6,11 +6,11 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from ...domain.analysis.fuel import ML_PER_COUNT, CounterRate
+from ...domain.analysis.fuel import ML_PER_COUNT, counter_total
 from ...domain.analysis.measure_catalog import VALID_RAW
 from ...domain.recording import POLL_PAUSED, POLL_RESUMED, POLL_SENT_AGAIN, POLL_UNSENT, SIGNAL_DROPPED
 from ...domain.signals.definitions import UNSEEN, Definitions
-from ...domain.trips import DROPPED, PAUSED, TRIP_MIN_KM, UNSENT, Silence, TripDescription, TripSummary
+from ...domain.trips import DROPPED, PAUSED, TRIP_MIN_KM, UNSENT, Silence, TripDescription, TripSummary, kind_of
 from ..tripcache import DescriptionStore
 from .trip_database import TripDatabase
 
@@ -80,39 +80,34 @@ COOLANT_UNKNOWN = 215.0  # 0x5DA sends 0xFF at key-on
 ECO_NAMES = {frozenset({1.0}): "eco", frozenset({2.0}): "normal"}
 
 
-class SummaryReader:
-    """Sums up a trip without loading its measures."""
+def read_summary(db: TripDatabase) -> TripSummary:
+    """What the trip list shows of a trip, without loading its measures."""
+    distance, top_speed = db.integral("speed_can")
+    distance = distance or 0.0
+    fuel = _fuel_l(db)
+    modes = frozenset(value for _, value in db.distinct_values(["eco_mode"]))
+    return TripSummary(
+        distance_km=distance,
+        top_speed=top_speed,
+        l100=100 * fuel / distance if fuel and distance >= TRIP_MIN_KM else None,
+        eco=ECO_NAMES.get(modes, "mixed" if modes else None),
+        coolant_start=next((value for value in db.values("coolant_can") if value != COOLANT_UNKNOWN), None),
+    )
 
-    def __init__(self, db: TripDatabase) -> None:
-        self._db = db
 
-    def summary(self) -> TripSummary:
-        """What the trip list shows."""
-        distance, top_speed = self._db.integral("speed_can")
-        distance = distance or 0.0
-        fuel = self._fuel_l()
-        modes = frozenset(value for _, value in self._db.distinct_values(["eco_mode"]))
-        return TripSummary(
-            distance_km=distance,
-            top_speed=top_speed,
-            l100=100 * fuel / distance if fuel and distance >= TRIP_MIN_KM else None,
-            eco=ECO_NAMES.get(modes, "mixed" if modes else None),
-            coolant_start=next((value for value in self._db.values("coolant_can") if value != COOLANT_UNKNOWN), None),
-        )
+def _fuel_l(db: TripDatabase) -> float | None:
+    """Litres used: the 66A counter first, as in the trip's statistics; the injected quantity for trips without it."""
+    counts = counter_total(list(db.values("fuel_counter")))
+    return counts * ML_PER_COUNT / 1000 if counts else db.integral("fuel_inj_lh")[0]
 
-    def changing(self, signals: list[str]) -> list[str]:
-        """Those of `signals` that take at least two valid values: the car fills the field."""
-        values: dict[str, set[float]] = {}
-        for signal, value in self._db.distinct_values(signals):
-            if signal not in VALID_RAW or value in VALID_RAW[signal]:
-                values.setdefault(signal, set()).add(value)
-        return sorted(signal for signal, found in values.items() if len(found) >= 2)
 
-    def _fuel_l(self) -> float | None:
-        """Litres used: the 66A counter first, as in the trip's statistics; the injected quantity for trips without
-        it."""
-        counts = CounterRate.total(list(self._db.values("fuel_counter")))
-        return counts * ML_PER_COUNT / 1000 if counts else self._db.integral("fuel_inj_lh")[0]
+def changing_signals(db: TripDatabase, signals: list[str]) -> list[str]:
+    """Those of `signals` that take at least two valid values: the car fills the field."""
+    values: dict[str, set[float]] = {}
+    for signal, value in db.distinct_values(signals):
+        if signal not in VALID_RAW or value in VALID_RAW[signal]:
+            values.setdefault(signal, set()).add(value)
+    return sorted(signal for signal, found in values.items() if len(found) >= 2)
 
 
 REDECODED_MARK = ".redecode."
@@ -133,7 +128,7 @@ class TripDescriber:
 
     def describe(self, path: Path) -> TripDescription | None:
         """The description of the trip, None if the file is not a readable trip."""
-        stamp = self._stamp(path)
+        stamp = _stamp(path)
         known = self._described.get(path)
         if known is not None and known[0] == stamp:
             return known[1]
@@ -167,9 +162,8 @@ class TripDescriber:
                 header = db.header()
                 samples, first, last = db.extent()
                 events = db.event_count()
-                reader = SummaryReader(db)
-                summary, seen = reader.summary(), reader.changing(self._unseen)
-            silenced = self._silences(path, session_id, first or 0.0)
+                summary, seen = read_summary(db), changing_signals(db, self._unseen)
+            silenced = _silences(path, session_id, first or 0.0)
         except sqlite3.Error:
             return None
         if header is None:
@@ -194,22 +188,22 @@ class TripDescriber:
             duration_s=max((t1 or 0) - (t0 or 0), 0),
             incomplete=not header.ended_utc,
             **vars(summary),
-            kind=TripDescription.kind_of(summary.distance_km, samples),
+            kind=kind_of(summary.distance_km, samples),
             seen=seen,
             silenced=silenced,
             stamp=stamp,
         )
 
-    @staticmethod
-    def _silences(path: Path, session_id: str, t0: float) -> list[Silence]:
-        """Polling events are only in the original session, not in a recomputation."""
-        original = path.with_name(f"{session_id}.sqlite")
-        with TripDatabase(original if original.exists() else path) as db:
-            return SilenceFinder(db, t0).silences()
 
-    @staticmethod
-    def _stamp(path: Path) -> Stamp:
-        """Date of the file, size with its WAL: reading a database touches the WAL's date."""
-        file = path.stat()
-        wal = path.with_name(path.name + "-wal")
-        return file.st_mtime, file.st_size + (wal.stat().st_size if wal.exists() else 0)
+def _silences(path: Path, session_id: str, t0: float) -> list[Silence]:
+    """Polling events are only in the original session, not in a recomputation."""
+    original = path.with_name(f"{session_id}.sqlite")
+    with TripDatabase(original if original.exists() else path) as db:
+        return SilenceFinder(db, t0).silences()
+
+
+def _stamp(path: Path) -> Stamp:
+    """Date of the file, size with its WAL: reading a database touches the WAL's date."""
+    file = path.stat()
+    wal = path.with_name(path.name + "-wal")
+    return file.st_mtime, file.st_size + (wal.stat().st_size if wal.exists() else 0)

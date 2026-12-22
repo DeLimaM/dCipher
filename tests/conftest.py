@@ -7,7 +7,7 @@ import pytest
 from simbuild import SIM_BUILD, SIM_DIR
 
 from dcipher.domain.signals.definitions import Definitions
-from dcipher.infrastructure.definitions import DefinitionsFile
+from dcipher.infrastructure.definitions import read_definitions
 
 DEFS_PATH = Path(__file__).resolve().parents[1] / "definitions.yaml"
 
@@ -26,7 +26,7 @@ def segment(payload: bytes, pad: int = 0x55) -> list[bytes]:
 
 @pytest.fixture(scope="session")
 def defs() -> Definitions:
-    return DefinitionsFile(DEFS_PATH).read()
+    return read_definitions(DEFS_PATH)
 
 
 @pytest.fixture(scope="session")

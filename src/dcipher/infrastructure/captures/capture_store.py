@@ -8,9 +8,9 @@ from collections.abc import Callable, Iterator
 
 from ...application.reception import StorageError, WrittenPiece
 from ...domain.cutting import BACKWARDS_S, CUT_AFTER_S
-from ...domain.dating import Arrival, CaptureChaining, TripTime
+from ...domain.dating import Arrival, TripTime, chain
 from ...domain.recording import Trip
-from ..tripformat import TripFormatError, TripParser
+from ..tripformat import TripFormatError, parse_trip
 from .assembly import SettledTrip, TripAssembler
 from .folder import CaptureFolder, CaptureMeta
 
@@ -63,7 +63,7 @@ class CaptureStore:
                     if offset:
                         raise TripFormatError("capture without its start")
                     # The whole piece: a time anchor may already be in it.
-                    self._begin(name, TripParser.parse(data), arrival)
+                    self._begin(name, parse_trip(data), arrival)
                 if self._trips.capture is not None and name == self._trips.capture.name:
                     self._continue_settled(data, offset)
                     self._trips.feed(data)
@@ -123,7 +123,7 @@ class CaptureStore:
         previous = self._trips.capture
         if previous is None:
             return when
-        return CaptureChaining(previous.meta.boot, self._trips.last_ts).chain(capture.boot_id, when)
+        return chain(when, capture.boot_id, previous.meta.boot, self._trips.last_ts)
 
     def _catch_up(self, latest: str) -> None:
         """Captures the archive wrote after `latest` and that were never cut.

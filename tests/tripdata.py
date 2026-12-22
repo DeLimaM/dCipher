@@ -9,12 +9,12 @@ import time
 import zlib
 from pathlib import Path
 
-from dcipher.composition.reception_app import PRINT, ReceptionApp, ReceptionStorage
-from dcipher.domain.dating import Arrival, ClockCalibration, TripDater
+from dcipher.composition.reception_app import PRINT, ReceptionStorage, board_access, reception_server
+from dcipher.domain.dating import Arrival, ClockCalibration, date_trip
 from dcipher.infrastructure.archive import FLAG_FIRST, PAYLOAD_MAX, SECTOR_SIZE
 from dcipher.infrastructure.board.settings import BoardConfigFile
 from dcipher.infrastructure.captures.capture_store import SETTLE_SECONDS
-from dcipher.infrastructure.definitions import DefinitionsFile
+from dcipher.infrastructure.definitions import read_definitions
 from dcipher.infrastructure.tripformat import HEADER, MAGIC
 
 REELLES = Path(__file__).resolve().parents[1] / "definitions.yaml"
@@ -119,19 +119,19 @@ class TripStore(ReceptionStorage):
 
 def make_ingest_server(store, access, config=None, log=None):
     """The reception service on a free port."""
-    server = ReceptionApp(store, config or BoardConfigFile(None), log or PRINT).server(("127.0.0.1", 0), access)
+    server = reception_server(("127.0.0.1", 0), access, store, config or BoardConfigFile(None), log or PRINT)
     server.store = store
     return server
 
 
 def bus_store(tmp_path):
-    return TripStore(tmp_path / "data", DefinitionsFile(REELLES).read())
+    return TripStore(tmp_path / "data", read_definitions(REELLES))
 
 
 def trip_start(trip, boot_id, uptime_ms, now, clock_offset=None):
     """Time given to a recording that arrives at `now`."""
     calibration = None if clock_offset is None else ClockCalibration(clock_offset)
-    return TripDater(calibration).date(trip, Arrival(boot_id, uptime_ms, now))
+    return date_trip(trip, Arrival(boot_id, uptime_ms, now), calibration)
 
 
 def bins(store):
@@ -150,7 +150,7 @@ def publish(store, body, first=1, *, session=1, boot=7, uptime_ms=61000, now=NOW
 @contextlib.contextmanager
 def ingest_server(store, config_path=None, log=None):
     """The reception service on a free port, the board's token set."""
-    access = ReceptionApp.access(BOARD_TOKEN)
+    access = board_access(BOARD_TOKEN)
     server = make_ingest_server(store, access, BoardConfigFile(config_path, BOARD_TOKEN.encode()), log)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()

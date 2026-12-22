@@ -15,12 +15,12 @@ import pytest
 from simrun import BOOT_MS, ROOT, BusFrame, NetRun, local_nas, run_net
 
 from dcipher.domain.recording import TripEvent
-from dcipher.infrastructure.definitions import DefinitionsFile
+from dcipher.infrastructure.definitions import read_definitions
 
 TRIP_S = 120
 MUTE_S = (55, 85)
 REFUSED_S = (108, 110)
-TIMEOUT_S = DefinitionsFile(ROOT / "definitions.yaml").read().timeout
+TIMEOUT_S = read_definitions(ROOT / "definitions.yaml").timeout
 UNSUPPORTED = "010033"  # service, identifier: PID 0x33, asked every 10 s
 EVERY_PID = "00"  # --ecu: the PID left out is one the list does not ask
 ANSWER_ID = 0x7E8

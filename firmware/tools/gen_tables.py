@@ -2,7 +2,7 @@
 """Firmware tables generated from the Python sources, so that each rule has a single source.
 
 - `poll_table.h`: fallback poll list, drawn from definitions.yaml by the same code as the NAS one.
-- `live_table.h`: fallback table of the MediaNav dashboard's values (`LiveTable`, keys in `DashboardTable`), the same as
+- `live_table.h`: fallback table of the MediaNav dashboard's values (`LiveTable`, keys in `KEYS`), the same as
   the NAS serves.
 - `slcan_whitelist.h`: transmission whitelist of the bridge guard (`slcan_tx_allowed`), from
   `domain/signals/whitelist.py`.
@@ -66,27 +66,27 @@ def render(defs_path: Path = DEFS) -> str:
     _import_core()
     # The path to the package is set just before.
     from dcipher.domain.boardtables.poll_plan import PollPlan  # noqa: PLC0415
-    from dcipher.infrastructure.definitions import DefinitionsFile  # noqa: PLC0415
+    from dcipher.infrastructure.definitions import read_definitions  # noqa: PLC0415
 
     comment = (
         "Fallback poll list, in the format served by the NAS (GET /api/poll?format=text):",
         "the board uses it as long as it has not received one.",
     )
     return _string_macro(
-        "definitions.yaml", comment, "TC_POLL_PLAN_DEFAULT", PollPlan.of(DefinitionsFile(defs_path).read()).to_text()
+        "definitions.yaml", comment, "TC_POLL_PLAN_DEFAULT", PollPlan.of(read_definitions(defs_path)).to_text()
     )
 
 
 def render_live(defs_path: Path = DEFS) -> str:
     _import_core()
-    from dcipher.domain.boardtables.live_table import DashboardTable  # noqa: PLC0415
-    from dcipher.infrastructure.definitions import DefinitionsFile  # noqa: PLC0415
+    from dcipher.domain.boardtables.live_table import dashboard_table  # noqa: PLC0415
+    from dcipher.infrastructure.definitions import read_definitions  # noqa: PLC0415
 
     comment = (
         "Fallback decoding table, in the format served by the NAS (GET /api/decode?format=text):",
         "the board uses it as long as it has not received one.",
     )
-    text = DashboardTable(DefinitionsFile(defs_path).read()).table().to_text()
+    text = dashboard_table(read_definitions(defs_path)).to_text()
     return _string_macro(CITED_LIVE_SOURCES, comment, "LIVE_TABLE_DEFAULT", text)
 
 
@@ -183,8 +183,8 @@ def format_cases() -> tuple[list[tuple[float, int]], list[str]]:
     import re  # noqa: PLC0415
 
     _import_core()
-    from dcipher.domain.boardtables.live_table import DashboardTable  # noqa: PLC0415
-    from dcipher.infrastructure.definitions import DefinitionsFile  # noqa: PLC0415
+    from dcipher.domain.boardtables.live_table import dashboard_table  # noqa: PLC0415
+    from dcipher.infrastructure.definitions import read_definitions  # noqa: PLC0415
 
     rnd = random.Random(7)
     values: list[tuple[float, int]] = []
@@ -203,7 +203,7 @@ def format_cases() -> tuple[list[tuple[float, int]], list[str]]:
         values += [(value, rnd.randrange(FORMAT_DIGITS + 1)), (float(f"{value:.3g}"), rnd.randrange(FORMAT_DIGITS + 1))]
         value = rnd.randrange(-(10**6), 10**6) / 2 ** rnd.randrange(1, 12)  # exact in binary: ties when cut
         values.append((value, rnd.randrange(FORMAT_DIGITS + 1)))
-    table = DashboardTable(DefinitionsFile(DEFS).read()).table().to_text()
+    table = dashboard_table(read_definitions(DEFS)).to_text()
     number = re.compile(r"^-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$")
     numbers = sorted({w for line in table.splitlines() for w in line.split()[1:] if number.match(w)})
     numbers += ["0.1", "0.2", "0.3", "1e-7", "1.7976931348623157e308", "2.2250738585072014e-308", "4.9e-324", "-0"]
