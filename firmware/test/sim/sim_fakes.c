@@ -13,6 +13,9 @@
 #include "sim_hw.h"
 #include "sim_kernel.h"
 
+#define SIM_CPU0_PERCENT 40u
+#define SIM_CPU1_PERCENT 60u
+
 static sim_fakes_stats_t g_stats;
 
 sim_fakes_stats_t sim_fakes_stats(void)
@@ -100,9 +103,22 @@ size_t board_obd_chip_probe(char *out, size_t size)
 
 /* ---------------------------------------------------------------------------------------- board_cpu.c ---- */
 
-/* No reading: the cores' idle run time has no counterpart here. The status sends "cpu":{}, as the board does before
- * its first reading. */
+/* The cores' idle run time has no counterpart here: made-up readings, once a second, of a constant load per core. */
+static void cpu_task(void *argument)
+{
+    board_cpu_reading_fn on_reading = (board_cpu_reading_fn)argument;
+    for (;;) {
+        uint64_t t = sim_now_us();
+        const tcpu_reading_t r[TCPU_CORES] = {{t, t * (100u - SIM_CPU0_PERCENT) / 100u},
+                                              {t, t * (100u - SIM_CPU1_PERCENT) / 100u}};
+        on_reading(r);
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
+
 void board_cpu_start(board_cpu_reading_fn on_reading)
 {
-    (void)on_reading;
+    if (xTaskCreatePinnedToCore(cpu_task, "cpu_load", 4096, (void *)on_reading, 22, NULL, 0) != pdPASS) {
+        sim_fail("no task for the CPU readings");
+    }
 }

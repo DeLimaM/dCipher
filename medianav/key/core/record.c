@@ -94,7 +94,6 @@ void record_demo(uint32_t step, uint32_t rate, record_value values[RECORD_DEMO_V
     uint64_t speed = phase < 20000 ? phase * 90 / 20000 : phase < 40000 ? 90 : (60000 - phase) * 90 / 20000;
     uint64_t boost = phase < 20000 ? speed * 10 / 9 : 15;              /* hundredths of a bar */
     uint64_t fuel = phase >= 40000 ? 0 : phase < 20000 ? 95 - speed / 2 : 48; /* tenths of L/100km */
-    uint64_t trip_m = t * 25 / 1000;
     uint64_t flow = phase >= 40000 ? 0 : speed == 0 ? 8 : fuel * speed / 100; /* tenths of L/h */
     uint64_t coolant = 40 + t / 2000;
     record_value *v = values;
@@ -103,27 +102,23 @@ void record_demo(uint32_t step, uint32_t rate, record_value values[RECORD_DEMO_V
     set_value(v++, "boost_sp_rel_bar", 0, (boost + 5) / 100, 2, (boost + 5) % 100);
     set_value(v++, "power_kw", 0, phase >= 40000 ? 0 : speed * 2 / 3, 0, 0);
     set_value(v++, "torque_can", phase >= 40000, phase >= 40000 ? 30 : 60 + speed * 2, 0, 0);
+    set_value(v++, "requested_torque", phase >= 40000, phase >= 40000 ? 30 : 66 + speed * 2, 0, 0);
+    set_value(v++, "load_can", 0, phase >= 40000 ? 0 : 20 + speed / 2, 0, 0);
     set_value(v++, "fuel_inj_lh", 0, flow / 10, 1, flow % 10);
     set_value(v++, "coolant_can", 0, coolant < 88 ? coolant : 88, 0, 0);
     set_value(v++, "speed_can", 0, speed, 0, 0);
-    set_value(v++, "intake_temp", 0, 24, 0, 0);
-    set_value(v++, "rail_kpa", 0, 300 + speed * 8, 0, 0);
     set_value(v++, "battery", 0, 14, 1, 1 + step % 2);
-    set_value(v++, "soot_g", 0, 12, 1, 4);
-    set_value(v++, "regen_ok", 0, 57, 0, 0);
+    set_value(v++, "battery_soc", 0, 84, 0, 0);
     set_value(v++, "dpf_warning", 0, 0, 0, 0);
-    set_value(v++, "trip_km", 0, trip_m / 1000, 1, trip_m % 1000 / 100);
-    set_value(v++, "trip_l100", 0, 5, 1, 6);
-    set_value(v++, "trip_avg_speed", 0, 54, 0, 0);
-    set_value(v++, "trip_fuel_l", 0, trip_m * 56 / 1000000, 1, trip_m * 56 / 100000 % 10);
     set_value(v++, "fuel_level_l", 0, 31, 0, 0);
-    set_value(v++, "oil_drain_km", 0, 8350, 0, 0);
     set_value(v++, "lat_g", 0, 0, 2, 2);
     set_value(v++, "long_g", phase >= 40000, 0, 2, phase < 40000 && phase >= 20000 ? 0 : 11);
-    set_value(v++, "yaw_rate", 0, 0, 1, 4);
-    set_value(v++, "brake_pressure", 0, phase < 40000 ? 0 : 312, 0, 0);
-    set_value(v++, "steering_angle", 1, 3, 0, 0);
     set_value(v++, "link_fps", 0, 1480 + step % 7, 0, 0);
     set_value(v++, "link_age_ms", 0, 20 + step % 30, 0, 0);
-    set_value(v++, "link_drops", 0, 0, 0, 0);
+    set_value(v++, "link_cpu0", 0, 35 + step % 9, 0, 0);
+    set_value(v++, "link_cpu1", 0, 60 + step % 13, 0, 0);
+    set_value(v++, "link_ram_kb", 0, 88, 0, 0);
+    set_value(v++, "link_uptime_min", 0, t / 60000, 0, 0);
+    *v++ = (record_value){"link_firmware", "demo"};
+    *v++ = (record_value){"link_table", "demo"};
 }

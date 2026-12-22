@@ -54,5 +54,7 @@ void tcpu_init(tcpu_t *c);
 /* Adds the interval since the previous reading to `phase`. `frames`: frames received since boot (wraps). The first
  * call only keeps the reading. A core whose clock did not move is left out of this interval. */
 void tcpu_sample(tcpu_t *c, tcpu_phase_t phase, const tcpu_reading_t r[TCPU_CORES], uint32_t frames);
+/* Load of a core between two of its readings, rounded percent. False, `percent` untouched, if its clock did not move. */
+bool tcpu_percent(const tcpu_reading_t *before, const tcpu_reading_t *now, uint8_t *percent);
 /* `,"cpu":{…}` for the status; a phase with no second counted is left out. 0 if `size` is not enough. */
 size_t tcpu_json(char *out, size_t size, const tcpu_t *c);

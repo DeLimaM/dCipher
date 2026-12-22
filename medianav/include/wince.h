@@ -219,6 +219,10 @@ typedef struct {
 #define WM_TIMER 0x0113
 #define WM_LBUTTONDOWN 0x0201
 #define TRANSPARENT 1
+#define TA_LEFT 0
+#define TA_RIGHT 2
+#define TA_CENTER 6
+#define TA_BASELINE 24
 #define DT_LEFT 0x00
 #define DT_TOP 0x00
 #define DT_CENTER 0x01
@@ -229,6 +233,7 @@ typedef struct {
 #define FW_NORMAL 400
 #define PS_SOLID 0
 #define NULL_BRUSH 5
+#define NULL_PEN 8
 #define FW_BOLD 700
 
 #define GENERIC_READ 0x80000000u
@@ -302,6 +307,9 @@ HGDIOBJ WINAPI SelectObject(HDC, HGDIOBJ);
 BOOL WINAPI DeleteObject(HGDIOBJ);
 COLORREF WINAPI SetTextColor(HDC, COLORREF);
 int WINAPI SetBkMode(HDC, int);
+UINT WINAPI SetTextAlign(HDC, UINT);
+int WINAPI IntersectClipRect(HDC, int, int, int, int);
+int WINAPI SelectClipRgn(HDC, void *);
 int WINAPI DrawTextW(HDC, LPCWSTR, int, RECT *, UINT);
 HPEN WINAPI CreatePen(int, int, COLORREF);
 HGDIOBJ WINAPI GetStockObject(int);

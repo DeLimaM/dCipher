@@ -31,7 +31,7 @@
 #define BL_HEADER_SIZE 17u
 #define BL_FRAME_MAX 12u
 #define BL_MAX_FRAMES 255u
-#define BL_FLUSH_MS 100u
+#define BL_FLUSH_MS 25u
 
 typedef struct {
     uint16_t id; /* 11 bits */

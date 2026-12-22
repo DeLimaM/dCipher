@@ -6,10 +6,13 @@
 
 #define FPS_WINDOW_MS 1000u
 
-/* The longest record: its header, every output with the longest key and value, the link's three values, END. */
+#define BOARD_KEYS                                                                                                     \
+    "link_fps" "link_age_ms" "link_cpu0" "link_cpu1" "link_ram_kb" "link_uptime_min" "link_firmware" "link_table"
+
+/* The longest record: its header, every output with the longest key and value, the board's values, END. */
 _Static_assert(sizeof "DCV1 4294967295\n" - 1 + LIVE_MAX_OUTPUTS * ((LIVE_KEY_SIZE - 1) + 1 + LIVE_VALUE_CHARS + 1) +
-                       3 * (sizeof "link_age_ms" - 1 + 1 + RECORD_VALUE_CHARS + 1) + sizeof "END 4294967295 ffff\n" -
-                       1 <=
+                       sizeof BOARD_KEYS - 1 + KEYLIVE_BOARD_VALUES * (1 + RECORD_VALUE_CHARS + 1) +
+                       sizeof "END 4294967295 ffff\n" - 1 <=
                    RECORD_SIZE,
                "a record always fits");
 
@@ -22,7 +25,7 @@ void keylive_init(keylive_t *k, const live_table_t *table, live_state_t *state, 
     live_reset(state, table);
 }
 
-void keylive_packet(keylive_t *k, const bl_header_t *h, uint32_t now_ms)
+void keylive_packet(keylive_t *k, const bl_header_t *h)
 {
     bl_iter_t it;
     bl_iter_init(&it, h);
@@ -34,7 +37,7 @@ void keylive_packet(keylive_t *k, const bl_header_t *h, uint32_t now_ms)
         k->window_frames++;
     }
     k->any_frame = true; /* never empty: the sender hands over a packet once it holds a frame */
-    k->frame_at_ms = now_ms;
+    k->frame_at_ms = h->base_ms;
 }
 
 static void number(record_value *v, const char *key, uint32_t n)
@@ -43,7 +46,25 @@ static void number(record_value *v, const char *key, uint32_t n)
     snprintf(v->value, sizeof v->value, "%lu", (unsigned long)n);
 }
 
-uint32_t keylive_record(keylive_t *k, uint32_t now_ms, uint32_t lost_packets, uint8_t out[RECORD_SIZE])
+/* The characters of `text` without those equal to `skip`; too long for a value, it stops at its last dash that fits.
+ * No value when none is left. */
+static unsigned word(record_value *v, const char *key, const char *text, char skip)
+{
+    unsigned n = 0, dash = 0;
+    for (; *text && n < RECORD_VALUE_CHARS; text++) {
+        if (*text == '-')
+            dash = n;
+        if (*text != skip)
+            v->value[n++] = *text;
+    }
+    if (*text && dash > 0)
+        n = dash;
+    v->value[n] = 0;
+    v->key = key;
+    return n > 0;
+}
+
+uint32_t keylive_record(keylive_t *k, uint32_t now_ms, const keylive_board *board, uint8_t out[RECORD_SIZE])
 {
     if (now_ms - k->window_ms >= FPS_WINDOW_MS) {
         k->fps = (uint32_t)((uint64_t)k->window_frames * 1000u / (now_ms - k->window_ms));
@@ -63,7 +84,17 @@ uint32_t keylive_record(keylive_t *k, uint32_t now_ms, uint32_t lost_packets, ui
     number(&values[n++], "link_fps", k->fps);
     if (k->any_frame)
         number(&values[n++], "link_age_ms", now_ms - k->frame_at_ms);
-    number(&values[n++], "link_drops", lost_packets);
+    static const char *const cpu_keys[KEYLIVE_CORES] = {"link_cpu0", "link_cpu1"};
+    for (unsigned core = 0; core < KEYLIVE_CORES; core++) {
+        if (board->cpu_known[core])
+            number(&values[n++], cpu_keys[core], board->cpu_percent[core]);
+    }
+    if (board->ram_min > 0)
+        number(&values[n++], "link_ram_kb", board->ram_min / 1024u);
+    number(&values[n++], "link_uptime_min", now_ms / 60000u);
+    if (board->firmware != NULL)
+        n += word(&values[n], "link_firmware", board->firmware, ' ');
+    n += word(&values[n], "link_table", k->table->version, '-');
     uint32_t seq = k->seq + 1u == 0 ? 1u : k->seq + 1u;
     record_encode(seq, values, n, out); /* never refused: seq is not 0, no value is empty, and it fits (above) */
     k->seq = seq;

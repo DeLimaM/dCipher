@@ -794,11 +794,10 @@ def dash_key_image(work):
 def dash_key(tmp_path_factory):
     """Boots the unit's own files (MICOM responder) with a USB key holding dash.exe as ULC2_recovery.exe and a values
     file, and goes through the dashboard as a driver would: waits for its tile over the home screen's Radio tile,
-    rewrites the record in the key image about ten times a second, taps the tile, each tab, then Close, and once
-    the tile is back opens the system settings. Returns the dashboard's log, the LCD frames (tile on the home screen,
-    dashboard opened, Engine, Trip, Dynamics and Link pages, home screen again, settings) and the last sequence
-    written. With
-    MEDIANAV_FRAMES set to a folder, the frames are also kept there as dash-N.ppm, to be looked at."""
+    rewrites the record in the key image about ten times a second, taps the tile, each tab, then the home button, and
+    once the tile is back opens the system settings. Returns the dashboard's log, the LCD frames (tile on the home
+    screen, dashboard opened, Stats and Debug tabs, home screen again, settings) and the last sequence written.
+    With MEDIANAV_FRAMES set to a folder, the frames are also kept there as dash-N.ppm, to be looked at."""
     if not (DASH.is_file() and EMMC_TOOLS and UNIT_EMMC.is_file()):
         pytest.skip("dash.exe MIPS build, FAT image tools or eMMC image of the unit's files missing")
     work = tmp_path_factory.mktemp("medianav-dash")
@@ -848,8 +847,7 @@ def dash_key(tmp_path_factory):
         wait_for(qemu, tile_up, PROGRAM_TIMEOUT)
         frames.append(frame())
         seq = feed(qemu, 15)
-        taps = ((180, 180, "open"), (193, 440, "Engine"), (326, 440, "Trip"), (460, 440, "Dynamics"))
-        for x, y, line in (*taps, (593, 440, "Link"), (740, 440, "closed")):
+        for x, y, line in ((180, 180, "open"), (455, 450, "Stats"), (685, 450, "Debug"), (54, 450, "closed")):
             seq = feed(qemu, 3)  # values live on each page
             mark = count()
             qmp.tap(x, y)
@@ -882,7 +880,7 @@ def near(colour, expected, tolerance=12):
 def test_dashboard_on_the_key_opens_from_its_tile_and_follows_the_values_file(dash_key):
     """With the unit's own screens: the dashboard starts hidden and its tile covers the Radio tile of the home
     screen; a tap on the tile opens the dashboard, which follows the records the host rewrites in the key image
-    (CE reads the key again at each tick, unbuffered); Close gives the home screen back with the tile, and the
+    (CE reads the key again at each tick, unbuffered); the home button gives the home screen back with the tile, and the
     tile hides on another screen."""
     log, frames, seq, stderr = dash_key
     assert "window created, off-screen drawing" in log, f"dash log: {log}; qemu: {stderr}"
@@ -892,14 +890,14 @@ def test_dashboard_on_the_key_opens_from_its_tile_and_follows_the_values_file(da
     assert "state no file -> live" in log
     failed = [line for line in log if line.startswith("read:")]
     assert all(line.endswith(", torn") for line in failed), failed  # a record caught while rewritten is dropped
-    names = ("tile shown", "tile hidden", "open", "Engine", "Trip", "Dynamics", "Link", "closed")
+    names = ("tile shown", "tile hidden", "open", "Stats", "Debug", "Home", "closed")
     steps = [line for line in log if line in names]
     assert steps == [*names, "tile shown", "tile hidden"], steps
     assert all(f and f[:2] == (800, 480) for f in frames)
-    home, opened, engine, trip, dynamics, link, back, settings = frames
-    assert len({opened[2], engine[2], trip[2], dynamics[2], link[2]}) == 5
+    home, opened, stats, debug, back, settings = frames
+    assert len({opened[2], stats[2], debug[2]}) == 3
     assert is_home_screen(home_tile_colours(home)) and near(pixel(home, *TILE_ICON), AMBER)
-    assert not is_home_screen(home_tile_colours(opened)) and opened[2] != link[2]
+    assert not is_home_screen(home_tile_colours(opened)) and opened[2] != debug[2]
     assert is_home_screen(home_tile_colours(back)) and near(pixel(back, *TILE_ICON), AMBER)
     assert is_system_settings(settings) and not near(pixel(settings, *TILE_ICON), AMBER)
 
@@ -1060,7 +1058,7 @@ def keydisk_dash(request, tmp_path_factory):
 
 def test_dashboard_reads_the_board_record_from_the_built_key_disk(keydisk_dash):
     """The launcher starts dash.exe from the disk built sector by sector; each tick reads a whole record (frozen by
-    its first sector), so no read fails. CE writes only its log: the first FAT sector of each copy, the root
+    its first sector), so no read fails. CE writes only its log: its FAT sector in each copy, the root
     folder and the log's data, all kept in the overlay. Write protected, it still starts and reads, and writes
     nothing. With the overlay full, the first failed write of the log stops dash.exe before it reads the record or
     draws: the reason the board shows the key write protected when it has no overlay."""
@@ -1079,7 +1077,9 @@ def test_dashboard_reads_the_board_record_from_the_built_key_disk(keydisk_dash):
         assert counters["writes"] == "0" and counters["failed_writes"] == "0" and not written and log == []
         return
     assert counters["failed_writes"] == "0"
-    assert {2080, 2600, 3120} <= written and len(written) <= 6, written
+    # FAT32, one sector a cluster, 128 entries a FAT sector: the root folder is cluster 2, at sector 3120.
+    fat = (min(sector for sector in written if sector > 3120) - 3120 + 2) // 128
+    assert {2080 + fat, 2600 + fat, 3120} <= written and len(written) <= 6, written
     assert "window created, off-screen drawing" in log and "state no file -> live" in log, log
     seen = [int(line.split()[1]) for line in log if line.startswith("seq ")]
     assert len(seen) >= 3 and seen == sorted(seen) and seen[-1] - seen[0] >= 100, seen

@@ -23,11 +23,20 @@ CC = shutil.which("gcc") or shutil.which("clang")
 pytestmark = pytest.mark.skipif(CC is None, reason="no C compiler")
 
 
-def livetable_tests():
-    spec = importlib.util.spec_from_file_location("livetable_tests", ROOT / "tests" / "domain" / "test_livetable.py")
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def livetable_tests():
+    return load("livetable_tests", ROOT / "tests" / "domain" / "test_livetable.py")
+
+
+values_file = load("values_file", ROOT / "medianav" / "tools" / "values_file.py")
+# What host/keylive_replay.c says of the board, and the version of the decoding table.
+BOARD = {"link_cpu0": "41", "link_cpu1": "63", "link_ram_kb": "88", "link_firmware": "replay"}
 
 
 @pytest.fixture(scope="module")
@@ -63,7 +72,7 @@ def run(replay, commands):
 
 
 def drive(defs, seed, count):
-    """Commands for random frames of the dashboard's signals, the board's tick and the key's record every 100 ms, and
+    """Commands for random frames of the dashboard's signals, the board's tick and the key's record every 50 ms, and
     a packet the key's queue could not take now and then; with the frames, by number."""
     rnd = random.Random(seed)
     needed = {s["name"] for s in DashboardTable(defs).table().to_json()["signals"]}
@@ -73,22 +82,23 @@ def drive(defs, seed, count):
     tick = 1000
     for ts, can_id, data in frames:
         ms = round(ts * 1000) - start + 1000  # the board's uptime
-        while tick + 100 <= ms:
-            tick += 100
+        while tick + 50 <= ms:
+            tick += 50
             commands.append(f"t {tick}\n")
         if rnd.random() < 0.002:
             commands.append("x\n")
         commands.append(f"f {ms} {can_id:X} {data.hex()}\n")
         sent.append((ms, can_id, data))
-    commands += [f"t {tick + 100 * k}\n" for k in range(1, 4)]
+    commands += [f"t {tick + 50 * k}\n" for k in range(1, 4)]
     return commands, sent
 
 
 def test_records_are_the_nas_values(replay):
     _, _, defs = replay
     commands, sent = drive(defs, seed=11, count=12000)
+    version = DashboardTable(defs).table().version.replace("-", "")
     ref = LiveReference(defs, DashboardTable(defs).outputs(), DASHBOARD_FLOW)
-    decoded, lost, next_first, records, last_seq, last, arrived = 0, 0, 0, 0, 0, [], None
+    decoded, lost, next_first, records, last_seq, oldest = 0, 0, 0, 0, 0, None
     for command, lines in zip(commands, run(replay, commands), strict=True):
         words = command.split()
         now = int(words[1]) if words[0] in "ft" else None
@@ -102,7 +112,7 @@ def test_records_are_the_nas_values(replay):
                 for ms, can_id, data in sent[first : first + n]:
                     ref.frame(ms / 1000, can_id, data)
                 decoded += n
-                arrived = now
+                oldest = sent[first][0]
             else:
                 record.append(rest)
         if not record:
@@ -111,26 +121,31 @@ def test_records_are_the_nas_values(replay):
         assert record[0] == f"DCV1 {seq}" and seq == last_seq + 1
         last_seq = seq
         values = [line for line in record[1:] if not line.startswith("link_")]
-        link = [line.split()[0] for line in record[1:] if line.startswith("link_")]
-        assert values == ([f"{k} {v}" for k, v in ref.shown()] if arrived is not None else [])
-        assert link in (["link_fps", "link_drops"], ["link_fps", "link_age_ms", "link_drops"])
-        if "link_age_ms" in link:
-            assert record[-2] == f"link_age_ms {now - arrived}"  # since the last frames reached the key
+        link = dict(line.split() for line in record[1:] if line.startswith("link_"))
+        age = {} if oldest is None else {"link_age_ms": str(now - oldest)}  # of the last packet's first frame
+        assert values == ([f"{k} {v}" for k, v in ref.shown()] if oldest is not None else [])
+        assert link == {
+            "link_fps": link["link_fps"],
+            **age,
+            **BOARD,
+            "link_uptime_min": str(now // 60000),
+            "link_table": version,
+        }
+        keys = [line.split()[0] for line in record[1:]]
+        assert keys == [key for key in values_file.KEYS if key in keys]  # those the dashboard reads, in its order
         records += 1
-        last = record
     # every frame is decoded but those of a packet the queue could not take, counted as lost
     assert lost > 0 and decoded + lost == len(sent) and records > 2000
-    assert last[-1].startswith("link_drops ") and int(last[-1].split()[1]) > 0  # lost packets are counted
 
 
 def test_a_silent_bus_leaves_the_record_as_it_is(replay):
-    commands = ["t 100\n", "f 150 7E8 0562242C0FA05555\n", "t 200\n", "f 260 7E8 0562242C10045555\n", "t 300\n"]
-    commands += [f"t {ms}\n" for ms in range(400, 3000, 100)]
+    commands = ["t 100\n", "f 150 5DA 327700007D340C00\n", "f 160 5DA 337700007D340C00\n", "t 200\n", "t 250\n"]
+    commands += [f"t {ms}\n" for ms in range(300, 3000, 50)]
     blocks = run(replay, commands)
     records = [[line[2:] for line in block if line.startswith("r ")] for block in blocks]
-    # the first record, then the packet of both frames, handed over 100 ms after the first
-    assert records[0] == ["DCV1 1", "link_fps 0", "link_drops 0"]
+    # the first record, then the packet of both frames
+    assert records[0][:2] == ["DCV1 1", "link_fps 0"] and not any("link_age_ms" in line for line in records[0])
     written = [r for r in records if r]
     assert [r[0] for r in written] == ["DCV1 1", "DCV1 2"]
-    assert written[1][1] == "soot_g 41.00"
-    assert all(not r for r in records[5:])  # nothing new: dash.exe turns stale by itself
+    assert written[1][1] == "coolant_can 11"
+    assert all(not r for r in records[4:])  # nothing new: dash.exe turns stale by itself

@@ -503,8 +503,8 @@ The WiCAN serves the MediaNav's USB key itself, on its native USB
 goes into packets of the buslink format (`firmware/components/buslink/include/buslink.h`), handed straight to the
 key's queue; the key counts them (lost packets and frames) and decodes their frames for the dashboard. A packet
 (`DCB2`, at most 1,470 bytes, about 120 frames of 8 bytes) carries its number among the packets handed over, the number of its first frame among the frames received since boot, a time base and the frames with
-their offset in milliseconds; it leaves when full or 100 ms after its first frame. The recorder never waits for the
-key: a packet its queue (8 packets) cannot take is lost for the key alone. While the head unit uses the key
+their offset in milliseconds; it leaves when full or 25 ms after its first frame. The recorder never waits for the
+key: a packet its queue (32 packets) cannot take is lost for the key alone. While the head unit uses the key
 (configured by a host and not suspended: `tu_key_in_use`, `firmware/components/tripcore/include/tripusb.h`) the board
 neither scans for a network nor uploads: the upload's internal RAM low must not overlap the dashboard. Status field
 `key` (sent only while no host uses the key, like any request to the NAS): `mounts` and `suspends` (USB events of this

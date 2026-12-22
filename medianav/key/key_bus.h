@@ -20,8 +20,9 @@
 #include "record.h"
 
 /* Once, before the USB: the decoding table and the first record, so that values.txt is readable from the start.
- * False without memory or with a refused table: no values, and no bus. */
-bool key_bus_values_start(void);
+ * `firmware`: the board's version, kept, not copied. False without memory or with a refused table: no values, and no
+ * bus. */
+bool key_bus_values_start(const char *firmware);
 
 /* Once, after key_bus_values_start: the queue, so that key_bus_deliver may be called. False without memory or without
  * values: packets are then ignored. */
@@ -33,6 +34,9 @@ void key_bus_run(void);
 /* A packet of the raw bus, as the recorder hands it over. Always from the same task (one static buffer); never
  * waits. */
 void key_bus_deliver(const uint8_t *data, size_t len);
+
+/* Load of a core in percent, about once a second; the internal RAM's low is read on the way. Any task. */
+void key_bus_cpu(unsigned core, uint8_t percent);
 
 /* The last record written into `out` (RECORD_SIZE bytes) and its number; 0 when there is none (no memory or no
  * table: `out` untouched). The first one is written by key_bus_values_start. */

@@ -32,12 +32,12 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-GDB_PORT = 12346
 STUB_BASE = 0x00200000  # one 8-byte trap per import
 LIBRARY_STUB_BASE = 0x00240000  # one 8-byte trap per export looked up with GetProcAddressW
 LIBRARY_STUBS = 256
@@ -121,17 +121,18 @@ class RunError(Exception):
 class Gdb:
     """Minimal gdb remote protocol client."""
 
-    def __init__(self, port: int) -> None:
+    def __init__(self, path: Path) -> None:
         deadline = time.monotonic() + 10
         while True:
             try:
-                self.sock = socket.create_connection(("127.0.0.1", port))
+                self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self.sock.connect(str(path))
                 break
-            except ConnectionRefusedError:
+            except (ConnectionRefusedError, FileNotFoundError):
+                self.sock.close()
                 if time.monotonic() > deadline:
                     raise
-                time.sleep(0.1)
-        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                time.sleep(0.02)
         self.buffer = b""
 
     def _recv(self, timeout: float) -> bytes:
@@ -276,6 +277,7 @@ class Report:
     deleted: list[str] = field(default_factory=list)  # files deleted by the program
     library_calls: list[tuple[str, list[int]]] = field(default_factory=list)  # export name, argument words
     escapes: list[tuple[int, bytes]] = field(default_factory=list)  # ExtEscape calls: escape code, input bytes
+    timers: list[int] = field(default_factory=list)  # periods asked to SetTimer, in milliseconds
     exit_code: int | None = None
     waiting: bool = False  # the run ended with the program waiting for a message (Conditions.waits)
 
@@ -489,6 +491,7 @@ class FakeCE:
 
     def SetTimer(self, args):
         self.timer_window = self.own(args[0], "SetTimer").handle
+        self.report.timers.append(args[2])
         return 1
 
     def ShowWindow(self, args):
@@ -1051,6 +1054,9 @@ NEUTRAL = {
     "DeleteObject": (1, 1),
     "SetTextColor": (2, 0),
     "SetBkMode": (2, 1),
+    "SetTextAlign": (2, 0),
+    "IntersectClipRect": (5, 2),
+    "SelectClipRgn": (2, 1),
     "FlushFileBuffers": (1, 1),
     "GetDC": (1, 0xD1),
     "ReleaseDC": (2, 1),
@@ -1142,13 +1148,16 @@ class Machine:
         qemu = shutil.which("qemu-system-mipsel")
         if not qemu:
             raise RunError("qemu-system-mipsel is not installed")
+        # A socket of its own, so that several runs at a time each reach their own QEMU.
+        self.folder = tempfile.TemporaryDirectory(prefix="cerun-")
+        path = Path(self.folder.name) / "gdb"
         self.process = subprocess.Popen(
             [qemu, "-M", "malta", "-cpu", "24Kf", "-m", "64", "-display", "none", "-monitor", "none",
-             "-serial", "none", "-nic", "none", "-gdb", f"tcp:127.0.0.1:{GDB_PORT}", "-S"],
+             "-serial", "none", "-nic", "none", "-gdb", f"unix:{path},server=on,wait=off", "-S"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )  # fmt: skip
-        self.gdb = Gdb(GDB_PORT)
+        self.gdb = Gdb(path)
         self.image = image
         self.fake = fake_factory(self.gdb)
         self.fake.call_guest = self.call
@@ -1162,6 +1171,7 @@ class Machine:
             self.gdb.sock.close()
         self.process.kill()
         self.process.wait()
+        self.folder.cleanup()
 
     def _prepare(self) -> None:
         gdb, image = self.gdb, self.image

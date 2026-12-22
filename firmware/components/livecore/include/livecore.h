@@ -48,7 +48,7 @@
 #define LIVE_MAX_SIGNALS 160u
 #define LIVE_MAX_TOKENS 2048u
 #define LIVE_MAX_CONSTS 384u
-#define LIVE_MAX_OUTPUTS 28u
+#define LIVE_MAX_OUTPUTS 24u
 #define LIVE_MAX_SOURCES 4u
 #define LIVE_MAX_TRIGGERS 4u
 #define LIVE_MAX_FILTER 8u /* raw values of a source's `valid` or `skip` list */

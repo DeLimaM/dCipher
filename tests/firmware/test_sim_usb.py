@@ -32,8 +32,8 @@ from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
 
 READ = struct.Struct("<Q")
 RECORD_SIZE = 1024
-READ_MS = 100  # the head unit's period (sim_usb.c)
-RECORD_LAG_MS = 300  # a frame reaches the record within a buslink packet and a record period
+READ_MS = 50  # the head unit's period (sim_usb.c)
+RECORD_LAG_MS = 100  # a frame reaches the record within a buslink packet, a record period and the tasks' ticks
 BRIDGE_VALUE = 0xDC1F  # TU_BRIDGE_VALUE of tripusb.h
 
 
@@ -55,8 +55,8 @@ def dashboard_trip(defs, seed: int, count: int) -> list[BusFrame]:
     return [BusFrame(BOOT_MS + round((ts - start) * 1000), can_id, data) for ts, can_id, data in raw]
 
 
-def head_unit_reads(path: Path) -> list[tuple[int, int, dict[str, str]]]:
-    """(world ms, record number, values) of each read of values.txt by the head unit."""
+def head_unit_reads(path: Path) -> list[tuple[int, int, dict[str, str], dict[str, str]]]:
+    """(world ms, record number, values, the board's own values) of each read of values.txt by the head unit."""
     decode = module("values_file", ROOT / "medianav" / "tools" / "values_file.py").decode
     data = path.read_bytes()
     size = READ.size + RECORD_SIZE
@@ -65,7 +65,8 @@ def head_unit_reads(path: Path) -> list[tuple[int, int, dict[str, str]]]:
     for at in range(0, len(data), size):
         (ms,) = READ.unpack_from(data, at)
         seq, values = decode(data[at + READ.size : at + size])
-        reads.append((ms, seq, {k: v for k, v in values.items() if not k.startswith("link_")}))
+        board = {k: values.pop(k) for k in list(values) if k.startswith("link_")}
+        reads.append((ms, seq, values, board))
     return reads
 
 
@@ -100,18 +101,43 @@ def test_the_head_unit_reads_the_nas_values_and_holds_off_upload_and_sleep(sim_t
     assert int(c["first_scan_ms"]) >= off_ms and int(c["first_request_ms"]) >= off_ms
     assert float(c["asleep_s"]) * 1000 >= off_ms
     assert int(c["uploads_ok"]) > 0 and c["uploads_failed"] == "0" and run.trips
-    # the head unit read values.txt every 100 ms while on; each record shows what the NAS's decoder showed a moment
+    # the head unit read values.txt every 50 ms while on; each record shows what the NAS's decoder showed a moment
     # before, and the last one, after the trip, all of it
     reads = head_unit_reads(reads_file)
     assert int(c["head_unit_reads"]) == len(reads) == -(-(off_ms - 500) // READ_MS)  # from 0.5 s, until off
     assert all(b[0] - a[0] == READ_MS and b[1] >= a[1] for a, b in itertools.pairwise(reads))
     states = nas_values(defs, frames)
     times = [t for t, _ in states]
-    for at, _, values in reads:
+    for at, _, values, _ in reads:
         first = bisect.bisect_left(times, at - RECORD_LAG_MS)
         candidates = [shown for _, shown in states[max(first - 1, 0) : bisect.bisect_right(times, at)]]
         assert values in candidates or (first == 0 and values == {})
     assert reads[-1][2] == states[-1][1]
+    # what the board says of itself: the simulator's readings once two were made, the image's version, the table's
+    assert "link_cpu0" not in reads[0][3] and int(reads[0][3]["link_uptime_min"]) == 0
+    board = reads[-1][3]
+    assert (board["link_cpu0"], board["link_cpu1"]) == ("40", "60") and int(board["link_ram_kb"]) > 0
+    table = DashboardTable(defs).table()
+    assert c["version"].startswith(board["link_firmware"]) and board["link_table"] == table.version.replace("-", "")
+    assert int(board["link_uptime_min"]) == times[-1] // 60_000 and int(board["link_age_ms"]) <= RECORD_LAG_MS
+
+
+def test_a_record_holds_frames_a_few_hundredths_of_a_second_old(sim_trip, tmp_path):
+    """The bus at the car's rate (1,330 frames a second), engine speed every 10 ms: age of the
+    oldest frame of the last packet when each record is written."""
+    engine = [
+        BusFrame(BOOT_MS + ms, 0x186, struct.pack(">HHHBB", 6400 + 8 * (ms // 10 % 1000), 0, 0, 0, 0))
+        for ms in range(0, 20_000, 10)
+    ]
+    others = [BusFrame(BOOT_MS + i * 100 // 123, 0x700 + i % 40, bytes(8)) for i in range(24_600)]
+    frames = sorted(engine + others, key=lambda f: f.t_ms)
+    reads_file = tmp_path / "reads.bin"
+    with local_nas(tmp_path / "nas") as nas:
+        options = ["--head-unit", "0.5:30", "--reads", str(reads_file)]
+        c = run_net(sim_trip, tmp_path / "board", frames, nas, options=options).counters
+    assert c["key_frames"] == str(len(frames)) and c["key_lost_packets"] == "0" and c["rx_dropped"] == "0"
+    said = [int(board["link_age_ms"]) for at, _, _, board in head_unit_reads(reads_file) if 5_000 < at < 15_000]
+    assert len(said) == 199 and max(said) <= 50 and sum(said) / len(said) < 45
 
 
 def test_a_full_key_queue_loses_packets_for_the_key_alone(sim_trip, tmp_path):

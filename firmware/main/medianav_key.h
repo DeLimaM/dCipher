@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #include "tripcore.h"
+#include "tripcpu.h"
 
 /* Once at boot, key mode, NVS initialised: the key, its decoding and its USB (the USB-Serial-JTAG's pulls released
  * once the OTG controller holds the PHY: board_usb_key). False without the key (no memory, no USB): the recorder runs
@@ -21,6 +22,8 @@ bool medianav_key_start(void);
 /* Recorder task. Ignored without the key. */
 void medianav_key_frame(const tc_frame_t *f, uint64_t now_ms);
 void medianav_key_tick(uint64_t now_ms);
+/* A reading of both cores, once a second (esp_timer task): their load, shown by the dashboard. */
+void medianav_key_cpu(const tcpu_reading_t r[TCPU_CORES]);
 /* A host uses the key (tu_key_in_use): no network, no sleep. */
 bool medianav_key_in_use(void);
 /* The laptop asked for the bridge, and its request was acknowledged: the recorder closes the capture and restarts. */

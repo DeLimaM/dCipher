@@ -7,8 +7,10 @@
  * - A record is prepared every KEYLIVE_PERIOD_MS. A new one, with the next number, only when frames arrived since the
  *   last: on a silent bus the record stays the same and dash.exe turns stale by itself, after its STALE_MS. The very
  *   first record is always written, with the link's values alone.
- * - Values: each output of the table that has one, in table order, then link_fps (frames received in the last
- *   second), link_age_ms (since the last frame arrived at the key) and link_drops (packets lost: the key's queue was full).
+ * - Values: each output of the table that has one, in table order, then the board's: link_fps (frames received in the
+ *   last second), link_age_ms (since the first frame of the last packet, the oldest a value just decoded can be),
+ *   link_cpu0 and link_cpu1 (load of each core, percent, once read), link_ram_kb (least internal RAM left since the
+ *   boot), link_uptime_min, link_firmware and link_table (version of the decoding table, without its dashes).
  *
  * The self-test runs the core on made-up frames to time it, and checks that this C library formats ("%.*f") and
  * reads (strtod) numbers as the laptop does, on cases computed there (format_cases.h).
@@ -25,8 +27,18 @@
 #include "livecore.h"
 #include "record.h"
 
-#define KEYLIVE_PERIOD_MS 100u
-#define KEYLIVE_MAX_VALUES (LIVE_MAX_OUTPUTS + 3u)
+#define KEYLIVE_PERIOD_MS 50u
+#define KEYLIVE_CORES 2u
+#define KEYLIVE_BOARD_VALUES 8u
+#define KEYLIVE_MAX_VALUES (LIVE_MAX_OUTPUTS + KEYLIVE_BOARD_VALUES)
+
+/* What the board says of itself. */
+typedef struct {
+    bool cpu_known[KEYLIVE_CORES];
+    uint8_t cpu_percent[KEYLIVE_CORES];
+    uint32_t ram_min; /* bytes; 0: not read yet */
+    const char *firmware; /* NULL or empty: no value */
+} keylive_board;
 
 typedef struct {
     const live_table_t *table;
@@ -35,19 +47,19 @@ typedef struct {
     uint32_t records; /* records written */
     uint32_t seq;
     bool any_frame;
-    uint32_t frame_at_ms; /* arrival of the last packet with frames, key's clock */
+    uint32_t frame_at_ms; /* first frame of the last packet, board's uptime */
     uint32_t frames_recorded; /* `frames` when the last record was written */
     uint32_t window_ms, window_frames, fps;
 } keylive_t;
 
 void keylive_init(keylive_t *k, const live_table_t *table, live_state_t *state, uint32_t now_ms);
 
-/* The frames of a packet the receiver accepted (bl_rx_packet), arrived at `now_ms`. */
-void keylive_packet(keylive_t *k, const bl_header_t *h, uint32_t now_ms);
+/* The frames of a packet the receiver accepted (bl_rx_packet). */
+void keylive_packet(keylive_t *k, const bl_header_t *h);
 
 /* Every KEYLIVE_PERIOD_MS: writes the next record into `out` (RECORD_SIZE bytes) and returns its number, or 0 when
- * nothing came since the last one (`out` untouched). `lost_packets`: the receiver's count. */
-uint32_t keylive_record(keylive_t *k, uint32_t now_ms, uint32_t lost_packets, uint8_t out[RECORD_SIZE]);
+ * nothing came since the last one (`out` untouched). `now_ms`: the board's uptime. */
+uint32_t keylive_record(keylive_t *k, uint32_t now_ms, const keylive_board *board, uint8_t out[RECORD_SIZE]);
 
 typedef struct {
     uint64_t bits; /* the double */
