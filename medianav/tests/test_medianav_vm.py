@@ -761,6 +761,11 @@ def test_launcher_starts_our_program_from_the_usb_key(usb_key_boot):
     assert "800x480, paint 1" in log
 
 
+def unimp_text(work):
+    log = work / "unimp.log"
+    return log.read_text(errors="replace") if log.exists() else ""
+
+
 def dash_key_image(work):
     """Key image with dash.exe as ULC2_recovery.exe and a values file holding the demo's first record. Returns the
     image, the start sector of its volume, and feed(qemu, seconds), which rewrites the record in place about ten
@@ -790,19 +795,10 @@ def dash_key_image(work):
     return image, start, feed
 
 
-@pytest.fixture(scope="module")
-def dash_key(tmp_path_factory):
-    """Boots the unit's own files (MICOM responder) with a USB key holding dash.exe as ULC2_recovery.exe and a values
-    file, and goes through the dashboard as a driver would: waits for its tile over the home screen's Radio tile,
-    rewrites the record in the key image about ten times a second, taps the tile, each tab, then the home button, and
-    once the tile is back opens the system settings. Returns the dashboard's log, the LCD frames (tile on the home
-    screen, dashboard opened, Stats and Debug tabs, home screen again, settings) and the last sequence written.
-    With MEDIANAV_FRAMES set to a folder, the frames are also kept there as dash-N.ppm, to be looked at."""
-    if not (DASH.is_file() and EMMC_TOOLS and UNIT_EMMC.is_file()):
-        pytest.skip("dash.exe MIPS build, FAT image tools or eMMC image of the unit's files missing")
-    work = tmp_path_factory.mktemp("medianav-dash")
-    image, start, feed = dash_key_image(work)
-    screen, table = work / "screen.ppm", work / "micom.txt"
+def dash_machine(work, image, gpu):
+    """QEMU command and QMP port of the unit's own files (MICOM responder) with a key image plugged in, with the GPU or
+    not."""
+    table = work / "micom.txt"
     load_tool("micom").write_table(table, {}, boot_flags=0x4)
     port = free_port()
     command = qemu_command(
@@ -810,62 +806,162 @@ def dash_key(tmp_path_factory):
         "-drive",
         f"if=none,id=emmc,format=raw,file={UNIT_EMMC},snapshot=on",
         "-drive",
-        f"if=none,id=key,format=raw,file={image}",
+        f"if=none,id=key0,format=raw,file={image}",
         "-device",
-        "usb-storage,bus=ehci.0,drive=key",
+        "usb-storage,bus=ehci.0,drive=key0,id=keydev0",
         "-qmp",
         f"tcp:127.0.0.1:{port},server=on,wait=off",
-        machine=f"medianav,micom=on,micom-table={table}",
+        machine=f"medianav,micom=on,micom-table={table}" + (",mali=on" if gpu else ""),
     )
+    return command, port
 
-    def frame():
-        monitor(qemu, f"screendump {screen}")
+
+def shows_map(frame):
+    """Whether most of the screen is the light ground of the navigation's map, which the GPU draws."""
+    land = [pixel(frame, x, y) for x in range(200, 700, 50) for y in range(120, 400, 40)]
+    return sum(min(colour) > 90 for colour in land) > len(land) / 2
+
+
+class DashBench:
+    """The unit's own files running with the dashboard's key, for a test that taps the screen as a driver would, reads
+    the program's log from the key image and rewrites the record there."""
+
+    def __init__(self, work, gpu):
+        self.work, self.gpu = work, gpu
+        self.image, self.start, self.write = dash_key_image(work)
+        command, port = dash_machine(work, self.image, gpu)
+        self.frames, self.seq = [], 0
+        self.qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            self.qmp = Qmp(port)
+        except BaseException:
+            stop(self.qemu)
+            raise
+
+    def close(self):
+        """Stops the machine; its error output."""
+        self.qmp.close()
+        return stop(self.qemu)
+
+    def feed(self, seconds):
+        """Rewrites the record about ten times a second."""
+        self.seq = self.write(self.qemu, seconds)
+
+    def frame(self):
+        """The LCD now."""
+        screen = self.work / "screen.ppm"
+        monitor(self.qemu, f"screendump {screen}")
         time.sleep(1)
-        if os.environ.get("MEDIANAV_FRAMES") and screen.exists():
-            shutil.copyfile(screen, Path(os.environ["MEDIANAV_FRAMES"]) / f"dash-{len(frames)}.ppm")
+        kept = os.environ.get("MEDIANAV_FRAMES")
+        if kept and screen.exists():
+            name = f"{self.work.name}-{'gpu' if self.gpu else 'gdi'}-{len(self.frames)}.ppm"
+            shutil.copyfile(screen, Path(kept) / name)
         return read_ppm(screen)
 
-    def logged(line, after=0):
-        lines = key_log(image, start).replace("\r", "").splitlines()
-        return any(entry.split(" ", 1)[-1] == line for entry in lines[after:])
+    def lines(self):
+        """The dashboard's log, without the times."""
+        return [line.split(" ", 1)[-1] for line in key_log(self.image, self.start).replace("\r", "").splitlines()]
 
-    def tile_up():
-        # The "Nav / System Error" box can come over the home screen while the unit starts: OK closes it.
-        if is_nav_error_box(frame()):
-            qmp.tap(400, 358)
-        return logged("tile shown")
+    def wait_line(self, line, after=0):
+        """Waits for a line past the first `after` ones."""
+        wait_for(self.qemu, lambda: line in self.lines()[after:], PROGRAM_TIMEOUT)
 
-    def count():
-        return len(key_log(image, start).splitlines())
+    def wait_tile(self, after=0):
+        """Waits for the tile on the home screen. The "Nav / System Error" box can come over it while the unit starts:
+        OK closes it."""
 
-    frames = []
-    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    qmp = None
+        def tile_up():
+            if is_nav_error_box(self.frame()):
+                self.qmp.tap(400, 358)
+            return "tile shown" in self.lines()[after:]
+
+        wait_for(self.qemu, tile_up, PROGRAM_TIMEOUT)
+
+    def boot(self):
+        """Until the tile shows and, with the GPU, until nngnavi.exe has set up the plane."""
+        wait_for(self.qemu, lambda: "seq 1" in self.lines(), BOOT_TIMEOUT + PROGRAM_TIMEOUT)
+        self.wait_tile()
+        if self.gpu:
+            wait_for(self.qemu, lambda: "mali pp start" in unimp_text(self.work), PROGRAM_TIMEOUT)
+
+    def tap(self, x, y, line):
+        """Taps the screen and waits for a new line of the log."""
+        mark = len(self.lines())
+        self.qmp.tap(x, y)
+        self.wait_line(line, mark)
+
+    def wait_timed(self):
+        """Feeds the Drive tab until the program has timed its frames."""
+
+        def timed():
+            self.feed(2)
+            return any(" ms a frame, " in line for line in self.lines())
+
+        wait_for(self.qemu, timed, PROGRAM_TIMEOUT)
+
+    def navigation(self):
+        """From the home screen, the navigation's map; keeps its frame. The Map tile first gives the driving notice,
+        whose button takes no tap at first."""
+
+        def map_up():
+            self.qmp.tap(455, 450)
+            self.feed(3)
+            return shows_map(self.frame())
+
+        self.qmp.tap(180, 330)
+        self.feed(8)
+        wait_for(self.qemu, map_up, PROGRAM_TIMEOUT)
+        self.feed(3)
+        self.frames.append(self.frame())
+
+    def navigation_and_back(self):
+        """The navigation's map, then the dashboard opened again; a frame of each. From and to the home screen."""
+        self.navigation()
+        mark = len(self.lines())
+        self.qmp.tap(54, 450)
+        self.wait_line("tile shown", mark)
+        self.tap(180, 180, "open")
+        self.feed(2)
+        self.frames.append(self.frame())
+        self.tap(54, 450, "tile shown")
+
+
+@pytest.fixture(scope="module", params=["gdi", "gpu"])
+def dash_key(request, tmp_path_factory):
+    """Boots the unit's own files (MICOM responder) with a USB key holding dash.exe as ULC2_recovery.exe and a values
+    file, and goes through the dashboard as a driver would: waits for its tile over the home screen's Radio tile,
+    rewrites the record in the key image about ten times a second, taps the tile, each tab, then the home button, and
+    once the tile is back opens the system settings. Returns the mode, the dashboard's log, the LCD frames (tile on the
+    home screen, dashboard opened, Stats and Debug tabs, home screen again, settings), the last sequence written and
+    QEMU's error output. The machine has the GPU or not; with it, the Drive tab stays open until the program has timed
+    its frames, and before the settings come the navigation's map then the dashboard opened again, each with its frame.
+    With MEDIANAV_FRAMES set to a folder, the frames are also kept there, to be looked at."""
+    if not (DASH.is_file() and EMMC_TOOLS and UNIT_EMMC.is_file()):
+        pytest.skip("dash.exe MIPS build, FAT image tools or eMMC image of the unit's files missing")
+    bench = DashBench(tmp_path_factory.mktemp("medianav-dash"), request.param == "gpu")
     try:
-        qmp = Qmp(port)
-        wait_for(qemu, lambda: logged("seq 1"), BOOT_TIMEOUT + PROGRAM_TIMEOUT)
-        wait_for(qemu, tile_up, PROGRAM_TIMEOUT)
-        frames.append(frame())
-        seq = feed(qemu, 15)
-        for x, y, line in ((180, 180, "open"), (455, 450, "Stats"), (685, 450, "Debug"), (54, 450, "closed")):
-            seq = feed(qemu, 3)  # values live on each page
-            mark = count()
-            qmp.tap(x, y)
-            wait_for(qemu, lambda line=line, mark=mark: logged(line, mark), PROGRAM_TIMEOUT)
-            frames.append(frame())
-        mark = count()
-        wait_for(qemu, lambda: logged("tile shown", mark), PROGRAM_TIMEOUT)
-        frames[-1] = frame()
-        mark = count()
-        qmp.tap(617, 330)  # settings tile, bottom right
-        wait_for(qemu, lambda: logged("tile hidden", mark), PROGRAM_TIMEOUT)
-        frames.append(frame())
+        bench.boot()
+        bench.frames.append(bench.frame())
+        bench.feed(15)
+        for x, y, line in ((180, 180, "open"), (455, 450, "Stats"), (685, 450, "Debug")):
+            bench.feed(3)  # values live on each page
+            bench.tap(x, y, line)
+            if line == "open" and bench.gpu:
+                bench.wait_timed()
+            bench.frames.append(bench.frame())
+        bench.feed(3)
+        bench.tap(54, 450, "closed")
+        bench.wait_line("tile shown", bench.lines().index("closed"))
+        bench.frames.append(bench.frame())
+        if bench.gpu:
+            bench.navigation_and_back()
+        bench.tap(617, 330, "tile hidden")  # settings tile, bottom right
+        # The tile goes as soon as the settings tile lights up, before the settings are drawn.
+        wait_for(bench.qemu, lambda: is_system_settings(bench.frame()), PROGRAM_TIMEOUT)
+        bench.frames.append(bench.frame())
     finally:
-        if qmp:
-            qmp.close()
-        stderr = stop(qemu)
-    log = [line.split(" ", 1)[1] for line in key_log(image, start).replace("\r", "").splitlines()]
-    return log, frames, seq, stderr
+        stderr = bench.close()
+    return request.param, bench.lines(), bench.frames, bench.seq, stderr
 
 
 # A pixel of the tile's gauge icon (amber) where the Radio tile has its white radio icon, and the colours.
@@ -882,7 +978,7 @@ def test_dashboard_on_the_key_opens_from_its_tile_and_follows_the_values_file(da
     screen; a tap on the tile opens the dashboard, which follows the records the host rewrites in the key image
     (CE reads the key again at each tick, unbuffered); the home button gives the home screen back with the tile, and the
     tile hides on another screen."""
-    log, frames, seq, stderr = dash_key
+    mode, log, frames, seq, stderr = dash_key
     assert "window created, off-screen drawing" in log, f"dash log: {log}; qemu: {stderr}"
     seen = [int(line.split()[1]) for line in log if line.startswith("seq ")]
     assert seen[0] == 1 and len(seen) >= 3 and seen[-1] > 50, seen  # a line every 50 records
@@ -892,9 +988,11 @@ def test_dashboard_on_the_key_opens_from_its_tile_and_follows_the_values_file(da
     assert all(line.endswith(", torn") for line in failed), failed  # a record caught while rewritten is dropped
     names = ("tile shown", "tile hidden", "open", "Stats", "Debug", "Home", "closed")
     steps = [line for line in log if line in names]
-    assert steps == [*names, "tile shown", "tile hidden"], steps
+    again = ["tile shown", "tile hidden"]
+    assert steps[: len(names)] == [*names] and steps[-2:] == again, steps
+    assert mode == "gpu" or steps == [*names, *again], steps
     assert all(f and f[:2] == (800, 480) for f in frames)
-    home, opened, stats, debug, back, settings = frames
+    home, opened, stats, debug, back, *_, settings = frames
     assert len({opened[2], stats[2], debug[2]}) == 3
     assert is_home_screen(home_tile_colours(home)) and near(pixel(home, *TILE_ICON), AMBER)
     assert not is_home_screen(home_tile_colours(opened)) and opened[2] != debug[2]
@@ -902,91 +1000,115 @@ def test_dashboard_on_the_key_opens_from_its_tile_and_follows_the_values_file(da
     assert is_system_settings(settings) and not near(pixel(settings, *TILE_ICON), AMBER)
 
 
-@pytest.fixture(scope="module")
-def dash_key_replug(tmp_path_factory):
-    """Boots the unit's own files with the dashboard key, opens the dashboard from its tile, then pulls the key out
-    from the monitor and puts it back after ten seconds, as a board that restarts while the unit runs would. Returns
-    the dashboard's log lines written after the key came back, the LCD frames (dashboard opened, key away, key back
-    with the tile shown) and QEMU's unimplemented-feature log."""
+def test_dashboard_draws_with_the_gpu_beside_the_navigation(dash_key):
+    """With the GPU, on the plane that nngnavi.exe set up: no fall back to GDI, and the edges of the Drive tab's arcs
+    smooth. The navigation then has its map on the screen, and the dashboard its tab when opened again. Without the GPU,
+    GDI draws and says why."""
+    mode, log, frames, _seq, _stderr = dash_key
+    ready = [line for line in log if line.startswith("gpu: ready in ")]
+    fallback = [line for line in log if ", drawing with GDI" in line]
+    greys = {pixel(frames[1], x, y) for y in range(20, 400, 20) for x in range(200, 600)}
+    if mode == "gdi":
+        assert not ready and fallback[0].startswith("gpu: waiting for the navigation"), log
+        return
+    assert len(ready) == 1 and not fallback, log
+    assert any(re.fullmatch(r"gpu: \d+ ms a frame, \d+ triangles", line) for line in log), log
+    assert len(greys) > 40  # flat shapes alone have about twenty colours there
+    chart, again = frames[5:7]
+    assert shows_map(chart)  # drawn on the plane, not left black
+    # It opens on the tab it was closed on, Debug, whose button is in reverse.
+    assert near(pixel(again, 600, 440), (240, 244, 250), 16) and not near(pixel(again, 160, 440), (240, 244, 250), 16)
+
+
+def test_dashboard_opened_before_the_navigation_turns_to_the_gpu(tmp_path):
+    """Opened from its tile as soon as it shows, and again when the unit puts its home screen back as it starts: the
+    dashboard goes on with the GPU once nngnavi.exe has set up the plane, without being closed, and the navigation has
+    its map after it."""
     if not (DASH.is_file() and EMMC_TOOLS and UNIT_EMMC.is_file()):
         pytest.skip("dash.exe MIPS build, FAT image tools or eMMC image of the unit's files missing")
-    work = tmp_path_factory.mktemp("medianav-dash-replug")
-    image, start, feed = dash_key_image(work)
-    screen, table = work / "screen.ppm", work / "micom.txt"
-    load_tool("micom").write_table(table, {}, boot_flags=0x4)
-    port = free_port()
-    command = qemu_command(
-        work,
-        "-drive",
-        f"if=none,id=emmc,format=raw,file={UNIT_EMMC},snapshot=on",
-        "-drive",
-        f"if=none,id=key0,format=raw,file={image}",
-        "-device",
-        "usb-storage,bus=ehci.0,drive=key0,id=keydev0",
-        "-qmp",
-        f"tcp:127.0.0.1:{port},server=on,wait=off",
-        machine=f"medianav,micom=on,micom-table={table}",
-    )
+    bench = DashBench(tmp_path, gpu=True)
 
-    def frame():
-        monitor(qemu, f"screendump {screen}")
-        time.sleep(1)
-        return read_ppm(screen)
+    def ready():
+        steps = [line for line in bench.lines() if line in ("tile shown", "tile hidden", "open")]
+        if not steps or steps[-1] == "tile shown":
+            if is_nav_error_box(bench.frame()):
+                bench.qmp.tap(400, 358)
+            else:
+                bench.qmp.tap(180, 180)
+        bench.feed(0.3)
+        return any(line.startswith("gpu: ready in ") for line in bench.lines())
 
-    def lines():
-        return [line.split(" ", 1)[-1] for line in key_log(image, start).replace("\r", "").splitlines()]
-
-    def logged(line, after=0):
-        return line in lines()[after:]
-
-    def tile_up(after=0):
-        if is_nav_error_box(frame()):
-            qmp.tap(400, 358)
-        return logged("tile shown", after)
-
-    frames = []
-    qemu = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    qmp = None
     try:
-        qmp = Qmp(port)
-        wait_for(qemu, lambda: logged("seq 1"), BOOT_TIMEOUT + PROGRAM_TIMEOUT)
-        wait_for(qemu, tile_up, PROGRAM_TIMEOUT)
-        mark = len(lines())
-        qmp.tap(180, 180)
-        wait_for(qemu, lambda: logged("open", mark), PROGRAM_TIMEOUT)
-        feed(qemu, 3)
-        frames.append(frame())
-        mark = len(lines())
-        assert qmp.execute("device_del", id="keydev0") == {"return": {}}
-        time.sleep(10)
-        frames.append(frame())
-        monitor(qemu, f"drive_add 0 if=none,id=key1,format=raw,file={image}")
-        time.sleep(0.5)
-        answer = qmp.execute("device_add", driver="usb-storage", bus="ehci.0", drive="key1", id="keydev1")
-        assert answer == {"return": {}}, answer
-        wait_for(qemu, lambda: logged("start", mark), PROGRAM_TIMEOUT)
-        wait_for(qemu, lambda: tile_up(mark), PROGRAM_TIMEOUT)
-        feed(qemu, 3)
-        frames.append(frame())
+        wait_for(bench.qemu, lambda: "tile shown" in bench.lines(), BOOT_TIMEOUT + PROGRAM_TIMEOUT)
+        wait_for(bench.qemu, ready, PROGRAM_TIMEOUT)
+        bench.feed(5)
+        bench.frames.append(bench.frame())
+        bench.tap(54, 450, "tile shown")
+        bench.navigation()
     finally:
-        if qmp:
-            qmp.close()
-        stderr = stop(qemu)
-    unimp = (work / "unimp.log").read_text(errors="replace") if (work / "unimp.log").exists() else ""
-    return lines()[mark:], frames, unimp, stderr
+        bench.close()
+    log = bench.lines()
+    drive, chart = bench.frames
+    waiting = log.index("gpu: waiting for the navigation, drawing with GDI meanwhile")
+    turned = next(i for i, line in enumerate(log) if line.startswith("gpu: ready in "))
+    assert waiting < turned and log.index("closed") > turned, log
+    assert not any(line.endswith(", drawing with GDI") for line in log), log
+    assert near(pixel(drive, 160, 440), (240, 244, 250), 16)  # the Drive button, in reverse
+    assert shows_map(chart)
+
+
+@pytest.fixture(scope="module", params=["gdi", "gpu"])
+def dash_key_replug(request, tmp_path_factory):
+    """Boots the unit's own files with the dashboard key, opens the dashboard from its tile, then pulls the key out
+    from the monitor and puts it back after ten seconds, as a board that restarts while the unit runs would, and opens
+    the dashboard again. Returns the mode, the dashboard's log lines written before and after the key came back, the LCD
+    frames (dashboard opened, key away, key back with the tile shown, dashboard opened again), QEMU's
+    unimplemented-feature log and its error output. The machine has the GPU or not."""
+    if not (DASH.is_file() and EMMC_TOOLS and UNIT_EMMC.is_file()):
+        pytest.skip("dash.exe MIPS build, FAT image tools or eMMC image of the unit's files missing")
+    bench = DashBench(tmp_path_factory.mktemp("medianav-dash-replug"), request.param == "gpu")
+    try:
+        bench.boot()
+        bench.tap(180, 180, "open")
+        bench.feed(3)
+        bench.frames.append(bench.frame())
+        mark = len(bench.lines())
+        assert bench.qmp.execute("device_del", id="keydev0") == {"return": {}}
+        time.sleep(10)
+        bench.frames.append(bench.frame())
+        monitor(bench.qemu, f"drive_add 0 if=none,id=key1,format=raw,file={bench.image}")
+        time.sleep(0.5)
+        answer = bench.qmp.execute("device_add", driver="usb-storage", bus="ehci.0", drive="key1", id="keydev1")
+        assert answer == {"return": {}}, answer
+        bench.wait_line("start", mark)
+        bench.wait_tile(mark)
+        bench.feed(3)
+        bench.frames.append(bench.frame())
+        bench.tap(180, 180, "open")
+        bench.feed(3)
+        bench.frames.append(bench.frame())
+    finally:
+        stderr = bench.close()
+    lines = bench.lines()
+    return request.param, lines[:mark], lines[mark:], bench.frames, unimp_text(bench.work), stderr
 
 
 def test_dashboard_key_pulled_out_and_back_starts_one_dashboard_again(dash_key_replug):
     """Pulled out while the dashboard shows, the key takes the dashboard and its tile away (the unit's own Radio tile
-    is back); put back, the launcher starts the dashboard once more, hidden, with its tile over the Radio tile. CE
+    is back); put back, the launcher starts the dashboard once more, hidden, with its tile over the Radio tile, and it
+    opens as the first time. CE
     sends the key no control request outside the standard and mass storage ones, so a vendor request can be kept
     for the laptop."""
-    after, frames, unimp, stderr = dash_key_replug
+    mode, before, after, frames, unimp, stderr = dash_key_replug
+    for run in (before, after):
+        assert any(line.startswith("gpu: ready in ") for line in run) == (mode == "gpu"), run
     assert after.count("start") == 1, f"dash log after the key came back: {after}; qemu: {stderr}"
-    assert "tile shown" in after and "open" not in after, after
+    assert after.index("tile shown") < after.index("open"), after
     assert all(f and f[:2] == (800, 480) for f in frames)
-    opened, away, back = frames
-    assert not is_home_screen(home_tile_colours(opened))
+    opened, away, back, again = frames
+    for shown in (opened, again):
+        assert not is_home_screen(home_tile_colours(shown))
+        assert near(pixel(shown, 160, 440), (240, 244, 250), 16)  # the selected tab, in reverse
     assert is_home_screen(home_tile_colours(away)) and not near(pixel(away, *TILE_ICON), AMBER)
     assert is_home_screen(home_tile_colours(back)) and near(pixel(back, *TILE_ICON), AMBER)
     assert b"usb-storage: control request" in QEMU.read_bytes(), "QEMU built without vm/qemu-usb-storage-log-control"

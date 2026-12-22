@@ -187,6 +187,8 @@
 #define LCD_SCREEN 0x04
 #define LCD_BACKCOLOR 0x08
 #define LCD_WINENABLE 0x24
+#define LCD_COLORKEY 0x28
+#define LCD_COLORKEYMSK 0x2c
 #define LCD_INTSTATUS 0x48
 #define LCD_INTENABLE 0x4c
 #define LCD_WINDOW0 0x100
@@ -202,6 +204,9 @@
 #define LCD_INT_SD (1u << 2) /* screen disabled */
 #define LCD_INT_SA (1u << 1) /* start of active video, end of the vertical blank */
 #define LCD_INT_SS (1u << 0) /* start of sync, start of the vertical blank */
+#define LCD_WINCTRL2_CKMODE(ctrl2) (((ctrl2) >> 24) & 3)
+#define LCD_CKMODE_OFF 0
+#define LCD_CKMODE_THIS_WINDOW 3 /* the window shows where the pixel of the other pipe has the key colour */
 #define LCD_WINBUFCTRL_DB (1u << 1)
 #define LCD_WINBUFCTRL_DBN (1u << 0)
 #define LCD_FRM_RGB565 6
@@ -1529,7 +1534,9 @@ static void sys_reset(AuSys *s)
  *
  * Display: the enabled windows are drawn over the background colour in ascending priority (higher priority on
  * top), each from its buffer in physical memory (winbuf1 when double buffering selects it), with the line length in
- * bytes from winctrl2. Formats: the 16-bit ones (all read as RGB565) and 24/32 bits (xRGB); palette formats are
+ * bytes from winctrl2. A window in colour key mode 3 (how EGL sets its plane up under a window that is not topmost)
+ * shows only where the pixel composed below it equals the key under the key mask; the two other key modes are logged
+ * and drawn without key. Formats: the 16-bit ones (all read as RGB565) and 24/32 bits (xRGB); palette formats are
  * not drawn.
  */
 
@@ -1640,12 +1647,21 @@ static void lcd_draw_window(AuLcd *l, int win, uint8_t *dst, int stride, int wid
     if (cols <= 0 || rows <= 0) {
         return;
     }
+    unsigned mode = LCD_WINCTRL2_CKMODE(ctrl2);
+    bool keyed = mode == LCD_CKMODE_THIS_WINDOW;
+    if (mode != LCD_CKMODE_OFF && !keyed) {
+        qemu_log_mask(LOG_UNIMP, "medianav: LCD window %d colour key mode %u not modelled\n", win, mode);
+    }
+    uint32_t mask = keyed ? l->regs[LCD_COLORKEYMSK / 4] & 0xffffff : 0;
+    uint32_t key = l->regs[LCD_COLORKEY / 4] & mask;
     g_autofree uint8_t *src = g_malloc(cols * bytes);
     for (int y = 0; y < rows; y++) {
         cpu_physical_memory_read(buf + (hwaddr)y * line, src, cols * bytes);
         uint32_t *out = (uint32_t *)(dst + (oy + y) * stride) + ox;
         for (int x = 0; x < cols; x++) {
-            out[x] = lcd_pixel(src + x * bytes, bytes);
+            if (!keyed || (out[x] & mask) == key) {
+                out[x] = lcd_pixel(src + x * bytes, bytes);
+            }
         }
     }
 }

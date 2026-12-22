@@ -486,12 +486,12 @@ static void flat_colour(void)
 }
 
 /* Two instructions: registers, swizzles, abs and negate, masks, reads before writes, a unit with an empty mask. */
-static void registers(void)
+static void registers(const char *name, unsigned vec4)
 {
     clear();
     Ins code[3];
     Ins *in = begin(&code[0]);
-    varying(in, 0, 0, 2, 15, 0, 1, 0xf);      /* $1 = varying 0 (vec4) */
+    varying(in, 0, 0, vec4, 15, 0, 1, 0xf);   /* $1 = varying 0 (vec4) */
     uniform(in, 0, 2, 0, 0);                  /* ^uniform = (0.5, -0.25, 1, 0.125) */
     mov(in, (Src){R_UNIFORM, XYZW, 0, 0}, 2, 0xf); /* $2 = ^uniform */
     in = begin(&code[1]);
@@ -505,7 +505,7 @@ static void registers(void)
     uint32_t rsw[16] = {0};
     rsw[9] = program(code, 3);
     rsw[11] = uniforms(1, 0);
-    load("registers", rsw, 1);
+    load(name, rsw, 1);
     const float v[1][4] = {{1.0f, 2.0f, 3.0f, 4.0f}};
     for (unsigned colour = 1; colour <= 4; colour++) {
         printf("  colour $%u\n", colour);
@@ -846,7 +846,8 @@ int main(void)
     opaque_texture();
     scalar_moves();
     flat_colour();
-    registers();
+    registers("registers", 2);
+    registers("registers, the other vec4 alignment", 3);
     unmapped_texels();
     program_refusals();
     data_refusals();

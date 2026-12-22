@@ -15,158 +15,157 @@ const RECT debug_zones[DEBUG_ZONES] = {
     {608, 224, 800, 318}, {0, 318, 292, 414}, {292, 318, 580, 414}, {580, 318, 800, 414},
 };
 
-static void header(HDC dc, const DebugView *v)
+static void header(const Canvas *c, const DebugView *v)
 {
-    text_at(dc, v->header.firmware, FONT_18, C_WHITE, 12, 34, ALIGN_LEFT);
+    text_at(c, v->header.firmware, FONT_18, C_WHITE, 12, 34, ALIGN_LEFT);
     if (v->header.table[0]) {
-        text_at(dc, L"table", FONT_16, C_LIGHT, 130, 34, ALIGN_LEFT);
-        text_at(dc, v->header.table, FONT_16, C_LIGHT, 178, 34, ALIGN_LEFT);
+        text_at(c, L"table", FONT_16, C_LIGHT, 130, 34, ALIGN_LEFT);
+        text_at(c, v->header.table, FONT_16, C_LIGHT, 178, 34, ALIGN_LEFT);
     }
-    text_at(dc, drive_state_words[v->header.state], FONT_22, C_WHITE, 330, 34, ALIGN_LEFT);
+    text_at(c, drive_state_words[v->header.state], FONT_22, C_WHITE, 330, 34, ALIGN_LEFT);
 }
 
 /* The way between two stops: an arrow, or a cross where it is cut. */
-static void way(HDC dc, int x, int cut)
+static void way(const Canvas *c, int x, int cut)
 {
     if (!cut) {
         POINT head[] = {{x + 38, 79}, {x + 50, 87}, {x + 38, 95}};
-        fill(dc, x + 6, 86, x + 40, 89, C_LIGHT);
-        polygon(dc, head, 3, C_LIGHT);
+        fill(c, x + 6, 86, x + 40, 89, C_LIGHT);
+        polygon(c, x + 42, 87, head, 3, C_LIGHT);
         return;
     }
     POINT down[] = {{x + 19, 81}, {x + 22, 78}, {x + 37, 93}, {x + 34, 96}};
     POINT up[] = {{x + 34, 78}, {x + 37, 81}, {x + 22, 96}, {x + 19, 93}};
-    fill(dc, x + 4, 86, x + 16, 89, C_BORDER);
-    fill(dc, x + 40, 86, x + 52, 89, C_BORDER);
-    polygon(dc, down, 4, C_RED);
-    polygon(dc, up, 4, C_RED);
+    fill(c, x + 4, 86, x + 16, 89, C_BORDER);
+    fill(c, x + 40, 86, x + 52, 89, C_BORDER);
+    polygon(c, x + 28, 87, down, 4, C_RED);
+    polygon(c, x + 28, 87, up, 4, C_RED);
 }
 
-static void route(HDC dc, const DebugView *v)
+static void route(const Canvas *c, const DebugView *v)
 {
     static const LPCWSTR names[STOPS] = {L"Car", L"Box", L"Key", L"Screen"};
     static const LPCWSTR units[STOPS] = {L"frames", L"records", L"reads", L"draws"};
     for (int i = 0; i < STOPS; i++) {
         int x = 12 + i * 208, off = i == v->route.stopped;
-        fill(dc, x, 54, x + 152, 120, off ? C_BLACK : C_TRACK);
-        frame(dc, x, 54, x + 152, 120, off ? 4 : 2, off ? C_RED : C_BORDER);
-        text_at(dc, names[i], FONT_17, C_LIGHT, x + 10, 75, ALIGN_LEFT);
-        text_at(dc, units[i], FONT_16, C_LIGHT, x + 142, 75, ALIGN_RIGHT);
-        text_at(dc, v->route.rates[i].text, FONT_28, off ? C_RED : C_WHITE, x + 10, 109, ALIGN_LEFT);
-        text_at(dc, L"/s", FONT_18, C_LIGHT, x + 142, 109, ALIGN_RIGHT);
+        fill(c, x, 54, x + 152, 120, off ? C_BLACK : C_TRACK);
+        frame(c, x, 54, x + 152, 120, off ? 4 : 2, off ? C_RED : C_BORDER);
+        text_at(c, names[i], FONT_17, C_LIGHT, x + 10, 75, ALIGN_LEFT);
+        text_at(c, units[i], FONT_16, C_LIGHT, x + 142, 75, ALIGN_RIGHT);
+        text_at(c, v->route.rates[i].text, FONT_28, off ? C_RED : C_WHITE, x + 10, 109, ALIGN_LEFT);
+        text_at(c, L"/s", FONT_18, C_LIGHT, x + 142, 109, ALIGN_RIGHT);
         if (i < STOPS - 1)
-            way(dc, x + 152, off);
+            way(c, x + 152, off);
     }
 }
 
-static void age(HDC dc, const DebugView *v)
+static void age(const Canvas *c, const DebugView *v)
 {
     static const LPCWSTR names[] = {L"box", L"waiting", L"drawing"};
     static const short widths[] = {40, 72, 76}; /* a part's name shows when it fits */
     static const COLORREF shades[] = {RGB(151, 163, 178), RGB(184, 192, 202), C_NEUTRAL};
     const short parts[] = {v->age.box, v->age.wait, v->age.draw};
-    text_at(dc, L"Value age", FONT_17, C_LIGHT, 12, 152, ALIGN_LEFT);
-    text_at(dc, v->age.mean.text, FONT_34, v->age.watch ? C_WATCH : C_WHITE, 78, 190, ALIGN_RIGHT);
-    text_at(dc, L"ms", FONT_18, C_LIGHT, 84, 190, ALIGN_LEFT);
-    text_at(dc, L"worst", FONT_16, C_LIGHT, 12, 214, ALIGN_LEFT);
-    text_at(dc, v->age.worst.text, FONT_16, C_LIGHT, 62, 214, ALIGN_LEFT);
-    fill(dc, SCALE_X, 152, AGE_X(AGE_SCALE_MS), 188, C_TRACK);
+    text_at(c, L"Value age", FONT_17, C_LIGHT, 12, 152, ALIGN_LEFT);
+    text_at(c, v->age.mean.text, FONT_34, v->age.watch ? C_WATCH : C_WHITE, 78, 190, ALIGN_RIGHT);
+    text_at(c, L"ms", FONT_18, C_LIGHT, 84, 190, ALIGN_LEFT);
+    text_at(c, L"worst", FONT_16, C_LIGHT, 12, 214, ALIGN_LEFT);
+    text_at(c, v->age.worst.text, FONT_16, C_LIGHT, 62, 214, ALIGN_LEFT);
+    fill(c, SCALE_X, 152, AGE_X(AGE_SCALE_MS), 188, C_TRACK);
     for (int i = 0, from = 0; v->age.have && i < 3; i++) {
         int to = from + parts[i] < AGE_SCALE_MS ? from + parts[i] : AGE_SCALE_MS;
         int left = AGE_X(from), right = AGE_X(to);
         if (right - left > 2)
-            fill(dc, left, 152, right - 2, 188, shades[i]);
+            fill(c, left, 152, right - 2, 188, shades[i]);
         if (right - left >= widths[i])
-            text_at(dc, names[i], FONT_16, C_BLACK, (left + right) / 2 - 1, 176, ALIGN_CENTRE);
+            text_at(c, names[i], FONT_16, C_BLACK, (left + right) / 2 - 1, 176, ALIGN_CENTRE);
         from = to;
     }
-    fill(dc, AGE_X(AGE_GOAL_MS) - 3, 142, AGE_X(AGE_GOAL_MS) + 3, 198, C_BLACK);
-    fill(dc, AGE_X(AGE_GOAL_MS) - 1, 142, AGE_X(AGE_GOAL_MS) + 2, 198, C_WHITE);
-    text_at(dc, L"0", FONT_16, C_LIGHT, SCALE_X, 214, ALIGN_LEFT);
-    text_at(dc, L"goal 100", FONT_16, C_WHITE, AGE_X(AGE_GOAL_MS), 214, ALIGN_CENTRE);
-    text_at(dc, L"200 ms", FONT_16, C_LIGHT, AGE_X(AGE_SCALE_MS), 214, ALIGN_RIGHT);
+    fill(c, AGE_X(AGE_GOAL_MS) - 3, 142, AGE_X(AGE_GOAL_MS) + 3, 198, C_BLACK);
+    fill(c, AGE_X(AGE_GOAL_MS) - 1, 142, AGE_X(AGE_GOAL_MS) + 2, 198, C_WHITE);
+    text_at(c, L"0", FONT_16, C_LIGHT, SCALE_X, 214, ALIGN_LEFT);
+    text_at(c, L"goal 100", FONT_16, C_WHITE, AGE_X(AGE_GOAL_MS), 214, ALIGN_CENTRE);
+    text_at(c, L"200 ms", FONT_16, C_LIGHT, AGE_X(AGE_SCALE_MS), 214, ALIGN_RIGHT);
 }
 
-static void draws(HDC dc, const DebugView *v)
+static void draws(const Canvas *c, const DebugView *v)
 {
-    text_at(dc, L"Drive draw", FONT_17, C_LIGHT, 12, 246, ALIGN_LEFT);
-    text_at(dc, v->draws.last.text, FONT_34, C_WHITE, 78, 284, ALIGN_RIGHT);
-    text_at(dc, L"ms", FONT_18, C_LIGHT, 84, 284, ALIGN_LEFT);
-    text_at(dc, L"avg", FONT_16, C_LIGHT, 12, 308, ALIGN_LEFT);
-    text_at(dc, v->draws.average.text, FONT_16, C_LIGHT, 48, 308, ALIGN_LEFT);
+    text_at(c, L"Drive draw", FONT_17, C_LIGHT, 12, 246, ALIGN_LEFT);
+    text_at(c, v->draws.last.text, FONT_34, C_WHITE, 78, 284, ALIGN_RIGHT);
+    text_at(c, L"ms", FONT_18, C_LIGHT, 84, 284, ALIGN_LEFT);
+    text_at(c, L"avg", FONT_16, C_LIGHT, 12, 308, ALIGN_LEFT);
+    text_at(c, v->draws.average.text, FONT_16, C_LIGHT, 48, 308, ALIGN_LEFT);
     for (int i = 0; i < DRAW_BARS; i++) {
         int ms = v->draws.bars[i], x = SCALE_X + i * 365 / 100;
         if (ms != NOTHING)
-            fill(dc, x, DRAWS_Y - DRAW_H(ms < 180 ? ms : 180), x + 3, DRAWS_Y,
+            fill(c, x, DRAWS_Y - DRAW_H(ms < 180 ? ms : 180), x + 3, DRAWS_Y,
                  ms > SLOW_MS ? C_WATCH : RGB(151, 163, 178));
     }
-    fill(dc, SCALE_X, DRAWS_Y - DRAW_H(SLOW_MS), SCALE_X + 438, DRAWS_Y - DRAW_H(SLOW_MS) + 1, C_WHITE);
-    text_at(dc, L"100", FONT_16, C_LIGHT, SCALE_X - 6, DRAWS_Y - DRAW_H(SLOW_MS) + 6, ALIGN_RIGHT);
+    fill(c, SCALE_X, DRAWS_Y - DRAW_H(SLOW_MS), SCALE_X + 438, DRAWS_Y - DRAW_H(SLOW_MS) + 1, C_WHITE);
+    text_at(c, L"100", FONT_16, C_LIGHT, SCALE_X - 6, DRAWS_Y - DRAW_H(SLOW_MS) + 6, ALIGN_RIGHT);
 }
 
-static void figures(HDC dc, const DebugView *v)
+static void figures(const Canvas *c, const DebugView *v)
 {
     static const LPCWSTR names[] = {L"slow draws", L"held by unit", L"worst draw", L"worst read", L"worst load"};
     const NumberView *numbers[] = {&v->figures.slow, &v->figures.held, &v->figures.worst, &v->figures.read_worst,
                                    &v->figures.load_worst};
     for (int i = 0; i < 5; i++) {
-        text_at(dc, names[i], FONT_16, C_LIGHT, 728, 240 + i * 18, ALIGN_RIGHT);
-        text_at(dc, numbers[i]->text, FONT_18, C_WHITE, 788, 240 + i * 18, ALIGN_RIGHT);
+        text_at(c, names[i], FONT_16, C_LIGHT, 728, 240 + i * 18, ALIGN_RIGHT);
+        text_at(c, numbers[i]->text, FONT_18, C_WHITE, 788, 240 + i * 18, ALIGN_RIGHT);
     }
 }
 
-static void core(HDC dc, const DebugView *v, int c)
+static void core(const Canvas *c, const DebugView *v, int n)
 {
-    int left = 12 + c * 288, bottom = CORE_Y + CORE_H, live = v->cores[c].live;
-    fill(dc, left, CORE_Y, left + CORE_W, bottom, C_TRACK);
+    int left = 12 + n * 288, bottom = CORE_Y + CORE_H, live = v->cores[n].live;
+    fill(c, left, CORE_Y, left + CORE_W, bottom, C_TRACK);
     for (int i = 0; i < CORE_BARS; i++) {
-        int load = v->cores[c].bars[i];
+        int load = v->cores[n].bars[i];
         if (load != NOTHING)
-            fill(dc, left + 1 + i * 3, bottom - LOAD_H(load), left + 4 + i * 3, bottom,
+            fill(c, left + 1 + i * 3, bottom - LOAD_H(load), left + 4 + i * 3, bottom,
                  !live ? C_FROZEN : load > 85 ? C_WATCH : RGB(110, 121, 136));
     }
-    text_at(dc, c ? L"Core 1" : L"Core 0", FONT_16, C_WHITE, left + 8, 346, ALIGN_LEFT);
-    text_at(dc, v->cores[c].now.text, FONT_22, C_WHITE, left + CORE_W - 30, 348, ALIGN_RIGHT);
-    text_at(dc, L"%", FONT_16, C_WHITE, left + CORE_W - 8, 348, ALIGN_RIGHT);
+    text_at(c, n ? L"Core 1" : L"Core 0", FONT_16, C_WHITE, left + 8, 346, ALIGN_LEFT);
+    text_at(c, v->cores[n].now.text, FONT_22, C_WHITE, left + CORE_W - 30, 348, ALIGN_RIGHT);
+    text_at(c, L"%", FONT_16, C_WHITE, left + CORE_W - 8, 348, ALIGN_RIGHT);
 }
 
-static void board(HDC dc, const DebugView *v)
+static void board(const Canvas *c, const DebugView *v)
 {
     static const LPCWSTR names[] = {L"Last frame", L"Lowest RAM", L"Box uptime", L"Bad reads"};
     static const LPCWSTR units[] = {L"ms", L"kB", L"", L""};
     const LPCWSTR values[] = {v->board.frame.text, v->board.ram.text, v->board.uptime, v->board.bad_reads.text};
     for (int i = 0; i < 4; i++) {
-        text_at(dc, names[i], FONT_16, C_LIGHT, 592, 344 + i * 20, ALIGN_LEFT);
-        text_at(dc, values[i], FONT_17, C_WHITE, 762, 344 + i * 20, ALIGN_RIGHT);
-        text_at(dc, units[i], FONT_16, C_LIGHT, 767, 344 + i * 20, ALIGN_LEFT);
+        text_at(c, names[i], FONT_16, C_LIGHT, 592, 344 + i * 20, ALIGN_LEFT);
+        text_at(c, values[i], FONT_17, C_WHITE, 762, 344 + i * 20, ALIGN_RIGHT);
+        text_at(c, units[i], FONT_16, C_LIGHT, 767, 344 + i * 20, ALIGN_LEFT);
     }
 }
 
-void debug_draw(HDC dc, const DebugView *v, unsigned zones)
+void debug_draw(const Canvas *c, const DebugView *v, unsigned zones)
 {
-    SetBkMode(dc, TRANSPARENT);
     for (int zone = 0; zone < DEBUG_ZONES; zone++) {
         if (!(zones & 1u << zone))
             continue;
         const RECT *r = &debug_zones[zone];
-        IntersectClipRect(dc, r->left, r->top, r->right, r->bottom);
-        fill(dc, r->left, r->top, r->right, r->bottom, C_BLACK);
+        clip(c, r);
+        erase(c, r);
         if (zone == DZ_HEADER)
-            header(dc, v);
+            header(c, v);
         else if (zone == DZ_CLOCK)
-            clock_text(dc, v->clock.hour, v->clock.minute);
+            clock_text(c, v->clock.hour, v->clock.minute);
         else if (zone == DZ_ROUTE)
-            route(dc, v);
+            route(c, v);
         else if (zone == DZ_AGE)
-            age(dc, v);
+            age(c, v);
         else if (zone == DZ_DRAWS)
-            draws(dc, v);
+            draws(c, v);
         else if (zone == DZ_FIGURES)
-            figures(dc, v);
+            figures(c, v);
         else if (zone == DZ_BOARD)
-            board(dc, v);
+            board(c, v);
         else
-            core(dc, v, zone - DZ_CORES);
-        SelectClipRgn(dc, NULL);
+            core(c, v, zone - DZ_CORES);
+        unclip(c);
     }
 }

@@ -25,9 +25,10 @@
  *   5-7 stencil 7, 7, 0 (function ALWAYS, masks 0, no alpha test reference);
  *   8  multisample: low 12 bits 0x807 or 0x86f (triangles, alpha test ALWAYS, with or without multisampling), the
  *      colour register in bits 16-19, 20-23, 24-27 and 28-31 alike;
- *   10, 15 varyings: none (address 0, word 10 then 0 or 1 and not read: libMali sets 1 with a depth test), or one
- *      of type 0 (vec4 of floats) or 1 (vec2 of floats) at the address of word 15, vertex n at n times the stride
- *      of aux0 bits 0-4 (in 8-byte units);
+ *   10, 15 varyings: none (address 0, word 10 then 0 or 1 and not read: libMali sets 1 with a depth test), or up to
+ *      MALI_FS_MAX_VARYINGS, as many as the shader reads, one after the other from the address of word 15, vertex n at
+ *      n times the stride of aux0 bits 0-4 (in 8-byte units). Word 10 has three bits for each: 0 vec4 of floats, 1 vec2
+ *      of floats, 2 vec4 and 3 vec2 of 16-bit floats; each is aligned to its own size;
  *   13 aux0: no second colour output (bits 28-31);
  *   9, 11, 12: the shader, uniforms and textures, mali_fs.h.
  */
@@ -65,8 +66,8 @@ enum {
 #define BLEND_ADD 2
 #define BLEND_FIXED 0xc
 #define BLEND_MASK_RGBA 0xf
-#define VARYING_VEC4 0
-#define VARYING_VEC2 1
+#define VARYING_TYPE(word, i) (((word) >> (3 * (i))) & 7)
+#define VARYING_TYPES 4
 
 typedef enum { FACTOR_ZERO, FACTOR_ONE, FACTOR_SRC_ALPHA, FACTOR_INV_SRC_ALPHA } Factor;
 
@@ -77,7 +78,8 @@ typedef struct {
     Factor src_rgb, dst_rgb, src_alpha, dst_alpha;
     bool depth_test, depth_write;
     unsigned colour_reg;
-    unsigned varying_count, varying_bytes, varying_stride;
+    unsigned varying_count, varying_stride;
+    unsigned varying_type[MALI_FS_MAX_VARYINGS], varying_offset[MALI_FS_MAX_VARYINGS];
     uint32_t varyings;
     MaliFsDraw fs;
 } Draw;
@@ -213,6 +215,9 @@ static bool decode_blend(uint32_t word, Draw *d)
            alpha_factor((word >> 20) & 0xf, &d->dst_alpha);
 }
 
+/* Bytes of each varying type: vec4 and vec2 of floats, vec4 and vec2 of 16-bit floats. */
+static const unsigned varying_sizes[VARYING_TYPES] = {16, 8, 8, 4};
+
 /* Checks the render state words that mali_fs.c does not read; false with the reason. */
 static bool check_state(Draw *d, const uint32_t *rsw, char *why, size_t len)
 {
@@ -248,10 +253,24 @@ static bool check_state(Draw *d, const uint32_t *rsw, char *why, size_t len)
     uint32_t types = rsw[RSW_VARYING_TYPES], address = rsw[RSW_VARYINGS];
     d->varyings = address;
     d->varying_stride = (aux0 & 0x1f) * 8;
-    d->varying_count = address ? 1 : 0;
-    d->varying_bytes = types == VARYING_VEC4 ? 16 : 8;
-    if (address ? (types >> 3 || (types & 7) > VARYING_VEC2 || address & 0xf || d->varying_stride < d->varying_bytes)
-                : types > VARYING_VEC2) {
+    bool known = address ? !(address & 0xf) && !(types >> (3 * MALI_FS_MAX_VARYINGS)) : types <= 1;
+    /* The word does not say how many there are: as many as fit in the stride, the shader's loads checked against it. */
+    for (unsigned i = 0, end = 0; address && known && i < MALI_FS_MAX_VARYINGS; i++) {
+        unsigned type = VARYING_TYPE(types, i);
+        known = type < VARYING_TYPES;
+        if (known) {
+            unsigned offset = (end + varying_sizes[type] - 1) / varying_sizes[type] * varying_sizes[type];
+            end = offset + varying_sizes[type];
+            if (end > d->varying_stride) {
+                known = !(types >> (3 * i)); /* past the stride only the zeros of absent ones */
+                break;
+            }
+            d->varying_type[i] = type;
+            d->varying_offset[i] = offset;
+            d->varying_count = i + 1;
+        }
+    }
+    if (!known || (address && !d->varying_count)) {
         snprintf(why, len, "varyings 0x%08x at 0x%08x, stride %u, not modelled", types, address, d->varying_stride);
         return false;
     }
@@ -333,7 +352,7 @@ static void blend(const Draw *d, const float *colour, float *pixel)
     pixel[3] = clamp01(a * factor(d->src_alpha, a) + pixel[3] * factor(d->dst_alpha, a));
 }
 
-static bool read_vertex(Pp *p, Draw *d, unsigned vertex, float *position, float *varying)
+static bool read_vertex(Pp *p, Draw *d, unsigned vertex, float *position, float (*varying)[4])
 {
     uint8_t bytes[16];
     if (!p->mem->read(p->mem->opaque, d->positions + vertex * 16, bytes, 16)) {
@@ -341,15 +360,22 @@ static bool read_vertex(Pp *p, Draw *d, unsigned vertex, float *position, float 
         return false;
     }
     memcpy(position, bytes, 16);
-    varying[0] = varying[1] = varying[2] = 0.0f;
-    varying[3] = 1.0f;
-    if (d->varying_count) {
-        uint32_t va = d->varyings + vertex * d->varying_stride;
-        if (!p->mem->read(p->mem->opaque, va, bytes, d->varying_bytes)) {
+    for (unsigned i = 0; i < d->varying_count; i++) {
+        unsigned type = d->varying_type[i];
+        uint32_t va = d->varyings + vertex * d->varying_stride + d->varying_offset[i];
+        if (!p->mem->read(p->mem->opaque, va, bytes, varying_sizes[type])) {
             say(p->mem, "varyings 0x%08x: vertex %u not mapped, triangle left out", d->varyings, vertex);
             return false;
         }
-        memcpy(varying, bytes, d->varying_bytes);
+        float value[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        if (type < 2) {
+            memcpy(value, bytes, varying_sizes[type]);
+        } else {
+            for (unsigned c = 0; c < varying_sizes[type] / 2; c++) {
+                value[c] = mali_half_to_float(bytes[2 * c] | bytes[2 * c + 1] << 8);
+            }
+        }
+        memcpy(varying[i], value, sizeof(value));
     }
     return true;
 }
@@ -363,8 +389,8 @@ static uint32_t depth24(double z)
     return z >= 1.0 ? DEPTH_MAX : (uint32_t)lrint(z * DEPTH_MAX);
 }
 
-static void shade(Pp *p, Draw *d, unsigned row, unsigned col, const double *weight, float (*pos)[4],
-                  float (*varying)[4])
+static void shade(Pp *p, Draw *d, unsigned row, unsigned col, const double *weight, float *const *pos,
+                  float (*const *varying)[4])
 {
     uint32_t z = depth24(weight[0] * pos[0][2] + weight[1] * pos[1][2] + weight[2] * pos[2][2]);
     if (d->depth_test && z > p->depth[row][col]) {
@@ -372,8 +398,11 @@ static void shade(Pp *p, Draw *d, unsigned row, unsigned col, const double *weig
         return;
     }
     float interpolated[MALI_FS_MAX_VARYINGS][4], colour[4];
-    for (unsigned i = 0; i < 4; i++) {
-        interpolated[0][i] = (float)(weight[0] * varying[0][i] + weight[1] * varying[1][i] + weight[2] * varying[2][i]);
+    for (unsigned v = 0; v < d->varying_count; v++) {
+        for (unsigned i = 0; i < 4; i++) {
+            interpolated[v][i] = (float)(weight[0] * varying[0][v][i] + weight[1] * varying[1][v][i] +
+                                         weight[2] * varying[2][v][i]);
+        }
     }
     char why[128];
     if (!mali_fs_run(&d->fs, (const float (*)[4])interpolated, d->colour_reg, p->mem, colour, why, sizeof(why))) {
@@ -392,7 +421,9 @@ static void shade(Pp *p, Draw *d, unsigned row, unsigned col, const double *weig
 
 static void triangle(Pp *p, Draw *d, const unsigned *vertex)
 {
-    float pos[3][4], varying[3][4];
+    float positions[3][4], varyings[3][MALI_FS_MAX_VARYINGS][4];
+    float *pos[3] = {positions[0], positions[1], positions[2]};
+    float(*varying[3])[4] = {varyings[0], varyings[1], varyings[2]};
     for (unsigned i = 0; i < 3; i++) {
         if (!read_vertex(p, d, vertex[i], pos[i], varying[i])) {
             return;
@@ -405,13 +436,11 @@ static void triangle(Pp *p, Draw *d, const unsigned *vertex)
     }
     if (area < 0) {
         /* The other winding: swap two corners, so that the inside is on the left of every edge. */
-        float t[4];
-        memcpy(t, pos[1], sizeof(t));
-        memcpy(pos[1], pos[2], sizeof(t));
-        memcpy(pos[2], t, sizeof(t));
-        memcpy(t, varying[1], sizeof(t));
-        memcpy(varying[1], varying[2], sizeof(t));
-        memcpy(varying[2], t, sizeof(t));
+        float *other_pos = pos[1], (*other_varying)[4] = varying[1];
+        pos[1] = pos[2];
+        pos[2] = other_pos;
+        varying[1] = varying[2];
+        varying[2] = other_varying;
         area = -area;
     }
     for (unsigned row = 0; row < MALI_PP_TILE; row++) {

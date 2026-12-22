@@ -34,3 +34,4 @@ IsWindowVisible
 GetWindowThreadProcessId
 GetWindowLongW
 SetWindowPos
+WindowFromPoint

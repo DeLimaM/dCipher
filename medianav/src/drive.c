@@ -1,4 +1,5 @@
 #include "drive.h"
+#include "trig.h"
 
 int drive_number(const char *text, int *hundredths)
 {
@@ -121,24 +122,7 @@ void drive_duration(LPWSTR out, unsigned minutes)
     put_number(out, minutes % 60);
 }
 
-int drive_root(unsigned value)
-{
-    unsigned root = 0, bit = 1u << 30;
-    while (bit > value)
-        bit >>= 2;
-    while (bit) {
-        if (value >= root + bit) {
-            value -= root + bit;
-            root = (root >> 1) + bit;
-        } else {
-            root >>= 1;
-        }
-        bit >>= 2;
-    }
-    return (int)root;
-}
-
 int drive_distance(int lat, int lon)
 {
-    return drive_root((unsigned)(lat * lat) + (unsigned)(lon * lon));
+    return integer_root((unsigned)(lat * lat) + (unsigned)(lon * lon));
 }

@@ -424,6 +424,61 @@ static void put_le_float(uint8_t *p, float f)
     }
 }
 
+/* 16-bit float of a value, rounded to nearest: too large becomes infinity, too small zero. */
+static uint16_t to_half(float f)
+{
+    uint32_t word;
+    memcpy(&word, &f, sizeof(word));
+    uint16_t sign = (word >> 16) & 0x8000;
+    float size = fabsf(f);
+    if (isnan(f)) {
+        return sign | 0x7e00;
+    }
+    if (size >= 65520.0f) {
+        return sign | 0x7c00;
+    }
+    if (size < 0x1p-14f) {
+        return sign | (uint16_t)lrintf(size * 0x1p24f);
+    }
+    int exponent;
+    float fraction = frexpf(size, &exponent); /* 0.5 to 1 */
+    /* A fraction that rounds up to 2048 carries into the exponent, as it should. */
+    return sign | (uint16_t)(((exponent + 13) << 10) + (int)lrintf(fraction * 2048.0f));
+}
+
+/* Bytes of one component of a stream, 0 for the types the model does not know. */
+static unsigned component_size(uint32_t type)
+{
+    switch (type) {
+    case MALI_GP_TYPE_FLOAT:
+    case MALI_GP_TYPE_FIXED:
+        return 4;
+    case MALI_GP_TYPE_SHORT:
+        return 2;
+    case MALI_GP_TYPE_UBYTE_NORM:
+    case MALI_GP_TYPE_UBYTE_FIXED:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static float read_component(uint32_t type, const uint8_t *p)
+{
+    switch (type) {
+    case MALI_GP_TYPE_FIXED:
+        return (float)(int32_t)le32(p) / 65536.0f;
+    case MALI_GP_TYPE_SHORT:
+        return (float)(int16_t)(p[0] | p[1] << 8);
+    case MALI_GP_TYPE_UBYTE_NORM:
+        return (float)p[0] / 255.0f;
+    case MALI_GP_TYPE_UBYTE_FIXED:
+        return (float)p[0] / 256.0f;
+    default:
+        return le_float(p);
+    }
+}
+
 static bool read_stream(const Setup *setup, unsigned index, Stream *stream, const MaliMemory *mem)
 {
     uint8_t words[8];
@@ -449,7 +504,7 @@ static bool draw_streams(const Setup *setup, Stream *inputs, Stream *outputs, co
         if (!read_stream(setup, i, &inputs[i], mem)) {
             return false;
         }
-        if (inputs[i].type != MALI_GP_TYPE_FLOAT && inputs[i].type != MALI_GP_TYPE_FIXED) {
+        if (!component_size(inputs[i].type)) {
             say(mem, "vs list: attribute %u of type 0x%03x not read", i, inputs[i].type);
             return false;
         }
@@ -458,7 +513,8 @@ static bool draw_streams(const Setup *setup, Stream *inputs, Stream *outputs, co
         if (!read_stream(setup, MALI_GP_OUTPUT_DESCRIPTOR + i, &outputs[i], mem)) {
             return false;
         }
-        if (outputs[i].type != MALI_GP_TYPE_FLOAT && outputs[i].type != MALI_GP_TYPE_POSITION) {
+        if (outputs[i].type != MALI_GP_TYPE_FLOAT && outputs[i].type != MALI_GP_TYPE_HALF &&
+            outputs[i].type != MALI_GP_TYPE_POSITION) {
             say(mem, "vs list: varying %u of type 0x%03x not written", i, outputs[i].type);
             return false;
         }
@@ -472,19 +528,18 @@ static bool read_attributes(const Setup *setup, const Stream *inputs, unsigned v
 {
     for (unsigned i = 0; i < setup->attributes; i++) {
         const Stream *in = &inputs[i];
+        unsigned size = component_size(in->type);
         uint8_t bytes[16];
         uint32_t va = in->va + vertex * in->stride;
-        if (!mem->read(mem->opaque, va, bytes, 4 * in->components)) {
+        if (!mem->read(mem->opaque, va, bytes, size * in->components)) {
             say(mem, "vs list: attribute %u at 0x%08x not mapped", i, va);
             return false;
         }
         for (unsigned c = 0; c < 4; c++) {
             if (c >= in->components) {
                 attributes[i][c] = c == 3 ? 1.0f : 0.0f;
-            } else if (in->type == MALI_GP_TYPE_FIXED) {
-                attributes[i][c] = (float)(int32_t)le32(bytes + 4 * c) / 65536.0f;
             } else {
-                attributes[i][c] = le_float(bytes + 4 * c);
+                attributes[i][c] = read_component(in->type, bytes + size * c);
             }
         }
     }
@@ -497,12 +552,19 @@ static bool write_varyings(const Setup *setup, const Stream *outputs, unsigned v
     for (unsigned i = 0; i < setup->varyings; i++) {
         const Stream *out = &outputs[i];
         unsigned components = out->type == MALI_GP_TYPE_POSITION ? 4 : out->components;
+        unsigned size = out->type == MALI_GP_TYPE_HALF ? 2 : 4;
         uint8_t bytes[16];
         for (unsigned c = 0; c < components; c++) {
-            put_le_float(bytes + 4 * c, varyings[i][c]);
+            if (size == 2) {
+                uint16_t half = to_half(varyings[i][c]);
+                bytes[2 * c] = half & 0xff;
+                bytes[2 * c + 1] = half >> 8;
+            } else {
+                put_le_float(bytes + 4 * c, varyings[i][c]);
+            }
         }
         uint32_t va = out->va + vertex * out->stride;
-        if (!mem->write(mem->opaque, va, bytes, 4 * components)) {
+        if (!mem->write(mem->opaque, va, bytes, size * components)) {
             say(mem, "vs list: varying %u at 0x%08x not mapped", i, va);
             return false;
         }

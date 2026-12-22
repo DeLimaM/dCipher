@@ -540,6 +540,37 @@ static void quad_cases(void)
     frame_calling(PLIST(0));
     histogram(run_job(0xff000000u));
 
+    /* The same with the coordinates as the second of two varyings, after a vec4 of 16-bit floats that the shader does
+     * not read: as a vec2 of floats, then of 16-bit floats. The same frame. */
+    for (unsigned half = 0; half < 2; half++) {
+        start(half ? "textured quad, second varying in 16-bit floats" : "textured quad, second varying");
+        position(0, 0, HEIGHT);
+        position(1, WIDTH, HEIGHT);
+        position(2, 0, 0);
+        position(3, WIDTH, 0);
+        for (unsigned n = 0; n < 4; n++) {
+            put32(VARYINGS + 16 * n, 0x3c003c00u);
+            if (half) {
+                put32(VARYINGS + 16 * n + 8, (n & 1 ? 0x3c00u : 0) | (n & 2 ? 0x3c000000u : 0));
+            } else {
+                putf(VARYINGS + 16 * n + 8, uvs[n][0]);
+                putf(VARYINGS + 16 * n + 12, uvs[n][1]);
+            }
+        }
+        texture(TEXELS);
+        render_state(RSW(0), BLEND_REPLACE, true);
+        put32(SHADER_TEXTURED + 4, textured_code[1] | 2u << 18); /* varying index: the xy of varying 1 */
+        put32(RSW(0) + 4 * 10, 2 | (half ? 3u : 1u) << 3);
+        put32(RSW(0) + 4 * 13, 1u << 14 | 0x20 | 2);
+        plist(PLIST(0));
+        state(RSW(0), POSITIONS);
+        triangle(0, 1, 2);
+        triangle(2, 1, 3);
+        end();
+        frame_calling(PLIST(0));
+        histogram(run_job(0xff000000u));
+    }
+
     /* Two half-transparent quads over the left tile, one above y = 8.5 and one below: the shared edge is flat and goes
      * through the centres of line 8, which is drawn once (8010 everywhere in the tile). The lower quad has its own
      * positions with the same render state. */
@@ -683,8 +714,8 @@ static void refusals(void)
     refused_word("colour register 12", 8, 0xccccf807u, false);
     refused_word("second colour output", 13, 0x10000080u, false);
     refused_word("varyings without address", 10, 2, false);
-    refused_word("two varyings", 10, 1 | 1u << 3, true);
-    refused_word("16-bit varyings", 10, 3, true);
+    refused_word("two varyings, stride of one", 10, 1 | 1u << 3, true);
+    refused_word("unknown varying type", 10, 4, true);
     refused_word("varyings misaligned", 15, VARYINGS | 4, true);
     refused_word("varying stride too small", 10, 0, true); /* vec4 of 16 bytes, stride 8 */
     refused_word("shader not mapped", 9, UNMAPPED_VA | 4, false);

@@ -25,3 +25,4 @@ Polyline
 SetTextAlign
 IntersectClipRect
 SelectClipRgn
+GetTextExtentExPointW

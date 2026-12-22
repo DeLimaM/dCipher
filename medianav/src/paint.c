@@ -1,18 +1,8 @@
 #include "paint.h"
+#include "glyphs.h"
 
 static const short font_heights[FONT_COUNT] = {14, 16, 17, 18, 19, 20, 22, 24, 28, 32, 34, 36, 42, 48};
 static HFONT fonts[FONT_COUNT];
-
-/* Sine of each whole degree from 0 to 90, in 1/16384. */
-static const short sines[91] = {
-    0, 286, 572, 857, 1143, 1428, 1713, 1997, 2280, 2563, 2845, 3126, 3406,
-    3686, 3964, 4240, 4516, 4790, 5063, 5334, 5604, 5872, 6138, 6402, 6664, 6924,
-    7182, 7438, 7692, 7943, 8192, 8438, 8682, 8923, 9162, 9397, 9630, 9860, 10087,
-    10311, 10531, 10749, 10963, 11174, 11381, 11585, 11786, 11982, 12176, 12365, 12551, 12733,
-    12911, 13085, 13255, 13421, 13583, 13741, 13894, 14044, 14189, 14330, 14466, 14598, 14726,
-    14849, 14968, 15082, 15191, 15296, 15396, 15491, 15582, 15668, 15749, 15826, 15897, 15964,
-    16026, 16083, 16135, 16182, 16225, 16262, 16294, 16322, 16344, 16362, 16374, 16382, 16384,
-};
 
 void paint_fonts_create(void)
 {
@@ -20,6 +10,7 @@ void paint_fonts_create(void)
         LOGFONTW font = {0};
         font.lfHeight = -font_heights[i];
         font.lfWeight = FW_BOLD;
+        font.lfQuality = ANTIALIASED_QUALITY;
         fonts[i] = CreateFontIndirectW(&font);
     }
 }
@@ -35,7 +26,7 @@ HFONT paint_font(int font)
     return fonts[font];
 }
 
-void fill(HDC dc, int left, int top, int right, int bottom, COLORREF colour)
+void fill_dc(HDC dc, int left, int top, int right, int bottom, COLORREF colour)
 {
     RECT rect = {left, top, right, bottom};
     HBRUSH brush = CreateSolidBrush(colour);
@@ -43,30 +34,68 @@ void fill(HDC dc, int left, int top, int right, int bottom, COLORREF colour)
     DeleteObject(brush);
 }
 
-void frame(HDC dc, int left, int top, int right, int bottom, int thickness, COLORREF colour)
-{
-    fill(dc, left, top, right, top + thickness, colour);
-    fill(dc, left, bottom - thickness, right, bottom, colour);
-    fill(dc, left, top + thickness, left + thickness, bottom - thickness, colour);
-    fill(dc, right - thickness, top + thickness, right, bottom - thickness, colour);
-}
-
-void text(HDC dc, LPCWSTR string, int font, COLORREF colour, int left, int top, int right, int bottom, UINT format)
+void label_dc(HDC dc, LPCWSTR string, int font, COLORREF colour, int left, int top, int right, int bottom)
 {
     RECT rect = {left, top, right, bottom};
     HGDIOBJ previous = SelectObject(dc, fonts[font]);
+    SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, colour);
-    DrawTextW(dc, string, -1, &rect, format | DT_SINGLELINE);
+    DrawTextW(dc, string, -1, &rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     SelectObject(dc, previous);
 }
 
-void text_at(HDC dc, LPCWSTR string, int font, COLORREF colour, int x, int baseline, int align)
+void clip(const Canvas *canvas, const RECT *zone)
+{
+    if (canvas->mesh)
+        canvas->mesh->clip = *zone;
+    else
+        IntersectClipRect(canvas->dc, zone->left, zone->top, zone->right, zone->bottom);
+}
+
+void unclip(const Canvas *canvas)
+{
+    if (canvas->mesh)
+        canvas->mesh->clip = (RECT){0, 0, SCREEN_W, SCREEN_H};
+    else
+        SelectClipRgn(canvas->dc, NULL);
+}
+
+void erase(const Canvas *canvas, const RECT *zone)
+{
+    if (!canvas->mesh)
+        fill_dc(canvas->dc, zone->left, zone->top, zone->right, zone->bottom, C_BLACK);
+}
+
+void fill(const Canvas *canvas, int left, int top, int right, int bottom, COLORREF colour)
+{
+    if (canvas->mesh)
+        mesh_rectangle(canvas->mesh, left, top, right, bottom, colour);
+    else
+        fill_dc(canvas->dc, left, top, right, bottom, colour);
+}
+
+void frame(const Canvas *canvas, int left, int top, int right, int bottom, int thickness, COLORREF colour)
+{
+    fill(canvas, left, top, right, top + thickness, colour);
+    fill(canvas, left, bottom - thickness, right, bottom, colour);
+    fill(canvas, left, top + thickness, left + thickness, bottom - thickness, colour);
+    fill(canvas, right - thickness, top + thickness, right, bottom - thickness, colour);
+}
+
+void text_at(const Canvas *canvas, LPCWSTR string, int font, COLORREF colour, int x, int baseline, int align)
 {
     static const UINT aligns[] = {TA_LEFT, TA_RIGHT, TA_CENTER};
+    if (canvas->mesh) {
+        int width = align == ALIGN_LEFT ? 0 : glyphs_width(string, font);
+        glyphs_text(canvas->mesh, string, font, colour, x - (align == ALIGN_CENTRE ? width / 2 : width), baseline);
+        return;
+    }
+    HDC dc = canvas->dc;
     UINT length = 0;
     while (string[length])
         length++;
     HGDIOBJ previous = SelectObject(dc, fonts[font]);
+    SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, colour);
     UINT previous_align = SetTextAlign(dc, TA_BASELINE | aligns[align]);
     ExtTextOutW(dc, x, baseline, 0, NULL, string, length, NULL);
@@ -74,11 +103,11 @@ void text_at(HDC dc, LPCWSTR string, int font, COLORREF colour, int x, int basel
     SelectObject(dc, previous);
 }
 
-void clock_text(HDC dc, int hour, int minute)
+void clock_text(const Canvas *canvas, int hour, int minute)
 {
     WCHAR clock[8];
     wsprintfW(clock, L"%02u:%02u", (unsigned)hour, (unsigned)minute);
-    text_at(dc, clock, FONT_34, C_WHITE, SCREEN_W - 12, 40, ALIGN_RIGHT);
+    text_at(canvas, clock, FONT_34, C_WHITE, SCREEN_W - 12, 40, ALIGN_RIGHT);
 }
 
 /* A shape without outline: the null pen leaves the brush alone to draw it. */
@@ -97,20 +126,59 @@ static void shape_end(HDC dc, HBRUSH brush, HGDIOBJ previous[2])
     DeleteObject(brush);
 }
 
-void disc(HDC dc, int x, int y, int radius, COLORREF colour)
+/* Middle of a pixel, in the units of a mesh: shapes are given around pixels, as the lines through their centre. */
+static int middle(int pixel)
 {
-    HGDIOBJ previous[2];
-    HBRUSH brush = shape_begin(dc, colour, previous);
-    Ellipse(dc, x - radius, y - radius, x + radius + 2, y + radius + 2);
-    shape_end(dc, brush, previous);
+    return pixel * MESH_PIXEL + MESH_PIXEL / 2;
 }
 
-void polygon(HDC dc, const POINT *points, int count, COLORREF colour)
+void disc(const Canvas *canvas, int x, int y, int radius, COLORREF colour)
+{
+    if (canvas->mesh) {
+        mesh_disc(canvas->mesh, middle(x), middle(y), middle(radius), colour);
+        return;
+    }
+    HGDIOBJ previous[2];
+    HBRUSH brush = shape_begin(canvas->dc, colour, previous);
+    Ellipse(canvas->dc, x - radius, y - radius, x + radius + 2, y + radius + 2);
+    shape_end(canvas->dc, brush, previous);
+}
+
+void circle(const Canvas *canvas, int x, int y, int radius, COLORREF colour)
+{
+    if (canvas->mesh) {
+        mesh_ring(canvas->mesh, middle(x), middle(y), (radius - 1) * MESH_PIXEL, (radius + 1) * MESH_PIXEL, colour);
+        return;
+    }
+    HDC dc = canvas->dc;
+    HPEN pen = CreatePen(PS_SOLID, 2, colour);
+    HGDIOBJ old_pen = SelectObject(dc, pen), old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    Ellipse(dc, x - radius, y - radius, x + radius + 1, y + radius + 1);
+    SelectObject(dc, old_pen);
+    SelectObject(dc, old_brush);
+    DeleteObject(pen);
+}
+
+static void polygon_dc(HDC dc, const POINT *points, int count, COLORREF colour)
 {
     HGDIOBJ previous[2];
     HBRUSH brush = shape_begin(dc, colour, previous);
     Polygon(dc, points, count);
     shape_end(dc, brush, previous);
+}
+
+void polygon(const Canvas *canvas, int x, int y, const POINT *points, int count, COLORREF colour)
+{
+    if (!canvas->mesh) {
+        polygon_dc(canvas->dc, points, count, colour);
+        return;
+    }
+    POINT fine[MESH_POINTS], centre = {middle(x), middle(y)};
+    if (count > MESH_POINTS)
+        return;
+    for (int i = 0; i < count; i++)
+        fine[i] = (POINT){middle(points[i].x), middle(points[i].y)};
+    mesh_polygon(canvas->mesh, &centre, fine, count, colour);
 }
 
 COLORREF mix(COLORREF from, COLORREF to, int share)
@@ -130,27 +198,6 @@ COLORREF glow(COLORREF hue, int effort)
     return effort < 600 ? mix(C_BLACK, hue, 500 + effort * 5 / 6) : mix(hue, C_WHITE, (effort - 600) * 9 / 10);
 }
 
-int sine(int half_degrees)
-{
-    int angle = half_degrees % 720;
-    if (angle < 0)
-        angle += 720;
-    int sign = 1;
-    if (angle >= 360) {
-        angle -= 360;
-        sign = -1;
-    }
-    if (angle > 180)
-        angle = 360 - angle;
-    int degree = angle / 2;
-    return sign * (angle % 2 ? (sines[degree] + sines[degree + 1]) / 2 : sines[degree]);
-}
-
-int cosine(int half_degrees)
-{
-    return sine(half_degrees + 180);
-}
-
 /* radius * part / 16384, to the nearest pixel. */
 static int along(int radius, int part)
 {
@@ -158,7 +205,8 @@ static int along(int radius, int part)
     return (product + (product < 0 ? -8192 : 8192)) / 16384;
 }
 
-int band_points(POINT points[BAND_POINTS], int cx, int cy, int inner, int outer, int from, int to)
+#define BAND_POINTS 72
+static int band_points(POINT points[BAND_POINTS], int cx, int cy, int inner, int outer, int from, int to)
 {
     if (from > to) {
         int swap = from;
@@ -182,4 +230,14 @@ int band_points(POINT points[BAND_POINTS], int cx, int cy, int inner, int outer,
         points[2 * count - 1 - i].y = cy - along(inner, s);
     }
     return 2 * count;
+}
+
+void band(const Canvas *canvas, int x, int y, int inner, int outer, int from, int to, COLORREF colour)
+{
+    if (canvas->mesh) {
+        mesh_band(canvas->mesh, middle(x), middle(y), inner * MESH_PIXEL, outer * MESH_PIXEL, from, to, colour);
+        return;
+    }
+    POINT points[BAND_POINTS];
+    polygon_dc(canvas->dc, points, band_points(points, x, y, inner, outer, from, to), colour);
 }

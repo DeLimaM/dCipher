@@ -1,25 +1,30 @@
 /*
- * Drive tab drawn without a window, for Wine: a made-up drive goes through the tab's memory and picture, and each
- * picture is drawn twice: only what changed, over the previous one, then copied to a screen as the dashboard does, and
- * whole on a black screen. The two must agree to the pixel. Each scene's last picture is written next to the program as SCENE.bmp; the log has one line per scene and a
- * last line with the differences counted. The bitmap has 16 bits a pixel, as the unit's screen.
+ * The tabs drawn without a window, for Wine: a made-up drive goes through each tab's memory and picture, and each
+ * picture is drawn by zones over the previous one, then copied to a screen as the dashboard does without the GPU, and
+ * whole on a black screen. The two must agree to the pixel. The last picture of each scene is also drawn from the mesh
+ * made for the GPU, and must only differ along edges. Each is written next to the program as SCENE.bmp and
+ * SCENE-gpu.bmp; the log has one line per scene and a last line with the differences counted. The bitmaps have 16
+ * bits a pixel, as the unit's screen.
  */
 #include "app.h"
 #include "debug_draw.h"
 #include "drive_draw.h"
+#include "glyphs.h"
 #include "log.h"
 #include "paint.h"
+#include "raster.h"
 #include "stats_draw.h"
 #include "tabbar.h"
 
 #define TICK 50 /* ms */
+#define ODD_PIXELS 60 /* a scene may have this many where a thin shape falls between the pixels of the bitmap */
 
 typedef struct {
     HDC dc;
     unsigned short *bits;
-} Canvas;
+} Bitmap;
 
-static Canvas canvas(void)
+static Bitmap bitmap_new(void)
 {
     BITMAPINFO565 info = {0};
     info.biSize = 40;
@@ -31,7 +36,7 @@ static Canvas canvas(void)
     info.masks[0] = 0xF800;
     info.masks[1] = 0x07E0;
     info.masks[2] = 0x001F;
-    Canvas c = {CreateCompatibleDC(NULL), NULL};
+    Bitmap c = {CreateCompatibleDC(NULL), NULL};
     void *bits = NULL;
     HBITMAP bitmap = CreateDIBSection(c.dc, &info, DIB_RGB_COLORS, &bits, NULL, 0);
     SelectObject(c.dc, bitmap);
@@ -132,7 +137,7 @@ static void save(LPCWSTR name, const unsigned short *bits)
 }
 
 /* Pixels that differ between the two canvases, above the tab bar. */
-static unsigned differing(const Canvas *a, const Canvas *b)
+static unsigned differing(const Bitmap *a, const Bitmap *b)
 {
     unsigned different = 0;
     GetPixel(a->dc, 0, 0); /* ends the drawing still queued before the bits are read */
@@ -142,26 +147,78 @@ static unsigned differing(const Canvas *a, const Canvas *b)
     return different;
 }
 
-/* The boxes a partial drawing says it changed, copied as the dashboard copies them to its window. */
-static void copy_boxes(const Canvas *to, const Canvas *from, unsigned zones, const RECT *boxes)
+/* The zones drawn, copied as the dashboard copies them to its window. */
+static void copy_zones(const Bitmap *to, const Bitmap *from, unsigned zones)
 {
     for (int zone = 0; zone < ZONE_COUNT; zone++) {
-        const RECT *r = &boxes[zone];
+        const RECT *r = &drive_zones[zone];
         if (zones & 1u << zone)
             BitBlt(to->dc, r->left, r->top, r->right - r->left, r->bottom - r->top, from->dc, r->left, r->top, SRCCOPY);
     }
 }
 
-/* The Stats tab over half an hour of driving: a picture every 20 s, then one per measure of its trace. */
-static unsigned stats_scene(const Canvas *zoned, const Canvas *whole)
+/* ---- The mesh ---- */
+
+static Mesh mesh;
+static COLORREF smooth[SCREEN_W * SCREEN_H];
+static WORD smooth565[SCREEN_W * SCREEN_H];
+#define TOLERANCE 24 /* of 255: rounding to 5-6-5, then blending */
+
+/* Whether each channel is within what the bitmap has around the pixel, the way an edge gone smooth is. */
+static int expected(const Bitmap *whole, int x, int y)
 {
+    for (int channel = 0; channel < 3; channel++) {
+        static const int shifts[] = {11, 5, 0}, masks[] = {31, 63, 31};
+        int low = 255, high = 0, value = (int)(smooth[y * SCREEN_W + x] >> 8 * channel & 0xFF);
+        for (int ny = y - 1; ny <= y + 1; ny++) {
+            for (int nx = x - 1; nx <= x + 1; nx++) {
+                if (nx < 0 || ny < 0 || nx >= SCREEN_W || ny >= SCREEN_H)
+                    continue;
+                int near = (whole->bits[ny * SCREEN_W + nx] >> shifts[channel] & masks[channel]) * 255 / masks[channel];
+                low = near < low ? near : low;
+                high = near > high ? near : high;
+            }
+        }
+        if (value < low - TOLERANCE || value > high + TOLERANCE)
+            return 0;
+    }
+    return 1;
+}
+
+/* Draws the picture as the GPU does, saves it, and compares it with the bitmap that has it whole. */
+static unsigned smooth_scene(LPCWSTR scene, const Bitmap *whole)
+{
+    unsigned odd = 0, first = 0;
+    raster_mesh(smooth, SCREEN_W, SCREEN_H, &mesh, glyphs_texels(), ATLAS_SIZE);
+    GetPixel(whole->dc, 0, 0);
+    for (int y = 0; y < SCREEN_H; y++) {
+        for (int x = 0; x < SCREEN_W; x++) {
+            COLORREF c = smooth[y * SCREEN_W + x];
+            smooth565[y * SCREEN_W + x] = (WORD)((c & 0xF8) << 8 | (c >> 5 & 0x7E0) | (c >> 19 & 0x1F));
+            if (!expected(whole, x, y) && !odd++)
+                first = (unsigned)(y * SCREEN_W + x);
+        }
+    }
+    WCHAR line[128];
+    wsprintfW(line, L"%s-gpu", scene);
+    save(line, smooth565);
+    wsprintfW(line, L"%s: mesh of %u vertices, %u triangles, %u dropped, %u pixels off, first at %u,%u", scene,
+              mesh.vertex_count, mesh.index_count / 3, mesh.dropped, odd, first % SCREEN_W, first / SCREEN_W);
+    log_wide(line);
+    return mesh.dropped || odd > ODD_PIXELS;
+}
+
+/* The Stats tab over half an hour of driving: a picture every 20 s, then one per measure of its trace. */
+static unsigned stats_scene(const Bitmap *zoned, const Bitmap *whole)
+{
+    const Canvas on_zoned = {zoned->dc, NULL}, on_whole = {whole->dc, NULL}, on_mesh = {NULL, &mesh};
     static StatsMemory memory;
     static StatsView shown, next;
     static DriveInput in;
     Scene drive = {L"stats", 1860, 0, 0, 3100, 1450, S_LIVE};
     unsigned pictures = 0, zones_drawn = 0, wrong = 0;
     int measure = M_POWER, ticks = drive.seconds * 1000 / TICK, last = ticks + (MEASURE_COUNT - 1) * 400;
-    fill(zoned->dc, 0, 0, SCREEN_W, SCREEN_H, C_BLACK);
+    fill_dc(zoned->dc, 0, 0, SCREEN_W, SCREEN_H, C_BLACK);
     for (int tick = 0; tick <= last; tick++) {
         if (tick <= ticks) {
             drive.coolant = 3100 + tick < 8000 ? 3100 + tick : 8000;
@@ -177,10 +234,10 @@ static unsigned stats_scene(const Canvas *zoned, const Canvas *whole)
             measure = stats_next(measure);
         stats_view(&next, &memory, measure, S_LIVE, 5000 + (DWORD)(tick < ticks ? tick : ticks) * TICK, 14, 32);
         unsigned zones = pictures ? stats_view_changes(&shown, &next) : STATS_ZONES_ALL;
-        stats_draw(zoned->dc, &next, zones);
+        stats_draw(&on_zoned, &next, zones);
         shown = next;
-        fill(whole->dc, 0, 0, SCREEN_W, SCREEN_H, C_BLACK);
-        stats_draw(whole->dc, &next, STATS_ZONES_ALL);
+        fill_dc(whole->dc, 0, 0, SCREEN_W, SCREEN_H, C_BLACK);
+        stats_draw(&on_whole, &next, STATS_ZONES_ALL);
         wrong += differing(zoned, whole) != 0;
         pictures++;
         for (; zones; zones &= zones - 1)
@@ -188,9 +245,13 @@ static unsigned stats_scene(const Canvas *zoned, const Canvas *whole)
         if (tick >= ticks) {
             WCHAR name[32];
             wsprintfW(name, L"stats-%d", measure);
-            tabbar_draw(zoned->dc, B_STATS);
-            GetPixel(zoned->dc, 0, 0);
-            save(name, zoned->bits);
+            tabbar_draw(&on_whole, B_STATS);
+            GetPixel(whole->dc, 0, 0);
+            save(name, whole->bits);
+            mesh_clear(&mesh, SCREEN_W, SCREEN_H);
+            stats_draw(&on_mesh, &next, STATS_ZONES_ALL);
+            tabbar_draw(&on_mesh, B_STATS);
+            wrong += smooth_scene(name, whole);
         }
     }
     WCHAR line[96];
@@ -201,14 +262,15 @@ static unsigned stats_scene(const Canvas *zoned, const Canvas *whole)
 
 /* The Debug tab, a picture a second: nothing yet, two minutes of drive with a few slow draws, then the board silent,
  * then the file unreadable. */
-static unsigned debug_scene(const Canvas *zoned, const Canvas *whole)
+static unsigned debug_scene(const Bitmap *zoned, const Bitmap *whole)
 {
+    const Canvas on_zoned = {zoned->dc, NULL}, on_whole = {whole->dc, NULL}, on_mesh = {NULL, &mesh};
     static DebugMemory memory;
     static DebugView shown, next;
     DebugInput in = {.ram = some(8800), .firmware = "auto-49", .table = "20261216.1"};
     unsigned pictures = 0, zones_drawn = 0, wrong = 0;
     unsigned long seq = 0;
-    fill(zoned->dc, 0, 0, SCREEN_W, SCREEN_H, C_BLACK);
+    fill_dc(zoned->dc, 0, 0, SCREEN_W, SCREEN_H, C_BLACK);
     for (int second = 0; second < 130; second++) {
         int state = second < 1 ? S_NO_FILE : second < 124 ? S_LIVE : second < 127 ? S_STALE : S_LOST;
         in.frames = some(133800 + noise(20) * 100);
@@ -229,19 +291,24 @@ static unsigned debug_scene(const Canvas *zoned, const Canvas *whole)
             debug_memory_load(&memory, 63);
         debug_view(&next, &memory, &in, state, 14, 32);
         unsigned zones = pictures ? debug_view_changes(&shown, &next) : DEBUG_ZONES_ALL;
-        debug_draw(zoned->dc, &next, zones);
+        debug_draw(&on_zoned, &next, zones);
         shown = next;
-        fill(whole->dc, 0, 0, SCREEN_W, SCREEN_H, C_BLACK);
-        debug_draw(whole->dc, &next, DEBUG_ZONES_ALL);
+        fill_dc(whole->dc, 0, 0, SCREEN_W, SCREEN_H, C_BLACK);
+        debug_draw(&on_whole, &next, DEBUG_ZONES_ALL);
         wrong += differing(zoned, whole) != 0;
         pictures++;
         for (; zones; zones &= zones - 1)
             zones_drawn++;
         LPCWSTR name = second == 0 ? L"debug-none" : second == 123 ? L"debug" : second == 126 ? L"debug-lost" : NULL;
         if (name || second == 129) {
-            tabbar_draw(zoned->dc, B_DEBUG);
-            GetPixel(zoned->dc, 0, 0);
-            save(name ? name : L"debug-unreadable", zoned->bits);
+            name = name ? name : L"debug-unreadable";
+            tabbar_draw(&on_whole, B_DEBUG);
+            GetPixel(whole->dc, 0, 0);
+            save(name, whole->bits);
+            mesh_clear(&mesh, SCREEN_W, SCREEN_H);
+            debug_draw(&on_mesh, &next, DEBUG_ZONES_ALL);
+            tabbar_draw(&on_mesh, B_DEBUG);
+            wrong += smooth_scene(name, whole);
         }
     }
     WCHAR line[96];
@@ -258,11 +325,10 @@ int app_main(HINSTANCE instance)
     (void)instance;
     log_init(L"\\drawtest.log");
     paint_fonts_create();
-    static RECT boxes[ZONE_COUNT];
-    Canvas zoned = canvas(), whole = canvas(), screen = canvas(), backdrop = canvas();
-    if (!zoned.bits || !whole.bits || !screen.bits || !backdrop.bits)
+    Bitmap zoned = bitmap_new(), whole = bitmap_new(), screen = bitmap_new();
+    if (!zoned.bits || !whole.bits || !screen.bits || !mesh_create(&mesh) || !glyphs_create())
         return 1;
-    drive_backdrop(backdrop.dc);
+    const Canvas on_zoned = {zoned.dc, NULL}, on_whole = {whole.dc, NULL}, on_mesh = {NULL, &mesh};
     unsigned differences = 0, pictures = 0;
     DWORD now = 1000;
     int first = 1;
@@ -287,13 +353,13 @@ int app_main(HINSTANCE instance)
             drive_view(&next, &in, &memory, scene->state, battery, 14, 32 + (int)(now / 60000));
             unsigned zones = first ? ZONES_ALL : drive_view_changes(&shown, &next);
             first = 0;
-            drive_update(zoned.dc, backdrop.dc, &shown, &next, zones, boxes);
-            copy_boxes(&screen, &zoned, zones, boxes);
+            drive_draw(&on_zoned, &next, zones);
+            copy_zones(&screen, &zoned, zones);
             shown = next;
             for (; zones; zones &= zones - 1)
                 zones_drawn++;
-            fill(whole.dc, 0, 0, SCREEN_W, SCREEN_H, C_BLACK);
-            drive_draw(whole.dc, &next, ZONES_ALL);
+            fill_dc(whole.dc, 0, 0, SCREEN_W, SCREEN_H, C_BLACK);
+            drive_draw(&on_whole, &next, ZONES_ALL);
             GetPixel(screen.dc, 0, 0); /* ends the drawing still queued before the bits are read */
             GetPixel(whole.dc, 0, 0);
             unsigned different = 0;
@@ -310,9 +376,13 @@ int app_main(HINSTANCE instance)
             wrong += different != 0;
             pictures++;
         }
-        tabbar_draw(zoned.dc, B_DRIVE);
-        GetPixel(zoned.dc, 0, 0);
-        save(scene->name, zoned.bits);
+        tabbar_draw(&on_whole, B_DRIVE);
+        GetPixel(whole.dc, 0, 0);
+        save(scene->name, whole.bits);
+        mesh_clear(&mesh, SCREEN_W, SCREEN_H);
+        drive_draw(&on_mesh, &next, ZONES_ALL);
+        tabbar_draw(&on_mesh, B_DRIVE);
+        differences += smooth_scene(scene->name, &whole);
         WCHAR line[96];
         wsprintfW(line, L"%s: %d pictures, %u zones drawn, %u wrong", scene->name, ticks + 1, zones_drawn, wrong);
         log_wide(line);
@@ -323,6 +393,7 @@ int app_main(HINSTANCE instance)
     WCHAR line[64];
     wsprintfW(line, L"%u pictures, %u differ", pictures, differences);
     log_wide(line);
+    glyphs_delete();
     paint_fonts_delete();
     return differences != 0;
 }

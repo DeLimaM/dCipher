@@ -6,6 +6,7 @@
  */
 #include "mali_gp.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -507,6 +508,46 @@ static void lists(void)
     start("two draws");
     report(run_list());
 
+    /* Stream 1 as three shorts, then as three bytes standing for 0 to 1; the varying in 16-bit floats: 1.0 (3c00),
+     * the largest finite 65504 (7bff), past it infinity (7c00), 2^-24 (0001) and 1/3 rounded (3555). */
+    start("shorts");
+    for (unsigned v = 0; v < 3; v++) {
+        put32(STREAM1_VA + 12 * v, (uint32_t)(uint16_t)(int16_t)(100 - 300 * (int)v) | 7u << 16);
+        put32(STREAM1_VA + 12 * v + 4, 32767u - v);
+    }
+    descriptor(1, STREAM1_VA, 12, MALI_GP_TYPE_SHORT, 3);
+    report(run_list());
+
+    start("bytes from 0 to 1");
+    for (unsigned v = 0; v < 3; v++) {
+        put32(STREAM1_VA + 4 * v, (v * 51u) | 0x12u << 8 | (255u - 51 * v) << 16);
+    }
+    descriptor(1, STREAM1_VA, 4, MALI_GP_TYPE_UBYTE_NORM, 3);
+    report(run_list());
+
+    start("bytes with 8 fractional bits");
+    for (unsigned v = 0; v < 3; v++) {
+        put32(STREAM1_VA + 4 * v, (v * 51u) | 0x12u << 8 | (255u - 51 * v) << 16);
+    }
+    descriptor(1, STREAM1_VA, 4, MALI_GP_TYPE_UBYTE_FIXED, 3);
+    report(run_list());
+
+    start("varying in 16-bit floats");
+    const float wide[3][2] = {{1.0f, 65504.0f}, {-65536.0f, 0x1p-24f}, {1.0f / 3.0f, NAN}};
+    for (unsigned v = 0; v < 3; v++) {
+        put_float(STREAM1_VA + 12 * v, wide[v][0]);
+        put_float(STREAM1_VA + 12 * v + 8, wide[v][1]);
+    }
+    descriptor(1, STREAM1_VA, 12, MALI_GP_TYPE_FLOAT, 3);
+    descriptor(17, VARYING_VA, 4, MALI_GP_TYPE_HALF, 2);
+    run_list();
+    printf("  halves");
+    for (unsigned i = 0; i < 6; i++) {
+        const uint8_t *p = data + (VARYING_VA - DATA_VA) + 2 * i;
+        printf(" %04x", p[0] | p[1] << 8);
+    }
+    printf("\n");
+
     start("draw before its setup");
     commands = 0;
     command(0x03000000u, 0);
@@ -534,7 +575,7 @@ static void lists(void)
     report(run_list());
 
     start("varying of an unwritten type");
-    descriptor(17, VARYING_VA, 12, 0x003, 2);
+    descriptor(17, VARYING_VA, 12, 0x004, 2);
     report(run_list());
 
     start("too many attributes");

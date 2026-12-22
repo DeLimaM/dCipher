@@ -109,6 +109,11 @@ typedef struct {
     LONG x, y;
 } POINT;
 
+/* Size of a text on the screen. */
+typedef struct {
+    LONG cx, cy;
+} SIZE;
+
 typedef struct {
     WORD wYear, wMonth, wDayOfWeek, wDay, wHour, wMinute, wSecond, wMilliseconds;
 } SYSTEMTIME;
@@ -282,6 +287,7 @@ typedef struct {
 #define DIB_RGB_COLORS 0
 #define CLR_INVALID 0xFFFFFFFFu
 #define ETO_OPAQUE 0x0002
+#define ANTIALIASED_QUALITY 4
 
 WORD WINAPI RegisterClassW(const WNDCLASSW *);
 HWND WINAPI CreateWindowExW(DWORD, LPCWSTR, LPCWSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, void *);
@@ -367,9 +373,11 @@ HBITMAP WINAPI CreateCompatibleBitmap(HDC, int, int);
 BOOL WINAPI DeleteDC(HDC);
 BOOL WINAPI BitBlt(HDC, int, int, int, int, HDC, int, int, DWORD);
 BOOL WINAPI ExtTextOutW(HDC, int, int, UINT, const RECT *, LPCWSTR, UINT, const int *);
+BOOL WINAPI GetTextExtentExPointW(HDC, LPCWSTR, int, int, int *, int *, SIZE *);
 BOOL WINAPI DeleteFileW(LPCWSTR);
 BOOL WINAPI EnumWindows(WNDENUMPROC, LPARAM);
 HWND WINAPI GetForegroundWindow(void);
+HWND WINAPI WindowFromPoint(POINT);
 HWND WINAPI FindWindowW(LPCWSTR, LPCWSTR);
 HWND WINAPI GetWindow(HWND, UINT);
 int WINAPI GetClassNameW(HWND, LPWSTR, int);

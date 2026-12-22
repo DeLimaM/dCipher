@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from gl_libraries import libraries, store
 
 from dcipher.domain.analysis.measure_catalog import MEASURE_BY_ID
 from dcipher.domain.boardtables.dashboard_table import KEYS
@@ -125,7 +126,7 @@ def test_write_without_values_gives_the_demo_record_and_find_prints_its_offset(t
 def test_every_key_is_on_a_page():
     """Each key is read by the drawing of a tab."""
     source = (MEDIANAV / "src" / "dash.c").read_text(encoding="utf-8")
-    pages = source[source.index("/* ---- Pages ---- */") : source.index("static void update_drive(")]
+    pages = source[source.index("/* ---- Pages ---- */") : source.index("/* Processor time of this thread")]
     ids = re.findall(r'X\((\w+), "', (MEDIANAV / "src" / "values.h").read_text(encoding="utf-8"))
     assert len(ids) == len(values_file.KEYS)
     assert [name for name in ids if f"V_{name})" not in pages and f"V_{name}]" not in pages] == []
@@ -362,6 +363,7 @@ def test_dash_tabs_show_their_values_labels_and_units(dash):
         "state no file -> live",
         "tile shown",
         "tile hidden",
+        "gpu: waiting for the navigation, drawing with GDI meanwhile",
         "open",
         "Stats",
         "Debug",
@@ -376,6 +378,185 @@ def test_dash_tabs_show_their_values_labels_and_units(dash):
     for label in ("Car", "Box", "Key", "Screen", "1480", "Drive draw", "Core 0", "Core 1", "Bad reads", "demo"):
         assert label in debug, label
     assert "DPF CLOGGED" not in report.texts
+
+
+PLANE_CREATE, PLANE_DESTROY, PLANE_CONFIG, PLANE_ENABLE = 0x229C4C, 0x229C50, 0x229C74, 0x229C44
+KEY_COLOUR = 0x229C5C
+NAVIGATION_PLANE = (0x1EC, 0x4C58F9DF, 0x3064000, 1)
+
+
+class Plane:
+    """Registers of the screen plane that EGL uses, behind the display driver's escapes: those of the navigation at
+    first. eglCreateWindowSurface sets the same ones when they are clear, and is refused the plane otherwise."""
+
+    def __init__(self, registers=NAVIGATION_PLANE):
+        self.registers = registers
+        self.refused = False
+        self.shown = 0
+        self.escapes = {
+            PLANE_CONFIG: self.config,
+            PLANE_CREATE: self.create,
+            PLANE_DESTROY: self.destroy,
+            PLANE_ENABLE: self.enable,
+            KEY_COLOUR: lambda ce, _data, out: ce.gdb.write(out, struct.pack("<II", 8, 0xFFFFFF)) or 1,
+        }
+
+    def config(self, ce, data, _out):
+        assert struct.unpack("<8I", ce.gdb.read(data, 32)) == (2, 0, 0, 0, 0, 1, 0, 0)
+        ce.gdb.write(data + 4, struct.pack("<4I", *self.registers))
+        return 1
+
+    def create(self, ce, data, _out):
+        plane, *registers, flags = struct.unpack("<6I", ce.gdb.read(data, 24))
+        assert (plane, flags) == (2, 2)
+        self.registers = tuple(registers)
+        return 1
+
+    def enable(self, *_):
+        self.shown += 1
+        return 1
+
+    def destroy(self, *_):
+        self.registers = (0, 0, 0, 0)
+        return 1
+
+    def surface(self, *_):
+        self.refused = any(self.registers)
+        self.registers = NAVIGATION_PLANE
+        return 0x5F
+
+    def gone(self, *_):
+        return self.destroy()
+
+
+def gpu_libraries(plane, **changed):
+    """The GPU's libraries on that plane, some exports answering otherwise."""
+    libs = libraries({})
+    libs["libEGL.dll"].update(eglCreateWindowSurface=plane.surface, eglDestroySurface=plane.gone)
+    # Only the texture's size counts here: 512 x 512 texels are long to read back.
+    libs["libGLESv2.dll"]["glTexImage2D"] = 0
+    for name, answer in changed.items():
+        libs["libEGL.dll" if name.startswith("egl") else "libGLESv2.dll"][name] = answer
+    return libs
+
+
+def run_gpu(dash, script, plane, **conditions):
+    libs = conditions.pop("libraries", None) or gpu_libraries(plane)
+    record = {VALUES: values_file.encode(1, DRIVING)}
+    return run_dash(dash, script, record, libraries=libs, escapes=plane.escapes, **conditions)
+
+
+def called(report, name):
+    return [args for export, args in report.library_calls if export == name]
+
+
+def test_dash_draws_with_the_gpu_on_the_plane_of_the_navigation(dash):
+    """The plane is cleared for EGL to take it and left on when the dashboard closes, for the navigation to go on. Each
+    frame is one draw of triangles, and GDI only paints the key colour."""
+    plane = Plane()
+    report, log = run_gpu(dash, [TIMER, TILE_TAP, tap("Stats"), tap("Debug"), tap("Home"), TIMER], plane)
+    assert any(line.startswith("gpu: ready in ") for line in log), log
+    assert not plane.refused and plane.registers == NAVIGATION_PLANE
+    draws = called(report, "glDrawElements")
+    assert [args[0] for args in draws] == [4] * len(draws) and len(draws) >= 3
+    assert all(args[1] % 3 == 0 and args[2] == 0x1403 for args in draws)
+    # The last swap, at the closing, has no triangle.
+    assert len(called(report, "eglSwapBuffers")) == len(draws) + 1
+    assert [args[:5] for args in called(report, "glVertexAttribPointer")[:2]] == [
+        [0, 4, 0x1402, 0, 12],
+        [1, 4, 0x1401, 1, 12],
+    ]
+    assert not any("drawing with GDI" in line for line in log)
+
+
+WAITING = "gpu: waiting for the navigation, drawing with GDI meanwhile"
+
+
+def test_dash_turns_to_the_gpu_while_open_once_the_navigation_has_started(dash):
+    """GDI draws until the navigation's plane is set up; the dashboard then goes on with the GPU without being
+    closed."""
+    plane = Plane((0, 0, 0, 0))
+    config, seen = plane.config, []
+
+    def later(ce, data, out):
+        seen.append(plane.registers)
+        if len(seen) == 3:
+            plane.registers = NAVIGATION_PLANE
+        return config(ce, data, out)
+
+    plane.escapes[PLANE_CONFIG] = later
+    report, log = run_gpu(dash, [TIMER, TILE_TAP, *[TIMER] * 12], plane, tick_step=300)
+    ready = next(i for i, line in enumerate(log) if line.startswith("gpu: ready in "))
+    assert log.count(WAITING) == log.count("open") == 1 and log.index("open") < ready
+    assert "closed" not in log and called(report, "glDrawElements")
+    assert not plane.refused and plane.registers == NAVIGATION_PLANE
+
+
+def test_dash_takes_the_gpu_when_the_navigation_never_starts(dash):
+    """After a minute, and not before."""
+    script = [TIMER, TILE_TAP, *[TIMER] * 12]
+    early, late = Plane((0, 0, 0, 0)), Plane((0, 0, 0, 0))
+    _report, log = run_gpu(dash, script, early, tick_step=300)
+    assert WAITING in log and not any(line.startswith("gpu: ready") for line in log)
+    report, log = run_gpu(dash, script, late, tick_step=1500)
+    ready = next(i for i, line in enumerate(log) if line.startswith("gpu: ready in "))
+    assert log.index(WAITING) < log.index("open") < ready
+    assert called(report, "glDrawElements") and late.shown
+    codes = [code for code, _ in report.escapes]
+    assert PLANE_DESTROY not in codes and PLANE_CREATE not in codes
+
+
+def test_dash_sets_the_plane_up_again_after_the_navigation_ended(dash):
+    plane = Plane()
+    libs = gpu_libraries(plane)
+    swaps = []
+
+    def swap(*_):
+        swaps.append(1)
+        if len(swaps) == 2:  # the black frame of the closing
+            plane.destroy()
+        return 1
+
+    libs["libEGL.dll"]["eglSwapBuffers"] = swap
+    script = [TIMER, TILE_TAP, tap("Home"), TIMER, TIMER, TILE_TAP]
+    report, log = run_gpu(dash, script, plane, libraries=libs, tick_step=300)
+    assert log.count("open") == 2 and plane.registers == NAVIGATION_PLANE
+    codes = [code for code, _ in report.escapes]
+    assert codes.count(PLANE_CREATE) == 1
+    assert PLANE_ENABLE in codes[codes.index(PLANE_CREATE) :]
+
+
+def test_dash_shows_the_plane_at_each_opening(dash):
+    """The navigation hides the plane as it leaves the screen."""
+    once, twice = Plane(), Plane()
+    run_gpu(dash, [TIMER, TILE_TAP], once)
+    _report, log = run_gpu(dash, [TIMER, TILE_TAP, tap("Home"), TIMER, TIMER, TILE_TAP], twice, tick_step=300)
+    assert log.count("open") == 2 and twice.shown == once.shown + 1
+
+
+@pytest.mark.parametrize(
+    ("changed", "line"),
+    [
+        ({"eglCreateContext": 0}, "gpu: not started, drawing with GDI"),
+        ({"glGetProgramiv": store(0)(2)}, "gpu: not started, drawing with GDI"),
+        ({"eglSwapBuffers": 0}, "gpu: frame failed, drawing with GDI"),
+    ],
+)
+def test_dash_draws_with_gdi_when_the_gpu_fails(dash, changed, line):
+    plane = Plane()
+    libs = gpu_libraries(plane, **changed)
+    report, log = run_gpu(dash, [TIMER, TILE_TAP, TIMER, tap("Debug")], plane, libraries=libs)
+    assert log.count(line) == 1, log
+    assert "Value age" in report.texts  # the tab drawn on the window
+    assert plane.registers == NAVIGATION_PLANE
+
+
+def test_dash_leaves_a_slow_gpu_for_gdi(dash):
+    plane = Plane()
+    script, changes = fed([{**DRIVING, "power_kw": str(i)} for i in range(45)], [])
+    _report, log = run_gpu(dash, script, plane, changes=changes, tick_step=120)
+    assert any(re.fullmatch(r"gpu: 1\d\d ms a frame, \d+ triangles", line) for line in log), log
+    assert log.count("gpu: too slow, drawing with GDI") == 1
 
 
 def test_dash_starts_hidden_with_its_tile_over_the_radio_tile(dash):
@@ -542,9 +723,10 @@ def test_dash_record_vanishing_keeps_the_last_values(dash):
 @pytest.mark.parametrize(
     ("test", "sources"),
     [
-        ("drive_test", ("drive.c", "drive_view.c")),
-        ("stats_test", ("drive.c", "drive_view.c", "stats_view.c")),
-        ("debug_test", ("drive.c", "drive_view.c", "debug_view.c")),
+        ("drive_test", ("drive.c", "drive_view.c", "trig.c")),
+        ("stats_test", ("drive.c", "drive_view.c", "stats_view.c", "trig.c")),
+        ("debug_test", ("drive.c", "drive_view.c", "debug_view.c", "trig.c")),
+        ("mesh_test", ("mesh.c", "trig.c", "raster.c")),
     ],
 )
 def test_tab_rules_memories_and_pictures(tmp_path, test, sources):
@@ -563,8 +745,8 @@ def test_tab_rules_memories_and_pictures(tmp_path, test, sources):
 @pytest.mark.skipif(not (TOOLS and shutil.which("wine")), reason="clang-20, lld tools, make or wine missing")
 def test_tabs_drawn_by_zones_are_the_whole_drawing(tmp_path):
     """drawtest.exe under Wine: every picture of the tabs of a made-up drive, drawn by zones over the previous
-    one, has the pixels of the same picture drawn whole. MEDIANAV_DRAWINGS set to a folder keeps the last picture
-    of each scene there."""
+    one, has the pixels of the same picture drawn whole; drawn from the mesh of the GPU, it only differs along edges.
+    MEDIANAV_DRAWINGS set to a folder keeps the last picture of each scene there."""
     target = tmp_path / "desktop" / "drawtest.exe"
     subprocess.run(["make", "-s", "-C", str(MEDIANAV), f"BUILD={tmp_path}", str(target)], check=True)
     prefix = os.environ.get("WINEPREFIX", str(Path.home() / ".cache/voiture-ecu/wine"))
@@ -573,11 +755,14 @@ def test_tabs_drawn_by_zones_are_the_whole_drawing(tmp_path):
     log = [line.split(" ", 1)[1] for line in target.with_suffix(".log").read_text().splitlines()]
     assert result.returncode == 0 and log[-1].endswith(" pictures, 0 differ"), log
     pictures = int(log[-1].split()[0])
-    drawn = sum(int(re.search(r"(\d+) zones drawn", line)[1]) for line in log[:-1])
+    drawn = sum(int(found[1]) for line in log if (found := re.search(r"(\d+) zones drawn", line)))
     assert pictures > 1000 and drawn < pictures * 13 / 2  # most zones are left alone from one picture to the next
     scenes = {path.stem: path.read_bytes() for path in target.parent.glob("*.bmp")}
-    # a picture per scene, one per measure of the Stats tab's trace and one per state of the Debug tab
-    assert len(set(scenes.values())) == len(scenes) == len(log) - 3 + 8 + 4
+    # a picture per scene of the Drive tab, one per measure of the Stats tab's trace and one per state of the Debug tab,
+    # each drawn by GDI and from the mesh
+    meshes = [line for line in log if ": mesh of " in line]
+    assert len(set(scenes.values())) == len(scenes) == 2 * len(meshes) == 2 * (13 + 8 + 4)
+    assert all(", 0 dropped, " in line for line in meshes), meshes
     if os.environ.get("MEDIANAV_DRAWINGS"):
         for path in target.parent.glob("*.bmp"):
             shutil.copy(path, os.environ["MEDIANAV_DRAWINGS"])
@@ -718,7 +903,7 @@ def test_stats_tab_counts_each_measure_over_the_trip(dash):
     idle = {**DRIVING, "fuel_level_l": "31", "speed_can": "0", "fuel_inj_lh": "0.8", "power_kw": "3"}
     moving = {**DRIVING, "fuel_level_l": "31", "power_kw": "52", "boost_rel_bar": "1.31"}
     script, changes = fed([idle] * 6 + [moving] * 6, [tap("Stats")])
-    report, _log = run_dash(dash, script, {VALUES: values_file.encode(1, idle)}, changes=changes, tick_step=600)
+    report, _log = run_dash(dash, script, {VALUES: values_file.encode(1, idle)}, changes=changes, tick_step=300)
     low, average, _median, high = stats_row(report.texts, "Power")
     assert (low, high) == ("3", "52") and 3 < int(average) < 52
     assert stats_row(report.texts, "Boost")[3] == "1.31"
