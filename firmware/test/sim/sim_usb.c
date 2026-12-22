@@ -29,7 +29,7 @@
 #include "tripusb.h"
 #include "tusb.h"
 
-#define HEAD_UNIT_READ_MS 100u
+#define HEAD_UNIT_READ_MS 50u
 #define SECTOR 512u
 #define RECORD_BYTES 1024u
 #define MAX_LINES 16

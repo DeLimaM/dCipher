@@ -1,5 +1,6 @@
-/* Host test of src/drive.c: numbers, tones and words, the battery's held alerts, the G-G memory, the scale. */
-#include "drive.h"
+/* Host test of src/drive.c and src/drive_view.c: numbers, tones and words, the battery's held alerts, the
+ * histories of the Drive tab and its picture. */
+#include "drive_view.h"
 
 int printf(const char *, ...);
 
@@ -54,12 +55,6 @@ static void test_rules(void)
     CHECK(drive_coolant(9499).tone == TONE_NORMAL);
     CHECK(drive_coolant(9500).tone == TONE_WATCH && word_is(drive_coolant(9500), "WARM"));
     CHECK(drive_coolant(10500).tone == TONE_ALERT && word_is(drive_coolant(10500), "HOT"));
-    CHECK(drive_power(-1).tone == TONE_LOW && word_is(drive_power(-1), "ENGINE BRAKE"));
-    CHECK(drive_power(0).tone == TONE_NORMAL && word_is(drive_power(0), NULL));
-    CHECK(drive_torque_tone(-1) == TONE_LOW && drive_torque_tone(0) == TONE_NORMAL);
-    CHECK(word_is(drive_fuel(1, 80), "IDLE") && drive_fuel(1, 80).tone == TONE_NORMAL);
-    CHECK(word_is(drive_fuel(0, 0), "FUEL CUT") && drive_fuel(0, 0).tone == TONE_NORMAL);
-    CHECK(word_is(drive_fuel(0, 640), NULL));
 }
 
 static void test_battery(void)
@@ -94,91 +89,111 @@ static void test_battery(void)
     CHECK(drive_battery(&high, 1, 1530, 1, 1).tone == TONE_NORMAL);
 }
 
-static void test_gg(void)
+static void test_text(void)
 {
-    /* lateral positive to the left: drawn left, sector 6 */
-    CHECK(drive_sector(0, 0) == 0 && drive_sector(0, 30) == 0 && drive_sector(0, -30) == 4);
-    CHECK(drive_sector(-30, 0) == 2 && drive_sector(30, 0) == 6);
-    CHECK(drive_sector(-30, 30) == 1 && drive_sector(-30, -30) == 3 && drive_sector(30, -30) == 5);
-    CHECK(drive_sector(30, 30) == 7);
-    CHECK(drive_sector(-41, 100) == 0 && drive_sector(-42, 100) == 1); /* 22.5° from the axis */
-    CHECK(drive_sector(-100, 41) == 2 && drive_sector(-100, 42) == 1);
-    CHECK(drive_distance(30, 40) == 50 && drive_distance(-30, -40) == 50 && drive_distance(0, 0) == 0);
-    CHECK(drive_distance(85, 85) == 120 && drive_distance(32767, 32767) == 46339);
-
-    GgMemory gg = {0};
-    for (int i = 1; i <= 7; i++)
-        drive_gg_add(&gg, -i, i * 2);
-    CHECK(gg.count == DRIVE_TRAIL && gg.lat[0] == -3 && gg.lat[DRIVE_TRAIL - 1] == -7 && gg.lon[0] == 6);
-    CHECK(gg.reach[1] == 15 && gg.reach[0] == 0); /* (7, 14) right and up: 15.6, 26.6° from straight up */
-    drive_gg_add(&gg, 0, -64);
-    drive_gg_add(&gg, 0, -20);
-    CHECK(gg.reach[4] == 64);
-    drive_gg_add(&gg, 70, 0);
-    CHECK(gg.reach[6] == 70 && gg.lat[DRIVE_TRAIL - 1] == 70);
-    for (unsigned i = 0; i < DRIVE_SECTORS; i++)
-        CHECK(drive_sine[i] * drive_sine[i] + drive_cosine[i] * drive_cosine[i] >= 999000);
-}
-
-static void test_gg_peaks(void)
-{
-    GgMemory gg = {0};
-    drive_gg_add(&gg, 30, 10);
-    drive_gg_add(&gg, -45, -20);
-    drive_gg_add(&gg, 40, 26);
-    drive_gg_add(&gg, 0, -42);
-    CHECK(gg.peak_lat == -45 && gg.peak_braking == 42 && gg.peak_accel == 26);
-}
-
-static void test_trip(void)
-{
-    TripMemory trip = {0};
-    TripSample s = {1, 3000, 1, 92, 1, 3000, 1, 0, 1, 8}; /* idling, cold */
-    drive_trip_feed(&trip, &s, 1, 1000);
-    CHECK(trip.warm == WARM_GOING && trip.samples == 1 && trip.coolant[0] == 3000);
-    CHECK(trip.have_peak_power && trip.peak_power == 3000 && trip.peak_boost == 92);
-    drive_trip_feed(&trip, &s, 1, 1100);
-    CHECK(trip.running_ms == 100 && trip.idle_ms == 100 && drive_warm_ms(&trip, 1100) == 100);
-    s.speed = 5000;
-    s.power = 4100;
-    s.boost = 131;
-    drive_trip_feed(&trip, &s, 1, 1300);
-    CHECK(trip.running_ms == 300 && trip.idle_ms == 100 && trip.peak_power == 4100 && trip.peak_boost == 131);
-    s.power = -600;
-    drive_trip_feed(&trip, &s, 1, 3400); /* a gap over DRIVE_TICK_MAX_MS: not counted */
-    CHECK(trip.running_ms == 300 && trip.peak_power == 4100);
-    drive_trip_feed(&trip, &s, 0, 3500); /* stale: nothing counted, the next tick starts again */
-    drive_trip_feed(&trip, &s, 1, 3600);
-    CHECK(trip.running_ms == 300);
-    s.speed = 0;
-    s.flow = 0; /* engine off: neither running nor idle */
-    drive_trip_feed(&trip, &s, 1, 3700);
-    CHECK(trip.running_ms == 300 && trip.idle_ms == 100);
-    s.coolant = 6000;
-    drive_trip_feed(&trip, &s, 1, 1000 + DRIVE_HISTORY_MS);
-    CHECK(trip.warm == WARM_DONE && drive_warm_ms(&trip, 99999) == DRIVE_HISTORY_MS);
-    CHECK(trip.samples == 2 && trip.coolant[1] == 6000);
-    for (unsigned i = 2; i <= DRIVE_HISTORY + 3; i++) {
-        s.coolant = 6000 + (int)i;
-        drive_trip_feed(&trip, &s, 1, 1000 + i * DRIVE_HISTORY_MS);
+    static const struct {
+        int have, value, digits;
+        const char *text;
+    } cases[] = {
+        {0, 500, 1, "--"},      {1, 1460, 1, "14.6"}, {1, 92, 2, "0.92"},   {1, -1, 2, "-0.01"}, {1, 5, 2, "0.05"},
+        {1, -40, 0, "0"},       {1, 0, 1, "0.0"},     {1, -4250, 0, "-43"}, {1, 95, 1, "1.0"},   {1, 25000, 0, "250"},
+        {1, -9999999, 2, "-99999.99"},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        WCHAR out[10];
+        drive_text(out, cases[i].have, cases[i].value, cases[i].digits);
+        CHECK(word_is((Verdict){0, out}, cases[i].text));
     }
-    CHECK(trip.samples == DRIVE_HISTORY && trip.coolant[DRIVE_HISTORY - 1] == 6000 + DRIVE_HISTORY + 3);
-    CHECK(trip.coolant[0] == 6000 + 4);
-    TripMemory warm = {0};
-    TripSample hot = {0, 0, 0, 0, 1, 8000, 0, 0, 0, 0};
-    drive_trip_feed(&warm, &hot, 1, 5);
-    CHECK(warm.warm == WARM_AT_START && drive_warm_ms(&warm, 100) == 0 && !warm.have_peak_power);
-    TripMemory none = {0};
-    drive_trip_feed(&none, &(TripSample){0}, 1, 5);
-    CHECK(none.warm == WARM_UNKNOWN && none.samples == 0 && drive_warm_ms(&none, 9) == 0);
 }
 
-static void test_scale(void)
+static Reading some(int value)
 {
-    CHECK(drive_scale(-2000, -2000, 8000, 10, 200) == 10);
-    CHECK(drive_scale(8000, -2000, 8000, 10, 200) == 210);
-    CHECK(drive_scale(0, -2000, 8000, 10, 200) == 50);
-    CHECK(drive_scale(-9000, -2000, 8000, 10, 200) == 10 && drive_scale(99999, -2000, 8000, 10, 200) == 210);
+    Reading r = {1, value};
+    return r;
+}
+
+static void test_histories(void)
+{
+    static DriveMemory m;
+    DriveInput in = {.power = some(4100), .fuel_lh = some(500), .speed = some(5000)}; /* 10 L/100 km */
+    int average = 0;
+    DWORD t = 0xFFFFF000u; /* the tick count wraps */
+    drive_memory_feed(&m, &in, 1, t);
+    for (int i = 0; i < 30; i++)
+        drive_memory_feed(&m, &in, 1, t += 100);
+    CHECK(m.powers == 6 && m.power[0] == 41 && m.fuels == 1 && m.fuel[0] == 1000);
+    CHECK(!drive_memory_average(&m, &average)); /* 42 m */
+    for (int i = 0; i < 60; i++)
+        drive_memory_feed(&m, &in, 1, t += 100);
+    CHECK(drive_memory_average(&m, &average) && average == 1000);
+    in.speed = some(900); /* under 10 km/h: no bar, the average still counts the fuel */
+    in.power.have = 0;
+    for (int i = 0; i < 30; i++)
+        drive_memory_feed(&m, &in, 1, t += 100);
+    CHECK(m.fuels == 4 && m.fuel[3] == NOTHING && m.power[m.powers - 1] == NOTHING);
+    CHECK(drive_memory_average(&m, &average) && average > 1000);
+    DriveMemory before = m;
+    drive_memory_feed(&m, &in, 0, t += 60000); /* stale: nothing moves, and the gap is not counted */
+    drive_memory_feed(&m, &in, 1, t += 60000);
+    CHECK(m.powers == before.powers && m.fuels == before.fuels && m.trip_flow == before.trip_flow);
+    drive_memory_feed(&m, &in, 1, t += DRIVE_TICK_MAX_MS + 1);
+    CHECK(m.trip_flow == before.trip_flow);
+    for (int i = 0; i < 1000; i++)
+        drive_memory_feed(&m, &in, 1, t += 500);
+    CHECK(m.powers == POWER_TRACE && m.fuels == FUEL_TRACE);
+    /* A day at the highest flow kept, 100 L/h at 50 km/h, stays inside 32 bits. */
+    static DriveMemory day;
+    in.fuel_lh = some(999999);
+    in.speed = some(5000);
+    drive_memory_feed(&day, &in, 1, 0);
+    for (DWORD i = 1; i <= 7200; i++)
+        drive_memory_feed(&day, &in, 1, i * 500);
+    CHECK(drive_memory_average(&day, &average) && average == 20000);
+}
+
+static void test_picture(void)
+{
+    static DriveMemory m;
+    static DriveView a, b;
+    Verdict calm = {TONE_NORMAL, NULL};
+    DriveInput in = {.torque = some(-6000), .torque_target = some(25000), .boost = some(0), .load = some(5300)};
+    drive_view(&a, &in, &m, S_LIVE, calm, 9, 5);
+    CHECK(a.torque_arc.step == 0 && a.torque_arc.below && a.torque_arc.target == ARC_STEPS);
+    CHECK(a.boost_arc.step == ARC_ZERO && !a.boost_arc.below && !a.boost_arc.have_target);
+    CHECK(a.load.lit == 6 && a.power_trace[0] == NOTHING && !a.fuel_trace.average && !a.field.points);
+    drive_view(&b, &in, &m, S_LIVE, calm, 9, 5);
+    CHECK(drive_view_changes(&a, &b) == 0);
+    in.torque = some(99999); /* held to the scale */
+    drive_view(&b, &in, &m, S_LIVE, calm, 9, 6);
+    CHECK(b.torque_arc.step == ARC_STEPS);
+    CHECK(drive_view_changes(&a, &b) == (1u << Z_TORQUE | 1u << Z_TORQUE_ARC | 1u << Z_CLOCK));
+    in.torque = some(-6000);
+    in.lat = some(200);
+    in.lon = some(0);
+    drive_memory_point(&m, 200, 0);
+    drive_view(&b, &in, &m, S_LIVE, calm, 9, 5);
+    CHECK(b.field.points == 1 && b.field.x[0] == -136 && b.field.y[0] == 0); /* to the left, held to the rim */
+    CHECK(drive_view_changes(&a, &b) == 1u << Z_FIELD);
+    for (int i = 0; i < TRAIL + 3; i++)
+        drive_memory_point(&m, 0, i);
+    drive_view(&b, &in, &m, S_LIVE, calm, 9, 5);
+    CHECK(b.field.points == TRAIL && b.field.y[TRAIL - 1] == (TRAIL + 2) * 7 / 4 && m.lon[0] == 3);
+    in.lat.have = 0;
+    in.dpf = some(100);
+    in.battery = some(1560);
+    in.coolant = some(10600);
+    drive_view(&b, &in, &m, S_LIVE, (Verdict){TONE_WATCH, L"HIGH"}, 9, 5);
+    CHECK(b.dpf && b.health.battery_high && b.health.coolant_tone == TONE_ALERT && b.health.coolant_level == 47);
+    CHECK(drive_view_changes(&a, &b) == (1u << Z_DPF | 1u << Z_HEALTH));
+    drive_view(&b, &in, &m, S_STALE, calm, 9, 5);
+    CHECK(!b.dpf && drive_view_changes(&a, &b) == ZONES_ALL);
+    /* Histories end at the right edge, in pixels, stretched below zero and held to their height. */
+    static DriveMemory h = {.power = {100, -10, NOTHING, 900}, .powers = 4, .fuel = {1000, 500, 9000, NOTHING},
+                            .fuels = 4, .trip_flow = 1000, .trip_speed = 10000 * 10};
+    drive_view(&b, &in, &h, S_LIVE, calm, 9, 5);
+    const short *p = &b.power_trace[POWER_TRACE - 4], *f = &b.fuel_trace.bars[FUEL_TRACE - 4];
+    CHECK(p[0] == 42 && p[1] == -7 && p[2] == NOTHING && p[3] == 45 && p[-1] == NOTHING);
+    CHECK(b.fuel_trace.average && f[0] == 20 && f[1] == 10 && f[2] == 20 && f[3] == NOTHING);
 }
 
 int main(void)
@@ -186,10 +201,9 @@ int main(void)
     test_number();
     test_rules();
     test_battery();
-    test_gg();
-    test_gg_peaks();
-    test_trip();
-    test_scale();
+    test_text();
+    test_histories();
+    test_picture();
     printf("drive_test: %u checks, %u failures\n", checks, failures);
     return failures != 0;
 }

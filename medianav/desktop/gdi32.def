@@ -22,3 +22,6 @@ Polygon
 MoveToEx
 LineTo
 Polyline
+SetTextAlign
+IntersectClipRect
+SelectClipRgn

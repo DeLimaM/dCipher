@@ -53,34 +53,52 @@ static void test_records(void)
 {
     keylive_t k;
     uint8_t out[RECORD_SIZE];
+    keylive_board board = {.firmware = "auto-7"};
+    snprintf(table.version, sizeof table.version, "2026-12-16.1");
     keylive_init(&k, &table, &state, 5000);
-    /* the first record: the link's values alone */
-    CHECK(keylive_record(&k, 5000, 0, out) == 1);
-    CHECK(strcmp(text(out), "DCV1 1\nlink_fps 0\nlink_drops 0\n") == 0);
-    CHECK(keylive_record(&k, 5100, 0, out) == 0); /* nothing came */
+    /* the first record: the board's values alone, those it has */
+    CHECK(keylive_record(&k, 5000, &board, out) == 1);
+    CHECK(strcmp(text(out), "DCV1 1\nlink_fps 0\nlink_uptime_min 0\nlink_firmware auto-7\nlink_table 20261216.1\n") == 0);
+    CHECK(keylive_record(&k, 5050, &board, out) == 0); /* nothing came */
 
     bl_packet_t p;
-    bl_frame_t soot = {.id = 0x7E8, .dlc = 8, .data = {0x05, 0x62, 0x24, 0x2C, 0x0F, 0xA0, 0x55, 0x55}};
-    bl_header_t h = packet(&p, 0, 1000, &soot, 1);
-    keylive_packet(&k, &h, 5150);
-    CHECK(k.frames == 1 && k.any_frame && k.frame_at_ms == 5150);
-    CHECK(keylive_record(&k, 5200, 3, out) == 2);
-    CHECK(strcmp(text(out), "DCV1 2\nsoot_g 40.00\nlink_fps 0\nlink_age_ms 50\nlink_drops 3\n") == 0);
+    bl_frame_t coolant = {.id = 0x5DA, .dlc = 8, .data = {0x32, 0x77, 0x00, 0x00, 0x7D, 0x34, 0x0C, 0x00}};
+    bl_header_t h = packet(&p, 0, 5120, &coolant, 1);
+    keylive_packet(&k, &h);
+    CHECK(k.frames == 1 && k.any_frame && k.frame_at_ms == 5120);
+    board = (keylive_board){.cpu_known = {true, true}, .cpu_percent = {41, 100}, .ram_min = 90 * 1024 + 1023,
+                            .firmware = "8301bb4-dirty"}; /* too long: cut at its dash */
+    CHECK(keylive_record(&k, 5170, &board, out) == 2);
+    CHECK(strcmp(text(out), "DCV1 2\ncoolant_can 10\nlink_fps 0\nlink_age_ms 50\nlink_cpu0 41\nlink_cpu1 100\n"
+                            "link_ram_kb 90\nlink_uptime_min 0\nlink_firmware 8301bb4\nlink_table 20261216.1\n") == 0);
     const char *end = strstr((const char *)out, "END 2 ");
     CHECK(end != NULL && out[RECORD_SIZE - 1] == '\n');
 
-    /* frames per second over the last second */
-    CHECK(keylive_record(&k, 6000, 3, out) == 0 && k.fps == 1);
-    bl_frame_t many[4] = {soot, soot, soot, soot};
-    h = packet(&p, 1, 1200, many, 4);
-    keylive_packet(&k, &h, 6100);
-    CHECK(keylive_record(&k, 6500, 3, out) == 3 && k.fps == 1); /* the window is not over */
-    CHECK(keylive_record(&k, 7000, 3, out) == 0 && k.fps == 4);
+    /* frames per second over the last second; a core not read yet, no version: no value */
+    CHECK(keylive_record(&k, 6000, &board, out) == 0 && k.fps == 1);
+    bl_frame_t many[4] = {coolant, coolant, coolant, coolant};
+    h = packet(&p, 1, 6100, many, 4);
+    keylive_packet(&k, &h);
+    CHECK(keylive_record(&k, 6500, &board, out) == 3 && k.fps == 1); /* the window is not over */
+    CHECK(keylive_record(&k, 7000, &board, out) == 0 && k.fps == 4);
+    board = (keylive_board){.cpu_known = {false, true}, .cpu_percent = {0, 7}};
+    table.version[0] = 0;
+    keylive_packet(&k, &h);
+    CHECK(keylive_record(&k, 3 * 60000 + 59999, &board, out) == 4);
+    CHECK(strstr(text(out), "\nlink_cpu1 7\nlink_uptime_min 3\n") != NULL && strstr(text(out), "link_cpu0") == NULL);
+    CHECK(strstr(text(out), "link_firmware") == NULL && strstr(text(out), "link_table") == NULL);
+    board.firmware = "abcdefghijklmn"; /* no dash to cut at */
+    keylive_packet(&k, &h);
+    CHECK(keylive_record(&k, 239000, &board, out) == 5);
+    CHECK(strstr(text(out), "\nlink_firmware abcdefghijk\n") != NULL);
+    board.firmware = "";
+    keylive_packet(&k, &h);
+    CHECK(keylive_record(&k, 240000, &board, out) == 6 && strstr(text(out), "link_firmware") == NULL);
 
     /* the number goes on from 1 after the last one, never 0 */
     k.seq = UINT32_MAX;
-    keylive_packet(&k, &h, 7300);
-    CHECK(keylive_record(&k, 7400, 0, out) == 1);
+    keylive_packet(&k, &h);
+    CHECK(keylive_record(&k, 240050, &board, out) == 1);
 }
 
 static uint64_t fake_us;

@@ -36,7 +36,7 @@ static void deliver(uint32_t ms)
     }
     bl_header_t h;
     if (bl_rx_packet(&rx, buf, n, ms, &h)) {
-        keylive_packet(&live, &h, ms);
+        keylive_packet(&live, &h);
         printf("d %lu %u\n", (unsigned long)h.first, h.count);
     }
 }
@@ -44,7 +44,9 @@ static void deliver(uint32_t ms)
 static void record(uint32_t ms)
 {
     static uint8_t out[RECORD_SIZE + 1];
-    if (keylive_record(&live, ms, rx.lost_packets, out) == 0)
+    static const keylive_board board = {
+        .cpu_known = {true, true}, .cpu_percent = {41, 63}, .ram_min = 90112, .firmware = "replay"};
+    if (keylive_record(&live, ms, &board, out) == 0)
         return;
     out[RECORD_SIZE] = 0;
     for (char *line = (char *)out; strncmp(line, "END ", 4) != 0;) {

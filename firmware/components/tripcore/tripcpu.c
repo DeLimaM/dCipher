@@ -57,6 +57,18 @@ void tcpu_sample(tcpu_t *c, tcpu_phase_t phase, const tcpu_reading_t r[TCPU_CORE
     c->primed = true;
 }
 
+bool tcpu_percent(const tcpu_reading_t *before, const tcpu_reading_t *now, uint8_t *percent)
+{
+    if (now->t_us <= before->t_us) {
+        return false;
+    }
+    uint64_t span = now->t_us - before->t_us;
+    uint64_t idle = now->idle_us > before->idle_us ? now->idle_us - before->idle_us : 0;
+    uint64_t busy = idle < span ? span - idle : 0;
+    *percent = (uint8_t)((busy * 100u + span / 2u) / span);
+    return true;
+}
+
 /* `"name":{…}` of one phase into `out` (256 bytes are enough), with a leading comma unless `first`; empty if nothing
  * was counted. True if something was written. */
 static bool phase_json(char out[256], const char *name, const tcpu_phase_stats_t *p, bool first)

@@ -16,7 +16,7 @@
 #include "keylive.h"
 #include "live_table.h"
 
-#define QUEUE_PACKETS 8
+#define QUEUE_PACKETS 32 /* 0.8 s of packets handed over every BL_FLUSH_MS */
 #define TICK_MS 20
 #define BUS_CORE 1
 #define BUS_PRIORITY 4
@@ -45,6 +45,7 @@ static live_table_t *table;
 static live_state_t *state;
 static keylive_t live;
 static probe_values values; /* under shared_lock */
+static keylive_board board; /* under shared_lock */
 
 /* The last record written, for the TinyUSB task. */
 static uint8_t *record;
@@ -81,13 +82,28 @@ static uint64_t clock_us(void)
 static void write_record(uint32_t now)
 {
     EXT_RAM_BSS_ATTR static uint8_t out[RECORD_SIZE];
-    uint32_t seq = keylive_record(&live, now, rx.lost_packets, out);
+    taskENTER_CRITICAL(&shared_lock);
+    keylive_board b = board;
+    taskEXIT_CRITICAL(&shared_lock);
+    uint32_t seq = keylive_record(&live, now, &b, out);
     if (seq == 0)
         return;
     xSemaphoreTake(record_lock, portMAX_DELAY);
     memcpy(record, out, RECORD_SIZE);
     record_seq = seq;
     xSemaphoreGive(record_lock);
+}
+
+void key_bus_cpu(unsigned core, uint8_t percent)
+{
+    if (core >= KEYLIVE_CORES)
+        return;
+    uint32_t ram_min = (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    taskENTER_CRITICAL(&shared_lock);
+    board.cpu_percent[core] = percent;
+    board.cpu_known[core] = true;
+    board.ram_min = ram_min;
+    taskEXIT_CRITICAL(&shared_lock);
 }
 
 /* Times the decoding and checks this C library's number formatting, on a state of its own. */
@@ -146,7 +162,7 @@ static void bus_task(void *argument)
         if (xQueueReceive(queue, &p, pdMS_TO_TICKS(TICK_MS)) == pdTRUE) {
             bl_header_t h;
             if (bl_rx_packet(&rx, p.data, p.len, p.at_ms, &h))
-                keylive_packet(&live, &h, p.at_ms);
+                keylive_packet(&live, &h);
         }
         uint32_t now = now_ms();
         if ((int32_t)(now - next_record) >= 0) {
@@ -159,8 +175,9 @@ static void bus_task(void *argument)
     }
 }
 
-bool key_bus_values_start(void)
+bool key_bus_values_start(const char *firmware)
 {
+    board.firmware = firmware;
     table = heap_caps_malloc(sizeof *table, MALLOC_CAP_SPIRAM);
     state = heap_caps_malloc(sizeof *state, MALLOC_CAP_SPIRAM);
     record = heap_caps_malloc(RECORD_SIZE, MALLOC_CAP_SPIRAM);

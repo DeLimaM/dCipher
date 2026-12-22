@@ -308,7 +308,7 @@ bool key_usb_start(const key_usb_config *with)
         ESP_LOGE(TAG, "USB PHY failed");
         return false;
     }
-    key_bus_values_start();
+    key_bus_values_start(hooks.firmware);
     if (xTaskCreatePinnedToCore(usb_task, "usb", 8192, NULL, 5, NULL, 0) != pdPASS) {
         ESP_LOGE(TAG, "no memory for the USB task");
         return false;

@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 from dcipher.domain.analysis.counter_flow import L100_SIGNAL, RATE_SIGNAL, CounterFlow
-from dcipher.domain.analysis.measure import Measure
 from dcipher.domain.analysis.measure_catalog import MEASURE_BY_ID
 from dcipher.domain.analysis.trip_series import TripSeries
 from dcipher.domain.boardtables.dashboard_table import DASHBOARD_FLOW, KEYS, DashboardTable
@@ -186,7 +185,7 @@ def test_the_dashboard_table_is_the_catalogue(replay, tmp_path, defs):
     needed = {s["name"] for s in DashboardTable(defs).table().to_json()["signals"]}
     frames = random_frames(defs, needed, seed=3, count=6000)
     ref, last = LiveReference(defs, outputs, DASHBOARD_FLOW), {}
-    entries = [(key, MEASURE_BY_ID[m] if m else Measure.of("", key, "", "", "", 0, key)) for key, m in KEYS.items()]
+    entries = [(key, MEASURE_BY_ID[m]) for key, m in KEYS.items()]
     checked = 0
     for i, (ts, can_id, data) in enumerate(frames):
         for name, value in ref.frame(ts, can_id, data):
@@ -213,19 +212,20 @@ def test_dashboard_keys_are_those_of_values_h(defs):
     header = (ROOT / "medianav" / "src" / "values.h").read_text()
     keys = re.findall(r'X\(\w+, "(\w+)"', header)
     assert [k for k in keys if not k.startswith("link_")] == list(KEYS)
-    unpolled = {"rail_kpa", "regen_ok"}  # no source left: the board refuses an output without one
-    assert [o.key for o in DashboardTable(defs).outputs()] == [k for k in KEYS if k not in unpolled]
+    assert [o.key for o in DashboardTable(defs).outputs()] == list(KEYS)
 
 
-def test_a_key_comes_back_with_its_request(defs):
-    """A key without any live source is left out of the table, whatever its kind (measure or raw signal); polled again,
-    it is back at its place, and the table is one the board takes either way."""
+def test_a_key_comes_back_with_its_request(defs, monkeypatch):
+    """A key without any live source is left out of the table; polled again, it is back at its place, and the table is
+    one the board takes either way."""
+    monkeypatch.setitem(KEYS, "rail_kpa", "rail")
+    assert [o.key for o in DashboardTable(defs).outputs()] == [k for k in KEYS if k != "rail_kpa"]
     raw = (ROOT / "definitions.yaml").read_text(encoding="utf-8")
-    again = DefinitionsParser().parse(re.sub(r"(\{name: (?:rail_kpa|regen_ok),.*), poll: false\}", r"\1}", raw))
+    again = DefinitionsParser().parse(re.sub(r"(\{name: rail_kpa,.*), poll: false\}", r"\1}", raw))
     assert [o.key for o in DashboardTable(again).outputs()] == list(KEYS)
     assert (
         len(DashboardTable(again).table().to_json()["outputs"])
-        == len(DashboardTable(defs).table().to_json()["outputs"]) + 2
+        == len(DashboardTable(defs).table().to_json()["outputs"]) + 1
     )
 
 
@@ -441,7 +441,7 @@ def test_the_board_reads_no_signal_that_is_no_longer_polled(defs):
     dead = {s.name for s in defs.signals if not s.poll}
     assert dead >= {"fuel_rate", "battery", "fuel_qty_mg", "rail_kpa", "regen_ok", "intake_temp", "map_kpa"}
     assert [s.signal for s in outputs["boost_rel_bar"].sources] == ["boost_rel_bar"]
-    assert [s.signal for s in outputs["intake_temp"].sources] == ["engine_air_temp"]
+    assert [s.signal for s in outputs["load_can"].sources] == ["load_can"]
     assert not {s["name"] for s in table.to_json()["signals"]} & dead
     assert [s["kind"] for s in table.to_json()["signals"][-2:]] == ["rate", "per"]
 

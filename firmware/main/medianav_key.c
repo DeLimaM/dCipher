@@ -36,7 +36,8 @@ bool medianav_key_start(void)
         am_note_error("no memory for the MediaNav key");
         return false;
     }
-    static const key_usb_config config = {.vendor = vendor, .vendor_done = vendor_done};
+    const key_usb_config config = {
+        .vendor = vendor, .vendor_done = vendor_done, .firmware = board_firmware_version()};
     if (!key_usb_start(&config)) {
         am_note_error("MediaNav key unavailable");
         return false; /* the USB-Serial-JTAG's pulls stay held low: nothing appears on the USB */
@@ -80,6 +81,20 @@ void medianav_key_tick(uint64_t now_ms)
     }
     bl_tx_tick(s_tx, (uint32_t)now_ms);
     deliver();
+}
+
+void medianav_key_cpu(const tcpu_reading_t r[TCPU_CORES])
+{
+    static tcpu_reading_t last[TCPU_CORES]; /* esp_timer task only */
+    static bool primed;
+    for (unsigned i = 0; i < TCPU_CORES; i++) {
+        uint8_t percent;
+        if (primed && tcpu_percent(&last[i], &r[i], &percent)) {
+            key_bus_cpu(i, percent);
+        }
+        last[i] = r[i];
+    }
+    primed = true;
 }
 
 bool medianav_key_in_use(void)

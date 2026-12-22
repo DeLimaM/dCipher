@@ -2,13 +2,7 @@
 #include "values.h"
 
 #define VALUE_KEY(id, key, label, unit, status) key,
-#define VALUE_LABEL(id, key, label, unit, status) label,
-#define VALUE_UNIT(id, key, label, unit, status) unit,
-#define VALUE_STATUS(id, key, label, unit, status) status,
 const char *const value_keys[VALUE_COUNT] = {VALUE_LIST(VALUE_KEY)};
-const LPCWSTR value_labels[VALUE_COUNT] = {VALUE_LIST(VALUE_LABEL)};
-const LPCWSTR value_units[VALUE_COUNT] = {VALUE_LIST(VALUE_UNIT)};
-const unsigned char value_status[VALUE_COUNT] = {VALUE_LIST(VALUE_STATUS)};
 
 /* Reads a decimal number of 1 to 10 digits that fits 32 bits, ended by `end`; advances *at past `end`. */
 static int number(const char *record, unsigned size, unsigned *at, char end, unsigned long *out)

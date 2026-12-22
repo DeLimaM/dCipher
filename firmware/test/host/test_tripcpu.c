@@ -96,8 +96,22 @@ static void test_edges(void)
     CHECK(tcpu_json(NULL, 0, &c) == 0);
 }
 
+static void test_percent(void)
+{
+    uint8_t percent = 77;
+    tcpu_reading_t before = {1000000, 400000};
+    CHECK(!tcpu_percent(&before, &before, &percent) && percent == 77); /* clock not moved */
+    tcpu_reading_t now = {2000000, 1005000};
+    CHECK(tcpu_percent(&before, &now, &percent) && percent == 40); /* 39.5 */
+    now.idle_us = 1500000; /* idle above the time elapsed */
+    CHECK(tcpu_percent(&before, &now, &percent) && percent == 0);
+    now.idle_us = 0; /* idle going backwards: all busy */
+    CHECK(tcpu_percent(&before, &now, &percent) && percent == 100);
+}
+
 int main(void)
 {
+    test_percent();
     test_empty();
     test_capture_load();
     test_phases_apart();

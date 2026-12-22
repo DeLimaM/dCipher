@@ -5,59 +5,46 @@
  * the board uses it as long as it has not received one. */
 #define LIVE_TABLE_DEFAULT \
     "dcipher-decode 1\n" \
-    "etag 696e15f996a20fe5\n" \
+    "etag 22971b0f9f3a594b\n" \
     "version 2026-12-16.1\n" \
-    "signals 29\n" \
+    "signals 23\n" \
     "sig baro_kpa 01 33 1 A\n" \
     "sig boost_mbar 22 2401 2 A 256 * B +\n" \
     "sig boost_sp_hpa 22 2402 2 A 256 * B +\n" \
-    "sig soot_g 22 242C 2 A 256 * B + 100 /\n" \
     "bc rpm_can 186 2 0.045 A 256 * B + 8 /\n" \
     "bc torque_can 186 4 0.045 C 16 * D 4 >> + 800 - 0.5 *\n" \
     "bc speed_can 354 2 0.035 A 256 * B + 0.01 *\n" \
     "bc coolant_can 5DA 1 0.0 A 40 -\n" \
     "bc fuel_counter 66A 4 0.0 D\n" \
-    "bc trip_l100 646 2 0.0 B 0.1 *\n" \
-    "bc trip_km 646 4 0.0 C 256 * D + 0.2 *\n" \
-    "bc trip_fuel_l 646 6 0.0 E 256 * F + 8191 & 0.1 *\n" \
     "bc lat_g 12E 3 0.045 B 256 * C + 32768 - 0.00444 *\n" \
     "bc long_g 12E 1 0.045 A 199 - 0.00474 *\n" \
-    "bc yaw_rate 12E 5 0.045 D 4 << E 4 >> | 2048 - 0.1119 *\n" \
-    "bc brake_pressure 352 4 0.035 D\n" \
-    "bc steering_angle 0C6 2 0.045 A 8 << B | 32767 - 0.1 *\n" \
+    "bc requested_torque 186 5 0.045 D 8 << E | 4095 & 800 - 0.5 *\n" \
+    "bc friction_torque 18A 5 0.045 D 8 << E | 1 >> 4095 & 800 - 0.5 *\n" \
     "bc speed_displayed 217 5 0.045 D 8 << E | 4 >> 0.1 *\n" \
     "bc battery_bcm 4AC 2 1.0 B 100 + 0.06 *\n" \
-    "bc oil_drain_km 5DA 7 30.0 F 8 << G |\n" \
-    "bc trip_avg_speed 646 8 5.0 G 8 << H | 4 >> 0.1 *\n" \
-    "bc engine_air_temp 65C 1 5.0 A 1 >> 40 -\n" \
+    "bc battery_soc 4AC 3 5.0 C 63 & 138 + 0.5 *\n" \
     "bc fuel_level_l 6FB 4 5.0 D 1 >>\n" \
     "bc dpf_warning 66A 3 0.0 C 2 >> 1 &\n" \
     "der boost_rel_bar 2 0 1 #1 1000 / #0 100 / -\n" \
     "der boost_sp_rel_bar 2 0 2 #2 1000 / #0 100 / -\n" \
-    "der power_kw 2 4 5 #5 #4 * 9549 /\n" \
-    "rate fuel_rate_cps 8 256 64 2.0 0.5 1.0 2.0 0.1\n" \
-    "per fuel_counter_l100 27 6 0.28800000000000003 100.0 5.0\n" \
-    "out fuel_l100 1 - 1 28 1.0 0.0 0 0\n" \
-    "out boost_rel_bar 2 - 1 24 1.0 0.0 0 0\n" \
-    "out boost_sp_rel_bar 2 - 1 25 1.0 0.0 0 0\n" \
-    "out power_kw 0 - 1 26 1.35962 0.0 0 0\n" \
-    "out torque_can 0 - 1 5 1.0 0.0 0 0\n" \
-    "out fuel_inj_lh 1 - 1 27 0.28800000000000003 0.0 0 0\n" \
-    "out coolant_can 0 - 1 7 1.0 0.0 0 1 215\n" \
-    "out speed_can 0 - 2 6 1.0 0.0 0 0 17 1.0 0.0 0 0\n" \
-    "out intake_temp 0 - 1 21 1.0 0.0 0 0\n" \
-    "out battery 1 - 1 18 1.0 0.0 0 0\n" \
-    "out soot_g 2 - 1 3 1.0 0.0 0 0\n" \
-    "out dpf_warning 0 - 1 23 1.0 0.0 2 0 1 0\n" \
-    "out trip_km 1 - 1 10 1.0 0.0 0 0\n" \
-    "out trip_l100 1 - 1 9 1.0 0.0 0 0\n" \
-    "out trip_avg_speed 1 - 1 20 1.0 0.0 0 0\n" \
-    "out trip_fuel_l 1 - 1 11 1.0 0.0 0 0\n" \
-    "out fuel_level_l 0 - 1 22 1.0 0.0 0 1 127\n" \
-    "out oil_drain_km 0 - 1 19 1.0 0.0 0 0\n" \
-    "out lat_g 2 - 1 12 1.0 0.0 0 0\n" \
-    "out long_g 2 - 1 13 1.0 0.0 0 0\n" \
-    "out yaw_rate 1 - 1 14 1.0 0.0 0 0\n" \
-    "out brake_pressure 0 - 1 15 1.0 0.0 0 0\n" \
-    "out steering_angle 0 - 1 16 1.0 0.0 0 0\n" \
-    "end 23\n"
+    "der power_kw 2 3 4 #4 #3 * 9549 /\n" \
+    "der load_can 2 4 11 0 100 100 #4 #11 + * 130.1 0.198 #3 * 68.4 - 0.165 #3 * 27.1 - 0.0864 #3 * 90.8 + 0.0039 #3 * 235.1 + 331.1 0.0345 #3 * - 343.4 0.0386 #3 * - min6 max2 / min2 max2\n" \
+    "rate fuel_rate_cps 7 256 64 2.0 0.5 1.0 2.0 0.1\n" \
+    "per fuel_counter_l100 21 5 0.28800000000000003 100.0 5.0\n" \
+    "out fuel_l100 1 - 1 22 1.0 0.0 0 0\n" \
+    "out boost_rel_bar 2 - 1 17 1.0 0.0 0 0\n" \
+    "out boost_sp_rel_bar 2 - 1 18 1.0 0.0 0 0\n" \
+    "out power_kw 0 - 1 19 1.35962 0.0 0 0\n" \
+    "out torque_can 0 - 1 4 1.0 0.0 0 0\n" \
+    "out requested_torque 0 - 1 10 1.0 0.0 0 0\n" \
+    "out load_can 0 - 1 20 1.0 0.0 0 0\n" \
+    "out fuel_inj_lh 1 - 1 21 0.28800000000000003 0.0 0 0\n" \
+    "out coolant_can 0 - 1 6 1.0 0.0 0 1 215\n" \
+    "out speed_can 0 - 2 5 1.0 0.0 0 0 12 1.0 0.0 0 0\n" \
+    "out battery 1 - 1 13 1.0 0.0 0 0\n" \
+    "out battery_soc 0 - 1 14 1.0 0.0 0 0\n" \
+    "out dpf_warning 0 - 1 16 1.0 0.0 2 0 1 0\n" \
+    "out fuel_level_l 0 - 1 15 1.0 0.0 0 1 127\n" \
+    "out lat_g 2 - 1 8 1.0 0.0 0 0\n" \
+    "out long_g 2 - 1 9 1.0 0.0 0 0\n" \
+    "end 16\n"

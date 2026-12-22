@@ -1,11 +1,10 @@
 """The values of the MediaNav dashboard (`medianav/src/values.h`), drawn from the catalogue for the board's table.
 
 Each key of `dash.exe` is shown as a measure of the catalogue: its sources in order, their factors, offsets, `valid`
-and `skip` values, its decimals and its cap, so that the board shows what the NAS dashboard shows. A few keys have no
-measure and show a raw signal. The keys stay those of `values.h`; a test checks the two lists. A source that needs a
-signal not polled (`poll: false`) is left out: it would never have a value. So is a key left without any source, which
-`dash.exe` then shows as "--". The fuel counter rate and the consumption it gives are computed by the board as the
-dashboard computes them (`DASHBOARD_FLOW`).
+and `skip` values, its decimals and its cap, so that the board shows what the NAS dashboard shows. The keys stay those
+of `values.h`; a test checks the two lists. A source that needs a signal not polled (`poll: false`) is left out: it
+would never have a value. So is a key left without any source, which `dash.exe` then shows as "--". The fuel counter
+rate and the consumption it gives are computed by the board as the dashboard computes them (`DASHBOARD_FLOW`).
 """
 
 from ..analysis.counter_flow import L100_SIGNAL, LH_PER_CPS, RATE_SIGNAL, CounterFlow
@@ -36,34 +35,24 @@ DASHBOARD_FLOW = Flow(
     min_speed=CounterFlow.MIN_KMH,
 )
 # Dashboard key → catalogue measure, in the order of VALUE_LIST; the link_* values come from the sender, not from the
-# table. None: the raw signal of the same name, without decimals, for keys no measure carries as the dashboard labels
-# them (`regen_ok` is diagnostic only; the `brake` measure is the pressure brought to %, the page shows it raw).
-KEYS: dict[str, str | None] = {
+# table.
+KEYS: dict[str, str] = {
     "fuel_l100": "fuel_l100",
     "boost_rel_bar": "boost",
     "boost_sp_rel_bar": "boost_sp",
     "power_kw": "power",
     "torque_can": "torque",
+    "requested_torque": "requested_torque",
+    "load_can": "load",
     "fuel_inj_lh": "fuel_lh",
     "coolant_can": "coolant",
     "speed_can": "speed",
-    "intake_temp": "engine_air_temp",  # the bus's sensor: the PID 0x0F one is not polled
-    "rail_kpa": "rail",
     "battery": "battery",
-    "soot_g": "soot",
-    "regen_ok": None,
+    "battery_soc": "battery_soc",
     "dpf_warning": "dpf_warning",
-    "trip_km": "trip_km",
-    "trip_l100": "trip_l100",
-    "trip_avg_speed": "trip_avg_speed",
-    "trip_fuel_l": "trip_fuel",
     "fuel_level_l": "fuel_tank",
-    "oil_drain_km": "oil_drain",
     "lat_g": "lat_g",
     "long_g": "long_g",
-    "yaw_rate": "yaw_rate",
-    "brake_pressure": None,
-    "steering_angle": "steering_angle",
 }
 
 
@@ -81,12 +70,7 @@ class DashboardTable:
     def outputs(self) -> list[Output]:
         """The board's outputs, in the order of the dashboard's keys, without those no source can give (the board
         refuses an output without a source)."""
-        outputs = (
-            Output(key, 0, self._alive((Source(key),)), None)
-            if ident is None
-            else self._output(key, MEASURE_BY_ID[ident])
-            for key, ident in KEYS.items()
-        )
+        outputs = (self._output(key, MEASURE_BY_ID[ident]) for key, ident in KEYS.items())
         return [output for output in outputs if output.sources]
 
     def table(self) -> LiveTable:

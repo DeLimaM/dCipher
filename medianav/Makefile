@@ -20,13 +20,16 @@ UNIT_PROGRAMS := hello selftest probe dump winprobe dash
 # tried next to the unit's own GPU clients.
 VM_PROGRAMS := micomtest disktest gltest
 PROGRAMS := $(UNIT_PROGRAMS) $(VM_PROGRAMS)
+# For Wine only: drawtest draws the Drive tab without a window and compares zone by zone with whole drawings.
+DESKTOP_PROGRAMS := drawtest
 HOOK ?= dump
 # Objects linked into every program, and extra objects of one program (EXTRA_<program>).
 COMMON := log
 EXTRA_selftest := selftest_data
 EXTRA_probe := probe_registry out
 EXTRA_dump := probe_registry out
-EXTRA_dash := values home drive
+EXTRA_dash := values home drive drive_view drive_draw stats_view stats_draw debug_view debug_draw paint tabbar
+EXTRA_drawtest := drive drive_view drive_draw stats_view stats_draw debug_view debug_draw paint tabbar
 # Stack reserve of a program's main thread, instead of 64 KB. gltest's scenes run with 64 KB; 1 MB leaves room for
 # larger shaders, which the unit's GL library compiles at run time (nngnavi.exe, on the same library, reserves 2 MB).
 STACK_gltest := 0x100000
@@ -41,9 +44,10 @@ DESKTOP_LIBS := kernel32 user32 gdi32 advapi32 ntdll
 
 all: mips desktop
 mips: $(PROGRAMS:%=$(BUILD)/mips/%.exe)
-desktop: $(PROGRAMS:%=$(BUILD)/desktop/%.exe)
+desktop: $(patsubst %,$(BUILD)/desktop/%.exe,$(DESKTOP_PROGRAMS)) $(PROGRAMS:%=$(BUILD)/desktop/%.exe)
 
-HEADERS := include/wince.h src/app.h src/log.h src/out.h src/probe_registry.h src/values.h
+HEADERS := include/wince.h src/app.h src/log.h src/out.h src/probe_registry.h src/values.h src/home.h src/drive.h \
+	src/drive_view.h src/drive_draw.h src/paint.h src/tabbar.h src/stats_view.h src/stats_draw.h src/debug_view.h src/debug_draw.h
 objects = $(addprefix $(BUILD)/$(1)/,$(addsuffix .obj,$(2) $(EXTRA_$(2)) $(COMMON)))
 
 .SECONDEXPANSION:

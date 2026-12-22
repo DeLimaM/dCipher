@@ -9,7 +9,7 @@
 
 #define RECORD_SIZE 1024
 #define RECORD_VALUE_CHARS 11
-#define RECORD_DEMO_VALUES 28
+#define RECORD_DEMO_VALUES 24
 
 typedef struct {
     const char *key;

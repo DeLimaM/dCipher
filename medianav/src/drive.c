@@ -1,8 +1,5 @@
 #include "drive.h"
 
-const short drive_sine[DRIVE_SECTORS] = {0, 707, 1000, 707, 0, -707, -1000, -707};
-const short drive_cosine[DRIVE_SECTORS] = {1000, 707, 0, -707, -1000, -707, 0, 707};
-
 int drive_number(const char *text, int *hundredths)
 {
     int negative = *text == '-', whole = 0, fraction = 0, digits = 0, decimals = -1;
@@ -34,6 +31,31 @@ int drive_number(const char *text, int *hundredths)
     return 1;
 }
 
+void drive_text(WCHAR *out, int have, int value, int digits)
+{
+    if (!have) {
+        out[0] = out[1] = '-';
+        out[2] = 0;
+        return;
+    }
+    static const int units[] = {100, 10, 1};
+    int unit = units[digits], magnitude = ((value < 0 ? -value : value) + unit / 2) / unit;
+    WCHAR reversed[16];
+    unsigned n = 0;
+    int left = magnitude;
+    do {
+        if (digits && n == (unsigned)digits)
+            reversed[n++] = '.';
+        reversed[n++] = (WCHAR)('0' + left % 10);
+        left /= 10;
+    } while (left || (digits && n < (unsigned)digits + 2));
+    if (value < 0 && magnitude)
+        *out++ = '-';
+    while (n)
+        *out++ = reversed[--n];
+    *out = 0;
+}
+
 Verdict drive_coolant(int coolant)
 {
     if (coolant < 6000)
@@ -43,23 +65,6 @@ Verdict drive_coolant(int coolant)
     if (coolant >= 9500)
         return (Verdict){TONE_WATCH, L"WARM"};
     return (Verdict){TONE_NORMAL, NULL};
-}
-
-Verdict drive_power(int power)
-{
-    return power < 0 ? (Verdict){TONE_LOW, L"ENGINE BRAKE"} : (Verdict){TONE_NORMAL, NULL};
-}
-
-int drive_torque_tone(int torque)
-{
-    return torque < 0 ? TONE_LOW : TONE_NORMAL;
-}
-
-Verdict drive_fuel(int idle, int value)
-{
-    if (idle)
-        return (Verdict){TONE_NORMAL, L"IDLE"};
-    return (Verdict){TONE_NORMAL, value == 0 ? L"FUEL CUT" : NULL};
 }
 
 /* Whether a wait under a threshold has lasted `wait` ms; starts or restarts it. */
@@ -90,28 +95,40 @@ Verdict drive_battery(BatteryWatch *watch, int have, int volts, int running, DWO
     return (Verdict){TONE_NORMAL, NULL};
 }
 
-unsigned drive_sector(int lat, int lon)
+static LPWSTR put(LPWSTR out, LPCWSTR string)
 {
-    int x = -lat, y = lon; /* right and up on the screen */
-    long ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
-    /* tan(22.5°) = 0.4142: within 22.5° of an axis, the sector of that axis */
-    if (ax * 10000 <= ay * 4142)
-        return y >= 0 ? 0 : 4;
-    if (ay * 10000 <= ax * 4142)
-        return x >= 0 ? 2 : 6;
-    if (x > 0)
-        return y > 0 ? 1 : 3;
-    return y < 0 ? 5 : 7;
+    while (*string)
+        *out++ = *string++;
+    *out = 0;
+    return out;
 }
 
-int drive_distance(int lat, int lon)
+static LPWSTR put_number(LPWSTR out, unsigned value)
 {
-    unsigned long square = (unsigned long)((long)lat * lat + (long)lon * lon), root = 0, bit = 1ul << 30;
-    while (bit > square)
+    drive_text(out, 1, (int)value * 100, 0);
+    while (*out)
+        out++;
+    return out;
+}
+
+void drive_duration(LPWSTR out, unsigned minutes)
+{
+    if (minutes < 100) {
+        put(put_number(out, minutes), L" min");
+        return;
+    }
+    out = put(put_number(out, minutes / 60), minutes % 60 < 10 ? L" h 0" : L" h ");
+    put_number(out, minutes % 60);
+}
+
+int drive_root(unsigned value)
+{
+    unsigned root = 0, bit = 1u << 30;
+    while (bit > value)
         bit >>= 2;
     while (bit) {
-        if (square >= root + bit) {
-            square -= root + bit;
+        if (value >= root + bit) {
+            value -= root + bit;
             root = (root >> 1) + bit;
         } else {
             root >>= 1;
@@ -121,85 +138,7 @@ int drive_distance(int lat, int lon)
     return (int)root;
 }
 
-void drive_gg_add(GgMemory *gg, int lat, int lon)
+int drive_distance(int lat, int lon)
 {
-    if (gg->count == DRIVE_TRAIL) {
-        for (unsigned i = 1; i < DRIVE_TRAIL; i++) {
-            gg->lat[i - 1] = gg->lat[i];
-            gg->lon[i - 1] = gg->lon[i];
-        }
-        gg->count--;
-    }
-    gg->lat[gg->count] = (short)lat;
-    gg->lon[gg->count] = (short)lon;
-    gg->count++;
-    unsigned sector = drive_sector(lat, lon);
-    int distance = drive_distance(lat, lon);
-    if (distance > 32767)
-        distance = 32767;
-    if (distance > gg->reach[sector])
-        gg->reach[sector] = (short)distance;
-    if ((lat < 0 ? -lat : lat) > (gg->peak_lat < 0 ? -gg->peak_lat : gg->peak_lat))
-        gg->peak_lat = (short)lat;
-    if (-lon > gg->peak_braking)
-        gg->peak_braking = (short)-lon;
-    if (lon > gg->peak_accel)
-        gg->peak_accel = (short)lon;
-}
-
-void drive_trip_feed(TripMemory *trip, const TripSample *sample, int live, DWORD now)
-{
-    if (!live) {
-        trip->ticked = 0;
-        return;
-    }
-    if (sample->have_power && (!trip->have_peak_power || sample->power > trip->peak_power)) {
-        trip->have_peak_power = 1;
-        trip->peak_power = sample->power;
-    }
-    if (sample->have_boost && (!trip->have_peak_boost || sample->boost > trip->peak_boost)) {
-        trip->have_peak_boost = 1;
-        trip->peak_boost = sample->boost;
-    }
-    int running = (sample->have_flow && sample->flow > 0) || (sample->have_speed && sample->speed > 0);
-    DWORD step = now - trip->last_tick;
-    if (trip->ticked && step <= DRIVE_TICK_MAX_MS && running) {
-        trip->running_ms += step;
-        if (sample->have_speed && sample->speed < DRIVE_IDLE_SPEED)
-            trip->idle_ms += step;
-    }
-    trip->ticked = 1;
-    trip->last_tick = now;
-    if (!sample->have_coolant)
-        return;
-    if (trip->warm == WARM_UNKNOWN) {
-        trip->warm = sample->coolant < DRIVE_WARM ? WARM_GOING : WARM_AT_START;
-        trip->warm_start = now;
-    } else if (trip->warm == WARM_GOING && sample->coolant >= DRIVE_WARM) {
-        trip->warm = WARM_DONE;
-        trip->warm_ms = now - trip->warm_start;
-    }
-    if (trip->samples && now - trip->last_sample < DRIVE_HISTORY_MS)
-        return;
-    if (trip->samples == DRIVE_HISTORY) {
-        for (unsigned i = 1; i < DRIVE_HISTORY; i++)
-            trip->coolant[i - 1] = trip->coolant[i];
-        trip->samples--;
-    }
-    trip->coolant[trip->samples++] = (short)(sample->coolant > 32767 ? 32767 : sample->coolant);
-    trip->last_sample = now;
-}
-
-DWORD drive_warm_ms(const TripMemory *trip, DWORD now)
-{
-    return trip->warm == WARM_GOING ? now - trip->warm_start : trip->warm == WARM_DONE ? trip->warm_ms : 0;
-}
-
-int drive_scale(int value, int lo, int hi, int x, int w)
-{
-    if (value < lo)
-        value = lo;
-    if (value > hi)
-        value = hi;
-    return x + (int)((long)(value - lo) * w / (hi - lo));
+    return drive_root((unsigned)(lat * lat) + (unsigned)(lon * lon));
 }

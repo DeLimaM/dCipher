@@ -79,7 +79,6 @@ def demo(step: int, rate: int) -> dict[str, str]:
     speed = phase * 90 // 20000 if phase < 20000 else 90 if phase < 40000 else (60000 - phase) * 90 // 20000
     boost = speed * 10 // 9 if phase < 20000 else 15  # hundredths of a bar
     fuel = 0 if phase >= 40000 else 95 - speed // 2 if phase < 20000 else 48  # tenths of L/100km
-    trip_m = t * 25 // 1000  # about 90 km/h on average
     flow = fuel * speed // 100  # tenths of L/h
     return {
         "fuel_l100": f"{fuel // 10}.{fuel % 10}",
@@ -87,29 +86,25 @@ def demo(step: int, rate: int) -> dict[str, str]:
         "boost_sp_rel_bar": f"{(boost + 5) // 100}.{(boost + 5) % 100:02d}",
         "power_kw": str(0 if phase >= 40000 else speed * 2 // 3),
         "torque_can": str(-30 if phase >= 40000 else 60 + speed * 2),
+        "requested_torque": str(-30 if phase >= 40000 else 66 + speed * 2),
+        "load_can": str(0 if phase >= 40000 else 20 + speed // 2),
         "fuel_inj_lh": "0.0" if phase >= 40000 else "0.8" if speed == 0 else f"{flow // 10}.{flow % 10}",
         "coolant_can": str(min(40 + t // 2000, 88)),
         "speed_can": str(speed),
-        "intake_temp": "24",
-        "rail_kpa": str(300 + speed * 8),
         "battery": f"14.{1 + step % 2}",
-        "soot_g": "12.4",
-        "regen_ok": "57",
+        "battery_soc": "84",
         "dpf_warning": "0",
-        "trip_km": f"{trip_m // 1000}.{trip_m % 1000 // 100}",
-        "trip_l100": "5.6",
-        "trip_avg_speed": "54",
-        "trip_fuel_l": f"{trip_m * 56 // 1000000}.{trip_m * 56 // 100000 % 10}",
         "fuel_level_l": "31",
-        "oil_drain_km": "8350",
         "lat_g": "0.02",
         "long_g": "0.11" if phase < 20000 else "0.00" if phase < 40000 else "-0.11",
-        "yaw_rate": "0.4",
-        "brake_pressure": "0" if phase < 40000 else "312",
-        "steering_angle": "-3",
         "link_fps": str(1480 + step % 7),
         "link_age_ms": str(20 + step % 30),
-        "link_drops": "0",
+        "link_cpu0": str(35 + step % 9),
+        "link_cpu1": str(60 + step % 13),
+        "link_ram_kb": "88",
+        "link_uptime_min": str(t // 60000),
+        "link_firmware": "demo",
+        "link_table": "demo",
     }
 
 

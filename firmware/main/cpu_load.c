@@ -7,6 +7,7 @@
 #include "board.h"
 #include "esp_attr.h"
 #include "freertos/FreeRTOS.h"
+#include "medianav_key.h"
 #include "tripcpu.h"
 
 static tcpu_t s_cpu; /* under s_lock: written by the esp_timer task, read by the network task */
@@ -21,6 +22,7 @@ static void on_reading(const tcpu_reading_t r[TCPU_CORES])
     portENTER_CRITICAL(&s_lock);
     tcpu_sample(&s_cpu, phase, r, frames);
     portEXIT_CRITICAL(&s_lock);
+    medianav_key_cpu(r);
 }
 
 void cpu_load_start(void)
