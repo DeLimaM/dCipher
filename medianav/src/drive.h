@@ -47,9 +47,6 @@ int drive_distance(int lat, int lon);
 /* "31 min", then "2 h 05" from 100 minutes; at most 11 characters. */
 void drive_duration(LPWSTR out, unsigned minutes);
 
-/* Integer square root. */
-int drive_root(unsigned value);
-
 #define DRIVE_TICK_MAX_MS 2000u /* a longer gap between two ticks is not counted */
 
 #endif

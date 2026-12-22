@@ -16,11 +16,11 @@ PYTHON ?= python3
 
 UNIT_PROGRAMS := hello selftest probe dump winprobe dash
 # For the virtual unit only: micomtest writes MICOM items, which on the unit would reach the real microcontroller;
-# disktest checks the eMMC model with a large file; gltest renders through the unit's GPU libraries, not yet
-# tried next to the unit's own GPU clients.
+# disktest checks the eMMC model with a large file; gltest renders test scenes through the unit's GPU
+# libraries and enables the screen plane without sharing it with the navigation, as dash does (gl.h).
 VM_PROGRAMS := micomtest disktest gltest
 PROGRAMS := $(UNIT_PROGRAMS) $(VM_PROGRAMS)
-# For Wine only: drawtest draws the Drive tab without a window and compares zone by zone with whole drawings.
+# For Wine only: drawtest draws the tabs without a window, by zones, whole and as the GPU does, and compares them.
 DESKTOP_PROGRAMS := drawtest
 HOOK ?= dump
 # Objects linked into every program, and extra objects of one program (EXTRA_<program>).
@@ -28,11 +28,14 @@ COMMON := log
 EXTRA_selftest := selftest_data
 EXTRA_probe := probe_registry out
 EXTRA_dump := probe_registry out
-EXTRA_dash := values home drive drive_view drive_draw stats_view stats_draw debug_view debug_draw paint tabbar
-EXTRA_drawtest := drive drive_view drive_draw stats_view stats_draw debug_view debug_draw paint tabbar
-# Stack reserve of a program's main thread, instead of 64 KB. gltest's scenes run with 64 KB; 1 MB leaves room for
-# larger shaders, which the unit's GL library compiles at run time (nngnavi.exe, on the same library, reserves 2 MB).
+TABS := drive drive_view drive_draw stats_view stats_draw debug_view debug_draw paint tabbar mesh glyphs trig
+EXTRA_dash := values home $(TABS) gpu gl
+EXTRA_drawtest := $(TABS) raster
+EXTRA_gltest := gl
+# Stack reserve of a program's main thread, instead of 64 KB: the unit's GL library compiles shaders on it at run time
+# (nngnavi.exe, on the same library, reserves 2 MB).
 STACK_gltest := 0x100000
+STACK_dash := 0x100000
 CFLAGS := -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-common -Wall -Wextra -Werror -Iinclude $(DEFINES)
 # clang 20 writes MIPS jump tables as gp-relative words, which COFF cannot encode: it aborts from -O1 on a dense
 # switch. Without jump tables a switch becomes a chain of comparisons.
@@ -47,7 +50,8 @@ mips: $(PROGRAMS:%=$(BUILD)/mips/%.exe)
 desktop: $(patsubst %,$(BUILD)/desktop/%.exe,$(DESKTOP_PROGRAMS)) $(PROGRAMS:%=$(BUILD)/desktop/%.exe)
 
 HEADERS := include/wince.h src/app.h src/log.h src/out.h src/probe_registry.h src/values.h src/home.h src/drive.h \
-	src/drive_view.h src/drive_draw.h src/paint.h src/tabbar.h src/stats_view.h src/stats_draw.h src/debug_view.h src/debug_draw.h
+	src/drive_view.h src/drive_draw.h src/paint.h src/tabbar.h src/stats_view.h src/stats_draw.h src/debug_view.h \
+	src/debug_draw.h src/mesh.h src/glyphs.h src/trig.h src/gpu.h src/gl.h src/raster.h
 objects = $(addprefix $(BUILD)/$(1)/,$(addsuffix .obj,$(2) $(EXTRA_$(2)) $(COMMON)))
 
 .SECONDEXPANSION:

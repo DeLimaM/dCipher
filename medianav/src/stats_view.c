@@ -1,4 +1,5 @@
 #include "stats_view.h"
+#include "trig.h"
 
 const LPCWSTR stats_names[MEASURE_COUNT] = {L"Power",      L"Torque",  L"Load",    L"Boost", L"Fuel, moving",
                                             L"Coolant", L"Battery", L"Charge"};
@@ -225,7 +226,7 @@ static void row(StatsView *v, const StatsMemory *memory, int k)
         if (!cells[i])
             continue;
         /* The square root keeps the rarely visited cells in sight. */
-        int share = drive_root(divide((unsigned long long)cells[i] * 1000000, most));
+        int share = integer_root(divide((unsigned long long)cells[i] * 1000000, most));
         int level = 1 + share * (LEVELS - 1) / 1000;
         int below = scales[k].low * STATS_CELLS + (i + 1) * (scales[k].high - scales[k].low) <= 0; /* the whole cell */
         v->rows[k].cells[i] = (short)(below ? -level : level);

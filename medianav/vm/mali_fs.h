@@ -48,7 +48,7 @@
 #define MALI_FS_MAX_INSTRS 64
 #define MALI_FS_MAX_UNIFORMS 64 /* vec4 of 16-bit floats, size code 6 (512 bytes); larger tables are refused */
 #define MALI_FS_MAX_TEXTURES 4
-#define MALI_FS_MAX_VARYINGS 1
+#define MALI_FS_MAX_VARYINGS 4
 
 #define MALI_TEX_BGR_565 0x0e
 #define MALI_TEX_RGBA_8888 0x16

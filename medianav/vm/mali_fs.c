@@ -193,7 +193,7 @@ static bool decode_varying(const Context *c, MaliFsInstr *in, const uint32_t *w,
         return fail(c->why, c->len, "instruction %u: varying source type %u perspective %u offset %u not modelled",
                     c->at, source_type, perspective, offset_vector);
     }
-    if (alignment == 2) {
+    if (alignment >= 2) { /* the index counts vec4 with both (codegen.c of Mesa's lima) */
         in->varying_index = index;
         in->varying_components = 4;
     } else if (alignment == 1 && !(index & 1)) {

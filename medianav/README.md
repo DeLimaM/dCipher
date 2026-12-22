@@ -59,7 +59,13 @@ Requirements: `clang-20`, `lld-20` (for `lld-link-20` and `llvm-dlltool-20`), `q
 | `src/debug_draw.h`, `src/debug_draw.c` | Draws the zones of that picture |
 | `src/tabbar.h`, `src/tabbar.c` | The bar at the bottom: buttons and taps |
 | `src/paint.h`, `src/paint.c` | Fonts, colours and shapes shared by the tabs |
-| `src/drawtest.c` | For Wine: compares zone by zone and whole drawings of the tabs |
+| `src/gpu.h`, `src/gpu.c` | The dashboard's window drawn by the GPU, one mesh a frame (below) |
+| `src/gl.h`, `src/gl.c` | OpenGL ES 2.0 on the unit: its libraries loaded at run time, a context, the screen plane; shared by `gpu.c` and `gltest.c` |
+| `src/mesh.h`, `src/mesh.c` | Shapes as triangles with smooth edges, integers only (no window nor GPU) |
+| `src/glyphs.h`, `src/glyphs.c` | Letters drawn once by GDI into one texture, and texts laid out from it |
+| `src/trig.h`, `src/trig.c` | Sine and cosine table |
+| `src/raster.h`, `src/raster.c` | For `drawtest`: draws a mesh without a GPU |
+| `src/drawtest.c` | For Wine: compares the drawings of the tabs by zones, whole and from the mesh |
 | `src/home.h`, `src/home.c` | The unit's home screen: the Radio tile's place, and the check that tells the home screen from a few screen pixels |
 | `src/values.h`, `src/values.c` | Values file: format, the one list of keys (`VALUE_LIST`), the record reader |
 | `src/selftest.c`, `src/selftest_data.c` | No window: computes values that depend on every relocation kind and logs them, the expected lines being fixed by the source |
@@ -190,10 +196,12 @@ After 2 s without a new record the values are greyed, the histories stop, the ta
 `NO DATA` after 5 s, `NO FILE` or `BAD FILE` before any readable record. Values are read as whole hundredths
 (`drive_number`), with no floating point.
 
-The tab is drawn by zones. `src/drive_view.c` reduces the values to a picture: per zone, the texts, steps and pixels it
-shows. Only the zones whose picture changed are drawn again (`src/drive_draw.c`) and copied to the screen. Zones share no
-pixel and each one erases itself, so that the result is that of a whole drawing. `drawtest.exe`, for Wine only,
-compares the two to the pixel over a made-up drive and writes the last picture of each scene (`SCENE.bmp`).
+`src/drive_view.c` reduces the values to a picture: per zone, the texts, steps and pixels it shows. When it changes, the
+GPU draws the whole tab again (next section). Without the GPU, only the zones that changed are drawn by GDI
+(`src/drive_draw.c`) and copied to the screen; zones share no pixel and each one erases itself, so that the result is
+that of a whole drawing. `drawtest.exe`, for Wine only, compares the two to the pixel over a made-up drive, checks that
+the drawing from the mesh differs from them along edges only, and writes the last picture of each scene (`SCENE.bmp`,
+`SCENE-gpu.bmp`).
 
 Stats has what each measure did since the program started (about the unit's power on), dashboard shown or not:
 
@@ -275,12 +283,42 @@ The last line rewrites the record inside a key image while the virtual unit has 
 `tests/test_medianav_dash.py` checks the key list against `definitions.yaml`, the C reader (built for the host
 with AddressSanitizer) against the Python writer, the home screen check (built for the host) against made-up
 screens and, when they are on the laptop, the window probe's captures of the unit (`MEDIANAV_UNIT_SHOTS`), the pages'
-rules and memories (`tests/medianav_host/drive_test.c`, `stats_test.c` and `debug_test.c`, built for the host), and the
+rules and memories (`tests/medianav_host/drive_test.c`, `stats_test.c` and `debug_test.c`, built for the host), the mesh
+(`mesh_test.c`, likewise), and the
 program in `cerun.py` with the file and the screen changing between messages; `tests/test_medianav_vm.py` runs it
 from a key in the virtual unit with the unit's own screens: tile over the home screen, dashboard opened and each
-tab shown while the host rewrites the record, closed, tile hidden on the settings. With `MEDIANAV_FRAMES` set to a
-folder, its screen dumps are kept there (`dash-N.ppm`); `MEDIANAV_FEED_VALUES`, a JSON object of values, replaces
+tab shown while the host rewrites the record, closed, tile hidden on the settings; once with GDI, once with the GPU, where
+the navigation's map then the dashboard are opened again. `cerun.py` runs it with emulated GL libraries and screen plane
+for the failures and the sharing of the plane. With `MEDIANAV_FRAMES` set to a folder, its screen dumps are kept there
+(`*-gdi-N.ppm`, `*-gpu-N.ppm`); `MEDIANAV_FEED_VALUES`, a JSON object of values, replaces
 those of the demo in the records it writes, to look at a given state.
+
+### Drawing with the GPU
+
+The drawing functions of the tabs are the same for GDI and the GPU: `src/paint.c` sends each shape and text to one or to
+the other. For the GPU they become one mesh, drawn in a single call over black. Along the outline of a shape runs a strip
+one pixel wide that goes from opaque to transparent: this smooths the edges without multisampling. Texts are quads of a
+512 x 512 texture, where GDI writes each letter of a font the first time it is used.
+
+EGL draws on overlay plane 2 of the LCD controller, which the display driver shows where the windows have the key colour.
+The dashboard's window is painted in that colour, so that windows over it stay visible. The navigation (`nngnavi.exe`)
+uses the same plane, and the two programs share it:
+
+- `libEGL.dll` reads the plane's registers when it makes a window surface. When they are clear it takes the plane;
+  otherwise it draws in ordinary memory and copies, which does not reach the plane. The dashboard therefore saves the
+  registers and clears them (`LCD_OVERLAY_DESTROY`) just before it makes its surface; EGL sets the same ones again.
+- The navigation, which the unit starts by itself, has to be the first to take the plane, or it would be the one to copy.
+  As long as the registers are clear, the dashboard draws with GDI and looks again every second while it shows. One
+  minute after its own start, it takes the plane anyway: the navigation did not start. Started after that, the
+  navigation would have no map on the screen. (Switched off in the unit's settings, it leaves a home screen of four
+  tiles, where the dashboard's tile does not show.)
+- `eglDestroySurface` clears the registers, and so does the navigation as it ends: the dashboard sets the saved ones
+  again when it stops the GPU, and before the first frame of an opening.
+- The navigation hides the plane as it leaves the screen: the dashboard shows it before its first frame. It never hides
+  it, as the navigation only shows it with its own first frame; when it closes, it draws a black frame.
+
+The dashboard goes on with GDI, and logs why, when a library or an export is missing, when a step or a frame fails, when
+a picture does not fit in the mesh, and when 40 frames take more than 100 ms each on average.
 
 ## GL test scenes (`gltest.exe`)
 
@@ -291,7 +329,7 @@ build passes them. It takes the first config with exactly 5, 6 and 5 colour bits
 the configs with more colour bits first, and an 8-8-8-8 config would give a 24-bit overlay that the PP's 16-bit
 frames do not fill), then enables LCD overlay plane 2, which EGL renders into, through the display driver's
 `LCD_OVERLAY_ENABLE` escape (`ExtEscape` code `0x229C44`, input the plane number), as nothing else does when the
-program runs alone. On a full-screen window surface (OpenGL ES 2.0 context) it renders seven scenes, one
+program runs alone; it does not share the plane with the navigation. On a full-screen window surface (OpenGL ES 2.0 context) it renders seven scenes, one
 `eglSwapBuffers` each:
 
 | Scene | Clear colour (r, g, b) | Drawn |

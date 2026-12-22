@@ -307,7 +307,9 @@ class Conditions:
     # Scene in place from the script message of that index on (from 0), instead of the scenes that EnumWindows walks.
     scene_changes: dict[int, Scene] = field(default_factory=dict)
     window_limit: int | None = None  # CreateWindowExW fails once the program has created that many windows
-    escapes: dict[int, int] = field(default_factory=dict)  # what ExtEscape returns by escape code; 0 for the others
+    # What ExtEscape returns by escape code, 0 for the others: a number, or a function of the emulated system, the
+    # address of the input data and the address of the output buffer.
+    escapes: dict[int, int | Callable[[FakeCE, int, int], int]] = field(default_factory=dict)
     # Libraries that LoadLibraryW finds, by file name (any case), with their exports: what a call returns, or a
     # function of the emulated system and the call's argument words that returns it.
     libraries: dict[str, dict[str, int | Callable[[FakeCE, list[int]], int]]] = field(default_factory=dict)
@@ -599,18 +601,31 @@ class FakeCE:
         style = window.style | WS_VISIBLE if window.visible else window.style & ~WS_VISIBLE
         return style if args[1] == GWL_STYLE else window.extended
 
+    def WindowFromPoint(self, args):
+        """The program's window that shows there, 0 for the screens of the other programs. The POINT comes by value."""
+        x, y = args
+        for window in self.tops():
+            if not isinstance(window, Window):
+                continue
+            left, top, right, bottom = window.rect
+            covered = self.scene().over and not window.extended & WS_EX_TOPMOST
+            if window.visible and not covered and left <= x < right and top <= y < bottom:
+                return window.handle
+        return 0
+
     # Screen: one colour per scene, some points of their own; the program's visible windows read OWN_COLOUR.
     def GetPixel(self, args):
         x, y = args[1], args[2]
         if not (x < SCREEN[0] and y < SCREEN[1]) or self.conditions.no_pixels:
             return CLR_INVALID
-        scene = self.scene()
-        for window in self.windows.values():
-            left, top, right, bottom = window.rect
-            covered = scene.over and not window.extended & WS_EX_TOPMOST
-            if window.visible and not covered and left <= x < right and top <= y < bottom:
-                return OWN_COLOUR
-        return scene.pixels.get((x, y), scene.colour)
+        if self.WindowFromPoint([x, y]):
+            return OWN_COLOUR
+        return self.scene().pixels.get((x, y), self.scene().colour)
+
+    def GetTextExtentExPointW(self, args):
+        """Letters 10 pixels wide and 20 high."""
+        self.gdb.write(args[6], struct.pack("<ii", 10 * args[2], 20))
+        return 1
 
     def CreateDIBSection(self, args):
         if self.conditions.no_dib:
@@ -929,7 +944,8 @@ class FakeCE:
     def ExtEscape(self, args):
         code, size, data = args[1], args[2], args[3]
         self.report.escapes.append((code, self.gdb.read(data, size) if size and data else b""))
-        return self.conditions.escapes.get(code, 0)
+        answer = self.conditions.escapes.get(code, 0)
+        return answer(self, data, args[5]) if callable(answer) else answer
 
     def LoadLibraryW(self, args):
         wanted = self.wide(args[0]).lower()
@@ -1149,6 +1165,8 @@ ARGUMENTS = {
     "GetWindowThreadProcessId": 2,
     "GetWindowLongW": 2,
     "GetPixel": 3,
+    "WindowFromPoint": 2,
+    "GetTextExtentExPointW": 7,
     "CreateDIBSection": 6,
     "BitBlt": 9,
     "DeleteFileW": 1,

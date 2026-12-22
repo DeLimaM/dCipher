@@ -34,8 +34,13 @@
 
 /* Attribute and output descriptor types, as lima_draw.c packs them (bits 2-10 of the descriptor's second word). */
 #define MALI_GP_TYPE_FLOAT 0x000
+#define MALI_GP_TYPE_HALF 0x003     /* 16-bit float */
+#define MALI_GP_TYPE_SHORT 0x004
+#define MALI_GP_TYPE_UBYTE_NORM 0x009 /* 0 to 255 for 0 to 1 */
 #define MALI_GP_TYPE_POSITION 0x008 /* gl_Position: four floats, whatever the component count says */
-#define MALI_GP_TYPE_FIXED 0x101    /* 16.16 fixed point */
+/* Fixed point: the number of fractional bits above the type of the integer, in bits 4-8. */
+#define MALI_GP_TYPE_UBYTE_FIXED 0x087 /* unsigned bytes with 8, as the unit's library passes normalized bytes */
+#define MALI_GP_TYPE_FIXED 0x101       /* 16.16 */
 
 typedef struct MaliGpStats {
     unsigned commands; /* commands read, continues included */

@@ -6,14 +6,17 @@
  * did since the program started (stats_view.h), and a tap on its trace shows the next measure there; Debug has the
  * way of the values from the car, their age, the draw times and the board's load (debug_view.h).
  *
- * Every OPEN_TICK_MS (HIDDEN_TICK_MS while the dashboard is hidden) the record is read again, unbuffered, so that the USB storage stack goes back to the key instead
- * of answering from a cache. A record is shown when its sequence changes; a record that does not parse is skipped
- * and the previous one stays. Values are STALE after STALE_MS without a new record (greyed), NO DATA after LOST_MS,
- * NO FILE or BAD FILE when nothing readable came yet.
+ * Every OPEN_TICK_MS (HIDDEN_TICK_MS while the dashboard is hidden) the record is read again, unbuffered, so that the
+ * USB storage stack goes back to the key instead of answering from a cache. A record is shown when its sequence
+ * changes; a record that does not parse is skipped and the previous one stays. Values are STALE after STALE_MS without a
+ * new record (greyed), NO DATA after LOST_MS, NO FILE or BAD FILE when nothing readable came yet.
  *
- * Drawing goes to an off-screen bitmap, copied to the window. A tab is drawn whole when it opens; after that only the
- * zones whose picture changed are drawn and copied, once a second for Stats and Debug. The bar at the
- * bottom has the home button, which hides the dashboard, then the tabs.
+ * The GPU draws the whole screen each time the picture of the open tab changes, with smooth edges (gpu.h, mesh.h). It
+ * draws under the windows, and shows where they have the key colour, which the dashboard's window is painted in. It only
+ * draws while that window is in front: the unit's navigation shows through the same plane of the screen. Until the
+ * navigation has set that plane up, or NAVIGATION_WAIT_MS have gone without it, and when the GPU fails or is too slow,
+ * GDI draws on an off-screen bitmap the zones whose picture changed, copied to the window.
+ * The bar at the bottom has the home button, which hides the dashboard, then the tabs.
  *
  * The program stays running from the key's launch until the key is pulled out (its own file gone), the dashboard
  * hidden at first. A tile of its own, topmost and never activated, covers the Radio tile of the unit's home screen
@@ -28,6 +31,8 @@
 #include "app.h"
 #include "debug_draw.h"
 #include "drive_draw.h"
+#include "gpu.h"
+#include "glyphs.h"
 #include "home.h"
 #include "log.h"
 #include "paint.h"
@@ -43,6 +48,12 @@
 #define TIMER_ID 1
 #define BAD_READS_FOR_STATE 10
 #define LOGGED_FAILURES 20
+#ifndef SLOW_FRAME_MS
+#define SLOW_FRAME_MS 100 /* a GPU slower than this over FRAMES_TIMED frames leaves the drawing to GDI */
+#endif
+#define FRAMES_TIMED 40
+/* From the start of the program, about the unit's power on: past it, the navigation is no longer expected. */
+#define NAVIGATION_WAIT_MS 60000
 #define LOG_EVERY 100 /* records between two "seq" lines of the log */
 
 enum { P_DRIVE, P_STATS, P_DEBUG, PAGE_COUNT };
@@ -55,9 +66,7 @@ enum { P_DRIVE, P_STATS, P_DEBUG, PAGE_COUNT };
 
 static const char *const state_names[] = {"no file", "bad file", "live", "stale", "no data"};
 
-static HDC memory_dc, backdrop_dc;
-static HBITMAP backdrop_bitmap;
-static HGDIOBJ backdrop_previous;
+static HDC memory_dc;
 static HBITMAP memory_bitmap;
 static HGDIOBJ memory_previous;
 static int width, height;
@@ -80,11 +89,16 @@ static int dirty; /* the screen needs drawing again */
 static DebugMemory debug_memory;
 static DebugView debug_shown;
 static DriveMemory drive_memory;
-static DriveView drive_shown; /* the picture in the off-screen bitmap */
+static DriveView drive_shown; /* the last picture made of each tab */
 static StatsMemory stats_memory;
 static StatsView stats_shown;
 static int stats_measure; /* the one the trace of the Stats tab shows */
-static int picture_valid; /* the off-screen bitmap holds the open tab's picture */
+static int picture_valid; /* the open tab's last picture is drawn: on the screen, or in the off-screen bitmap */
+static enum { GPU_UNTRIED, GPU_ON, GPU_OFF } gpu;
+static Mesh mesh;
+static int covered; /* another window was in front at the last frame due */
+static unsigned frames_timed, frames_ms;
+static DWORD program_start;
 static BatteryWatch battery_watch;
 static Verdict battery_verdict;
 
@@ -160,22 +174,47 @@ static void stats_picture(StatsView *view, DWORD now)
     stats_view(view, &stats_memory, stats_measure, state, now, time.wHour, time.wMinute);
 }
 
-static void draw(HDC dc, DWORD now)
+/* Makes the picture of the open tab; the zones that differ from the one before. */
+static unsigned next_picture(DWORD now)
 {
-    SetBkMode(dc, TRANSPARENT);
-    fill(dc, 0, 0, width, TAB_BAR_TOP, C_BLACK);
+    unsigned zones;
     if (page == P_DRIVE) {
-        drive_picture(&drive_shown);
-        drive_draw(dc, &drive_shown, ZONES_ALL);
+        static DriveView next;
+        drive_picture(&next);
+        zones = drive_view_changes(&drive_shown, &next);
+        drive_shown = next;
     } else if (page == P_STATS) {
-        stats_picture(&stats_shown, now);
-        stats_draw(dc, &stats_shown, STATS_ZONES_ALL);
+        static StatsView next;
+        stats_picture(&next, now);
+        zones = stats_view_changes(&stats_shown, &next);
+        stats_shown = next;
     } else {
-        debug_picture(&debug_shown);
-        debug_draw(dc, &debug_shown, DEBUG_ZONES_ALL);
+        static DebugView next;
+        debug_picture(&next);
+        zones = debug_view_changes(&debug_shown, &next);
+        debug_shown = next;
     }
-    picture_valid = dc == memory_dc;
-    tabbar_draw(dc, (int)page + B_DRIVE);
+    return zones;
+}
+
+static void draw_zones(const Canvas *canvas, unsigned zones)
+{
+    if (page == P_DRIVE)
+        drive_draw(canvas, &drive_shown, zones);
+    else if (page == P_STATS)
+        stats_draw(canvas, &stats_shown, zones);
+    else
+        debug_draw(canvas, &debug_shown, zones);
+}
+
+/* The open tab whole, then the bar. */
+static void draw_all(const Canvas *canvas)
+{
+    static const RECT tab = {0, 0, SCREEN_W, TAB_BAR_TOP};
+    static const unsigned all[PAGE_COUNT] = {ZONES_ALL, STATS_ZONES_ALL, DEBUG_ZONES_ALL};
+    erase(canvas, &tab);
+    draw_zones(canvas, all[page]);
+    tabbar_draw(canvas, (int)page + B_DRIVE);
 }
 
 /* Copies zones of the off-screen bitmap to the window. */
@@ -195,7 +234,8 @@ static void show_zones(const RECT *rects, unsigned zones)
     ReleaseDC(panel, dc);
 }
 
-/* Processor time of this thread, in units of 100 ns: a draw that takes much longer than it was held up by the unit's programs. */
+/* Processor time of this thread, in units of 100 ns: a draw that takes much longer than it was held up, by the unit's
+ * programs or by the GPU. */
 static DWORD own_time(void)
 {
     FILETIME created, ended, kernel, user;
@@ -204,49 +244,157 @@ static DWORD own_time(void)
     return kernel.dwLowDateTime + user.dwLowDateTime; /* wraps after 7 min: differences stay right */
 }
 
-/* Brings the open tab on screen up to date, zone by zone, without waiting for a WM_PAINT. `fresh`: a new record was
- * read, `wait` ms after the read before. */
-static void update_drive(int fresh, DWORD wait)
+/* ---- GPU ---- */
+
+static void gpu_give_up(LPCWSTR why)
+{
+    WCHAR line[80];
+    wsprintfW(line, L"gpu: %s, drawing with GDI", why);
+    log_wide(line);
+    gpu = GPU_OFF;
+    picture_valid = 0;
+    InvalidateRect(panel, NULL, FALSE);
+}
+
+/* While the dashboard shows, until the unit's navigation has set up its part of the GPU or is not expected any more. */
+static void gpu_try(void)
+{
+    static int waiting;
+    DWORD started = GetTickCount();
+    if (!gpu_shared() && started - program_start < NAVIGATION_WAIT_MS) {
+        if (!waiting)
+            log_line("gpu: waiting for the navigation, drawing with GDI meanwhile");
+        waiting = 1;
+        return;
+    }
+    if (width != SCREEN_W || height != SCREEN_H) {
+        gpu_give_up(L"unknown screen size");
+    } else if (!mesh_create(&mesh) || !glyphs_create()) {
+        gpu_give_up(L"no memory");
+    } else if (!gpu_start(panel)) {
+        gpu_give_up(L"not started");
+    } else {
+        WCHAR line[48];
+        gpu = GPU_ON;
+        covered = 1; /* the first frame shows the plane */
+        picture_valid = 0;
+        InvalidateRect(panel, NULL, FALSE); /* in the key colour */
+        wsprintfW(line, L"gpu: ready in %u ms", GetTickCount() - started);
+        log_wide(line);
+    }
+}
+
+/* Whether a corner or the middle of the screen is the dashboard's: a small window of the unit may be over it, but not
+ * a screen of the unit. */
+static int in_front(void)
+{
+    static const POINT places[] = {{4, 4}, {SCREEN_W - 4, SCREEN_H - 4}, {SCREEN_W / 2, SCREEN_H / 2}};
+    for (unsigned i = 0; i < sizeof places / sizeof places[0]; i++)
+        if (WindowFromPoint(places[i]) == panel)
+            return 1;
+    return 0;
+}
+
+/* Draws a frame; 0 when none was. */
+static int gpu_frame(void)
+{
+    int front = in_front();
+    if (front && covered)
+        gpu_show();
+    covered = !front;
+    if (!front)
+        return 0;
+    Canvas canvas = {NULL, &mesh};
+    DWORD started = GetTickCount();
+    mesh_clear(&mesh, SCREEN_W, SCREEN_H);
+    draw_all(&canvas);
+    if (mesh.dropped) {
+        gpu_give_up(L"picture too large");
+        return 0;
+    }
+    if (!gpu_draw(&mesh)) {
+        gpu_give_up(L"frame failed");
+        return 0;
+    }
+    picture_valid = 1;
+    frames_ms += GetTickCount() - started;
+    if (++frames_timed == FRAMES_TIMED) {
+        static int logged;
+        unsigned mean = frames_ms / FRAMES_TIMED;
+        if (!logged || mean > SLOW_FRAME_MS) {
+            WCHAR line[64];
+            wsprintfW(line, L"gpu: %u ms a frame, %u triangles", mean, mesh.index_count / 3);
+            log_wide(line);
+            logged = 1;
+        }
+        frames_timed = frames_ms = 0;
+        if (mean > SLOW_FRAME_MS)
+            gpu_give_up(L"too slow");
+    }
+    return 1;
+}
+
+/* Draws the last frame again, between two pictures of a tab that changes once a second: a frame that the unit's
+ * navigation puts on the plane, as it does while it loads, goes away. */
+static void gpu_repeat(void)
+{
+    if (gpu == GPU_ON && picture_valid && !covered && in_front() && !gpu_draw(&mesh))
+        gpu_give_up(L"frame failed");
+}
+
+/* A black picture on the plane, for the navigation not to show the dashboard until its own first frame. */
+static void gpu_blank(void)
+{
+    mesh_clear(&mesh, SCREEN_W, SCREEN_H);
+    gpu_draw(&mesh);
+    picture_valid = 0;
+}
+
+/* ---- Screen ---- */
+
+/* The tab opened or left for another, drawn whole. */
+static void show_page(DWORD now)
+{
+    picture_valid = 0;
+    if (gpu == GPU_ON) {
+        next_picture(now);
+        if (gpu_frame())
+            debug_memory_load(&debug_memory, GetTickCount() - now);
+    } else {
+        InvalidateRect(panel, NULL, FALSE);
+    }
+}
+
+/* Brings the open tab on screen up to date. `fresh`: a new record was read, `wait` ms after the read before. */
+static void update(int fresh, DWORD wait)
 {
     static const RECT whole = {0, 0, SCREEN_W, TAB_BAR_TOP};
-    static DriveView next;
-    static RECT boxes[ZONE_COUNT];
     DWORD started = GetTickCount(), worked = own_time();
-    drive_picture(&next);
-    unsigned zones = drive_view_changes(&drive_shown, &next);
-    if (!zones)
+    if (!picture_valid) {
+        show_page(started);
         return;
-    drive_update(memory_dc, backdrop_dc, &drive_shown, &next, zones, boxes);
-    drive_shown = next;
-    if (zones == ZONES_ALL)
-        show_zones(&whole, 1);
-    else
-        show_zones(boxes, zones);
-    debug_memory_draw(&debug_memory, GetTickCount() - started, (own_time() - worked) / 10000, fresh, reading(V_LINK_AGE), wait);
-}
-
-static void update_stats(DWORD now)
-{
-    static StatsView next;
-    stats_picture(&next, now);
-    unsigned zones = stats_view_changes(&stats_shown, &next);
-    if (!zones)
+    }
+    unsigned zones = next_picture(started);
+    if (gpu == GPU_ON) {
+        if (!zones && !covered) {
+            gpu_repeat();
+            return;
+        }
+        if (!gpu_frame())
+            return;
+    } else if (!zones) {
         return;
-    stats_draw(memory_dc, &next, zones);
-    stats_shown = next;
-    show_zones(stats_zones, zones);
-}
-
-static void update_debug(void)
-{
-    static DebugView next;
-    debug_picture(&next);
-    unsigned zones = debug_view_changes(&debug_shown, &next);
-    if (!zones)
-        return;
-    debug_draw(memory_dc, &next, zones);
-    debug_shown = next;
-    show_zones(debug_zones, zones);
+    } else {
+        Canvas canvas = {memory_dc, NULL};
+        draw_zones(&canvas, zones);
+        if (page == P_DRIVE && zones == ZONES_ALL)
+            show_zones(&whole, 1);
+        else
+            show_zones(page == P_DRIVE ? drive_zones : page == P_STATS ? stats_zones : debug_zones, zones);
+    }
+    if (page == P_DRIVE)
+        debug_memory_draw(&debug_memory, GetTickCount() - started, (own_time() - worked) / 10000, fresh,
+                          reading(V_LINK_AGE), wait);
 }
 
 static void paint(HWND window)
@@ -254,12 +402,17 @@ static void paint(HWND window)
     PAINTSTRUCT ps;
     HDC dc = BeginPaint(window, &ps);
     DWORD now = GetTickCount();
-    if (memory_dc) {
-        draw(memory_dc, now);
-        BitBlt(dc, 0, 0, width, height, memory_dc, 0, 0, SRCCOPY);
-    } else {
-        draw(dc, now);
+    if (gpu == GPU_ON) {
+        fill_dc(dc, 0, 0, width, height, gpu_key_colour());
+        EndPaint(window, &ps);
+        return;
     }
+    Canvas canvas = {memory_dc ? memory_dc : dc, NULL};
+    next_picture(now);
+    draw_all(&canvas);
+    if (memory_dc)
+        BitBlt(dc, 0, 0, width, height, memory_dc, 0, 0, SRCCOPY);
+    picture_valid = memory_dc != NULL;
     EndPaint(window, &ps);
     debug_memory_load(&debug_memory, GetTickCount() - now);
 }
@@ -420,6 +573,8 @@ static void set_pace(void)
 static void close_panel(const char *why)
 {
     ShowWindow(panel, SW_HIDE);
+    if (gpu == GPU_ON)
+        gpu_blank();
     panel_open = 0;
     set_pace();
     log_line(why);
@@ -433,7 +588,10 @@ static void open_panel(void)
     panel_open = 1;
     set_pace();
     dirty = 0;
-    InvalidateRect(panel, NULL, FALSE);
+    covered = 1; /* the first frame shows the plane */
+    if (gpu == GPU_UNTRIED)
+        gpu_try();
+    show_page(GetTickCount());
     log_line("open");
 }
 
@@ -465,13 +623,12 @@ static void paint_tile(HWND window)
     PAINTSTRUCT ps;
     HDC dc = BeginPaint(window, &ps);
     int w = RADIO_RIGHT - RADIO_LEFT, h = RADIO_BOTTOM - RADIO_TOP, band = RADIO_BAND - RADIO_TOP;
-    fill(dc, 0, 0, w, h, C_RADIO_FRAME);
-    fill(dc, 1, 1, w - 1, band, C_BLACK);
-    fill(dc, 1, band, w - 1, h - 1, C_RADIO_BAND);
+    fill_dc(dc, 0, 0, w, h, C_RADIO_FRAME);
+    fill_dc(dc, 1, 1, w - 1, band, C_BLACK);
+    fill_dc(dc, 1, band, w - 1, h - 1, C_RADIO_BAND);
     for (int i = 0; i < 4; i++) /* bars of rising height: a gauge icon */
-        fill(dc, w / 2 - 34 + i * 18, band - 18 - 12 * i, w / 2 - 22 + i * 18, band - 14, C_VALUE);
-    SetBkMode(dc, TRANSPARENT);
-    text(dc, L"Dashboard", FONT_24, C_TEXT, 1, band, w - 1, h - 1, DT_CENTER | DT_VCENTER);
+        fill_dc(dc, w / 2 - 34 + i * 18, band - 18 - 12 * i, w / 2 - 22 + i * 18, band - 14, C_VALUE);
+    label_dc(dc, L"Dashboard", FONT_24, C_TEXT, 1, band, w - 1, h - 1);
     EndPaint(window, &ps);
 }
 
@@ -502,20 +659,20 @@ static void tick(HWND window)
         last_watch = now;
         watch();
     }
-    if (!panel_open || !(dirty || second || (fresh && page == P_DRIVE)))
+    if (!panel_open)
         return;
+    if (second && gpu == GPU_UNTRIED)
+        gpu_try();
+    if (!dirty && !second && !(fresh && page == P_DRIVE)) {
+        if (fresh)
+            gpu_repeat();
+        return;
+    }
     dirty = 0;
-    if (!picture_valid)
-        InvalidateRect(window, NULL, FALSE);
-    else if (page == P_DRIVE)
-        update_drive(fresh, GetTickCount() - previous_read);
-    else if (page == P_STATS)
-        update_stats(now);
-    else
-        update_debug();
+    update(fresh, GetTickCount() - previous_read);
 }
 
-static void tap(HWND window, int x, int y)
+static void tap(int x, int y)
 {
     int button = tabbar_hit(x, y);
     if (button < 0) {
@@ -523,10 +680,7 @@ static void tap(HWND window, int x, int y)
             return;
         stats_measure = stats_next(stats_measure);
         log_wide(stats_names[stats_measure]);
-        if (picture_valid)
-            update_stats(GetTickCount());
-        else
-            InvalidateRect(window, NULL, FALSE);
+        update(0, 0);
         return;
     }
     log_wide(tabbar_names[button]);
@@ -535,8 +689,7 @@ static void tap(HWND window, int x, int y)
         return;
     }
     page = (unsigned)(button - B_DRIVE);
-    picture_valid = 0;
-    InvalidateRect(window, NULL, FALSE);
+    show_page(GetTickCount());
 }
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
@@ -557,7 +710,7 @@ static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LP
         if (window == tile_window)
             tile_tapped();
         else
-            tap(window, (short)LOWORD(lparam), (short)HIWORD(lparam));
+            tap((short)LOWORD(lparam), (short)HIWORD(lparam));
         return 0;
     case WM_DESTROY:
         if (window == panel) {
@@ -621,19 +774,10 @@ int app_main(HINSTANCE instance)
         DeleteDC(memory_dc);
         memory_dc = NULL;
     }
-    backdrop_dc = memory_dc ? CreateCompatibleDC(screen) : NULL;
-    backdrop_bitmap = backdrop_dc ? CreateCompatibleBitmap(screen, BACKDROP, BACKDROP) : NULL;
-    if (backdrop_bitmap) {
-        backdrop_previous = SelectObject(backdrop_dc, backdrop_bitmap);
-        drive_backdrop(backdrop_dc);
-    } else if (backdrop_dc) {
-        DeleteDC(backdrop_dc);
-        backdrop_dc = NULL;
-    }
     if (screen)
         ReleaseDC(window, screen);
     log_line(memory_dc ? "window created, off-screen drawing" : "window created, direct drawing");
-    last_second = last_read = GetTickCount();
+    program_start = last_second = last_read = GetTickCount();
     read_values(last_second);
     freshness(last_second);
     if (tile_window) {
@@ -651,16 +795,13 @@ int app_main(HINSTANCE instance)
     }
     if (values_file != INVALID_HANDLE_VALUE)
         CloseHandle(values_file);
-    if (backdrop_dc) {
-        SelectObject(backdrop_dc, backdrop_previous);
-        DeleteObject(backdrop_bitmap);
-        DeleteDC(backdrop_dc);
-    }
     if (memory_dc) {
         SelectObject(memory_dc, memory_previous);
         DeleteObject(memory_bitmap);
         DeleteDC(memory_dc);
     }
+    if (gpu == GPU_ON)
+        gpu_stop();
     paint_fonts_delete();
     VirtualFree(record, 0, MEM_RELEASE);
     log_line("exit");
