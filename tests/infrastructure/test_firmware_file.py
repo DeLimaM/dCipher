@@ -6,9 +6,13 @@ import struct
 
 import pytest
 
-from dcipher.infrastructure.board.firmware_error import FirmwareError
-from dcipher.infrastructure.board.firmware_file import FirmwareFile
-from dcipher.infrastructure.board.firmware_parser import APP_DESC_MAGIC, MAX_IMAGE_BYTES, FirmwareParser
+from dcipher.infrastructure.board.firmware import (
+    APP_DESC_MAGIC,
+    MAX_IMAGE_BYTES,
+    FirmwareError,
+    FirmwareFile,
+    FirmwareParser,
+)
 
 
 def image(version=b"auto-27-wican", size=4096, magic=0xE9, desc=APP_DESC_MAGIC):

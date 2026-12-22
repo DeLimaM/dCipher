@@ -14,8 +14,8 @@ from collections import Counter
 import pytest
 from simrun import BOOT_MS, ROOT, BusFrame, NetRun, local_nas, run_net
 
-from dcipher.domain.trip.trip_event import TripEvent
-from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
+from dcipher.domain.recording import TripEvent
+from dcipher.infrastructure.definitions import DefinitionsFile
 
 TRIP_S = 120
 MUTE_S = (55, 85)

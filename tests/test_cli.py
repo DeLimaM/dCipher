@@ -7,10 +7,8 @@ import pytest
 from conftest import segment
 
 from dcipher import cli, stop_signal
-from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
-from dcipher.infrastructure.sessions.frame_recorder import FrameRecorder
-from dcipher.infrastructure.sessions.raw_frame import RawFrame
-from dcipher.infrastructure.sessions.raw_log import RawLog
+from dcipher.infrastructure.definitions import DefinitionsParser
+from dcipher.infrastructure.sessions.recording import FrameRecorder, RawFrame, RawLog
 from dcipher.logger import commands as logger_commands
 from dcipher.logger.poller import PollStats, SignalStats
 from dcipher.logger.sim import SimulatedEcu

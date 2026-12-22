@@ -8,14 +8,13 @@ import sys
 
 from . import __version__
 from .cli_error import CliError
-from .infrastructure.definitions.definition_error import DefinitionError
+from .infrastructure.definitions import DefinitionError
 
 # Each module declares its commands. Without python-can (NAS), the bus commands are simply missing.
 COMMAND_MODULES = (
     "dcipher.logger.commands",
-    "dcipher.composition.reception_commands",
     "dcipher.board.commands",
-    "dcipher.composition.viewing_commands",
+    "dcipher.composition.commands",
 )
 OPTIONAL_DEPENDENCIES = {"can"}
 

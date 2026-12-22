@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from test_nas_use_cases import Board, Nas
 
-from dcipher.infrastructure.tripformat.trip_parser import TripParser
+from dcipher.infrastructure.tripformat import TripParser
 
 REFERENCE_TRIPS = Path(
     os.environ.get("DCIPHER_REFERENCE_TRIPS", Path.home() / ".cache" / "voiture-ecu" / "reference-trips")

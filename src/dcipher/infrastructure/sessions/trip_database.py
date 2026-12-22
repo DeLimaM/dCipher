@@ -7,15 +7,25 @@ import sqlite3
 from array import array
 from collections.abc import Iterator
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import quote
 
-from ...domain.analysis.counter_flow import CounterFlow
-from ...domain.analysis.held_values import HOLD_CAP_SECONDS
-from ...domain.analysis.trip_series import Samples, TripSeries
-from ...domain.trip.logged_event import LoggedEvent
-from ...domain.trip.recorded_signal import RecordedSignal
-from ...domain.trip.signal_rate import SignalRate
-from .session_header import SessionHeader
+from ...domain.analysis.fuel import CounterFlow
+from ...domain.analysis.series import Samples, TripSeries
+from ...domain.analysis.statistics import HOLD_CAP_SECONDS
+from ...domain.trips import LoggedEvent, RecordedSignal, SignalRate
+
+
+class SessionHeader(NamedTuple):
+    """The `session` row of a trip database; no end: still being recorded, or cut off."""
+
+    started_utc: str
+    ended_utc: str | None
+    iface: str | None
+    mode: str | None
+    vin: str | None
+    defs_version: str
+
 
 MAX_EVENTS = 300  # listed in Diagnostics, the latest first
 

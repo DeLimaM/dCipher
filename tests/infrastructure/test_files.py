@@ -4,8 +4,7 @@ import os
 
 import pytest
 
-from dcipher.infrastructure.files.atomic_file import AtomicFile
-from dcipher.infrastructure.files.json_lines_file import JsonLinesFile
+from dcipher.infrastructure.files import AtomicFile, JsonLinesFile
 
 
 def test_a_failed_write_leaves_the_old_content(tmp_path, monkeypatch):

@@ -16,10 +16,10 @@ import pytest
 from tripdata import TripStore, make_ingest_server
 
 from dcipher.composition.reception_app import ReceptionApp
-from dcipher.infrastructure.archive.sector_parser import FLAG_FIRST, SECTOR_SIZE
-from dcipher.infrastructure.board.board_config_file import BoardConfigFile
-from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
-from dcipher.infrastructure.tripformat.trip_parser import HEADER, MAGIC
+from dcipher.infrastructure.archive import FLAG_FIRST, SECTOR_SIZE
+from dcipher.infrastructure.board.settings import BoardConfigFile
+from dcipher.infrastructure.definitions import DefinitionsFile
+from dcipher.infrastructure.tripformat import HEADER, MAGIC
 
 DEFS = Path(__file__).resolve().parents[2] / "definitions.yaml"
 BOARD_TOKEN, OTHER_TOKEN = "c" * 40, "d" * 40

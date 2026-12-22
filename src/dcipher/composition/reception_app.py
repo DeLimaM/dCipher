@@ -2,32 +2,72 @@
 
 from collections.abc import Callable
 from functools import partial
+from pathlib import Path
 
-from ..application.board.save_board_status import SaveBoardStatus
-from ..application.reception.receive_archive import ReceiveArchive
-from ..domain.boardtables.dashboard_table import DashboardTable
-from ..domain.boardtables.live_table_error import LiveTableError
-from ..domain.boardtables.poll_plan import PollPlan
-from ..domain.boardtables.poll_plan_error import PollPlanError
-from ..infrastructure.background.cutting_thread import CuttingThread
-from ..infrastructure.background.preparing_thread import PreparingThread
-from ..infrastructure.board.board_config_file import BoardConfigFile
-from ..infrastructure.board.boot_journal import BootJournal
-from ..infrastructure.board.device_status_file import DeviceStatusFile
-from ..infrastructure.board.firmware_file import FirmwareFile
-from ..infrastructure.board.heap_journal import HeapJournal
-from ..infrastructure.board.wake_journal import WakeJournal
-from ..web.http.access import Access, Network
-from ..web.http.route import Route
-from ..web.reception.archive_controller import ArchiveController
-from ..web.reception.board_config_controller import BoardConfigController
-from ..web.reception.device_controller import DeviceController
-from ..web.reception.firmware_controller import FirmwareController
-from ..web.reception.health_controller import HealthController
-from ..web.reception.ingest_server import IngestServer
-from ..web.reception.table_controller import TableController
-from .reception_storage import ReceptionStorage
+from ..application.board import SaveBoardStatus
+from ..application.reception import CutArchive, DateCapture, NameTrip, PublishTrip, ReceiveArchive
+from ..domain.boardtables.live_table import DashboardTable
+from ..domain.boardtables.poll_plan import PollPlan, PollPlanError
+from ..domain.boardtables.rpn import LiveTableError
+from ..domain.signals.definitions import Definitions
+from ..infrastructure.archive import ArchiveStore
+from ..infrastructure.background import CuttingThread, PreparingThread
+from ..infrastructure.board.firmware import FirmwareFile
+from ..infrastructure.board.journals import (
+    BootJournal,
+    ClockCalibrationFile,
+    DeviceStatusFile,
+    HeapJournal,
+    WakeJournal,
+)
+from ..infrastructure.board.settings import BoardConfigFile
+from ..infrastructure.captures.assembly import TripAssembler
+from ..infrastructure.captures.capture_store import CaptureStore
+from ..infrastructure.captures.folder import CaptureFolder
+from ..infrastructure.sessions.decoding import SessionFolder, TripDecoder
+from ..web.http.messages import Access, Network, Route
+from ..web.reception import (
+    ArchiveController,
+    BoardConfigController,
+    DeviceController,
+    FirmwareController,
+    HealthController,
+    IngestServer,
+    TableController,
+)
 from .trip_actions import TripActions
+
+
+class ReceptionStorage:
+    """Everything the reception service receives, and the trips it publishes.
+
+    The archive (`archive/<card>/`) is cut into trips under `bus/<card>/`; trips are published in `sessions/`; what the
+    board says of itself goes to `status/`. Receiving a chunk (`archive`) and cutting it (`cutting`) are separate steps:
+    the service acknowledges the board in between.
+    """
+
+    def __init__(self, root: Path, defs: Definitions) -> None:
+        self.root = root
+        self.defs = defs
+        self.sessions = root / "sessions"
+        self.status = root / "status"
+        for folder in (self.sessions, self.status):
+            folder.mkdir(parents=True, exist_ok=True)
+        self.archive = ArchiveStore(root / "archive")
+        self.clock = ClockCalibrationFile(self.status / "clock.json")
+        self._published = SessionFolder(self.sessions, TripDecoder(defs))
+        self.cutting = CutArchive(self._open_cutter)
+        # A card of the archive without any cut capture yet is resumed too: its cutting may have been waiting.
+        parents = [root / "bus", root / "archive"]
+        self.cutting.resume({f.name for parent in parents if parent.is_dir() for f in parent.iterdir() if f.is_dir()})
+
+    def _open_cutter(self, card: str) -> CaptureStore:
+        folder = CaptureFolder(self.root / "bus" / card, self.root / "archive" / card)
+        name = NameTrip(self._published, self.cutting.open_trips)
+        publish = PublishTrip(self._published, self.clock)
+        trips = TripAssembler(folder, self.sessions, self.defs, name.execute, publish.execute)
+        return CaptureStore(folder, trips, DateCapture(self.clock).execute)
+
 
 BOARD = "board"  # the scope of the board's token
 FIRMWARE_IMAGE = "firmware/dcipher.bin"

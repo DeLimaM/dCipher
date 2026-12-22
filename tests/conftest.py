@@ -7,7 +7,7 @@ import pytest
 from simbuild import SIM_BUILD, SIM_DIR
 
 from dcipher.domain.signals.definitions import Definitions
-from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
+from dcipher.infrastructure.definitions import DefinitionsFile
 
 DEFS_PATH = Path(__file__).resolve().parents[1] / "definitions.yaml"
 

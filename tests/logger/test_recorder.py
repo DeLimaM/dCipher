@@ -3,9 +3,7 @@ import sqlite3
 import can
 from conftest import segment
 
-from dcipher.infrastructure.sessions.raw_frame import RawFrame
-from dcipher.infrastructure.sessions.raw_log import RawLog
-from dcipher.infrastructure.sessions.session_db import SessionDb
+from dcipher.infrastructure.sessions.recording import RawFrame, RawLog, SessionDb
 from dcipher.logger.recorder import Recorder
 
 

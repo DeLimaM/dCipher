@@ -30,14 +30,13 @@ from tripdata import (
     sectors,
 )
 
-from dcipher.application.reception.cut_archive import RETRY_SECONDS
+from dcipher.application.reception import RETRY_SECONDS
 from dcipher.cli import main
+from dcipher.infrastructure.captures.assembly import LiveSession, TripRebuilder
 from dcipher.infrastructure.captures.capture_store import SETTLE_SECONDS
-from dcipher.infrastructure.captures.live_session import LiveSession
-from dcipher.infrastructure.captures.trip_rebuilder import TripRebuilder
-from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
-from dcipher.infrastructure.files.atomic_file import AtomicFile
-from dcipher.infrastructure.tripformat.trip_parser import TripParser
+from dcipher.infrastructure.definitions import DefinitionsFile
+from dcipher.infrastructure.files import AtomicFile
+from dcipher.infrastructure.tripformat import TripParser
 
 BATCH = 64  # sectors the board sends at a time
 NOW = float(int(time.time()) - 86400)  # yesterday: a time ahead of the NAS is refused

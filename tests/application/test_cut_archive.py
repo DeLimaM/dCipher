@@ -2,10 +2,8 @@
 
 import pytest
 
-from dcipher.application.ports.storage_error import StorageError
-from dcipher.application.ports.written_piece import WrittenPiece
-from dcipher.application.reception.cut_archive import RETRY_SECONDS, CutArchive
-from dcipher.domain.dating.arrival import Arrival
+from dcipher.application.reception import RETRY_SECONDS, CutArchive, StorageError, WrittenPiece
+from dcipher.domain.dating import Arrival
 
 CARD = "0badcafe"
 NOW = 1_800_000_000.0

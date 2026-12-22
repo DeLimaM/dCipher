@@ -8,6 +8,7 @@ import pytest
 
 from dcipher import cli
 from dcipher.composition import trip_actions
+from dcipher.infrastructure.tripcache import CodeFingerprint
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "dcipher"
 LAYERS = ("domain", "application", "infrastructure", "web", "composition")
@@ -32,15 +33,8 @@ RESERVED = {"can": {"logger"}, "serial": {"board"}}
 LAYER_RESERVED = {"sqlite3": "infrastructure", "yaml": "infrastructure", "http.server": "web"}
 HTTP_SERVER_FOLDER = "web/http/"  # the only one of `web` that knows the HTTP server
 FILE_ACCESS = {"open", "read_text", "write_text", "read_bytes", "write_bytes"}
-# Files without a class. The whitelist is a safety rule read again by the firmware: functions over tables, one source.
-FUNCTION_MODULES = {
-    "domain/signals/whitelist.py",
-    "domain/analysis/measure_catalog.py",  # a table
-    "composition/reception_commands.py",  # command line
-    "composition/viewing_commands.py",
-}
 # Content received from the network: the only untyped dictionary of the inner layers.
-UNTYPED_ALLOWED = {"domain/board/status_block.py"}
+UNTYPED_ALLOWED = {"domain/board/status.py"}
 
 
 def modules_of(package):
@@ -79,24 +73,6 @@ def permitted(module, package):
 def layer_files():
     """The files of the layers, packages' `__init__.py` left out: (path, layer)."""
     return [(path, layer) for layer in LAYERS for path in modules_of(layer) if path.name != "__init__.py"]
-
-
-def class_files():
-    """Those of the layers that must hold one class."""
-    return [(path, layer) for path, layer in layer_files() if str(path.relative_to(SRC)) not in FUNCTION_MODULES]
-
-
-def class_file_faults(path):
-    """What keeps a file from being "one class, named like the file"."""
-    body = ast.parse(path.read_text(encoding="utf-8")).body
-    classes = [node.name for node in body if isinstance(node, ast.ClassDef)]
-    functions = [node.name for node in body if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)]
-    faults = [f"free function {name}" for name in functions]
-    if len(classes) != 1:
-        return [*faults, f"{len(classes)} classes: {', '.join(classes)}"]
-    if classes[0].lower() != path.stem.replace("_", ""):
-        faults.append(f"class {classes[0]} in {path.name}")
-    return faults
 
 
 def file_accesses(path):
@@ -140,11 +116,6 @@ def test_aucune_socket_can_hors_du_logger(package):
         assert "AF_CAN" not in path.read_text(encoding="utf-8"), path
 
 
-def test_un_fichier_des_couches_porte_une_seule_classe_a_son_nom():
-    fautes = {str(path.relative_to(SRC)): found for path, _ in class_files() if (found := class_file_faults(path))}
-    assert not fautes, fautes
-
-
 def test_fichiers_bases_et_serveur_http_chacun_dans_sa_couche():
     fautes = []
     for path, layer in layer_files():
@@ -170,18 +141,18 @@ def test_pas_de_dictionnaire_anonyme_dans_les_regles_ni_les_actions():
 @pytest.mark.parametrize(
     ("package", "module", "permis"),
     [
-        ("domain", "dcipher.application.board.save_board_status", False),
-        ("application", "dcipher.infrastructure.files.atomic_file", False),
-        ("infrastructure", "dcipher.web.reception.device_controller", False),
-        ("web", "dcipher.infrastructure.board.wake_journal", False),
-        ("web", "dcipher.domain.board.board_status", True),
-        ("web", "dcipher.web.http.route", True),
+        ("domain", "dcipher.application.board", False),
+        ("application", "dcipher.infrastructure.files", False),
+        ("infrastructure", "dcipher.web.reception", False),
+        ("web", "dcipher.infrastructure.board.journals", False),
+        ("web", "dcipher.domain.board.status", True),
+        ("web", "dcipher.web.http.messages", True),
         ("infrastructure", "dcipher.composition.trip_actions", False),
         ("web", "dcipher.cli_error", False),
         ("composition", "dcipher.cli_error", True),
         ("composition", "dcipher.logger.recorder", False),
-        ("logger", "dcipher.infrastructure.sessions.session_db", True),
-        ("logger", "dcipher.web.http.route", False),
+        ("logger", "dcipher.infrastructure.sessions.recording", True),
+        ("logger", "dcipher.web.http.messages", False),
         ("board", "dcipher.cli_error", True),
         ("domain", "dcipher.old_package.module", False),
         ("domain", "json", True),
@@ -191,16 +162,8 @@ def test_la_regle_refuse_un_import_qui_remonte_les_couches(package, module, perm
     assert permitted(module, package) is permis
 
 
-def test_la_regle_detecte_un_fichier_a_deux_classes(tmp_path):
-    fichier = tmp_path / "wake_journal.py"
-    for contenu, fautes in (
-        ("X = 1\nclass WakeJournal:\n    pass\n", []),
-        ("class WakeJournal:\n    pass\nclass Other:\n    pass\n", ["2 classes: WakeJournal, Other"]),
-        ("class Journal:\n    pass\n", ["class Journal in wake_journal.py"]),
-        ("def read():\n    pass\n", ["free function read", "0 classes: "]),
-    ):
-        fichier.write_text(contenu)
-        assert class_file_faults(fichier) == fautes
+def test_la_regle_detecte_un_acces_aux_fichiers(tmp_path):
+    fichier = tmp_path / "fautif.py"
     fichier.write_text("from pathlib import Path\nPath('x').read_text()\nopen('x')\n'a'.strip()\n")
     assert list(file_accesses(fichier)) == [2, 3]
 
@@ -229,16 +192,16 @@ def test_la_ligne_de_commande_ne_connait_que_l_assemblage():
     assert internes == {
         "dcipher.__version__",
         "dcipher.cli_error",
-        "dcipher.infrastructure.definitions.definition_error",
+        "dcipher.infrastructure.definitions",
     }
 
 
 def test_l_empreinte_couvre_tout_le_code_qui_faconne_les_reponses():
-    """A calculation left out would keep serving old results after a correction: every module the answers reach is in a
-    folder of ANSWER_CODE, or among those that cannot change a stored answer."""
-    couverts = {path.resolve() for folder in trip_actions.ANSWER_CODE for path in (SRC / folder).glob("*.py")}
+    """A calculation left out would keep serving old results after a correction: every module the answers reach is in
+    ANSWER_CODE, or among those that cannot change a stored answer."""
+    couverts = {path.resolve() for path in CodeFingerprint(SRC / code for code in trip_actions.ANSWER_CODE).files}
     a_voir, vus = (
-        [SRC / "web/dashboard/trip_answers.py", SRC / "infrastructure/sessions/sqlite_trip_repository.py"],
+        [SRC / "web/dashboard/answers.py", SRC / "infrastructure/sessions/trip_repository.py"],
         set(),
     )
     while a_voir:

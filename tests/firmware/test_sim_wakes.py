@@ -13,7 +13,7 @@ from simrun import HOME, Wifi, local_nas, run_net
 from test_sim_boot import later_trip
 from test_sim_scheduled import END_S, FRAMES, SCHEDULED_S, SILENCE_MAX_S, run_end
 
-from dcipher.infrastructure.board.wake_journal import WakeJournal
+from dcipher.infrastructure.board.journals import WakeJournal
 
 AWAY_FROM_S = END_S + SILENCE_MAX_S  # the car parked away from home after the first trip
 SECOND_S = AWAY_FROM_S + SCHEDULED_S + 3600  # a trip away, after one scheduled wake-up without network

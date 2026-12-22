@@ -2,8 +2,8 @@
 
 import pytest
 
-from dcipher.application.board.save_board_status import SaveBoardStatus
-from dcipher.domain.board.status_block import StatusBlock
+from dcipher.application.board import SaveBoardStatus
+from dcipher.domain.board.status import StatusBlock
 
 NOW = 1_800_000_000.0
 

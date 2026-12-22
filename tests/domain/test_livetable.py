@@ -10,19 +10,14 @@ from pathlib import Path
 
 import pytest
 
-from dcipher.domain.analysis.counter_flow import L100_SIGNAL, RATE_SIGNAL, CounterFlow
+from dcipher.domain.analysis.fuel import L100_SIGNAL, RATE_SIGNAL, CounterFlow
 from dcipher.domain.analysis.measure_catalog import MEASURE_BY_ID
-from dcipher.domain.analysis.trip_series import TripSeries
-from dcipher.domain.boardtables.dashboard_table import DASHBOARD_FLOW, KEYS, DashboardTable
-from dcipher.domain.boardtables.flow import FLOW_RING, Flow
-from dcipher.domain.boardtables.live_flow import LiveFlow
-from dcipher.domain.boardtables.live_reference import LiveReference
-from dcipher.domain.boardtables.live_table import MAX_OUTPUTS, LiveTable
-from dcipher.domain.boardtables.live_table_error import LiveTableError
-from dcipher.domain.boardtables.output import KEY_SIZE, Output
-from dcipher.domain.boardtables.rpn_formula import RpnFormula
-from dcipher.domain.boardtables.source import Source
-from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
+from dcipher.domain.analysis.series import TripSeries
+from dcipher.domain.boardtables.entries import FLOW_RING, KEY_SIZE, Flow, Output, Source
+from dcipher.domain.boardtables.live_reference import LiveFlow, LiveReference
+from dcipher.domain.boardtables.live_table import DASHBOARD_FLOW, KEYS, MAX_OUTPUTS, DashboardTable, LiveTable
+from dcipher.domain.boardtables.rpn import LiveTableError, RpnFormula
+from dcipher.infrastructure.definitions import DefinitionsParser
 
 ROOT = Path(__file__).resolve().parents[2]
 LIVECORE = ROOT / "firmware" / "components" / "livecore"

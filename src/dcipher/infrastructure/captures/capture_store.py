@@ -6,19 +6,13 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 
-from ...application.ports.storage_error import StorageError
-from ...application.ports.written_piece import WrittenPiece
-from ...domain.dating.arrival import Arrival
-from ...domain.dating.capture_chaining import CaptureChaining
-from ...domain.trip.trip import Trip
-from ...domain.trip.trip_cutter import BACKWARDS_S, CUT_AFTER_S
-from ...domain.trip.trip_time import TripTime
-from ..tripformat.trip_format_error import TripFormatError
-from ..tripformat.trip_parser import TripParser
-from .capture_folder import CaptureFolder
-from .capture_meta import CaptureMeta
-from .settled_trip import SettledTrip
-from .trip_assembler import TripAssembler
+from ...application.reception import StorageError, WrittenPiece
+from ...domain.cutting import BACKWARDS_S, CUT_AFTER_S
+from ...domain.dating import Arrival, CaptureChaining, TripTime
+from ...domain.recording import Trip
+from ..tripformat import TripFormatError, TripParser
+from .assembly import SettledTrip, TripAssembler
+from .folder import CaptureFolder, CaptureMeta
 
 SETTLE_SECONDS = 150.0  # nothing received for this long: the engine has been off for more than 2 min, trip finished
 

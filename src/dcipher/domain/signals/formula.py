@@ -9,7 +9,10 @@ import operator
 from collections.abc import Callable, Mapping
 from typing import cast
 
-from .formula_error import FormulaError
+
+class FormulaError(ValueError):
+    """Invalid formula or unknown variable."""
+
 
 BINARY_OPERATORS: dict[type, Callable[[float, float], float]] = {
     ast.Add: operator.add,

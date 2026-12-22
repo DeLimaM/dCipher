@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from dcipher.domain.signals.forbidden_request import ForbiddenRequest
+from dcipher.domain.signals.whitelist import ForbiddenRequest
 
 CHEMIN = Path(__file__).resolve().parents[2] / "bench" / "tx_probe.py"
 spec = importlib.util.spec_from_file_location("tx_probe", CHEMIN)

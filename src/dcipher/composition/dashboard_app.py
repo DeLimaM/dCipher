@@ -4,23 +4,22 @@ from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
-from ..application.board.show_board_status import ShowBoardStatus
+from ..application.board import ShowBoardStatus
 from ..domain.signals.definitions import Definitions
-from ..infrastructure.board.device_status_file import DeviceStatusFile
-from ..infrastructure.board.heap_journal import HeapJournal
-from ..infrastructure.files.folder_files import FolderFiles
-from ..web.dashboard.all_trips_controller import AllTripsController
-from ..web.dashboard.board.board_controller import BoardController
-from ..web.dashboard.board.board_presenter import BoardPresenter
-from ..web.dashboard.health_controller import HealthController
-from ..web.dashboard.static_controller import StaticController
-from ..web.dashboard.trip_controller import TripController
-from ..web.dashboard.trips_controller import TripsController
-from ..web.dashboard.versioned_responses import VersionedResponses
-from ..web.http.access import Access, Network
-from ..web.http.http_service import HttpService
-from ..web.http.response_cache import ResponseCache
-from ..web.http.route import Route
+from ..infrastructure.board.journals import DeviceStatusFile, HeapJournal
+from ..infrastructure.files import FolderFiles
+from ..web.dashboard.answers import VersionedResponses
+from ..web.dashboard.board_page import BoardController, BoardPresenter
+from ..web.dashboard.routes import (
+    AllTripsController,
+    HealthController,
+    StaticController,
+    TripController,
+    TripsController,
+)
+from ..web.http.cache import ResponseCache
+from ..web.http.messages import Access, Network, Route
+from ..web.http.server import HttpService
 from .trip_actions import TripActions
 
 STATIC_DIR = Path(__file__).resolve().parents[1] / "web/dashboard/static"

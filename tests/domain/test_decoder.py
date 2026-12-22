@@ -1,7 +1,7 @@
 import pytest
 
 from dcipher.domain.signals.decoder import Decoder
-from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
+from dcipher.infrastructure.definitions import DefinitionsParser
 
 
 def kinds(events):

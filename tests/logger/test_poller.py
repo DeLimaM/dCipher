@@ -1,6 +1,6 @@
 import threading
 
-from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
+from dcipher.infrastructure.definitions import DefinitionsParser
 from dcipher.logger.poller import Poller, PollStats
 from dcipher.logger.sim import SimulatedEcu
 

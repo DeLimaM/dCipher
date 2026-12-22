@@ -1,26 +1,54 @@
 """A trip between two instants."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from functools import cached_property
 
-from .bands import HISTOGRAMS, Bands
-from .counter_flow import RATE_SIGNAL
-from .counter_rate import ML_PER_COUNT, CounterRate
-from .engine_map import EngineMap
-from .gg_cloud import GGCloud
-from .heat_map import HeatMap
-from .measure import Measure
+from .driving import HISTOGRAMS, Bands, EngineMap, GGCloud, HeatMap, Movement, SpeedProfile, SwitchPresses, TripPhases
+from .fuel import ML_PER_COUNT, RATE_SIGNAL, CounterRate
 from .measure_catalog import MEASURE_BY_ID, MEASURES
-from .measure_row import MeasureRow
-from .movement import Movement
-from .speed_profile import SpeedProfile
-from .switch_presses import SwitchPresses
-from .trip_indicators import TripIndicators
-from .trip_phases import TripPhases
-from .trip_series import Column, TripSeries
-from .value_stats import ValueStats
+from .measures import Measure
+from .series import Column, TripSeries
+from .statistics import ValueStats
+
+
+@dataclass(frozen=True)
+class TripIndicators:
+    """Durations in seconds, distances in km, fuel in litres; None when the trip does not say."""
+
+    duration_s: int
+    moving_s: int
+    running_s: int
+    idle_s: int
+    cut_s: int
+    distance_km: float
+    avg_speed_moving: float | None
+    fuel_calc_l: float | None
+    fuel_source: str | None  # the 66A counter, or the injected quantity
+    l100_calc: float | None
+    counter_counts: float | None
+    trip_km_delta: float | None  # the car's own trip computer
+    trip_fuel_delta: float | None
+    eco_share: float | None
+    eco_known_s: int
+    stops: int
+    longest_idle_s: int
+    clutch_presses: int | None
+    clutch_s: int | None
+    reverse_count: int | None
+
 
 MIN_DISTANCE_FOR_L100_KM = 0.2
+
+
+@dataclass(frozen=True)
+class MeasureRow:
+    """The statistics of a measure, in its unit, the signal that gave it and the status of that signal."""
+
+    measure: Measure
+    signal: str
+    status: str
+    stats: ValueStats
 
 
 class Span:

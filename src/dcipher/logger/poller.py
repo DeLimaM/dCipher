@@ -13,11 +13,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from ..domain.signals.decoder import Decoder
-from ..domain.signals.definitions import Definitions
-from ..domain.signals.event import Event
+from ..domain.signals.decoder import Decoder, Event
+from ..domain.signals.definitions import OBD_CURRENT_DATA, UDS_READ_DID, Definitions, Signal
 from ..domain.signals.identification import UDS_ID_RANGE, Identification
-from ..domain.signals.signal import OBD_CURRENT_DATA, UDS_READ_DID, Signal
 
 NRC_SERVICE_NOT_SUPPORTED = 0x11
 UDS_MAX_SILENT = 3

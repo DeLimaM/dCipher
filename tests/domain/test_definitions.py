@@ -3,11 +3,9 @@ from statistics import median
 
 import pytest
 
+from dcipher.domain.signals.definitions import UDS_READ_DID
 from dcipher.domain.signals.formula import Formula
-from dcipher.domain.signals.signal import UDS_READ_DID
-from dcipher.infrastructure.definitions.definition_error import DefinitionError
-from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
-from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
+from dcipher.infrastructure.definitions import DefinitionError, DefinitionsFile, DefinitionsParser
 
 SIG_A = "{name: a, obd_pid: 0x0C, bytes: 1, formula: A}"
 BASE = """

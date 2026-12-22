@@ -10,11 +10,18 @@ from pathlib import Path
 import pytest
 from tripdata import BOARD_TOKEN, TripStore, ingest_server
 
-from dcipher.application.ports.archive_format_error import ArchiveFormatError
-from dcipher.infrastructure.archive.archive_store import STATE, ArchiveStore
-from dcipher.infrastructure.archive.sector_parser import FLAG_FIRST, HEADER_SIZE, PAYLOAD_MAX, SECTOR_SIZE, SectorParser
-from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
-from dcipher.infrastructure.tripformat.trip_parser import HEADER, MAGIC, TripParser
+from dcipher.application.reception import ArchiveFormatError
+from dcipher.infrastructure.archive import (
+    FLAG_FIRST,
+    HEADER_SIZE,
+    PAYLOAD_MAX,
+    SECTOR_SIZE,
+    STATE,
+    ArchiveStore,
+    SectorParser,
+)
+from dcipher.infrastructure.definitions import DefinitionsFile
+from dcipher.infrastructure.tripformat import HEADER, MAGIC, TripParser
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
 TOKEN = BOARD_TOKEN

@@ -2,16 +2,13 @@ import sqlite3
 
 import pytest
 
-from dcipher.application.ports.unreadable_trip_error import UnreadableTripError
+from dcipher.application.answers import UnreadableTripError
 from dcipher.composition.trip_actions import TripActions
-from dcipher.domain.signals.event import Event
-from dcipher.domain.signals.sample import Sample
-from dcipher.domain.trip.trip_event import POLL_PAUSED
-from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
-from dcipher.infrastructure.sessions.raw_frame import RawFrame
-from dcipher.infrastructure.sessions.raw_log import RawLog
-from dcipher.infrastructure.sessions.session_db import SessionDb
-from dcipher.infrastructure.sessions.silence_finder import SilenceFinder
+from dcipher.domain.recording import POLL_PAUSED
+from dcipher.domain.signals.decoder import Event, Sample
+from dcipher.infrastructure.definitions import DefinitionsParser
+from dcipher.infrastructure.sessions.describing import SilenceFinder
+from dcipher.infrastructure.sessions.recording import RawFrame, RawLog, SessionDb
 from dcipher.infrastructure.sessions.trip_database import TripDatabase
 
 

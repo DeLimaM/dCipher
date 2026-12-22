@@ -15,11 +15,9 @@ import can
 from .. import __version__
 from ..cli_error import CliError
 from ..default_paths import DEFAULT_DEFS, DEFAULT_OUT
-from ..domain.signals.definitions import Definitions
-from ..domain.signals.signal import UDS_READ_DID
-from ..infrastructure.definitions.definitions_file import DefinitionsFile
-from ..infrastructure.sessions.raw_log import RawLog
-from ..infrastructure.sessions.session_db import SessionDb
+from ..domain.signals.definitions import UDS_READ_DID, Definitions
+from ..infrastructure.definitions import DefinitionsFile
+from ..infrastructure.sessions.recording import RawLog, SessionDb
 from ..stop_signal import stop_on_signals
 from .dids import DidScan, compare_report, compare_with_base, report, scan_dids
 from .poller import Poller, PollStats

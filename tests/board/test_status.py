@@ -28,17 +28,15 @@ from tripdata import (
 
 from dcipher import cli
 from dcipher.composition.dashboard_app import STATIC_DIR, DashboardApp
-from dcipher.domain.board import next_wake_up
-from dcipher.domain.board.board_status import BoardStatus
-from dcipher.domain.board.status_block import StatusBlock
-from dcipher.domain.board.upload_run import UploadRun
-from dcipher.domain.dating.clock_calibration import ClockCalibration
-from dcipher.domain.trip.trip_event import MIN_ANCHOR_MS
-from dcipher.infrastructure.board.device_status_file import DeviceStatusFile
-from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
-from dcipher.infrastructure.tripformat.trip_parser import TripParser
-from dcipher.web.dashboard.board.board_presenter import BoardPresenter
-from dcipher.web.dashboard.board.delay_text import DelayText
+from dcipher.domain.board import wakes
+from dcipher.domain.board.status import BoardStatus, StatusBlock
+from dcipher.domain.board.uploads import UploadRun
+from dcipher.domain.dating import ClockCalibration
+from dcipher.domain.recording import MIN_ANCHOR_MS
+from dcipher.infrastructure.board.journals import DeviceStatusFile
+from dcipher.infrastructure.definitions import DefinitionsFile
+from dcipher.infrastructure.tripformat import TripParser
+from dcipher.web.dashboard.board_page import BoardPresenter, DelayText
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
 RECU = datetime.fromtimestamp(NOW, UTC).isoformat()
@@ -301,10 +299,10 @@ def test_constantes_de_la_veille_suivent_le_firmware():
         expr = re.search(rf"#define {nom} (.+?)(?:/\*|$)", texte, re.M).group(1)
         return math.prod(int(n) for n in re.findall(r"\d+", expr))  # "300000u", "(6u * 3600u * 1000u)"
 
-    assert ms("TS_SCHEDULED_MS") == next_wake_up.SCHEDULED_SECONDS * 1000
-    assert ms("TS_SLEEP_DELAY_MS") == next_wake_up.SLEEP_DELAY_SECONDS * 1000
-    assert ms("TS_HOLD_MAX_MS") == next_wake_up.HOLD_MAX_SECONDS * 1000
-    assert ms("TS_SCHEDULED_MIN_MV") == next_wake_up.SCHEDULED_MIN_MV
+    assert ms("TS_SCHEDULED_MS") == wakes.SCHEDULED_SECONDS * 1000
+    assert ms("TS_SLEEP_DELAY_MS") == wakes.SLEEP_DELAY_SECONDS * 1000
+    assert ms("TS_HOLD_MAX_MS") == wakes.HOLD_MAX_SECONDS * 1000
+    assert ms("TS_SCHEDULED_MIN_MV") == wakes.SCHEDULED_MIN_MV
 
 
 def test_reveil_apres_un_reveil_programme():

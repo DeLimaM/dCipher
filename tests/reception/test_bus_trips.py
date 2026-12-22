@@ -28,21 +28,15 @@ from tripdata import (
     varint,
 )
 
-from dcipher.application.ports.written_piece import WrittenPiece
-from dcipher.domain.dating.arrival import Arrival
-from dcipher.domain.dating.clock_calibration import ClockCalibration
-from dcipher.domain.trip.trip import Trip
-from dcipher.domain.trip.trip_event import TripEvent
-from dcipher.domain.trip.trip_frame import TripFrame
-from dcipher.infrastructure.archive.sector_parser import FLAG_FIRST, PAYLOAD_MAX, SECTOR_SIZE
-from dcipher.infrastructure.background.cutting_thread import CuttingThread
-from dcipher.infrastructure.captures import capture_folder
+from dcipher.application.reception import WrittenPiece
+from dcipher.domain.dating import Arrival, ClockCalibration
+from dcipher.domain.recording import Trip, TripEvent, TripFrame
+from dcipher.infrastructure import tripformat
+from dcipher.infrastructure.archive import FLAG_FIRST, PAYLOAD_MAX, SECTOR_SIZE
+from dcipher.infrastructure.background import CuttingThread
+from dcipher.infrastructure.captures import folder
 from dcipher.infrastructure.captures.capture_store import SETTLE_SECONDS
-from dcipher.infrastructure.tripformat import trip_reader
-from dcipher.infrastructure.tripformat.trip_format_error import TripFormatError
-from dcipher.infrastructure.tripformat.trip_parser import EVENT_FLAG, HEADER, TripParser
-from dcipher.infrastructure.tripformat.trip_reader import TripReader
-from dcipher.infrastructure.tripformat.trip_writer import TripWriter
+from dcipher.infrastructure.tripformat import EVENT_FLAG, HEADER, TripFormatError, TripParser, TripReader, TripWriter
 
 
 def rows(store, session_id):
@@ -56,8 +50,8 @@ def rows(store, session_id):
 @pytest.fixture
 def petits_blocs(monkeypatch):
     """7-byte blocks: each record straddles several reads."""
-    monkeypatch.setattr(trip_reader, "READ_BLOCK", 7)
-    monkeypatch.setattr(capture_folder, "READ_BLOCK", 7)
+    monkeypatch.setattr(tripformat, "READ_BLOCK", 7)
+    monkeypatch.setattr(folder, "READ_BLOCK", 7)
 
 
 def test_lecture_par_blocs_identique_a_la_lecture_entiere(tmp_path, petits_blocs):
@@ -413,7 +407,7 @@ def test_http_heure_de_reception_prise_avant_le_corps(serveur, monkeypatch):
 
         monotonic = staticmethod(lambda: 0.0)
 
-    monkeypatch.setattr("dcipher.web.http.service_handler.time", Horloge)
+    monkeypatch.setattr("dcipher.web.http.server.time", Horloge)
     raw, _ = sectors(capture(moteur(0) + moteur(100), start=1000), 1)
     sha = hashlib.sha256(raw).hexdigest()
     count = len(raw) // SECTOR_SIZE

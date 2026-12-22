@@ -14,23 +14,32 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Self
 
-from ..signals.broadcast import Broadcast
-from ..signals.definitions import Definitions
-from ..signals.derived import Derived
-from ..signals.signal import Signal
-from .broadcast_entry import BroadcastEntry
-from .derived_entry import DerivedEntry
-from .flow import Flow
-from .live_table_error import LiveTableError
-from .output import Output
-from .per_distance_entry import PerDistanceEntry
-from .polled_entry import PolledEntry
-from .rate_entry import RateEntry
-from .rpn_formula import RpnFormula
-from .signal_dependencies import SignalDependencies
+from ..analysis.fuel import (
+    COUNTER_MAX_STEP,
+    COUNTER_MODULO,
+    L100_SIGNAL,
+    LH_PER_CPS,
+    RATE_SIGNAL,
+    CounterFlow,
+    CounterRate,
+)
+from ..analysis.measure_catalog import MEASURE_BY_ID
+from ..analysis.measures import Measure
+from ..signals.definitions import Broadcast, Definitions, Derived, Signal
+from .entries import (
+    BroadcastEntry,
+    DerivedEntry,
+    Flow,
+    Output,
+    PerDistanceEntry,
+    PolledEntry,
+    RateEntry,
+    SignalDependencies,
+    Source,
+)
+from .rpn import LiveTableError, RpnFormula
 
 TEXT_FORMAT = "dcipher-decode 1"
-# Limits of the board's table (livecore.h): a table it would refuse is never served.
 # Limits of the board's table (livecore.h): a table it would refuse is never served.
 MAX_SIGNALS = 160  # LIVE_MAX_SIGNALS
 MAX_TOKENS = 2048  # LIVE_MAX_TOKENS
@@ -139,3 +148,74 @@ class LiveTable:
             f"end {len(self.outputs)}",
         ]
         return "\n".join(lines) + "\n"
+
+
+DASHBOARD_FLOW = Flow(
+    rate=RATE_SIGNAL,
+    per=L100_SIGNAL,
+    counter="fuel_counter",
+    speed="speed_can",
+    modulo=COUNTER_MODULO,
+    max_step=COUNTER_MAX_STEP,
+    window=CounterRate.WINDOW,
+    min_span=CounterRate.MIN_SPAN,
+    emit_every=CounterRate.EMIT_EVERY,
+    gap=CounterRate.GAP,
+    restart=CounterRate.RESTART,
+    factor=LH_PER_CPS,
+    scale=100,
+    min_speed=CounterFlow.MIN_KMH,
+)
+# Dashboard key → catalogue measure, in the order of VALUE_LIST; the link_* values come from the sender, not from the
+# table.
+KEYS: dict[str, str] = {
+    "fuel_l100": "fuel_l100",
+    "boost_rel_bar": "boost",
+    "boost_sp_rel_bar": "boost_sp",
+    "power_kw": "power",
+    "torque_can": "torque",
+    "requested_torque": "requested_torque",
+    "load_can": "load",
+    "fuel_inj_lh": "fuel_lh",
+    "coolant_can": "coolant",
+    "speed_can": "speed",
+    "battery": "battery",
+    "battery_soc": "battery_soc",
+    "dpf_warning": "dpf_warning",
+    "fuel_level_l": "fuel_tank",
+    "lat_g": "lat_g",
+    "long_g": "long_g",
+}
+
+
+class DashboardTable:
+    """The board's decoding table for the dashboard (`LiveTable`), drawn from the definitions."""
+
+    def __init__(self, defs: Definitions) -> None:
+        self._defs = defs
+        # Signals that would never have a value on the board: those not polled, and what is computed from them.
+        dead = {signal.name for signal in defs.signals if not signal.poll}
+        names = {derived.name for derived in defs.derived} | dead
+        dependencies = SignalDependencies(defs, DASHBOARD_FLOW)
+        self._dead = {name for name in names if dependencies.of([name]) & dead}
+
+    def outputs(self) -> list[Output]:
+        """The board's outputs, in the order of the dashboard's keys, without those no source can give (the board
+        refuses an output without a source)."""
+        outputs = (self._output(key, MEASURE_BY_ID[ident]) for key, ident in KEYS.items())
+        return [output for output in outputs if output.sources]
+
+    def table(self) -> LiveTable:
+        """The table served to the board."""
+        return LiveTable.of(self._defs, self.outputs(), DASHBOARD_FLOW)
+
+    def _output(self, key: str, measure: Measure) -> Output:
+        """A catalogue measure as a dashboard value under `key`, without its dead sources."""
+        sources = tuple(
+            Source(source.signal, source.factor, source.offset, valid=source.valid or (), skip=source.skip)
+            for source in measure.sources
+        )
+        return Output(key, measure.digits, self._alive(sources), measure.cap)
+
+    def _alive(self, sources: tuple[Source, ...]) -> tuple[Source, ...]:
+        return tuple(source for source in sources if source.signal not in self._dead)

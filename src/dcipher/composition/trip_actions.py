@@ -2,36 +2,39 @@
 
 from pathlib import Path
 
-from ..application.trips.list_trips import ListTrips
-from ..application.trips.prepare_answers import PrepareAnswers
-from ..application.trips.show_all_trips import ShowAllTrips
-from ..application.trips.show_trip_data import ShowTripData
-from ..application.trips.show_trip_events import ShowTripEvents
-from ..application.trips.show_trip_stats import ShowTripStats
-from ..application.trips.signal_catalog import SignalCatalog
-from ..application.trips.signal_statuses import SignalStatuses
-from ..application.trips.sum_up_trip import SumUpTrip
+from ..application.answers import (
+    ListTrips,
+    PrepareAnswers,
+    ShowAllTrips,
+    ShowTripData,
+    ShowTripEvents,
+    ShowTripStats,
+    SignalCatalog,
+    SignalStatuses,
+    SumUpTrip,
+)
 from ..domain.signals.definitions import Definitions
-from ..infrastructure.sessions.sqlite_trip_repository import SqliteTripRepository
-from ..infrastructure.sessions.trip_describer import TripDescriber
-from ..infrastructure.tripcache.answer_store import AnswerStore
-from ..infrastructure.tripcache.code_fingerprint import CodeFingerprint
-from ..infrastructure.tripcache.description_store import DescriptionStore
-from ..infrastructure.tripcache.series_store import SeriesStore
-from ..infrastructure.tripcache.totals_store import TotalsStore
-from ..infrastructure.tripcache.trip_cache import TripCache
-from ..web.dashboard.trip_answers import TripAnswers
-from ..web.dashboard.trip_renderer import TripRenderer
+from ..infrastructure.sessions.describing import TripDescriber
+from ..infrastructure.sessions.trip_repository import SqliteTripRepository
+from ..infrastructure.tripcache import (
+    AnswerStore,
+    CodeFingerprint,
+    DescriptionStore,
+    SeriesStore,
+    TotalsStore,
+    TripCache,
+)
+from ..web.dashboard.answers import TripAnswers, TripRenderer
 
 PACKAGE = Path(__file__).resolve().parents[1]
-# The folders whose code shapes what is kept on disk: reading, calculations, presentation.
+# The code that shapes what is kept on disk: reading, calculations, presentation. Folders, or single modules.
 ANSWER_CODE = (
-    "domain/trip",
+    "domain/recording.py",
+    "domain/trips.py",
     "domain/analysis",
-    "application/ports",
-    "application/trips",
+    "application/answers.py",
     "infrastructure/sessions",
-    "infrastructure/tripcache",
+    "infrastructure/tripcache.py",
     "web/dashboard",
 )
 

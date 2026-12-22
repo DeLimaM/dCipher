@@ -17,44 +17,36 @@ import pytest
 from dashdata import SessionStore, described, kpis, make_server, measures, phases, stats_of, summary, table
 
 from dcipher import cli
-from dcipher.composition import viewing_commands
+from dcipher.composition import commands
 from dcipher.composition.dashboard_app import STATIC_DIR, DashboardApp
-from dcipher.domain.analysis import bands
-from dcipher.domain.analysis.bands import Bands
-from dcipher.domain.analysis.counter_flow import (
+from dcipher.domain.analysis import driving
+from dcipher.domain.analysis.driving import Bands, EngineMap, GGCloud, SpeedProfile
+from dcipher.domain.analysis.fuel import (
     L100_SIGNAL,
     LH_PER_CPS,
     MG_PER_STROKE,
     QTY_SIGNAL,
     RATE_SIGNAL,
     CounterFlow,
+    CounterRate,
 )
-from dcipher.domain.analysis.counter_rate import CounterRate
-from dcipher.domain.analysis.engine_map import EngineMap
-from dcipher.domain.analysis.gg_cloud import GGCloud
-from dcipher.domain.analysis.held_values import HOLD_CAP_SECONDS, HeldValues
 from dcipher.domain.analysis.measure_catalog import MEASURE_BY_ID
-from dcipher.domain.analysis.measure_source import MeasureSource
+from dcipher.domain.analysis.measures import MeasureSource
+from dcipher.domain.analysis.series import TripSeries
 from dcipher.domain.analysis.span import Span
-from dcipher.domain.analysis.speed_profile import SpeedProfile
-from dcipher.domain.analysis.trip_series import TripSeries
-from dcipher.domain.analysis.trip_totals import TripTotals
-from dcipher.domain.analysis.value_bins import ValueBins
-from dcipher.domain.signals.event import Event
-from dcipher.domain.signals.sample import Sample
-from dcipher.domain.trip.recorded_signal import RecordedSignal
-from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
-from dcipher.infrastructure.sessions import series_cache, summary_reader
-from dcipher.infrastructure.sessions.session_db import SessionDb
-from dcipher.infrastructure.sessions.sqlite_trip_repository import SqliteTripRepository
+from dcipher.domain.analysis.statistics import HOLD_CAP_SECONDS, HeldValues, ValueBins
+from dcipher.domain.analysis.totals import TripTotals
+from dcipher.domain.signals.decoder import Event, Sample
+from dcipher.domain.trips import RecordedSignal
+from dcipher.infrastructure.definitions import DefinitionsFile
+from dcipher.infrastructure.sessions import describing, trip_repository
+from dcipher.infrastructure.sessions.recording import SessionDb
 from dcipher.infrastructure.sessions.trip_database import TripDatabase
-from dcipher.web.dashboard.bands_presenter import BandsPresenter
-from dcipher.web.dashboard.heat_map_presenter import HeatMapPresenter
-from dcipher.web.dashboard.static_controller import FONTS, SCRIPTS, STATIC_FILES
-from dcipher.web.dashboard.trip_data_presenter import TripDataPresenter
-from dcipher.web.http.access import Access
-from dcipher.web.http.response import Response
-from dcipher.web.http.response_cache import ResponseCache
+from dcipher.infrastructure.sessions.trip_repository import SqliteTripRepository
+from dcipher.web.dashboard.presenters import BandsPresenter, HeatMapPresenter, TripDataPresenter
+from dcipher.web.dashboard.routes import FONTS, SCRIPTS, STATIC_FILES
+from dcipher.web.http.cache import ResponseCache
+from dcipher.web.http.messages import Access, Response
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
 T0 = 1_000_000.0
@@ -333,7 +325,7 @@ def test_total_du_compteur_gere_le_modulo_et_la_remise_a_zero():
 
 
 def test_bandes(monkeypatch):
-    monkeypatch.setitem(bands.HISTOGRAMS, "rpm", ("Time by engine speed", (0, 800, 1200)))
+    monkeypatch.setitem(driving.HISTOGRAMS, "rpm", ("Time by engine speed", (0, 800, 1200)))
     regime = Bands("rpm")
     resultat = BandsPresenter("rpm").present(regime.count([0.0, 500.0, 900.0, 900.0, None, 99999.0]))["bands"]
     assert [b["seconds"] for b in resultat] == [2, 2]
@@ -780,7 +772,7 @@ def test_champ_vu_changer_dans_une_session_perd_son_statut_partout(tmp_path, def
 
 
 def test_signal_sans_valeurs_valides_connues_compte_toute_valeur(tmp_path, defs, monkeypatch):
-    monkeypatch.setattr(summary_reader, "VALID_RAW", {})
+    monkeypatch.setattr(describing, "VALID_RAW", {})
     session(tmp_path / "20261107T100000Z.sqlite", defs, [(0.0, "hood", 0.0), (1.0, "hood", 3.0)])
     assert SessionStore(tmp_path, defs).find("20261107T100000Z")["seen"] == ["hood"]
 
@@ -1326,7 +1318,7 @@ def test_commande_dash(monkeypatch, tmp_path, capsys):
 
 
 def test_commande_dash_sans_interface(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr(viewing_commands, "STATIC_DIR", tmp_path)
+    monkeypatch.setattr(commands, "STATIC_DIR", tmp_path)
     assert cli.main(["dash", "--out", str(tmp_path)]) == 2
     assert "interface" in capsys.readouterr().err
 
@@ -1512,7 +1504,7 @@ def test_centiles_du_cumul():
 
 
 def test_mesures_en_memoire_bornees(store, monkeypatch):
-    monkeypatch.setattr(series_cache, "MAX_CACHED_SERIES", 1)
+    monkeypatch.setattr(trip_repository, "MAX_CACHED_SERIES", 1)
     premier, second = store.find("20261107T100000Z"), store.find("20261107T090000Z")
     appels = compter_lectures(monkeypatch)
     store.load_series(premier)
@@ -1707,7 +1699,7 @@ def test_actions_du_conducteur_sur_la_page_d_un_trajet_seulement():
     assert "barcodeCard(" in trajet and "ggCard(data.gg), actionsCard(k)" in trajet
     assert not any(carte in tous for carte in ("actionsCard", "barcodeCard", "ggCard"))
     assert all(carte in tous for carte in ("recordsRow(", "weekCard(", "tripsCard("))
-    # Speed: the continuous histogram in both, the bands of the other measures stay.
+    # Speed: the continuous histogram in both, the driving of the other measures stay.
     assert 'key === "speed" ? speedCard(' in stats
 
 

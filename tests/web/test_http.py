@@ -12,11 +12,8 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from dcipher.web.http.access import Access
-from dcipher.web.http.http_error import HttpError
-from dcipher.web.http.response import Response
-from dcipher.web.http.route import Route
-from dcipher.web.http.service_handler import ServiceHandler
+from dcipher.web.http.messages import Access, HttpError, Response, Route
+from dcipher.web.http.server import ServiceHandler
 
 TOKEN = "k" * 40
 

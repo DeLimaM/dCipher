@@ -4,18 +4,15 @@ import gzip
 import json
 from types import SimpleNamespace
 
-from dcipher.application.trips.trips_overview import TripsOverview
+from dcipher.application.answers import TripsOverview
 from dcipher.composition.dashboard_app import STATIC_DIR, DashboardApp
 from dcipher.composition.trip_actions import TripActions
 from dcipher.domain.analysis import measure_catalog
-from dcipher.domain.analysis.all_trips import AllTrips
 from dcipher.domain.analysis.span import Span
-from dcipher.domain.analysis.value_stats import ValueStats
-from dcipher.domain.trip.silence import Silence
-from dcipher.domain.trip.trip_description import TripDescription
-from dcipher.domain.trip.trip_list import TripList
-from dcipher.web.dashboard.all_trips_presenter import AllTripsPresenter
-from dcipher.web.dashboard.trip_stats_presenter import TripStatsPresenter
+from dcipher.domain.analysis.statistics import ValueStats
+from dcipher.domain.analysis.totals import AllTrips
+from dcipher.domain.trips import Silence, TripDescription, TripList
+from dcipher.web.dashboard.presenters import AllTripsPresenter, TripStatsPresenter
 
 # The catalogue as the browser receives it.
 measures = SimpleNamespace(

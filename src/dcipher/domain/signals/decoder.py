@@ -6,14 +6,30 @@ to redecode a raw capture.
 """
 
 import math
+from dataclasses import dataclass
 
-from .definitions import Definitions
-from .event import Event
-from .formula import Formula
-from .formula_error import FormulaError
+from .definitions import OBD_CURRENT_DATA, UDS_READ_DID, Definitions
+from .formula import Formula, FormulaError
 from .identification import OBD_TEXT_INFOTYPES, UDS_ID_RANGE, Identification
-from .sample import Sample
-from .signal import OBD_CURRENT_DATA, UDS_READ_DID
+
+
+@dataclass(frozen=True)
+class Sample:
+    """One decoded value of a signal at time `ts`."""
+
+    ts: float
+    signal: str
+    value: float
+
+
+@dataclass(frozen=True)
+class Event:
+    """Something other than a value: fault codes, identification, negative or unknown answers, formula errors."""
+
+    ts: float
+    kind: str
+    detail: str
+
 
 NRC_RESPONSE_PENDING = 0x78
 SUPPORTED_PID_MASKS = frozenset(range(0x00, 0x100, 0x20))

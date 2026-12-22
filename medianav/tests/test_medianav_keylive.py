@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from dcipher.domain.boardtables.dashboard_table import DASHBOARD_FLOW, DashboardTable
 from dcipher.domain.boardtables.live_reference import LiveReference
-from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
+from dcipher.domain.boardtables.live_table import DASHBOARD_FLOW, DashboardTable
+from dcipher.infrastructure.definitions import DefinitionsFile
 
 ROOT = Path(__file__).resolve().parents[2]
 KEY = ROOT / "medianav" / "key"

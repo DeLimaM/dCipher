@@ -4,10 +4,13 @@ import os
 
 import pytest
 
-from dcipher.infrastructure.board.board_config_error import BoardConfigError
-from dcipher.infrastructure.board.board_config_file import BoardConfigFile
-from dcipher.infrastructure.board.board_config_writer import MAX_TEXT, BoardConfigWriter
-from dcipher.infrastructure.board.board_env_parser import BoardEnvParser
+from dcipher.infrastructure.board.settings import (
+    MAX_TEXT,
+    BoardConfigError,
+    BoardConfigFile,
+    BoardConfigWriter,
+    BoardEnvParser,
+)
 
 SECRET = b"t" * 40
 LINK = "00112233445566778899AABBCCDDEEFF000102030405060708090a0b0c0d0e0f"
@@ -142,7 +145,7 @@ def test_message_d_erreur_sans_valeur():
 
 
 def test_texte_trop_long(monkeypatch):
-    monkeypatch.setattr("dcipher.infrastructure.board.board_config_writer.MAX_TEXT", 100)
+    monkeypatch.setattr("dcipher.infrastructure.board.settings.MAX_TEXT", 100)
     with pytest.raises(BoardConfigError, match="over 100 bytes"):
         BoardConfigWriter(SECRET).write(BoardEnvParser.parse(COMPLET))
 

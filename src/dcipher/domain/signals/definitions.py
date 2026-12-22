@@ -2,10 +2,76 @@
 
 from dataclasses import dataclass, field
 
-from .broadcast import Broadcast
-from .derived import Derived
-from .engine_gate import EngineGate
-from .signal import Signal
+from .formula import Formula
+
+OBD_CURRENT_DATA = 0x01
+UDS_READ_DID = 0x22
+
+
+@dataclass(frozen=True)
+class Signal:
+    """Polled signal: request, answer bytes and formula."""
+
+    name: str
+    label: str
+    unit: str
+    service: int  # 0x01 (OBD PID) or 0x22 (UDS identifier)
+    ident: int
+    nbytes: int
+    formula: Formula
+    period: float
+    status: str = ""  # empty: trusted; unseen, unverified, reduced_scale, refuted: see definitions.yaml
+    poll: bool = True  # False: decoded (older trips carry its answers), not requested
+
+    @property
+    def request(self) -> bytes:
+        """Request bytes that read this signal."""
+        if self.service == OBD_CURRENT_DATA:
+            return bytes([OBD_CURRENT_DATA, self.ident])
+        return bytes([UDS_READ_DID, self.ident >> 8, self.ident & 0xFF])
+
+
+@dataclass(frozen=True)
+class Derived:
+    """Signal computed from other signals."""
+
+    name: str
+    label: str
+    unit: str
+    formula: Formula
+    status: str = ""
+    trigger: frozenset[str] = frozenset()  # signals whose arrival recomputes it; empty: any of its inputs
+
+    @property
+    def triggers(self) -> frozenset[str]:
+        """The signals whose new value recomputes this one."""
+        return self.trigger or self.formula.names
+
+
+@dataclass(frozen=True)
+class Broadcast:
+    """Value read from a frame broadcast on the bus, without a request."""
+
+    name: str
+    label: str
+    unit: str
+    can_id: int
+    nbytes: int
+    formula: Formula
+    status: str = ""
+    min_period: float = 0.0  # seconds between two samples: these frames can arrive at 100 Hz
+
+
+@dataclass(frozen=True)
+class EngineGate:
+    """Engine running according to a broadcast frame: big-endian integer of `nbytes` bytes from `first_byte`,
+    at least `min_raw`. The board only polls the ECU with the engine running."""
+
+    can_id: int
+    first_byte: int
+    nbytes: int
+    min_raw: int
+
 
 RESPONSE_IDS = range(0x7E8, 0x7F0)  # CAN identifiers of the diagnostic answers
 UNSEEN = "unseen"  # status of a field the car has not yet been seen filling

@@ -26,9 +26,9 @@ from simrun import (
     stored_captures,
 )
 
-from dcipher.domain.boardtables.dashboard_table import DASHBOARD_FLOW, DashboardTable
 from dcipher.domain.boardtables.live_reference import LiveReference
-from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
+from dcipher.domain.boardtables.live_table import DASHBOARD_FLOW, DashboardTable
+from dcipher.infrastructure.definitions import DefinitionsFile
 
 READ = struct.Struct("<Q")
 RECORD_SIZE = 1024

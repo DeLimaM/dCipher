@@ -5,8 +5,21 @@ explicitly allowed here is refused. The bridge firmware applies the same
 rule (slcan_tx_allowed, from the header generated out of this module) as defence in depth.
 """
 
-from .forbidden_request import ForbiddenRequest
-from .length_rule import LengthRule
+from typing import NamedTuple
+
+
+class ForbiddenRequest(Exception):
+    """Request refused by the whitelist."""
+
+
+class LengthRule(NamedTuple):
+    """Allowed request lengths for one service, service byte included."""
+
+    min_len: int
+    max_len: int
+    odd_only: bool  # 0x22: service byte + whole 2-byte identifiers
+    message: str
+
 
 # CAN identifiers allowed for transmission: functional and physical OBD
 # requests (ISO 15765-4). Answers (0x7E8–0x7EF) are never transmitted.

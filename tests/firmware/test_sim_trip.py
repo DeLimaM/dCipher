@@ -22,7 +22,7 @@ from simrun import (
     run_trip,
 )
 
-from dcipher.infrastructure.tripformat.trip_parser import TripParser
+from dcipher.infrastructure.tripformat import TripParser
 
 
 def test_fabricated_trip_reaches_the_nas_frame_for_frame(sim_trip, tmp_path):

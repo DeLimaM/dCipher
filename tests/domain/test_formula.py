@@ -1,7 +1,6 @@
 import pytest
 
-from dcipher.domain.signals.formula import Formula
-from dcipher.domain.signals.formula_error import FormulaError
+from dcipher.domain.signals.formula import Formula, FormulaError
 
 
 def test_standard_formulas():

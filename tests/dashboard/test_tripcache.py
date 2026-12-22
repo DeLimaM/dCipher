@@ -14,15 +14,13 @@ from pathlib import Path
 import pytest
 from dashdata import SessionStore
 
-from dcipher.application.trips import prepare_answers
-from dcipher.application.trips.signal_statuses import SignalStatuses
-from dcipher.domain.signals.sample import Sample
-from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
-from dcipher.infrastructure.sessions.session_db import SessionDb
+from dcipher.application import answers
+from dcipher.application.answers import SignalStatuses
+from dcipher.domain.signals.decoder import Sample
+from dcipher.infrastructure.definitions import DefinitionsFile
+from dcipher.infrastructure.sessions.recording import SessionDb
 from dcipher.infrastructure.sessions.trip_database import TripDatabase
-from dcipher.infrastructure.tripcache.code_fingerprint import CodeFingerprint
-from dcipher.infrastructure.tripcache.series_store import SeriesStore
-from dcipher.infrastructure.tripcache.trip_cache import CACHE_DIR, TripCache
+from dcipher.infrastructure.tripcache import CACHE_DIR, CodeFingerprint, SeriesStore, TripCache
 
 DEFS = Path(__file__).resolve().parents[2] / "definitions.yaml"
 T0 = 1_794_000_000.0
@@ -229,7 +227,7 @@ def test_statuts_lus_une_fois_par_passe(racine, defs, monkeypatch):
 
 
 def test_mesures_d_un_long_trajet_gardees_a_part(racine, defs, monkeypatch):
-    monkeypatch.setattr(prepare_answers, "SERIES_MIN_SAMPLES", 1)
+    monkeypatch.setattr(answers, "SERIES_MIN_SAMPLES", 1)
     store = SessionStore(racine, defs)
     store.prepare()
     relu = SessionStore(racine, defs)

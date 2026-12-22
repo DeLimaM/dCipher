@@ -9,16 +9,13 @@ import time
 import zlib
 from pathlib import Path
 
-from dcipher.composition.reception_app import PRINT, ReceptionApp
-from dcipher.composition.reception_storage import ReceptionStorage
-from dcipher.domain.dating.arrival import Arrival
-from dcipher.domain.dating.clock_calibration import ClockCalibration
-from dcipher.domain.dating.trip_dater import TripDater
-from dcipher.infrastructure.archive.sector_parser import FLAG_FIRST, PAYLOAD_MAX, SECTOR_SIZE
-from dcipher.infrastructure.board.board_config_file import BoardConfigFile
+from dcipher.composition.reception_app import PRINT, ReceptionApp, ReceptionStorage
+from dcipher.domain.dating import Arrival, ClockCalibration, TripDater
+from dcipher.infrastructure.archive import FLAG_FIRST, PAYLOAD_MAX, SECTOR_SIZE
+from dcipher.infrastructure.board.settings import BoardConfigFile
 from dcipher.infrastructure.captures.capture_store import SETTLE_SECONDS
-from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
-from dcipher.infrastructure.tripformat.trip_parser import HEADER, MAGIC
+from dcipher.infrastructure.definitions import DefinitionsFile
+from dcipher.infrastructure.tripformat import HEADER, MAGIC
 
 REELLES = Path(__file__).resolve().parents[1] / "definitions.yaml"
 BOARD_TOKEN = "b" * 40

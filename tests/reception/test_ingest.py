@@ -29,14 +29,11 @@ from tripdata import (
 
 from dcipher import cli
 from dcipher.composition.reception_app import ReceptionApp
-from dcipher.domain.trip.trip_frame import TripFrame
-from dcipher.infrastructure.background.preparing_thread import PreparingThread
-from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
-from dcipher.infrastructure.sessions.trip_decoder import TripDecoder
-from dcipher.infrastructure.tripformat.trip_format_error import TripFormatError
-from dcipher.infrastructure.tripformat.trip_parser import HEADER, MAGIC, TripParser
-from dcipher.infrastructure.tripformat.trip_stream import TripStream
-from dcipher.infrastructure.tripformat.trip_writer import TripWriter
+from dcipher.domain.recording import TripFrame
+from dcipher.infrastructure.background import PreparingThread
+from dcipher.infrastructure.definitions import DefinitionsFile
+from dcipher.infrastructure.sessions.decoding import TripDecoder
+from dcipher.infrastructure.tripformat import HEADER, MAGIC, TripFormatError, TripParser, TripStream, TripWriter
 
 # ------------------------------------------------------------ board records ----
 

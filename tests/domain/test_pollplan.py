@@ -6,15 +6,18 @@ from pathlib import Path
 
 import pytest
 
-from dcipher.domain.boardtables import poll_plan, poll_request
-from dcipher.domain.boardtables.poll_plan import MIN_INTERVAL_MS, PLAN_MAX_TEXT, POLL_MAX, PollPlan
-from dcipher.domain.boardtables.poll_plan_error import PollPlanError
-from dcipher.domain.boardtables.poll_request import PERIOD_MAX_MS
-from dcipher.domain.signals.engine_gate import EngineGate
-from dcipher.domain.signals.forbidden_request import ForbiddenRequest
-from dcipher.infrastructure.definitions.definition_error import DefinitionError
-from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
-from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
+from dcipher.domain.boardtables import poll_plan
+from dcipher.domain.boardtables.poll_plan import (
+    MIN_INTERVAL_MS,
+    PERIOD_MAX_MS,
+    PLAN_MAX_TEXT,
+    POLL_MAX,
+    PollPlan,
+    PollPlanError,
+)
+from dcipher.domain.signals.definitions import EngineGate
+from dcipher.domain.signals.whitelist import ForbiddenRequest
+from dcipher.infrastructure.definitions import DefinitionError, DefinitionsFile, DefinitionsParser
 
 ROOT = Path(__file__).resolve().parents[2]
 TRIPCORE_H = ROOT / "firmware" / "components" / "tripcore" / "include" / "tripcore.h"
@@ -145,7 +148,7 @@ def test_requete_refusee_par_la_liste_blanche(monkeypatch):
     def refus(payload):
         raise ForbiddenRequest(f"service 0x{payload[0]:02X} refused")
 
-    monkeypatch.setattr(poll_request, "check_request", refus)
+    monkeypatch.setattr(poll_plan, "check_request", refus)
     with pytest.raises(PollPlanError, match="rpm: service 0x01 refused"):
         PollPlan.of(DefinitionsParser().parse(BASE + SIGNALS))
 
