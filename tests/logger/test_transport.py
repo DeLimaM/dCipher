@@ -6,7 +6,7 @@ import threading
 
 import pytest
 
-from dcipher.domain.signals.forbidden_request import ForbiddenRequest
+from dcipher.domain.signals.whitelist import ForbiddenRequest
 from dcipher.logger import transport
 from dcipher.logger.transport import IsoTpClient, iface_kind
 

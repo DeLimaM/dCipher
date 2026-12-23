@@ -4,33 +4,30 @@
 %%{init: {"sequence": {"actorMargin": 15, "width": 100}}}%%
 sequenceDiagram
     actor Browser
-    participant C as :AllTripsController
+    participant C as :TripRoutes
     participant A as :TripAnswers
     participant R as :TripRenderer
-    participant S as :ShowAllTrips
-    participant U as :SumUpTrip
+    participant S as :TripPages
     participant T as :TotalsStore
 
     Browser->>C: GET /api/overall
     Note over C,A: an answer kept for these trips is sent at once
     C->>A: of_all(trips)
-    A->>R: respond_all(trips)
-    R->>S: execute(trips)
+    A->>R: of_all(trips)
+    R->>S: all_trips(trips)
     loop each finished trip
-        S->>U: execute(trip)
-        U->>T: find(trip)
-        T-->>U: TripTotals, or None
+        S->>T: find(trip)
+        T-->>S: TripTotals, or None
         opt first time this version is seen
-            U->>T: save(trip, totals)
+            S->>T: save(trip, totals)
         end
-        U-->>S: TripTotals
     end
     S-->>R: TripsOverview
     C-->>Browser: JSON
 ```
 
-Classes: [`domain/analysis`](nas/classes/domain-analysis.md#all-trips),
-[`application/trips`](nas/classes/application-trips.md), [`infrastructure/tripcache`](nas/classes/infrastructure-tripcache.md).
+Code: [`domain/analysis`](nas/classes/domain-analysis.md#all-trips),
+[`application/answers`](nas/classes/application-answers.md), [`infrastructure/tripcache`](nas/classes/infrastructure-tripcache.md).
 Page: `stats.js` (`renderAll`).
 
 ## What is counted
@@ -41,7 +38,7 @@ Page: `stats.js` (`renderAll`).
 | Totals | Distance, odometer (unrecorded trips included), driving, engine running, idle, fuel cut-off |
 | Average consumption | Litres ÷ km of the trips whose fuel is known: counter `66A` (80 mm³ per count), otherwise injected quantity; the number of the latter is shown |
 | Eco mode | Weighted by the time the mode is known |
-| Speed | Cells of 1 km/h grouped by 5 (`SpeedProfile`) |
+| Speed | Cells of 1 km/h grouped by 5 (`speed_profile`) |
 | Bands, engine map | Added up; "5 of 9 trips" when some lack the signal |
 | Records | Longest trip and drive, top speed, consumption over 3 km or more (`RECORD_MIN_KM`), coldest start |
 | Week | Weekday × starting hour, disc area = km |

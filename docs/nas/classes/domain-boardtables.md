@@ -56,13 +56,14 @@ classDiagram
 ## How to decode the MediaNav dashboard
 
 ```mermaid
-%% uml classes TB: DashboardTable LiveTable Output Source LiveTableError SignalDependencies | Definitions BoardTable
+%% uml classes TB: domain/boardtables/live_table.py LiveTable Output Source LiveTableError SignalDependencies | Definitions BoardTable
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction TB
-    class DashboardTable {
-        +outputs() list[Output]
-        +table() LiveTable
+    class domain_boardtables_live_table["boardtables::live_table"] {
+        <<module>>
+        +dashboard_table(defs) LiveTable
+        +dashboard_outputs(defs) list[Output]
     }
     class LiveTable {
         +version: str
@@ -99,11 +100,11 @@ classDiagram
     class BoardTable["web::reception::BoardTable"] {
         <<interface>>
     }
-    DashboardTable ..> LiveTable : «use»
-    DashboardTable ..> Output : «create»
-    DashboardTable ..> Source : «create»
-    DashboardTable ..> SignalDependencies : «create»
-    DashboardTable --> "1" Definitions : -defs
+    domain_boardtables_live_table ..> LiveTable : «use»
+    domain_boardtables_live_table ..> Output : «create»
+    domain_boardtables_live_table ..> Source : «create»
+    domain_boardtables_live_table ..> LiveTableError : «create»
+    domain_boardtables_live_table ..> SignalDependencies : «create»
     LiveTable --> "*" Output : +outputs
     LiveTable ..> LiveTableError : «create»
     LiveTable ..> SignalDependencies : «create»
@@ -111,12 +112,13 @@ classDiagram
     Output --> "*" Source : +sources
     Output ..> LiveTableError : «create»
     SignalDependencies ..> LiveTableError : «create»
+    domain_boardtables_live_table ..> Definitions : «use»
 ```
 
 ## Entries of the decoding table: values
 
 ```mermaid
-%% uml classes TB: PolledEntry BroadcastEntry DerivedEntry RpnFormula TableNumber | LiveTable
+%% uml classes TB: PolledEntry BroadcastEntry DerivedEntry RpnFormula domain/boardtables/rpn.py | LiveTable
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction TB
@@ -142,24 +144,21 @@ classDiagram
         +tokens: list[str]
         +constants: int
     }
-    class TableNumber {
-        +text(value: object) str$
+    class domain_boardtables_rpn["boardtables::rpn"] {
+        <<module>>
+        +number_text(value: object) str
     }
     class LiveTable
     PolledEntry --> "1" RpnFormula : +formula
     BroadcastEntry --> "1" RpnFormula : +formula
     DerivedEntry --> "1" RpnFormula : +formula
-    RpnFormula ..> TableNumber : «use»
-    LiveTable ..> PolledEntry : «create»
-    LiveTable ..> BroadcastEntry : «create»
-    LiveTable ..> DerivedEntry : «create»
-    LiveTable ..> RpnFormula : «create»
+    RpnFormula ..> domain_boardtables_rpn : «use»
 ```
 
 ## Entries of the decoding table: flow
 
 ```mermaid
-%% uml classes TB: RateEntry PerDistanceEntry Flow | LiveTable TableNumber
+%% uml classes TB: RateEntry PerDistanceEntry Flow | LiveTable domain/boardtables/rpn.py
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction TB
@@ -194,13 +193,14 @@ classDiagram
         +check(defs: Definitions)
     }
     class LiveTable
-    class TableNumber
+    class domain_boardtables_rpn["boardtables::rpn"] {
+        <<module>>
+    }
     RateEntry --> "1" Flow : +flow
-    RateEntry ..> TableNumber : «use»
+    RateEntry ..> domain_boardtables_rpn : «use»
     PerDistanceEntry --> "1" Flow : +flow
-    PerDistanceEntry ..> TableNumber : «use»
-    LiveTable ..> RateEntry : «create»
-    LiveTable ..> PerDistanceEntry : «create»
+    PerDistanceEntry ..> domain_boardtables_rpn : «use»
+    LiveTable ..> Flow : «use»
 ```
 
 ## The same decoding done by the NAS, to check the board

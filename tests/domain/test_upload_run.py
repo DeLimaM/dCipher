@@ -2,9 +2,8 @@
 
 from datetime import UTC, datetime
 
-from dcipher.domain.board.board_status import BoardStatus
-from dcipher.domain.board.status_block import StatusBlock
-from dcipher.domain.board.upload_run import UploadRun
+from dcipher.domain.board.status import BoardStatus, StatusBlock
+from dcipher.domain.board.uploads import UploadRun
 
 T0 = 1_790_000_000
 

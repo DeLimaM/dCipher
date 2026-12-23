@@ -14,23 +14,32 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Self
 
-from ..signals.broadcast import Broadcast
-from ..signals.definitions import Definitions
-from ..signals.derived import Derived
-from ..signals.signal import Signal
-from .broadcast_entry import BroadcastEntry
-from .derived_entry import DerivedEntry
-from .flow import Flow
-from .live_table_error import LiveTableError
-from .output import Output
-from .per_distance_entry import PerDistanceEntry
-from .polled_entry import PolledEntry
-from .rate_entry import RateEntry
-from .rpn_formula import RpnFormula
-from .signal_dependencies import SignalDependencies
+from ..analysis.fuel import (
+    COUNTER_MAX_STEP,
+    COUNTER_MODULO,
+    L100_SIGNAL,
+    LH_PER_CPS,
+    RATE_SIGNAL,
+    CounterFlow,
+    CounterRate,
+)
+from ..analysis.measure_catalog import MEASURE_BY_ID
+from ..analysis.measures import Measure
+from ..signals.definitions import Broadcast, Definitions, Derived, Signal
+from .entries import (
+    BroadcastEntry,
+    DerivedEntry,
+    Flow,
+    Output,
+    PerDistanceEntry,
+    PolledEntry,
+    RateEntry,
+    SignalDependencies,
+    Source,
+)
+from .rpn import LiveTableError, RpnFormula
 
 TEXT_FORMAT = "dcipher-decode 1"
-# Limits of the board's table (livecore.h): a table it would refuse is never served.
 # Limits of the board's table (livecore.h): a table it would refuse is never served.
 MAX_SIGNALS = 160  # LIVE_MAX_SIGNALS
 MAX_TOKENS = 2048  # LIVE_MAX_TOKENS
@@ -70,41 +79,16 @@ class LiveTable:
             if len(name.encode()) >= NAME_SIZE or not name.isidentifier():
                 raise LiveTableError(f"signal name {name!r}")
         positions = {name: position for position, name in enumerate(names)}
-        formulas = [cls._entry(signal, positions) for signal in signals]
+        formulas = [_entry(signal, positions) for signal in signals]
         entries: list[Entry] = [*formulas]
         if read_flow is not None:
-            entries += cls._flow_entries(read_flow, defs, positions)
+            entries += _flow_entries(read_flow, defs, positions)
         for output in outputs:
             output.check()
-        cls._check_size(formulas)
+        _check_size(formulas)
         table = cls(defs.version, tuple(entries), tuple(outputs))
         table.to_text()  # every number is one the text can carry exactly, or LiveTableError
         return table
-
-    @staticmethod
-    def _entry(signal: Signal | Broadcast | Derived, positions: Mapping[str, int]) -> FormulaEntry:
-        if isinstance(signal, Derived):
-            triggers = tuple(sorted(positions[trigger] for trigger in signal.triggers))
-            if len(triggers) > MAX_TRIGGERS:
-                raise LiveTableError(f"{signal.name}: {len(triggers)} triggers (> {MAX_TRIGGERS})")
-            return DerivedEntry(signal.name, triggers, RpnFormula(signal.formula.text, positions))
-        formula = RpnFormula(signal.formula.text)  # bytes within `nbytes`: checked when the definitions are read
-        if isinstance(signal, Signal):
-            return PolledEntry(signal, formula)
-        return BroadcastEntry(signal, formula)
-
-    @staticmethod
-    def _flow_entries(flow: Flow, defs: Definitions, positions: Mapping[str, int]) -> list[Entry]:
-        flow.check(defs)
-        rate = RateEntry(flow, counter=positions[flow.counter])
-        return [rate, PerDistanceEntry(flow, rate=positions[flow.rate], speed=positions[flow.speed])]
-
-    @staticmethod
-    def _check_size(entries: Sequence[FormulaEntry]) -> None:
-        tokens = sum(len(entry.formula.tokens) for entry in entries)
-        constants = sum(entry.formula.constants for entry in entries)
-        if tokens > MAX_TOKENS or constants > MAX_CONSTS:
-            raise LiveTableError(f"{tokens} tokens, {constants} constants (limits {MAX_TOKENS}, {MAX_CONSTS})")
 
     @cached_property
     def _positions(self) -> dict[str, int]:
@@ -139,3 +123,97 @@ class LiveTable:
             f"end {len(self.outputs)}",
         ]
         return "\n".join(lines) + "\n"
+
+
+def _entry(signal: Signal | Broadcast | Derived, positions: Mapping[str, int]) -> FormulaEntry:
+    if isinstance(signal, Derived):
+        triggers = tuple(sorted(positions[trigger] for trigger in signal.triggers))
+        if len(triggers) > MAX_TRIGGERS:
+            raise LiveTableError(f"{signal.name}: {len(triggers)} triggers (> {MAX_TRIGGERS})")
+        return DerivedEntry(signal.name, triggers, RpnFormula(signal.formula.text, positions))
+    formula = RpnFormula(signal.formula.text)  # bytes within `nbytes`: checked when the definitions are read
+    if isinstance(signal, Signal):
+        return PolledEntry(signal, formula)
+    return BroadcastEntry(signal, formula)
+
+
+def _flow_entries(flow: Flow, defs: Definitions, positions: Mapping[str, int]) -> list[Entry]:
+    flow.check(defs)
+    rate = RateEntry(flow, counter=positions[flow.counter])
+    return [rate, PerDistanceEntry(flow, rate=positions[flow.rate], speed=positions[flow.speed])]
+
+
+def _check_size(entries: Sequence[FormulaEntry]) -> None:
+    tokens = sum(len(entry.formula.tokens) for entry in entries)
+    constants = sum(entry.formula.constants for entry in entries)
+    if tokens > MAX_TOKENS or constants > MAX_CONSTS:
+        raise LiveTableError(f"{tokens} tokens, {constants} constants (limits {MAX_TOKENS}, {MAX_CONSTS})")
+
+
+DASHBOARD_FLOW = Flow(
+    rate=RATE_SIGNAL,
+    per=L100_SIGNAL,
+    counter="fuel_counter",
+    speed="speed_can",
+    modulo=COUNTER_MODULO,
+    max_step=COUNTER_MAX_STEP,
+    window=CounterRate.WINDOW,
+    min_span=CounterRate.MIN_SPAN,
+    emit_every=CounterRate.EMIT_EVERY,
+    gap=CounterRate.GAP,
+    restart=CounterRate.RESTART,
+    factor=LH_PER_CPS,
+    scale=100,
+    min_speed=CounterFlow.MIN_KMH,
+)
+# Dashboard key → catalogue measure, in the order of VALUE_LIST; the link_* values come from the sender, not from the
+# table.
+KEYS: dict[str, str] = {
+    "fuel_l100": "fuel_l100",
+    "boost_rel_bar": "boost",
+    "boost_sp_rel_bar": "boost_sp",
+    "power_kw": "power",
+    "torque_can": "torque",
+    "requested_torque": "requested_torque",
+    "load_can": "load",
+    "fuel_inj_lh": "fuel_lh",
+    "coolant_can": "coolant",
+    "speed_can": "speed",
+    "battery": "battery",
+    "battery_soc": "battery_soc",
+    "dpf_warning": "dpf_warning",
+    "fuel_level_l": "fuel_tank",
+    "lat_g": "lat_g",
+    "long_g": "long_g",
+}
+
+
+def dashboard_table(defs: Definitions) -> LiveTable:
+    """The board's decoding table for the dashboard, drawn from the definitions."""
+    return LiveTable.of(defs, dashboard_outputs(defs), DASHBOARD_FLOW)
+
+
+def dashboard_outputs(defs: Definitions) -> list[Output]:
+    """The board's outputs, in the order of the dashboard's keys, without those no source can give (the board refuses an
+    output without a source)."""
+    dead = _dead_signals(defs)
+    outputs = (_output(key, MEASURE_BY_ID[ident], dead) for key, ident in KEYS.items())
+    return [output for output in outputs if output.sources]
+
+
+def _dead_signals(defs: Definitions) -> set[str]:
+    """Signals that would never have a value on the board: those not polled, and what is computed from them."""
+    silent = {signal.name for signal in defs.signals if not signal.poll}
+    names = {derived.name for derived in defs.derived} | silent
+    dependencies = SignalDependencies(defs, DASHBOARD_FLOW)
+    return {name for name in names if dependencies.of([name]) & silent}
+
+
+def _output(key: str, measure: Measure, dead: set[str]) -> Output:
+    """A catalogue measure as a dashboard value under `key`, without its dead sources."""
+    sources = tuple(
+        Source(source.signal, source.factor, source.offset, valid=source.valid or (), skip=source.skip)
+        for source in measure.sources
+        if source.signal not in dead
+    )
+    return Output(key, measure.digits, sources, measure.cap)

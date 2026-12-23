@@ -27,18 +27,17 @@ from tripdata import (
 )
 
 from dcipher import cli
-from dcipher.composition.dashboard_app import STATIC_DIR, DashboardApp
-from dcipher.domain.board import next_wake_up
-from dcipher.domain.board.board_status import BoardStatus
-from dcipher.domain.board.status_block import StatusBlock
-from dcipher.domain.board.upload_run import UploadRun
-from dcipher.domain.dating.clock_calibration import ClockCalibration
-from dcipher.domain.trip.trip_event import MIN_ANCHOR_MS
-from dcipher.infrastructure.board.device_status_file import DeviceStatusFile
-from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
-from dcipher.infrastructure.tripformat.trip_parser import TripParser
-from dcipher.web.dashboard.board.board_presenter import BoardPresenter
-from dcipher.web.dashboard.board.delay_text import DelayText
+from dcipher.composition import commands
+from dcipher.composition.dashboard_app import STATIC_DIR
+from dcipher.domain.board import wakes
+from dcipher.domain.board.status import BoardStatus, StatusBlock
+from dcipher.domain.board.uploads import UploadRun
+from dcipher.domain.dating import ClockCalibration
+from dcipher.domain.recording import MIN_ANCHOR_MS
+from dcipher.infrastructure.board.journals import DeviceStatusFile
+from dcipher.infrastructure.definitions import read_definitions
+from dcipher.infrastructure.tripformat import parse_trip
+from dcipher.web.dashboard.board_page import ago, ahead, present_board
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
 RECU = datetime.fromtimestamp(NOW, UTC).isoformat()
@@ -52,7 +51,7 @@ def etat(**champs):
 def presente(statut, maintenant, envoi=None):
     """The page of a status as the board sent it, None for a board that never sent any."""
     recu = None if statut is None else BoardStatus(StatusBlock(statut))
-    return BoardPresenter().present(recu, envoi, maintenant)
+    return present_board(recu, envoi, maintenant)
 
 
 def archive(**champs):
@@ -301,10 +300,10 @@ def test_constantes_de_la_veille_suivent_le_firmware():
         expr = re.search(rf"#define {nom} (.+?)(?:/\*|$)", texte, re.M).group(1)
         return math.prod(int(n) for n in re.findall(r"\d+", expr))  # "300000u", "(6u * 3600u * 1000u)"
 
-    assert ms("TS_SCHEDULED_MS") == next_wake_up.SCHEDULED_SECONDS * 1000
-    assert ms("TS_SLEEP_DELAY_MS") == next_wake_up.SLEEP_DELAY_SECONDS * 1000
-    assert ms("TS_HOLD_MAX_MS") == next_wake_up.HOLD_MAX_SECONDS * 1000
-    assert ms("TS_SCHEDULED_MIN_MV") == next_wake_up.SCHEDULED_MIN_MV
+    assert ms("TS_SCHEDULED_MS") == wakes.SCHEDULED_SECONDS * 1000
+    assert ms("TS_SLEEP_DELAY_MS") == wakes.SLEEP_DELAY_SECONDS * 1000
+    assert ms("TS_HOLD_MAX_MS") == wakes.HOLD_MAX_SECONDS * 1000
+    assert ms("TS_SCHEDULED_MIN_MV") == wakes.SCHEDULED_MIN_MV
 
 
 def test_reveil_apres_un_reveil_programme():
@@ -384,7 +383,7 @@ def test_pas_de_reveil_sans_phase_ni_date():
 
 
 def test_delai_en_mots():
-    assert [DelayText.ahead(s) for s in (-5, 59, 60, 3599, 3600, 7500)] == [
+    assert [ahead(s) for s in (-5, 59, 60, 3599, 3600, 7500)] == [
         "due now",
         "due now",
         "in 1 min",
@@ -448,7 +447,7 @@ def test_champs_absents_ou_faux():
     ],
 )
 def test_anciennete(secondes, texte):
-    assert DelayText.ago(secondes) == texte
+    assert ago(secondes) == texte
 
 
 def test_date_dans_le_futur():
@@ -483,9 +482,7 @@ def lancer(tmp_path):
     serveurs = []
 
     def demarrer(statut):
-        server = make_server(
-            SessionStore(tmp_path, DefinitionsFile(REELLES).read()), "127.0.0.1", 0, board_status=statut
-        )
+        server = make_server(SessionStore(tmp_path, read_definitions(REELLES)), "127.0.0.1", 0, board_status=statut)
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         serveurs.append(server)
         return server
@@ -531,11 +528,11 @@ def test_option_de_la_commande(monkeypatch, tmp_path):
         def server_close(self):
             pass
 
-    def fabrique(app, *_):
-        vu.update(board_status=app._board_status)
+    def fabrique(address, access, sessions, defs, board_status):
+        vu.update(board_status=board_status)
         return FauxServeur()
 
-    monkeypatch.setattr(DashboardApp, "server", fabrique)
+    monkeypatch.setattr(commands, "dashboard_server", fabrique)
     assert cli.main(["dash", "--out", str(tmp_path), "--board-status", str(tmp_path / "d.json")]) == 0
     assert vu["board_status"] == tmp_path / "d.json"
 
@@ -544,14 +541,14 @@ def test_option_de_la_commande(monkeypatch, tmp_path):
 
 
 def test_repere_donne_l_heure_du_debut():
-    trip = TripParser.parse(
+    trip = parse_trip(
         trip_bytes(frame(0, 0x354, b"\x01\x02") + repere(5000, HEURE_MS) + frame(1000, 0x354, b"\x03\x04"))
     )
     assert trip.anchored_start == (HEURE_MS - 5000) / 1000
 
 
 def test_repere_prime_sur_le_redemarrage():
-    trip = TripParser.parse(trip_bytes(repere(0, HEURE_MS) + TRAJET, boot=1))
+    trip = parse_trip(trip_bytes(repere(0, HEURE_MS) + TRAJET, boot=1))
     assert trip_start(trip, 99, 1000, NOW)[:2] == (HEURE_MS / 1000, False)
 
 
@@ -559,17 +556,17 @@ def test_le_premier_repere_valable_est_retenu():
     corps = (
         event(0, 5, b"\x01") + repere(0, MIN_ANCHOR_MS - 1) + repere(100, HEURE_MS) + repere(100, HEURE_MS + 999_000)
     )
-    assert TripParser.parse(trip_bytes(corps)).anchored_start == (HEURE_MS - 100) / 1000
+    assert parse_trip(trip_bytes(corps)).anchored_start == (HEURE_MS - 100) / 1000
 
 
 def test_sans_repere_valable():
-    assert TripParser.parse(trip_bytes(TRAJET)).anchored_start is None
-    assert TripParser.parse(trip_bytes(repere(0, 5))).anchored_start is None
+    assert parse_trip(trip_bytes(TRAJET)).anchored_start is None
+    assert parse_trip(trip_bytes(repere(0, 5))).anchored_start is None
 
 
 def test_repere_dans_le_futur_ignore():
     futur = int((NOW + 86_400) * 1000)
-    trip = TripParser.parse(trip_bytes(repere(0, futur) + TRAJET, boot=8))
+    trip = parse_trip(trip_bytes(repere(0, futur) + TRAJET, boot=8))
     assert trip_start(trip, 8, 61000, NOW)[1] is False and trip_start(trip, 8, 61000, NOW)[0] < NOW
     assert trip_start(trip, 9, 61000, NOW)[1] is True
 
@@ -578,7 +575,7 @@ def test_repere_absent_des_evenements_de_la_session(tmp_path):
     magasin = bus_store(tmp_path)
     (session_id,), _ = publish(magasin, capture(repere(0, HEURE_MS) + TRAJET, boot=1), boot=2, uptime_ms=1000)
     assert session_id == datetime.fromtimestamp(HEURE_MS / 1000, UTC).strftime("%Y%m%dT%H%M%SZ")
-    lecteur = SessionStore(magasin.sessions, DefinitionsFile(REELLES).read())
+    lecteur = SessionStore(magasin.sessions, read_definitions(REELLES))
     comptes = lecteur.session_events(lecteur.find(session_id))["counts"]
     assert "time_anchor" not in comptes and "time_approx" not in comptes and comptes["rx_overrun"] == 1
 
@@ -606,39 +603,37 @@ def trame_350(delai=0, minutes=COMPTEUR):
 
 
 def test_releve_du_compteur_sur_une_vraie_trame():
-    trip = TripParser.parse(
-        trip_bytes(frame(0, 0x354, b"\x01\x02") + frame(5000, 0x350, bytes.fromhex("C753AE5014989485")))
-    )
+    trip = parse_trip(trip_bytes(frame(0, 0x354, b"\x01\x02") + frame(5000, 0x350, bytes.fromhex("C753AE5014989485"))))
     assert trip.clock_reading == (5000, COMPTEUR)
-    assert TripParser.parse(trip_bytes(frame(0, 0x350, b"\x01\x02"))).clock_reading is None  # frame too short
-    assert TripParser.parse(trip_bytes(TRAJET)).clock_reading is None
+    assert parse_trip(trip_bytes(frame(0, 0x350, b"\x01\x02"))).clock_reading is None  # frame too short
+    assert parse_trip(trip_bytes(TRAJET)).clock_reading is None
 
 
 def test_date_tiree_du_compteur_apres_redemarrage():
-    trip = TripParser.parse(trip_bytes(frame(0, 0x354, b"\x01\x02") + trame_350(30_000), boot=1))
+    trip = parse_trip(trip_bytes(frame(0, 0x354, b"\x01\x02") + trame_350(30_000), boot=1))
     resultat = trip_start(trip, 99, 1000, QUAND + 86_400, OFFSET)
     assert resultat == (QUAND - 30, False, "vehicle_clock")
 
 
 def test_ordre_des_sources():
     corps = repere(0, int(QUAND * 1000)) + trame_350() + TRAJET
-    assert trip_start(TripParser.parse(trip_bytes(corps, boot=1)), 99, 1000, QUAND + 9, OFFSET).source == "anchor"
+    assert trip_start(parse_trip(trip_bytes(corps, boot=1)), 99, 1000, QUAND + 9, OFFSET).source == "anchor"
     corps = trame_350() + TRAJET
-    assert trip_start(TripParser.parse(trip_bytes(corps, boot=7)), 7, 61000, QUAND + 9, OFFSET).source == "same_boot"
-    assert trip_start(TripParser.parse(trip_bytes(corps, boot=1)), 99, 1, QUAND + 9, OFFSET).source == "vehicle_clock"
-    assert trip_start(TripParser.parse(trip_bytes(corps, boot=1)), 99, 1, QUAND + 9, None).source == "reception"
+    assert trip_start(parse_trip(trip_bytes(corps, boot=7)), 7, 61000, QUAND + 9, OFFSET).source == "same_boot"
+    assert trip_start(parse_trip(trip_bytes(corps, boot=1)), 99, 1, QUAND + 9, OFFSET).source == "vehicle_clock"
+    assert trip_start(parse_trip(trip_bytes(corps, boot=1)), 99, 1, QUAND + 9, None).source == "reception"
 
 
 @pytest.mark.parametrize("ecart", [3 * 365 * 86_400.0, -86_400.0])
 def test_compteur_invraisemblable_ignore(ecart):
     """Counter reset, or stale calibration: "approximate time" is better than a wrong date."""
-    trip = TripParser.parse(trip_bytes(trame_350() + TRAJET, boot=1))
+    trip = parse_trip(trip_bytes(trame_350() + TRAJET, boot=1))
     assert trip_start(trip, 99, 1, QUAND + ecart, OFFSET)[1:] == (True, "reception")
 
 
 @pytest.fixture
 def magasin(tmp_path):
-    return TripStore(tmp_path, DefinitionsFile(REELLES).read())
+    return TripStore(tmp_path, read_definitions(REELLES))
 
 
 def envoie(magasin, corps, boot, now, premier=1):
@@ -652,7 +647,7 @@ def test_trajet_hors_wifi_date_par_le_compteur(magasin, tmp_path):
     magasin.clock.save(ClockCalibration(OFFSET))
     (session_id,), _ = envoie(magasin, trame_350(0) + TRAJET, 1, QUAND + 3600)
     assert session_id == datetime.fromtimestamp(QUAND, UTC).strftime("%Y%m%dT%H%M%SZ")
-    lecteur = SessionStore(magasin.sessions, DefinitionsFile(REELLES).read())
+    lecteur = SessionStore(magasin.sessions, read_definitions(REELLES))
     comptes = lecteur.session_events(lecteur.find(session_id))["counts"]
     assert comptes["time_vehicle_clock"] == 1 and "time_approx" not in comptes
 
@@ -698,7 +693,7 @@ def test_calage_illisible(magasin, contenu):
 
 
 def test_totalisateur_et_compteur_decodes_sur_une_vraie_capture():
-    defs = DefinitionsFile(REELLES).read()
+    defs = read_definitions(REELLES)
     odometre = next(b for b in defs.broadcast_for(0x5D7) if b.name == "odometer")
     minutes = next(b for b in defs.broadcast_for(0x350) if b.name == "vehicle_minutes")
     octets = dict(zip("ABCDEFGH", bytes.fromhex("00000BA6BE800000"), strict=True))

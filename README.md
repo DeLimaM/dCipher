@@ -75,12 +75,12 @@ CAN, ISO-TP, OBD-II, UDS on the bus; slcan, USB service commands and HTTP betwee
 | A signal (formula, PID, DID, broadcast frame) | `definitions.yaml` | `firmware/tools/gen_tables.py` regenerates the firmware's fallback poll list (a test fails if it is stale); the board gets the NAS list without a flash |
 | An allowed diagnostic service | `ALLOWED_SERVICES` and `LENGTH_RULES` in `src/dcipher/domain/signals/whitelist.py` | `firmware/tools/gen_tables.py` regenerates the firmware rules and test corpus, then a new firmware; read-only rule first |
 | A dashboard measurement (title, unit, group, sources) | `MEASURES` in `src/dcipher/domain/analysis/measure_catalog.py` | its type needs a colour in `style.css` and `TYPES` (`plot.js`) |
-| A trip page | `PAGE_VIEWS` in `web/dashboard/static/view.js`, its renderer (`dash.js`, `stats.js`, `diagnostics.js`), button in `index.html` | a new script goes into `SCRIPTS` (`web/dashboard/static_controller.py`) and `index.html` |
+| A trip page | `PAGE_VIEWS` in `web/dashboard/static/view.js`, its renderer (`dash.js`, `stats.js`, `diagnostics.js`), button in `index.html` | a new script goes into `SCRIPTS` (`web/dashboard/routes.py`) and `index.html` |
 | Canvas drawing | `web/dashboard/static/plot.js` (tracks), `cluster.js` (dials, add-on gauges), `gauges.js` (g ball, overview, engine map) | |
-| Trip indicators, All trips totals | `domain/analysis/`: `TripIndicators`, `TripTotals`, `AllTrips`, `Bands`, `EngineMap`; their JSON in the presenters of `web/dashboard/` | `docs/all-trips.md` |
-| An HTTP route | a controller in `web/dashboard/` or `web/reception/`, added to the routes of `composition/dashboard_app.py` or `reception_app.py`; shared layer `web/http/` | routes used by the firmware are pinned by `tests/reception/test_board_contract.py` |
-| Splitting into trips, dating | `domain/trip/trip_cutter.py`; `domain/dating/` | `docs/reception.md`, `docs/nas/dating.md` |
-| Board settings without a flash (networks, hotspot, polling off) | the NAS's `--board-config` file (`infrastructure/board/board_config_writer.py`) | `firmware/standalone.md` |
+| Trip indicators, All trips totals | `domain/analysis/`: `span.py`, `driving.py`, `statistics.py`, `totals.py`; their JSON in `web/dashboard/presenters.py` | `docs/all-trips.md` |
+| An HTTP route | a function in `web/dashboard/` or `web/reception.py`, added to the routes of `composition/dashboard_app.py` or `reception_app.py`; shared layer `web/http/` | routes used by the firmware are pinned by `tests/reception/test_board_contract.py` |
+| Splitting into trips, dating | `domain/cutting.py`; `domain/dating.py` | `docs/reception.md`, `docs/nas/dating.md` |
+| Board settings without a flash (networks, hotspot, polling off) | the NAS's `--board-config` file (`infrastructure/board/settings.py`) | `firmware/standalone.md` |
 | Firmware: CAN controller, recorder, upload, LED | `firmware/main/board_can.c` (the hardware: `board.h`), `auto_mode.c`, `auto_net.c`, the state machine (LED, sleep) in `components/tripcore/tripstate.c` | raise `PROJECT_VER` (`firmware/CMakeLists.txt`), then `firmware/publish.sh` (over the air) or `flash.sh`; `firmware/README.md` lists every file |
 | Deployment | `deploy/nas/`, `make deploy` | `deploy/nas/README.md` |
 

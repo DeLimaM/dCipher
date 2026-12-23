@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from dcipher.domain.boardtables.dashboard_table import DASHBOARD_FLOW, DashboardTable
 from dcipher.domain.boardtables.live_reference import LiveReference
-from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
+from dcipher.domain.boardtables.live_table import DASHBOARD_FLOW, dashboard_outputs, dashboard_table
+from dcipher.infrastructure.definitions import read_definitions
 
 ROOT = Path(__file__).resolve().parents[2]
 KEY = ROOT / "medianav" / "key"
@@ -55,8 +55,8 @@ def replay(tmp_path_factory):
     command = [CC, *flags, "-Wall", "-Wextra", "-Werror", *(f"-I{i}" for i in includes), *map(str, sources)]
     subprocess.run([*command, "-o", str(program), "-lm"], check=True)
     table = work / "table.txt"
-    defs = DefinitionsFile(ROOT / "definitions.yaml").read()
-    table.write_text(DashboardTable(defs).table().to_text())
+    defs = read_definitions(ROOT / "definitions.yaml")
+    table.write_text(dashboard_table(defs).to_text())
     return program, table, defs
 
 
@@ -75,7 +75,7 @@ def drive(defs, seed, count):
     """Commands for random frames of the dashboard's signals, the board's tick and the key's record every 50 ms, and
     a packet the key's queue could not take now and then; with the frames, by number."""
     rnd = random.Random(seed)
-    needed = {s["name"] for s in DashboardTable(defs).table().to_json()["signals"]}
+    needed = {s["name"] for s in dashboard_table(defs).to_json()["signals"]}
     frames = livetable_tests().random_frames(defs, needed, seed=seed, count=count)
     commands, sent = [], []
     start = round(frames[0][0] * 1000)
@@ -96,8 +96,8 @@ def drive(defs, seed, count):
 def test_records_are_the_nas_values(replay):
     _, _, defs = replay
     commands, sent = drive(defs, seed=11, count=12000)
-    version = DashboardTable(defs).table().version.replace("-", "")
-    ref = LiveReference(defs, DashboardTable(defs).outputs(), DASHBOARD_FLOW)
+    version = dashboard_table(defs).version.replace("-", "")
+    ref = LiveReference(defs, dashboard_outputs(defs), DASHBOARD_FLOW)
     decoded, lost, next_first, records, last_seq, oldest = 0, 0, 0, 0, 0, None
     for command, lines in zip(commands, run(replay, commands), strict=True):
         words = command.split()

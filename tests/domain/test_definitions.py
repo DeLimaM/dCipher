@@ -3,11 +3,9 @@ from statistics import median
 
 import pytest
 
-from dcipher.domain.signals.formula import Formula
-from dcipher.domain.signals.signal import UDS_READ_DID
-from dcipher.infrastructure.definitions.definition_error import DefinitionError
-from dcipher.infrastructure.definitions.definitions_file import DefinitionsFile
-from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
+from dcipher.domain.signals.definitions import UDS_READ_DID
+from dcipher.domain.signals.formula import byte_variables
+from dcipher.infrastructure.definitions import DefinitionError, parse_definitions, read_definitions
 
 SIG_A = "{name: a, obd_pid: 0x0C, bytes: 1, formula: A}"
 BASE = """
@@ -42,7 +40,7 @@ def test_project_definitions(defs):
 
 
 def test_uds_signal_and_defaults():
-    d = DefinitionsParser().parse(
+    d = parse_definitions(
         BASE
         + """
 signals:
@@ -94,38 +92,38 @@ signals:
 )
 def test_invalid(body, message):
     with pytest.raises(DefinitionError, match=message):
-        DefinitionsParser().parse(body)
+        parse_definitions(body)
 
 
 def test_balises_python_refusees():
     with pytest.raises(DefinitionError, match="invalid YAML"):
-        DefinitionsParser().parse("!!python/object/apply:os.getcwd []")
+        parse_definitions("!!python/object/apply:os.getcwd []")
 
 
 def test_definitions_reelles_lisent_le_maximum_de_pression_collecteur():
     """0x4F byte D × 10 kPa: the scale of PID 0x0B."""
-    defs = DefinitionsFile(Path(__file__).resolve().parents[2] / "definitions.yaml").read()
+    defs = read_definitions(Path(__file__).resolve().parents[2] / "definitions.yaml")
     signal = next(s for s in defs.signals if s.name == "map_max_kpa")
     assert signal.ident == 0x4F
     assert signal.nbytes == 4
-    assert signal.formula(Formula.byte_variables(bytes([0, 0, 0, 255]))) == 2550
+    assert signal.formula(byte_variables(bytes([0, 0, 0, 255]))) == 2550
 
 
 REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
 
 
 def test_echelle_reelle_de_la_pression_collecteur():
-    signal = next(s for s in DefinitionsFile(REELLES).read().signals if s.name == "map_kpa")
-    assert signal.formula(Formula.byte_variables(bytes([0x0A]))) == 100
-    assert signal.formula(Formula.byte_variables(bytes([0x10]))) == 160
+    signal = next(s for s in read_definitions(REELLES).signals if s.name == "map_kpa")
+    assert signal.formula(byte_variables(bytes([0x0A]))) == 100
+    assert signal.formula(byte_variables(bytes([0x10]))) == 160
 
 
 @pytest.mark.parametrize(("trame", "attendu"), [("0000000000000041", 1), ("0000000000000042", 2)])
 def test_mode_eco_lu_comme_sur_la_voiture(trame, attendu):
-    defs = DefinitionsFile(REELLES).read()
+    defs = read_definitions(REELLES)
     eco = defs.broadcast_for(0x5DE)[0]
     assert eco.name == "eco_mode"
-    assert eco.formula(Formula.byte_variables(bytes.fromhex(trame))) == attendu
+    assert eco.formula(byte_variables(bytes.fromhex(trame))) == attendu
 
 
 BROADCAST_BASE = """
@@ -148,11 +146,11 @@ signals:
 )
 def test_trames_diffusees_invalides(ligne, message):
     with pytest.raises(DefinitionError, match=message):
-        DefinitionsParser().parse(f"{BROADCAST_BASE}broadcast:\n  - {ligne}\n")
+        parse_definitions(f"{BROADCAST_BASE}broadcast:\n  - {ligne}\n")
 
 
 def test_plusieurs_valeurs_par_trame_et_identifiant_inconnu():
-    defs = DefinitionsParser().parse(
+    defs = parse_definitions(
         f"{BROADCAST_BASE}broadcast:\n"
         "  - {name: b, can_id: 0x100, bytes: 1, formula: A}\n"
         "  - {name: c, can_id: 0x100, bytes: 2, formula: B}\n"
@@ -162,7 +160,7 @@ def test_plusieurs_valeurs_par_trame_et_identifiant_inconnu():
 
 
 def test_derive_peut_lire_une_trame_diffusee():
-    defs = DefinitionsParser().parse(
+    defs = parse_definitions(
         f"{BROADCAST_BASE}derived:\n  - {{name: d, formula: b * 2}}\n"
         "broadcast:\n  - {name: b, can_id: 0x100, bytes: 1, formula: A}\n"
     )
@@ -171,7 +169,7 @@ def test_derive_peut_lire_une_trame_diffusee():
 
 def test_nom_partage_entre_derive_et_trame_diffusee_refuse():
     with pytest.raises(DefinitionError, match="duplicate"):
-        DefinitionsParser().parse(
+        parse_definitions(
             f"{BROADCAST_BASE}derived:\n  - {{name: b, formula: a}}\n"
             "broadcast:\n  - {name: b, can_id: 0x100, bytes: 1, formula: A}\n"
         )
@@ -244,9 +242,9 @@ CONFORT_ETEINT = {
     ],
 )
 def test_trames_diffusees_comparees_a_la_voiture(can_id, trame, attendu):
-    defs = DefinitionsFile(REELLES).read()
+    defs = read_definitions(REELLES)
     data = bytes.fromhex(trame)
-    lu = {b.name: b.formula(Formula.byte_variables(data[: b.nbytes])) for b in defs.broadcast_for(can_id)}
+    lu = {b.name: b.formula(byte_variables(data[: b.nbytes])) for b in defs.broadcast_for(can_id)}
     assert lu == pytest.approx(attendu)
 
 
@@ -337,14 +335,14 @@ def test_trames_diffusees_comparees_a_la_voiture(can_id, trame, attendu):
     ],
 )
 def test_trames_de_la_table_renault(can_id, trame, attendu):
-    defs = DefinitionsFile(REELLES).read()
+    defs = read_definitions(REELLES)
     data = bytes.fromhex(trame)
-    lu = {b.name: b.formula(Formula.byte_variables(data[: b.nbytes])) for b in defs.broadcast_for(can_id)}
+    lu = {b.name: b.formula(byte_variables(data[: b.nbytes])) for b in defs.broadcast_for(can_id)}
     assert lu == pytest.approx(attendu)
 
 
 def test_statuts_des_signaux_de_la_table_renault():
-    defs = DefinitionsFile(REELLES).read()
+    defs = read_definitions(REELLES)
     statuts = defs.statuses()
     nouveaux = [b for b in defs.broadcast if b.name in RENAULT_LIST]
     assert len(nouveaux) == len(RENAULT_LIST) == 62
@@ -497,9 +495,9 @@ RENAULT_LIST = frozenset(
 
 
 def test_min_period_de_broadcast():
-    assert DefinitionsFile(REELLES).read().broadcast_for(0x354)[0].min_period == 0.035
+    assert read_definitions(REELLES).broadcast_for(0x354)[0].min_period == 0.035
     with pytest.raises(DefinitionError, match="min_period"):
-        DefinitionsParser().parse(
+        parse_definitions(
             f"{BROADCAST_BASE}broadcast:\n  - {{name: b, can_id: 0x100, bytes: 1, formula: A, min_period: -1}}\n"
         )
 
@@ -516,13 +514,13 @@ def test_min_period_de_broadcast():
     ],
 )
 def test_identifiants_ddt(did, nom, octets, attendu):
-    signal = DefinitionsFile(REELLES).read().signal_for(UDS_READ_DID, did)
+    signal = read_definitions(REELLES).signal_for(UDS_READ_DID, did)
     assert signal.name == nom
-    assert signal.formula(Formula.byte_variables(bytes.fromhex(octets))) == pytest.approx(attendu)
+    assert signal.formula(byte_variables(bytes.fromhex(octets))) == pytest.approx(attendu)
 
 
 def test_puissance_calculee_depuis_le_couple_et_le_regime():
-    derive = {d.name: d for d in DefinitionsFile(REELLES).read().derived}
+    derive = {d.name: d for d in read_definitions(REELLES).derived}
     assert derive["power_kw"].unit == "kW"
     # 220 Nm at 1750 rpm: rated maximum torque of the K9K 90 hp, 40 kW; negative under engine braking.
     assert derive["power_kw"].formula({"torque_can": 220.0, "rpm_can": 1750.0}) == pytest.approx(40.32, abs=0.01)
@@ -530,7 +528,7 @@ def test_puissance_calculee_depuis_le_couple_et_le_regime():
 
 
 def test_consommation_calculee_depuis_la_quantite_injectee():
-    derive = {d.name: d for d in DefinitionsFile(REELLES).read().derived}
+    derive = {d.name: d for d in read_definitions(REELLES).derived}
     valeurs = {"fuel_qty_mg": 7.0, "rpm_can": 800.0, "speed_can": 50.0}
     assert derive["fuel_inj_lh"].formula(valeurs) == pytest.approx(0.8096, abs=1e-3)
     assert derive["fuel_inj_l100"].formula(valeurs) == pytest.approx(1.619, abs=1e-3)
@@ -577,33 +575,33 @@ LOAD_READINGS = [
 
 
 def test_charge_calculee_contre_les_lectures_du_calculateur():
-    defs = DefinitionsFile(REELLES).read()
+    defs = read_definitions(REELLES)
     charge = next(d for d in defs.derived if d.name == "load_can")
     pid = next(s for s in defs.signals if s.name == "load")
     assert charge.triggers == {"torque_can", "friction_torque"} and not pid.poll
     gaps = []
     for rpm, torque, friction, raw in LOAD_READINGS:
         value = charge.formula({"rpm_can": rpm, "torque_can": torque, "friction_torque": friction})
-        gaps.append(abs(value - pid.formula(Formula.byte_variables(bytes([raw])))))
+        gaps.append(abs(value - pid.formula(byte_variables(bytes([raw])))))
     # points of load: wider for a moment when the torque changes fast, the frames and the answer not being simultaneous
     assert median(gaps) < 0.5 and max(gaps) < 4
 
 
 def test_charge_calculee_bornee_et_nulle_moteur_coupe():
-    charge = next(d for d in DefinitionsFile(REELLES).read().derived if d.name == "load_can").formula
+    charge = next(d for d in read_definitions(REELLES).derived if d.name == "load_can").formula
     assert charge({"rpm_can": 0.0, "torque_can": -18.5, "friction_torque": 18.5}) == 0
     assert charge({"rpm_can": 2000.0, "torque_can": -60.0, "friction_torque": 30.0}) == 0
     assert charge({"rpm_can": 2000.0, "torque_can": 300.0, "friction_torque": 30.0}) == 100
 
 
 def test_cadence_totale_sous_la_limite_du_poller():
-    defs = DefinitionsFile(REELLES).read()
+    defs = read_definitions(REELLES)
     assert sum(1 / s.period for s in defs.polled) < 1 / defs.min_interval
 
 
 def test_signaux_de_conduite_enregistres_a_vingt_par_seconde():
     """Recorded just under 50 ms apart, 40 ms for the 25 Hz frames (0x352, 0x354)."""
-    periods = {b.name: b.min_period for b in DefinitionsFile(REELLES).read().broadcast}
+    periods = {b.name: b.min_period for b in read_definitions(REELLES).broadcast}
     driving = ["rpm_can", "torque_can", "friction_torque", "requested_torque", "pedal_pct", "powertrain_setpoint"]
     driving += ["lat_g", "long_g", "yaw_rate", "steering_angle", "steering_rate", "battery_current", "speed_displayed"]
     assert {periods[name] for name in driving} == {0.045}

@@ -12,12 +12,54 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Self
 
-from ..signals.definitions import Definitions
-from ..signals.engine_gate import EngineGate
-from ..signals.forbidden_request import ForbiddenRequest
-from ..signals.whitelist import check_tx_id
-from .poll_plan_error import PollPlanError
-from .poll_request import PollRequest
+from ..signals.definitions import OBD_CURRENT_DATA, UDS_READ_DID, Definitions, EngineGate, Signal
+from ..signals.whitelist import ForbiddenRequest, check_request, check_tx_id
+
+
+class PollPlanError(ValueError):
+    """Poll list the board must not receive."""
+
+
+PERIOD_MAX_MS = 0xFFFF  # 16-bit period in the board's table
+SINGLE_FRAME_MAX = 7  # bytes of an answer in one CAN frame: the board reads no longer one (`tc_poll_response`)
+POLL_SERVICES = (OBD_CURRENT_DATA, UDS_READ_DID)  # the board only sends these two request forms
+
+
+@dataclass(frozen=True)
+class PollRequest:
+    """One request the board repeats to the engine computer."""
+
+    name: str
+    service: int
+    ident: int
+    period_ms: int
+
+    @classmethod
+    def of(cls, signal: Signal, min_interval_ms: int) -> Self:
+        """The request that reads `signal`; PollPlanError if the board would refuse it or the whitelist forbids it."""
+        if signal.service not in POLL_SERVICES:
+            raise PollPlanError(f"{signal.name}: service 0x{signal.service:02X} not polled by the card")
+        try:
+            check_request(signal.request)
+        except ForbiddenRequest as exc:
+            raise PollPlanError(f"{signal.name}: {exc}") from exc
+        answer = len(signal.request) + signal.nbytes  # service and identifier echoed, then the value
+        if answer > SINGLE_FRAME_MAX:
+            raise PollPlanError(f"{signal.name}: answer of {answer} bytes (> {SINGLE_FRAME_MAX}, one CAN frame)")
+        period_ms = round(signal.period * 1000)
+        if not min_interval_ms <= period_ms <= PERIOD_MAX_MS:
+            raise PollPlanError(f"{signal.name}: period {period_ms} ms outside {min_interval_ms}..{PERIOD_MAX_MS}")
+        return cls(signal.name, signal.service, signal.ident, period_ms)
+
+    def to_json(self) -> dict[str, object]:
+        """The request in the JSON form of the list."""
+        return {"name": self.name, "service": self.service, "ident": self.ident, "period_ms": self.period_ms}
+
+    def to_text(self) -> str:
+        """The request in the text form of the list."""
+        width = 4 if self.service == UDS_READ_DID else 2
+        return f"req {self.service:02X} {self.ident:0{width}X} {self.period_ms}"
+
 
 POLL_MAX = 48  # TC_POLL_MAX
 MIN_INTERVAL_MS = 50  # TC_POLL_MIN_INTERVAL_MS: the board never polls faster
@@ -45,7 +87,7 @@ class PollPlan:
     @classmethod
     def of(cls, defs: Definitions) -> Self:
         """The list drawn from the definitions; PollPlanError if the board would refuse it."""
-        cls._check_identifiers(defs)
+        _check_identifiers(defs)
         if len(defs.polled) > POLL_MAX:
             raise PollPlanError(f"{len(defs.polled)} requests (> {POLL_MAX})")
         min_interval_ms = round(defs.min_interval * 1000)
@@ -73,15 +115,6 @@ class PollPlan:
         if len(plan.to_text().encode()) > PLAN_MAX_TEXT:
             raise PollPlanError(f"text form over {PLAN_MAX_TEXT} bytes")
         return plan
-
-    @staticmethod
-    def _check_identifiers(defs: Definitions) -> None:
-        try:
-            check_tx_id(defs.tx_id)
-        except ForbiddenRequest as exc:
-            raise PollPlanError(str(exc)) from exc
-        if not RX_IDS[0] <= defs.rx_id <= RX_IDS[1]:
-            raise PollPlanError(f"rx_id 0x{defs.rx_id:03X} outside 0x{RX_IDS[0]:03X}..0x{RX_IDS[1]:03X}")
 
     @cached_property
     def etag(self) -> str:
@@ -127,3 +160,12 @@ class PollPlan:
             f"end {len(self.requests)}",
         ]
         return "\n".join(lines) + "\n"
+
+
+def _check_identifiers(defs: Definitions) -> None:
+    try:
+        check_tx_id(defs.tx_id)
+    except ForbiddenRequest as exc:
+        raise PollPlanError(str(exc)) from exc
+    if not RX_IDS[0] <= defs.rx_id <= RX_IDS[1]:
+        raise PollPlanError(f"rx_id 0x{defs.rx_id:03X} outside 0x{RX_IDS[0]:03X}..0x{RX_IDS[1]:03X}")

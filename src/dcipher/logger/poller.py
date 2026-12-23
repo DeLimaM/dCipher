@@ -13,11 +13,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from ..domain.signals.decoder import Decoder
-from ..domain.signals.definitions import Definitions
-from ..domain.signals.event import Event
-from ..domain.signals.identification import UDS_ID_RANGE, Identification
-from ..domain.signals.signal import OBD_CURRENT_DATA, UDS_READ_DID, Signal
+from ..domain.signals.decoder import Event, supported_pids
+from ..domain.signals.definitions import OBD_CURRENT_DATA, UDS_READ_DID, Definitions, Signal
+from ..domain.signals.identification import UDS_ID_RANGE, Identification, readable
 
 NRC_SERVICE_NOT_SUPPORTED = 0x11
 UDS_MAX_SILENT = 3
@@ -101,7 +99,7 @@ class Poller:
         if resp is None or len(resp) < 3 or resp[0] != 0x49 or resp[1] != infotype:
             self._event("no_answer", f"09 {infotype:02X}")
             return None
-        return Identification.render(resp[3:])
+        return readable(resp[3:])
 
     def _supported_pids(self) -> set[int] | None:
         """Masks 0x00, 0x20, … as long as they are chained."""
@@ -114,7 +112,7 @@ class Poller:
                     self._event("no_answer", "01 00 (supported PIDs): all signals will be polled")
                     return None
                 break
-            pids = Decoder.supported_pids(base, resp[2:6])
+            pids = supported_pids(base, resp[2:6])
             supported.update(pids)
             if base + 0x20 not in pids:
                 break
@@ -140,7 +138,7 @@ class Poller:
                     ident.uds_stopped = "service 0x22 not supported by the ECU"
                     break
             elif resp[:3] == bytes([UDS_READ_DID + 0x40, did >> 8, did & 0xFF]):
-                ident.uds[did] = Identification.render(resp[3:])
+                ident.uds[did] = readable(resp[3:])
 
     def identify(self, *, uds: bool = True) -> Identification:
         """VIN, calibration, ECU name, supported PIDs, UDS identifiers."""

@@ -1,9 +1,8 @@
 """The catalogue: one quantity = one measure, its sources, its unit, its colour, its scale."""
 
-from ..trip.recorded_signal import RecordedSignal
-from .counter_flow import L100_SIGNAL, LH_PER_CPS, QTY_SIGNAL, RATE_SIGNAL
-from .measure import Measure
-from .measure_source import MeasureSource
+from ..trips import RecordedSignal
+from .fuel import L100_SIGNAL, LH_PER_CPS, QTY_SIGNAL, RATE_SIGNAL
+from .measures import Measure, MeasureSource
 
 # Metric horsepower (735.5 W), the one on the engine data sheet: 66 kW = 90. The imperial hp (745.7 W) would give 88.
 KW_TO_METRIC_HP = 1.35962

@@ -19,7 +19,7 @@ import yaml
 from gl_libraries import libraries, store
 
 from dcipher.domain.analysis.measure_catalog import MEASURE_BY_ID
-from dcipher.domain.boardtables.dashboard_table import KEYS
+from dcipher.domain.boardtables.live_table import KEYS
 
 MEDIANAV = Path(__file__).resolve().parents[1]
 DEFINITIONS = MEDIANAV.parent / "definitions.yaml"

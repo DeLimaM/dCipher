@@ -110,10 +110,10 @@ class Identification:
             lines.append(f"  scan stopped: {self.uds_stopped}")
         return "\n".join(lines)
 
-    @staticmethod
-    def render(data: bytes) -> str:
-        """ASCII text if printable once the padding is removed, hexadecimal otherwise."""
-        core = data.strip(PADDING)
-        if core and all(0x20 <= byte < 0x7F for byte in core):
-            return core.decode("ascii")
-        return data.hex().upper() or "(empty)"
+
+def readable(data: bytes) -> str:
+    """ASCII text if printable once the padding is removed, hexadecimal otherwise."""
+    core = data.strip(PADDING)
+    if core and all(0x20 <= byte < 0x7F for byte in core):
+        return core.decode("ascii")
+    return data.hex().upper() or "(empty)"

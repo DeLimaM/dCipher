@@ -5,17 +5,17 @@ Sectors sent by the board, one file per capture. Format: [`protocols.md`](../../
 ```mermaid
 %% uml packages TB: infrastructure/archive
 flowchart TB
-    application_ports["«package»<br/><b>application::ports</b>"]
+    application_reception["«package»<br/><b>application::reception</b>"]
     infrastructure_archive["«package»<br/><b>infrastructure::archive</b>"]
     infrastructure_files["«package»<br/><b>infrastructure::files</b>"]
-    infrastructure_archive -. «import» .-> application_ports
+    infrastructure_archive -. «import» .-> application_reception
     infrastructure_archive -. «import» .-> infrastructure_files
 ```
 
-## Classes
+## Contents
 
 ```mermaid
-%% uml classes TB: infrastructure/archive | ArchiveResult ArchiveFormatError AtomicFile
+%% uml classes TB: infrastructure/archive | ArchiveResult ArchiveFormatError
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction TB
@@ -31,33 +31,31 @@ classDiagram
         +open_capture(name: str, session: int)
         +close_capture()
     }
-    class ArchiveStore {
-        +root: Path
-        +receive(card, first, body) ArchiveResult
-    }
-    class ChunkWriter {
-        +write(sectors: list[Sector]) ArchiveResult
-    }
     class Sector {
         +seq: int
         +session: int
         +flags: int
         +payload: bytes
     }
-    class SectorParser {
-        +of_card(card: str) SectorParser$
-        +parse_chunk(first, body) list[Sector]
-        +parse(raw: bytes) Sector
+    class ChunkWriter {
+        +write(sectors: list[Sector]) ArchiveResult
     }
-    class ArchiveResult["application::ports::ArchiveResult"]
-    class ArchiveFormatError["application::ports::ArchiveFormatError"]
-    class AtomicFile["infrastructure::files::AtomicFile"]
-    ArchiveState ..> AtomicFile : «create»
-    ArchiveStore ..> ArchiveState : «use»
-    ArchiveStore ..> ChunkWriter : «create»
-    ArchiveStore ..> SectorParser : «use»
+    class ArchiveStore {
+        +root: Path
+        +receive(card, first, body) ArchiveResult
+    }
+    class infrastructure_archive["archive"] {
+        <<module>>
+        +parse_chunk(card, first, body) list[Sector]
+        +parse_sector(card_id, raw) Sector
+    }
+    class ArchiveResult["application::reception::ArchiveResult"]
+    class ArchiveFormatError["application::reception::ArchiveFormatError"]
     ChunkWriter --> "1" ArchiveState : -state
     ChunkWriter ..> ArchiveResult : «create»
-    SectorParser ..> Sector : «create»
-    SectorParser ..> ArchiveFormatError : «create»
+    ArchiveStore ..> ArchiveState : «use»
+    ArchiveStore ..> ChunkWriter : «create»
+    ArchiveStore ..> infrastructure_archive : «use»
+    infrastructure_archive ..> Sector : «create»
+    infrastructure_archive ..> ArchiveFormatError : «create»
 ```

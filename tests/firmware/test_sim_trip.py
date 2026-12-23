@@ -22,7 +22,7 @@ from simrun import (
     run_trip,
 )
 
-from dcipher.infrastructure.tripformat.trip_parser import TripParser
+from dcipher.infrastructure.tripformat import parse_trip
 
 
 def test_fabricated_trip_reaches_the_nas_frame_for_frame(sim_trip, tmp_path):
@@ -66,7 +66,7 @@ def test_without_microsd_the_internal_flash_records(sim_trip, tmp_path):
 def test_real_capture_reaches_the_nas_frame_for_frame(sim_trip, tmp_path, trip_file):
     if trip_file is None:
         pytest.skip(f"no real capture in {REAL_TRIPS}")
-    source = TripParser.parse(trip_file.read_bytes())
+    source = parse_trip(trip_file.read_bytes())
     frames = [BusFrame(BOOT_MS + f.ms, f.can_id, f.data) for f in source.frames]
     run = run_trip(sim_trip, tmp_path / "real", frames)
     assert run.counters["rx_dropped"] == "0" and run.counters["archive_lost"] == "0"

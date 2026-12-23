@@ -2,9 +2,9 @@
 
 import json
 
-from dcipher.domain.board.status_block import StatusBlock
-from dcipher.domain.board.wake_record import WakeRecord
-from dcipher.infrastructure.board.wake_journal import WakeJournal
+from dcipher.domain.board.status import StatusBlock
+from dcipher.domain.board.wakes import WakeRecord
+from dcipher.infrastructure.board.journals import WakeJournal
 
 
 def test_a_kept_line_only_needs_its_boot_to_survive(tmp_path):

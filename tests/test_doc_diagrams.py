@@ -41,9 +41,18 @@ def blocks():
     return [(page.relative_to(ROOT), text) for page in PAGES for text in BLOCK.findall(page.read_text("utf-8"))]
 
 
+def in_code(participant):
+    """The class (`:TripCutter`) or the module (`domain/dating.py`) a participant stands for, None for anyone else."""
+    return participant.removeprefix(":") if participant.startswith(":") or participant.endswith(".py") else None
+
+
 def class_sequences():
-    """Sequences between objects of the code."""
-    return [(page, text) for page, text in blocks() if "sequenceDiagram\n" in text and " as :" in text]
+    """Sequences between classes and modules of the code."""
+    return [
+        (page, text)
+        for page, text in blocks()
+        if "sequenceDiagram\n" in text and any(in_code(name) for name in re.findall(r"participant \w+ as (.+)", text))
+    ]
 
 
 def method_of(name, operation):
@@ -51,7 +60,7 @@ def method_of(name, operation):
 
 
 def call_fault(caller, target, text):
-    """What is wrong in a message received by an object of the class `target`."""
+    """What is wrong in a message received by the class or the module `target`."""
     if caller is None:
         return None if REQUEST.match(text) else f"not a request: {text}"
     if text == "«create»":
@@ -61,13 +70,15 @@ def call_fault(caller, target, text):
     if (method := method_of(target, call[1])) is None:
         return f"{target} has no {call[1]}"
     names, _ = CODE.classes[target].operation(method)
-    if [name for name in call[2].split(", ") if name] != names:
+    given = [name for name in call[2].split(", ") if name]
+    if (
+        given != names and given != names[: len(names) - len(method.args.kwonlyargs)]
+    ):  # those given by name may be left out
         return f"{target}.{text}: {names} in the code"
     source = uml.ast.unparse(CODE.classes[caller].node)
-    # A class that receives a function does not name the operation behind it.
-    return (
-        None if f".{call[1]}(" in source or "Callable" in source or given_functions(caller) else f"{caller}: no {text}"
-    )
+    called = f"{call[1]}(" if target.endswith(".py") else f".{call[1]}("
+    # Whoever receives a function does not name the operation behind it.
+    return None if called in source or "Callable" in source or given_functions(caller) else f"{caller}: no {text}"
 
 
 def given_functions(name):
@@ -80,9 +91,9 @@ def sequence_faults(diagram):
     for line in filter(None, (line.strip() for line in diagram.partition("sequenceDiagram\n")[2].splitlines())):
         if match := PARTICIPANT.match(line):
             name = (match[2] or match[1]).strip()
-            objects[match[1]] = name[1:] if name.startswith(":") else None
-            if name.startswith(":") and name[1:] not in CODE.classes:
-                return [f"unknown class {name[1:]}"]
+            objects[match[1]] = known = in_code(name)
+            if known and known not in CODE.classes:
+                return [f"unknown: {known}"]
         elif match := MESSAGE.match(line):
             caller, arrow, target, text = match.groups()
             if not {caller, target} <= set(objects):
@@ -106,8 +117,10 @@ def test_aucun_schema_de_classes_n_est_ecrit_a_la_main():
     assert not fautes, fautes
 
 
-def test_chaque_classe_et_chaque_paquet_ont_leur_schema():
-    detaillees, paquets = set(), {"composition"}  # the assembly imports every layer: shown by the view of the layers
+def test_chaque_classe_chaque_module_et_chaque_paquet_ont_leur_schema():
+    detaillees = set()
+    # The view of the layers is enough for the assembly, which imports them all, and for what imports nothing.
+    paquets = {"composition", *(name for name, imported in CODE.imports.items() if not imported)}
     for _, text in blocks():
         if match := uml.SPEC.match(text.splitlines()[0]):
             kind, _, asked = match.groups()
@@ -152,18 +165,26 @@ def test_les_liens_entre_pages_menent_quelque_part():
         ("C->>A: receive(card, first, body)", []),
         ("C->>A: receive(card)", ["ArchiveStore.receive(card): ['card', 'first', 'body'] in the code"]),
         ("C->>A: vanished()", ["ArchiveStore has no vanished"]),
+        ("K->>D: date_trip(trip, arrival, calibration)", []),
+        (
+            "K->>D: date_trip(trip)",
+            ["domain/dating.py.date_trip(trip): ['trip', 'arrival', 'calibration'] in the code"],
+        ),
+        ("P->>D: date_trip(trip, arrival, calibration)", ["TripCutter: no date_trip(trip, arrival, calibration)"]),
+        ("participant V as domain/vanished.py", ["unknown: domain/vanished.py"]),
         ("C->>A: keeps the sectors", ["not an operation: keeps the sectors"]),
-        ("C->>A: «create»", ["ReceiveArchive does not create ArchiveStore"]),
+        ("C->>A: «create»", ["CutArchive does not create ArchiveStore"]),
         ("B->>A: PUT /api/archive", []),
         ("B->>A: hello", ["not a request: hello"]),
         ("A-->>C: ArchiveResult", []),
         ("X->>A: receive(card, first, body)", ["unknown object: X->>A: receive(card, first, body)"]),
         ("C=>A: receive(card)", ["not understood: C=>A: receive(card)"]),
-        ("participant V as :Vanished", ["unknown class Vanished"]),
+        ("participant V as :Vanished", ["unknown: Vanished"]),
     ],
 )
 def test_le_controle_des_sequences_voit_une_erreur(message, faute):
-    objets = "actor B as Board\nparticipant C as :ReceiveArchive\nparticipant A as :ArchiveStore"
+    objets = "actor B as Board\nparticipant C as :CutArchive\nparticipant A as :ArchiveStore\n"
+    objets += "participant K as :ReceptionStorage\nparticipant P as :TripCutter\nparticipant D as domain/dating.py"
     assert sequence_faults(f"sequenceDiagram\n{objets}\n{message}\n") == faute
 
 

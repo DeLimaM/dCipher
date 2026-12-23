@@ -1,7 +1,6 @@
 import pytest
 
-from dcipher.domain.signals.forbidden_request import ForbiddenRequest
-from dcipher.domain.signals.whitelist import check_request, check_tx_id
+from dcipher.domain.signals.whitelist import ForbiddenRequest, check_request, check_tx_id
 
 
 @pytest.mark.parametrize(

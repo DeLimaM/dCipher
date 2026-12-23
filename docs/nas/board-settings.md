@@ -6,17 +6,16 @@ What may change without flashing, apart from the polling list.
 %%{init: {"sequence": {"actorMargin": 15, "width": 100}}}%%
 sequenceDiagram
     actor Board
-    participant C as :BoardConfigController
+    participant C as web/reception.py
     participant F as :BoardConfigFile
-    participant E as :BoardEnvParser
-    participant W as :BoardConfigWriter
+    participant W as infrastructure/board/settings.py
 
     Board->>C: GET /api/config?format=text, If-None-Match
     C->>F: current()
     opt file changed
-        F->>E: parse(text)
-        E-->>F: dict
-        F->>W: write(values)
+        F->>W: parse_board_env(text)
+        W-->>F: dict
+        F->>W: write_board_config(values, secret)
         W-->>F: BoardConfig
     end
     F-->>C: BoardConfig, or the reason of the refusal

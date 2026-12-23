@@ -7,15 +7,25 @@ import sqlite3
 from array import array
 from collections.abc import Iterator
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import quote
 
-from ...domain.analysis.counter_flow import CounterFlow
-from ...domain.analysis.held_values import HOLD_CAP_SECONDS
-from ...domain.analysis.trip_series import Samples, TripSeries
-from ...domain.trip.logged_event import LoggedEvent
-from ...domain.trip.recorded_signal import RecordedSignal
-from ...domain.trip.signal_rate import SignalRate
-from .session_header import SessionHeader
+from ...domain.analysis.fuel import CounterFlow, counter_series
+from ...domain.analysis.series import Samples, empty_curve
+from ...domain.analysis.statistics import HOLD_CAP_SECONDS
+from ...domain.trips import LoggedEvent, RecordedSignal, SignalRate
+
+
+class SessionHeader(NamedTuple):
+    """The `session` row of a trip database; no end: still being recorded, or cut off."""
+
+    started_utc: str
+    ended_utc: str | None
+    iface: str | None
+    mode: str | None
+    vin: str | None
+    defs_version: str
+
 
 MAX_EVENTS = 300  # listed in Diagnostics, the latest first
 
@@ -97,12 +107,12 @@ class TripDatabase:
         for name, ts, value in self._db.execute("SELECT signal, ts, value FROM sample ORDER BY ts"):
             entry = curves.get(name)
             if entry is None:
-                entry = curves[name] = TripSeries.empty_curve()
+                entry = curves[name] = empty_curve()
             entry[0].append(ts)
             entry[1].append(value)
             if name in CounterFlow.INPUTS:
                 flow_rows.append((ts, name, value))
-        return {**curves, **CounterFlow.over(flow_rows)}
+        return {**curves, **counter_series(flow_rows)}
 
     def events_of(self, kinds: tuple[str, ...]) -> list[tuple[float, str, str | None]]:
         """Time, kind and detail of the events of these kinds, in order."""

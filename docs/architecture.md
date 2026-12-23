@@ -52,7 +52,7 @@ flowchart TB
 
 ## 2. The two paths of a trip
 
-A trip is recorded by two paths. Both go through the same decoding code (`domain/signals/`, `infrastructure/sessions/frame_recorder.py`) and produce the same
+A trip is recorded by two paths. Both go through the same decoding code (`domain/signals/`, `infrastructure/sessions/recording.py`) and produce the same
 files. Only the board's reaches the NAS: the laptop is a development tool, its sessions stay on it.
 
 ```mermaid
@@ -143,7 +143,7 @@ The code of the NAS is in layers; the tools of the laptop, `logger` and `board`,
 
 | Question | Page |
 |---|---|
-| Which packages, which classes? | [`nas/packages.md`](nas/packages.md), one page per package |
+| Which packages, what is in them? | [`nas/packages.md`](nas/packages.md), one page per package |
 | How does a trip arrive? | [`reception.md`](reception.md), [`nas/dating.md`](nas/dating.md) |
 | How does a trip open? | [`nas/open-a-trip.md`](nas/open-a-trip.md) |
 | How is a frame decoded? | [`nas/decoding.md`](nas/decoding.md) |
@@ -163,18 +163,17 @@ Each module declares its subcommands. Without `python-can`, as on the NAS image 
 ```mermaid
 flowchart LR
     ROOT["dcipher<br/>cli.py"]
-    ROOT --> VC["composition/viewing_commands"]
+    ROOT --> VC["composition/commands"]
     VC --> DASH["dash"]
     VC --> RED["redecode"]
     ROOT --> LC["logger/commands"]
-    ROOT --> SC["composition/reception_commands"]
     ROOT --> YC["board/commands"]
     LC --> R["record"]
     LC --> ID["identify"]
     LC --> SIM["sim"]
     LC --> DI["dids"]
     LC --> DC["dids-compare"]
-    SC --> IN["ingest"]
+    VC --> IN["ingest"]
     YC --> BO["board status, sd, sd-check"]
 ```
 
@@ -278,7 +277,7 @@ One database per session, written in WAL mode. The `sample_signal_ts (signal, ts
 ├── 20261108T132228Z.redecode.sqlite     recomputed with newer definitions, preferred for display
 ├── 20261108T132228Z.bin                 trip received from the board, as is
 ├── 20261107T160217Z.dids.json           identifier inventory
-└── .cache/                              trip descriptions, ready answers, All trips summaries, rebuilt if deleted (infrastructure/tripcache/)
+└── .cache/                              trip descriptions, ready answers, All trips summaries, rebuilt if deleted (infrastructure/tripcache.py)
 
 /mnt/apps/dCipher/
 ├── src/                 the code that runs
@@ -294,7 +293,7 @@ One database per session, written in WAL mode. The `sample_signal_ts (signal, ts
 ## 10. Dashboard server
 
 One request: [`nas/http-request.md`](nas/http-request.md). Opening a trip, answers prepared ahead:
-[`nas/open-a-trip.md`](nas/open-a-trip.md). Classes: [`web/dashboard`](nas/classes/web-dashboard.md).
+[`nas/open-a-trip.md`](nas/open-a-trip.md). Code: [`web/dashboard`](nas/classes/web-dashboard.md).
 
 ## 11. Web UI
 
@@ -430,7 +429,7 @@ stateDiagram-v2
 
 ### Board status on the dashboard
 
-`BoardStatus.state` (`domain/board/board_status.py`) decides from the last `POST /api/device`, by priority:
+`BoardStatus.state` (`domain/board/status.py`) decides from the last `POST /api/device`, by priority:
 
 ```mermaid
 flowchart TB

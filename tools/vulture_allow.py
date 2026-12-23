@@ -1,9 +1,9 @@
 """Names `vulture` reports as unused although something outside the code calls them (`make lint`)."""
 
+from dcipher.domain.analysis import measure_catalog
 from dcipher.domain.boardtables import live_reference
 from dcipher.logger import recorder
-from dcipher.web.reception import ingest_server
-from dcipher.domain.analysis import measure_catalog
+from dcipher.web import reception
 
 # http.server reads these class attributes and calls the do_* methods by name.
 _.protocol_version
@@ -18,7 +18,7 @@ _.do_PUT
 _.do_POST
 _.do_DELETE
 # socketserver calls service_actions in serve_forever; python-can calls on_message_received.
-ingest_server.IngestServer.service_actions
+reception.IngestServer.service_actions
 recorder
 _.on_message_received
 # Counted for whoever reads the archive's state file.
@@ -39,6 +39,9 @@ _.warn
 _.crit
 _.length_s
 _.counter_counts
+_.idle_s
+_.cut_s
+_.longest_idle_s
 _.trip_km_delta
 _.trip_fuel_delta
 _.clutch_presses

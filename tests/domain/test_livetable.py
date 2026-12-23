@@ -10,19 +10,21 @@ from pathlib import Path
 
 import pytest
 
-from dcipher.domain.analysis.counter_flow import L100_SIGNAL, RATE_SIGNAL, CounterFlow
+from dcipher.domain.analysis.fuel import L100_SIGNAL, RATE_SIGNAL, CounterFlow
 from dcipher.domain.analysis.measure_catalog import MEASURE_BY_ID
-from dcipher.domain.analysis.trip_series import TripSeries
-from dcipher.domain.boardtables.dashboard_table import DASHBOARD_FLOW, KEYS, DashboardTable
-from dcipher.domain.boardtables.flow import FLOW_RING, Flow
-from dcipher.domain.boardtables.live_flow import LiveFlow
-from dcipher.domain.boardtables.live_reference import LiveReference
-from dcipher.domain.boardtables.live_table import MAX_OUTPUTS, LiveTable
-from dcipher.domain.boardtables.live_table_error import LiveTableError
-from dcipher.domain.boardtables.output import KEY_SIZE, Output
-from dcipher.domain.boardtables.rpn_formula import RpnFormula
-from dcipher.domain.boardtables.source import Source
-from dcipher.infrastructure.definitions.definitions_parser import DefinitionsParser
+from dcipher.domain.analysis.series import TripSeries
+from dcipher.domain.boardtables.entries import FLOW_RING, KEY_SIZE, Flow, Output, Source
+from dcipher.domain.boardtables.live_reference import LiveFlow, LiveReference
+from dcipher.domain.boardtables.live_table import (
+    DASHBOARD_FLOW,
+    KEYS,
+    MAX_OUTPUTS,
+    LiveTable,
+    dashboard_outputs,
+    dashboard_table,
+)
+from dcipher.domain.boardtables.rpn import LiveTableError, RpnFormula
+from dcipher.infrastructure.definitions import parse_definitions
 
 ROOT = Path(__file__).resolve().parents[2]
 LIVECORE = ROOT / "firmware" / "components" / "livecore"
@@ -181,8 +183,8 @@ def test_filters_offsets_and_caps_against_the_nas_decoder(replay, tmp_path, defs
 def test_the_dashboard_table_is_the_catalogue(replay, tmp_path, defs):
     """The board's outputs give, frame after frame, what the catalogue gives: last sample each source keeps
     (`source_series`), first source that has one, `scaled`; and the C core agrees."""
-    outputs = DashboardTable(defs).outputs()
-    needed = {s["name"] for s in DashboardTable(defs).table().to_json()["signals"]}
+    outputs = dashboard_outputs(defs)
+    needed = {s["name"] for s in dashboard_table(defs).to_json()["signals"]}
     frames = random_frames(defs, needed, seed=3, count=6000)
     ref, last = LiveReference(defs, outputs, DASHBOARD_FLOW), {}
     entries = [(key, MEASURE_BY_ID[m]) for key, m in KEYS.items()]
@@ -212,21 +214,18 @@ def test_dashboard_keys_are_those_of_values_h(defs):
     header = (ROOT / "medianav" / "src" / "values.h").read_text()
     keys = re.findall(r'X\(\w+, "(\w+)"', header)
     assert [k for k in keys if not k.startswith("link_")] == list(KEYS)
-    assert [o.key for o in DashboardTable(defs).outputs()] == list(KEYS)
+    assert [o.key for o in dashboard_outputs(defs)] == list(KEYS)
 
 
 def test_a_key_comes_back_with_its_request(defs, monkeypatch):
     """A key without any live source is left out of the table; polled again, it is back at its place, and the table is
     one the board takes either way."""
     monkeypatch.setitem(KEYS, "rail_kpa", "rail")
-    assert [o.key for o in DashboardTable(defs).outputs()] == [k for k in KEYS if k != "rail_kpa"]
+    assert [o.key for o in dashboard_outputs(defs)] == [k for k in KEYS if k != "rail_kpa"]
     raw = (ROOT / "definitions.yaml").read_text(encoding="utf-8")
-    again = DefinitionsParser().parse(re.sub(r"(\{name: rail_kpa,.*), poll: false\}", r"\1}", raw))
-    assert [o.key for o in DashboardTable(again).outputs()] == list(KEYS)
-    assert (
-        len(DashboardTable(again).table().to_json()["outputs"])
-        == len(DashboardTable(defs).table().to_json()["outputs"]) + 1
-    )
+    again = parse_definitions(re.sub(r"(\{name: rail_kpa,.*), poll: false\}", r"\1}", raw))
+    assert [o.key for o in dashboard_outputs(again)] == list(KEYS)
+    assert len(dashboard_table(again).to_json()["outputs"]) == len(dashboard_table(defs).to_json()["outputs"]) + 1
 
 
 ODD = """
@@ -259,7 +258,7 @@ def test_python_semantics_of_the_formulas(replay, tmp_path):
     """Integers against floats, floor division and modulo with signs (29 / 7 // (1 / 7) is 29, not 28), negative
     zero (from a float floor division or modulo, a tie in min and max, never from an int), division by zero, an
     overflowing float: as the NAS decoder does."""
-    defs = DefinitionsParser().parse(BASE + ODD)
+    defs = parse_definitions(BASE + ODD)
     names = [e.name for e in defs.all_entries() if e.name != "s_float_bits"]
     outputs = outputs_for(names, digits=3)
     rnd = random.Random(5)
@@ -284,7 +283,7 @@ def test_python_semantics_of_the_formulas(replay, tmp_path):
 
 def test_float_bit_operation_is_refused_by_the_board(replay, tmp_path):
     """Python raises TypeError (the NAS decoder does not catch it); the board counts a formula error."""
-    defs = DefinitionsParser().parse(BASE + ODD)
+    defs = parse_definitions(BASE + ODD)
     outputs = outputs_for(["s_float_bits", "s_shift"])
     frames = ["0462123503555555", "0462123700555555", "0462123741555555", "0462123728555555"]
     blocks = run_c(replay, tmp_path, LiveTable.of(defs, outputs).to_text(), [f"f 0x0p+0 7E8 {f}\n" for f in frames])
@@ -377,7 +376,7 @@ def test_table_limits(defs):
 def test_table_limits_of_the_definitions():
     """One output that pulls more than 160 signals: a derived signal reading them all."""
     many = "\n".join(f"  - {{name: b{i}, can_id: 0x{i + 1:03X}, bytes: 1, formula: A}}" for i in range(161))
-    defs = DefinitionsParser().parse(
+    defs = parse_definitions(
         BASE
         + "broadcast:\n"
         + many
@@ -401,22 +400,20 @@ def test_formulas_the_board_cannot_take():
         ),
     ]
     for body, name, message in cases:
-        defs = DefinitionsParser().parse(BASE + body)
+        defs = parse_definitions(BASE + body)
         if message is None:
             LiveTable.of(defs, outputs_for([name]))  # one trigger, five uses: taken
         else:
             with pytest.raises(LiveTableError, match=message):
                 LiveTable.of(defs, outputs_for([name]))
     triggers = "\n".join(f"  - {{name: b{i}, can_id: 0x10{i}, bytes: 1, formula: A}}" for i in range(5))
-    defs = DefinitionsParser().parse(
+    defs = parse_definitions(
         BASE + "broadcast:\n" + triggers + "\nderived:\n  - {name: d, unit: x, formula: b0+b1+b2+b3+b4}"
     )
     with pytest.raises(LiveTableError, match="5 triggers"):
         LiveTable.of(defs, outputs_for(["d"]))
     consts = " + ".join(f"A * {i}" for i in range(400))
-    defs = DefinitionsParser().parse(
-        BASE + f'broadcast:\n  - {{name: b, can_id: 0x100, bytes: 1, formula: "{consts}"}}'
-    )
+    defs = parse_definitions(BASE + f'broadcast:\n  - {{name: b, can_id: 0x100, bytes: 1, formula: "{consts}"}}')
     with pytest.raises(LiveTableError, match="400 constants"):
         LiveTable.of(defs, outputs_for(["b"]))
 
@@ -433,11 +430,11 @@ def test_format_value():
 def test_the_board_reads_no_signal_that_is_no_longer_polled(defs):
     """The board computes the fuel counter's flow as the dashboard does; a source that needs a request not sent
     (`poll: false`) is left out, so that no shown value hangs on one."""
-    outputs = {o.key: o for o in DashboardTable(defs).outputs()}
+    outputs = {o.key: o for o in dashboard_outputs(defs)}
     assert [s.signal for s in outputs["fuel_l100"].sources] == [L100_SIGNAL]
     assert [s.signal for s in outputs["fuel_inj_lh"].sources] == [RATE_SIGNAL]
     assert [s.signal for s in outputs["battery"].sources] == ["battery_bcm"]
-    table = DashboardTable(defs).table()
+    table = dashboard_table(defs)
     dead = {s.name for s in defs.signals if not s.poll}
     assert dead >= {"fuel_rate", "battery", "fuel_qty_mg", "rail_kpa", "regen_ok", "intake_temp", "map_kpa"}
     assert [s.signal for s in outputs["boost_rel_bar"].sources] == ["boost_rel_bar"]
@@ -488,7 +485,7 @@ def flow_frames(seed, count=8000):
 def test_counter_flow_against_the_reference(replay, tmp_path):
     """Rate and consumption of a counter flow: the C core and LiveFlow agree bit for bit, a consumption with no value
     (NaN) included, and the shown value gives way to `--` on the dashboard."""
-    defs = DefinitionsParser().parse(BASE + FLOW_DEFS)
+    defs = parse_definitions(BASE + FLOW_DEFS)
     outputs = [
         Output("lh", 1, (Source("rate", 0.288),)),
         Output("l100", 1, (Source("per"),)),
@@ -560,7 +557,7 @@ def test_live_flow_is_the_dashboard_flow_once_the_window_is_full():
 
 
 def test_flow_text_and_limits(defs):
-    flow_defs = DefinitionsParser().parse(BASE + FLOW_DEFS)
+    flow_defs = parse_definitions(BASE + FLOW_DEFS)
     table = LiveTable.of(flow_defs, [Output("l100", 1, (Source("per"),))], FLOW)
     assert table.to_text().splitlines()[-4:-2] == [
         "rate rate 1 256 64 2.0 0.5 1.0 2.0 0.1",
@@ -569,7 +566,7 @@ def test_flow_text_and_limits(defs):
     assert (
         len(LiveTable.of(flow_defs, [Output("s", 0, (Source("speed"),))], FLOW).to_json()["signals"]) == 1
     )  # flow unused
-    fast = DefinitionsParser().parse(BASE + FLOW_DEFS.replace("min_period: 0.035", "min_period: 0.01"))
+    fast = parse_definitions(BASE + FLOW_DEFS.replace("min_period: 0.035", "min_period: 0.01"))
     cases = [
         (fast, FLOW, f"more than {FLOW_RING} samples"),
         (flow_defs, Flow("rate", "per", "count", "other", 256, 64, 2.0, 0.5, 1.0, 2.0, 0.1, 1, 1, 5), "samples"),

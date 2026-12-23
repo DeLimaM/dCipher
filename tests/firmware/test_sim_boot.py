@@ -38,7 +38,7 @@ def later_trip(start_s: float) -> list[BusFrame]:
 
 
 def image(version: str, *, signed: bool = True) -> bytes:
-    """An ESP32 application image as the NAS reads it (`FirmwareParser`): magic, then esp_app_desc_t at byte 32."""
+    """An ESP32 application image as the NAS reads it (`parse_firmware`): magic, then esp_app_desc_t at byte 32."""
     desc = struct.pack("<II8x32s32s16s16s32s32s", 0xABCD5432, 0, version.encode(), b"slcan_bridge", b"", b"", b"", b"")
     return bytes([0xE9]) + bytes(31) + desc + bytes(8192) + (SIGNATURE if signed else b"")
 

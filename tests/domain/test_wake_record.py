@@ -2,8 +2,8 @@
 
 import pytest
 
-from dcipher.domain.board.status_block import StatusBlock
-from dcipher.domain.board.wake_record import WakeRecord
+from dcipher.domain.board.status import StatusBlock
+from dcipher.domain.board.wakes import WakeRecord
 
 
 def record(**fields):

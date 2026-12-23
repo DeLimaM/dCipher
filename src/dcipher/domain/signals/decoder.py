@@ -6,14 +6,30 @@ to redecode a raw capture.
 """
 
 import math
+from dataclasses import dataclass
 
-from .definitions import Definitions
-from .event import Event
-from .formula import Formula
-from .formula_error import FormulaError
-from .identification import OBD_TEXT_INFOTYPES, UDS_ID_RANGE, Identification
-from .sample import Sample
-from .signal import OBD_CURRENT_DATA, UDS_READ_DID
+from .definitions import OBD_CURRENT_DATA, UDS_READ_DID, Definitions
+from .formula import FormulaError, byte_variables
+from .identification import OBD_TEXT_INFOTYPES, UDS_ID_RANGE, readable
+
+
+@dataclass(frozen=True)
+class Sample:
+    """One decoded value of a signal at time `ts`."""
+
+    ts: float
+    signal: str
+    value: float
+
+
+@dataclass(frozen=True)
+class Event:
+    """Something other than a value: fault codes, identification, negative or unknown answers, formula errors."""
+
+    ts: float
+    kind: str
+    detail: str
+
 
 NRC_RESPONSE_PENDING = 0x78
 SUPPORTED_PID_MASKS = frozenset(range(0x00, 0x100, 0x20))
@@ -40,7 +56,7 @@ class Decoder:
                 continue
             if ts - self._broadcast_at.get(broadcast.name, -math.inf) < broadcast.min_period:
                 continue
-            value = broadcast.formula(Formula.byte_variables(data[: broadcast.nbytes]))
+            value = broadcast.formula(byte_variables(data[: broadcast.nbytes]))
             if self.latest.get(broadcast.name) != value:
                 self.latest[broadcast.name] = value
                 self._broadcast_at[broadcast.name] = ts
@@ -61,9 +77,9 @@ class Decoder:
         elif sid == UDS_READ_DID + 0x40:
             self._uds22(ts, payload, samples, events)
         elif sid == 0x49:
-            self._mode09(ts, payload, events)
+            _mode09(ts, payload, events)
         elif sid == 0x43:
-            self._mode03(ts, payload, events)
+            _mode03(ts, payload, events)
         elif sid == 0x59:
             events.append(Event(ts, "uds_dtc", payload.hex()))
         elif sid == 0x7F:
@@ -86,7 +102,7 @@ class Decoder:
             events.append(Event(ts, "truncated", f"{signal.name}: {data.hex()}"))
             return None
         try:
-            value = signal.formula(Formula.byte_variables(data[: signal.nbytes]))
+            value = signal.formula(byte_variables(data[: signal.nbytes]))
         except (FormulaError, ZeroDivisionError, OverflowError) as exc:
             events.append(Event(ts, "formula_error", f"{signal.name}: {exc}"))
             return signal.nbytes
@@ -103,7 +119,7 @@ class Decoder:
                 if len(data) < 4:
                     events.append(Event(ts, "truncated", f"01 {pid:02X}: {data.hex()}"))
                     return
-                pids = self.supported_pids(pid, data)
+                pids = supported_pids(pid, data)
                 events.append(
                     Event(ts, "supported_pids", f"{pid:02X}:" + ",".join(f"{supported:02X}" for supported in pids))
                 )
@@ -125,35 +141,11 @@ class Decoder:
             if used is None:
                 if self.defs.signal_for(UDS_READ_DID, did) is None:
                     if did in UDS_ID_RANGE:  # identification: a single identifier per answer
-                        events.append(Event(ts, "uds_id", f"{did:04X}={Identification.render(data)}"))
+                        events.append(Event(ts, "uds_id", f"{did:04X}={readable(data)}"))
                     else:
                         events.append(Event(ts, "unknown_did", f"{did:04X}: {data.hex()}"))
                 return
             pos += 2 + used
-
-    @staticmethod
-    def _mode09(ts: float, payload: bytes, events: list[Event]) -> None:
-        if len(payload) < 2:
-            events.append(Event(ts, "truncated", f"09: {payload.hex()}"))
-            return
-        info = payload[1]
-        if info in OBD_TEXT_INFOTYPES and len(payload) >= 3:
-            events.append(Event(ts, OBD_TEXT_INFOTYPES[info], Identification.render(payload[3:])))
-        else:
-            events.append(Event(ts, f"mode09_{info:02X}", payload[2:].hex()))
-
-    @staticmethod
-    def _mode03(ts: float, payload: bytes, events: list[Event]) -> None:
-        count = payload[1] if len(payload) >= 2 else 0
-        codes = [
-            Decoder.fault_code(payload[i], payload[i + 1]) for i in range(2, min(len(payload) - 1, 2 + 2 * count), 2)
-        ]
-        events.append(Event(ts, "dtc", ",".join(codes) if codes else "aucun"))
-
-    @staticmethod
-    def fault_code(high: int, low: int) -> str:
-        """OBD fault code (P0123 form) from its two bytes."""
-        return f"{'PCBU'[high >> 6]}{(high >> 4) & 0x3}{high & 0xF:X}{low:02X}"
 
     def _derived(self, ts: float, updated: set[str]) -> list[Sample]:
         out: list[Sample] = []
@@ -167,8 +159,30 @@ class Decoder:
                 out.append(Sample(ts, derived.name, value))
         return out
 
-    @staticmethod
-    def supported_pids(base: int, mask: bytes) -> list[int]:
-        """4-byte mask from the answer to PID `base` → supported PIDs."""
-        bits = int.from_bytes(mask[:4], "big")
-        return [base + i + 1 for i in range(32) if bits & (1 << (31 - i))]
+
+def _mode09(ts: float, payload: bytes, events: list[Event]) -> None:
+    if len(payload) < 2:
+        events.append(Event(ts, "truncated", f"09: {payload.hex()}"))
+        return
+    info = payload[1]
+    if info in OBD_TEXT_INFOTYPES and len(payload) >= 3:
+        events.append(Event(ts, OBD_TEXT_INFOTYPES[info], readable(payload[3:])))
+    else:
+        events.append(Event(ts, f"mode09_{info:02X}", payload[2:].hex()))
+
+
+def _mode03(ts: float, payload: bytes, events: list[Event]) -> None:
+    count = payload[1] if len(payload) >= 2 else 0
+    codes = [fault_code(payload[i], payload[i + 1]) for i in range(2, min(len(payload) - 1, 2 + 2 * count), 2)]
+    events.append(Event(ts, "dtc", ",".join(codes) if codes else "aucun"))
+
+
+def fault_code(high: int, low: int) -> str:
+    """OBD fault code (P0123 form) from its two bytes."""
+    return f"{'PCBU'[high >> 6]}{(high >> 4) & 0x3}{high & 0xF:X}{low:02X}"
+
+
+def supported_pids(base: int, mask: bytes) -> list[int]:
+    """4-byte mask from the answer to PID `base` → supported PIDs."""
+    bits = int.from_bytes(mask[:4], "big")
+    return [base + i + 1 for i in range(32) if bits & (1 << (31 - i))]

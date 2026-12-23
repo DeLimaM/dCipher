@@ -1,19 +1,11 @@
 # Package `domain/signals`
 
-Signals of `definitions.yaml`, and decoding of the frames.
-
-```mermaid
-%% uml packages TB: domain/signals
-flowchart TB
-    domain_signals["«package»<br/><b>domain::signals</b>"]
-```
-
-It imports no other package.
+Signals of `definitions.yaml`, and decoding of the frames. It imports no other package.
 
 ## Definitions
 
 ```mermaid
-%% uml classes TB: Definitions Signal Broadcast Derived EngineGate Formula FormulaError
+%% uml classes TB: Definitions Signal Broadcast Derived EngineGate Formula FormulaError domain/signals/formula.py
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction TB
@@ -69,9 +61,12 @@ classDiagram
     class Formula {
         +text: str
         +names: frozenset[str]
-        +byte_variables(data) dict[str, float]$
     }
     class FormulaError
+    class domain_signals_formula["signals::formula"] {
+        <<module>>
+        +byte_variables(data) dict[str, float]
+    }
     Definitions --> "*" Signal : +signals
     Definitions --> "*" Signal : -by_key
     Definitions --> "*" Broadcast : +broadcast
@@ -87,7 +82,7 @@ classDiagram
 ## Decoding
 
 ```mermaid
-%% uml classes LR: Decoder Sample Event Identification PassiveIsoTp PartialMessage | Definitions FrameRecorder
+%% uml classes LR: Decoder Sample Event Identification PassiveIsoTp PartialMessage domain/signals/decoder.py domain/signals/identification.py | Definitions FrameRecorder
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction LR
@@ -95,8 +90,6 @@ classDiagram
         +latest: dict[str, float]
         +decode_broadcast(ts, can_id, data) tuple[list[Sample], list[Event]]
         +decode(ts, payload) tuple[list[Sample], list[Event]]
-        +fault_code(high: int, low: int) str$
-        +supported_pids(base, mask) list[int]$
     }
     class Sample {
         +ts: float
@@ -119,7 +112,6 @@ classDiagram
         +uds_stopped: str | None
         +summary() str
         +report() str
-        +render(data: bytes) str$
     }
     class PassiveIsoTp {
         +feed(can_id: int, data: bytes) bytes | None
@@ -129,13 +121,25 @@ classDiagram
         +next_sequence: int
         +content: bytearray
     }
+    class domain_signals_decoder["signals::decoder"] {
+        <<module>>
+        +fault_code(high: int, low: int) str
+        +supported_pids(base, mask) list[int]
+    }
+    class domain_signals_identification["signals::identification"] {
+        <<module>>
+        +readable(data: bytes) str
+    }
     class Definitions
     class FrameRecorder["infrastructure::sessions::FrameRecorder"]
     Decoder ..> Sample : «create»
     Decoder ..> Event : «create»
-    Decoder ..> Identification : «use»
+    Decoder ..> domain_signals_decoder : «use»
+    Decoder ..> domain_signals_identification : «use»
     Decoder --> "1" Definitions : +defs
     PassiveIsoTp --> "*" PartialMessage : -pending
+    domain_signals_decoder ..> Event : «create»
+    domain_signals_decoder ..> domain_signals_identification : «use»
     FrameRecorder *--> "1" Decoder : +decoder
     FrameRecorder *--> "1" PassiveIsoTp : +isotp
 ```
@@ -143,10 +147,15 @@ classDiagram
 ## Read-only barrier
 
 ```mermaid
-%% uml classes LR: LengthRule ForbiddenRequest | PollPlan PollRequest
+%% uml classes LR: domain/signals/whitelist.py LengthRule ForbiddenRequest | PollPlan PollRequest
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction LR
+    class domain_signals_whitelist["signals::whitelist"] {
+        <<module>>
+        +check_tx_id(can_id: int)
+        +check_request(payload: bytes)
+    }
     class LengthRule {
         +min_len: int
         +max_len: int
@@ -156,8 +165,9 @@ classDiagram
     class ForbiddenRequest
     class PollPlan["domain::boardtables::PollPlan"]
     class PollRequest["domain::boardtables::PollRequest"]
-    PollPlan ..> ForbiddenRequest : «use»
+    domain_signals_whitelist ..> ForbiddenRequest : «create»
+    PollRequest ..> domain_signals_whitelist : «use»
     PollRequest ..> ForbiddenRequest : «use»
 ```
 
-`whitelist.py` holds functions over a table of `LengthRule`: the only list of what may be asked to the car.
+The only list of what may be asked to the car.

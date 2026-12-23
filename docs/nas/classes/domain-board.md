@@ -1,16 +1,8 @@
 # Package `domain/board`
 
-State of the board, its faults, its last upload, its next wake-up.
+State of the board, its faults, its last upload, its next wake-up. It imports no other package.
 
-```mermaid
-%% uml packages TB: domain/board
-flowchart TB
-    domain_board["«package»<br/><b>domain::board</b>"]
-```
-
-It imports no other package.
-
-## Classes
+## Status
 
 ```mermaid
 %% uml classes TB: BoardStatus BoardState BoardAlert StatusBlock NextWakeUp UploadRun WakeRecord
@@ -111,6 +103,5 @@ classDiagram
     }
     class BoardConfigFile["infrastructure::board::BoardConfigFile"]
     class FirmwareFile["infrastructure::board::FirmwareFile"]
-    BoardConfigFile --> "0..1" BoardConfig : -config
-    FirmwareFile --> "0..1" FirmwareImage : -image
+    BoardConfigFile ..> BoardConfig : «use»
 ```

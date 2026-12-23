@@ -5,157 +5,167 @@ Routes of `dcipher dash`: [`protocols.md`](../../protocols.md#15-dashboard-api).
 ```mermaid
 %% uml packages TB: web/dashboard
 flowchart TB
-    application_ports["«package»<br/><b>application::ports</b>"]
-    application_trips["«package»<br/><b>application::trips</b>"]
+    application_answers["«package»<br/><b>application::answers</b>"]
+    application_board["«package»<br/><b>application::board</b>"]
     domain_analysis["«package»<br/><b>domain::analysis</b>"]
-    domain_signals["«package»<br/><b>domain::signals</b>"]
-    domain_trip["«package»<br/><b>domain::trip</b>"]
+    domain_board["«package»<br/><b>domain::board</b>"]
+    domain_trips["«package»<br/><b>domain::trips</b>"]
     web_dashboard["«package»<br/><b>web::dashboard</b>"]
     web_http["«package»<br/><b>web::http</b>"]
-    web_dashboard -. «import» .-> application_ports
-    web_dashboard -. «import» .-> application_trips
+    web_dashboard -. «import» .-> application_answers
+    web_dashboard -. «import» .-> application_board
     web_dashboard -. «import» .-> domain_analysis
-    web_dashboard -. «import» .-> domain_signals
-    web_dashboard -. «import» .-> domain_trip
+    web_dashboard -. «import» .-> domain_board
+    web_dashboard -. «import» .-> domain_trips
     web_dashboard -. «import» .-> web_http
 ```
 
-## Controllers
+## Requests
 
 ```mermaid
-%% uml classes TB: TripController AllTripsController TripsController | ListTrips VersionedResponses TripAnswers
+%% uml classes TB: TripRoutes web/dashboard/routes.py InterfaceFiles | TripRepository TripAnswers FolderFiles ResponseCache
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction TB
-    class TripController {
-        +get(request: Request) Response
-    }
-    class AllTripsController {
-        +get(_: Request) Response
-    }
-    class TripsController {
-        +get(request: Request) Response
-    }
-    class ListTrips["application::trips::ListTrips"]
-    class VersionedResponses
-    class TripAnswers
-    TripController --> "1" ListTrips : -list_trips
-    TripController --> "1" VersionedResponses : -responses
-    TripController --> "1" TripAnswers : -answers
-    AllTripsController --> "1" ListTrips : -list_trips
-    AllTripsController --> "1" VersionedResponses : -responses
-    AllTripsController --> "1" TripAnswers : -answers
-    TripsController --> "1" ListTrips : -list_trips
-```
-
-## Answers computed once
-
-```mermaid
-%% uml classes LR: VersionedResponses TripAnswers | ResponseCache SignalStatuses AnswerCache TripRenderer
-%%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
-classDiagram
-    direction LR
-    class VersionedResponses {
-        +fetch(trips, question, compute) Response
-    }
-    class TripAnswers {
-        +of_trip(trip, kind) Response
-        +of_window(trip, start, end) Response
-        +of_all(trips: TripList) Response
-    }
-    class ResponseCache["web::http::ResponseCache"]
-    class SignalStatuses["application::trips::SignalStatuses"]
-    class AnswerCache["application::ports::AnswerCache"] {
-        <<interface>>
-    }
-    class TripRenderer
-    VersionedResponses --> "1" ResponseCache : -responses
-    VersionedResponses --> "1" SignalStatuses : -statuses
-    TripAnswers --> "1" SignalStatuses : -statuses
-    TripAnswers --> "1" AnswerCache : -cache
-    TripAnswers --> "1" TripRenderer : -renderer
-```
-
-## From an action to its answer
-
-```mermaid
-%% uml classes TB: TripRenderer | ShowTripData ShowTripStats ShowTripEvents ShowAllTrips
-%%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
-classDiagram
-    direction TB
-    class TripRenderer {
-        +of_trip(trip, kind) RenderedAnswer
-        +of_all(trips: TripList) RenderedAnswer
-        +respond(trip, kind) Response
-        +respond_window(trip, start, end) Response
-        +respond_all(trips: TripList) Response
-        +compressed(response) RenderedAnswer$
-    }
-    class ShowTripData["application::trips::ShowTripData"]
-    class ShowTripStats["application::trips::ShowTripStats"]
-    class ShowTripEvents["application::trips::ShowTripEvents"]
-    class ShowAllTrips["application::trips::ShowAllTrips"]
-    TripRenderer --> "1" ShowTripData : -data
-    TripRenderer --> "1" ShowTripStats : -stats
-    TripRenderer --> "1" ShowTripEvents : -events
-    TripRenderer --> "1" ShowAllTrips : -overall
-```
-
-## Presenters: from a result to its JSON
-
-```mermaid
-%% uml classes LR: TripDataPresenter TripEventsPresenter TripStatsPresenter AllTripsPresenter BandsPresenter HeatMapPresenter | TripRenderer
-%%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
-classDiagram
-    direction LR
-    class TripDataPresenter {
-        +present(data: TripData) dict[str, object]
-    }
-    class TripEventsPresenter {
-        +present(events) dict[str, object]
-    }
-    class TripStatsPresenter {
-        +present(stats: TripStats) dict[str, object]
-    }
-    class AllTripsPresenter {
-        +present(overview) dict[str, object]
-    }
-    class BandsPresenter {
-        +present(counts) dict[str, object]
-    }
-    class HeatMapPresenter {
-        +present(heat_map) dict[str, object] | None
-    }
-    class TripRenderer
-    TripStatsPresenter ..> BandsPresenter : «create»
-    TripStatsPresenter ..> HeatMapPresenter : «create»
-    AllTripsPresenter ..> BandsPresenter : «create»
-    AllTripsPresenter ..> HeatMapPresenter : «create»
-    TripRenderer ..> TripDataPresenter : «create»
-    TripRenderer ..> TripEventsPresenter : «create»
-    TripRenderer ..> TripStatsPresenter : «create»
-    TripRenderer ..> AllTripsPresenter : «create»
-```
-
-## Files of the interface
-
-```mermaid
-%% uml classes LR: StaticController InterfaceFiles | FolderFiles ResponseCache
-%%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
-classDiagram
-    direction LR
-    class StaticController {
+    class TripRoutes {
         +routes() list[Route]
-        +get(request: Request) Response
+        +get_list(request: Request) Response
+        +get_all_trips(_: Request) Response
+        +get_trip(request: Request) Response
+    }
+    class web_dashboard_routes["dashboard::routes"] {
+        <<module>>
+        +static_routes(files, memory) list[Route]
+        +get_health(request: Request) Response
     }
     class InterfaceFiles {
         <<interface>>
         +version(name: str) tuple[int, int]
         +read(name: str) bytes
     }
+    class TripRepository["application::answers::TripRepository"] {
+        <<interface>>
+    }
+    class TripAnswers
     class FolderFiles["infrastructure::files::FolderFiles"]
     class ResponseCache["web::http::ResponseCache"]
-    StaticController --> "1" InterfaceFiles : -files
-    StaticController --> "1" ResponseCache : -responses
+    TripRoutes --> "1" TripRepository : -trips
+    TripRoutes --> "1" TripAnswers : -answers
     InterfaceFiles <|.. FolderFiles
+    web_dashboard_routes ..> ResponseCache : «use»
 ```
+
+## Answers, computed once
+
+```mermaid
+%% uml classes LR: TripAnswers TripRenderer web/dashboard/answers.py | TripPages AnswerCache ResponseCache web/dashboard/presenters.py
+%%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
+classDiagram
+    direction LR
+    class TripAnswers {
+        +of_trip(trip, kind) Response
+        +of_window(trip, start, end) Response
+        +of_all(trips: TripList) Response
+    }
+    class TripRenderer {
+        +of_trip(trip, kind) RenderedAnswer
+        +of_window(trip, start, end) RenderedAnswer
+        +of_all(trips: TripList) RenderedAnswer
+    }
+    class web_dashboard_answers["dashboard::answers"] {
+        <<module>>
+        +render(value) RenderedAnswer
+    }
+    class TripPages["application::answers::TripPages"]
+    class AnswerCache["application::answers::AnswerCache"] {
+        <<interface>>
+    }
+    class ResponseCache["web::http::ResponseCache"]
+    class web_dashboard_presenters["dashboard::presenters"] {
+        <<module>>
+    }
+    TripAnswers --> "1" TripRenderer : -renderer
+    TripAnswers --> "1" TripPages : -pages
+    TripAnswers --> "1" AnswerCache : -stored
+    TripAnswers --> "1" ResponseCache : -memory
+    TripRenderer ..> web_dashboard_answers : «use»
+    TripRenderer --> "1" TripPages : -pages
+    TripRenderer ..> web_dashboard_presenters : «use»
+```
+
+## From a result to its JSON
+
+```mermaid
+%% uml classes LR: web/dashboard/presenters.py | TripData TripEvents TripStats TripsOverview
+%%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
+classDiagram
+    direction LR
+    class web_dashboard_presenters["dashboard::presenters"] {
+        <<module>>
+        +present_bands(measure_id, counts) dict[str, object]
+        +present_heat_map(heat_map) dict[str, object]
+        +present_stats(stats) dict[str, object]
+        +present_row(row, t0) dict[str, object]
+        +present_data(data) dict[str, object]
+        +present_curve(curve, t0) dict[str, object]
+        +present_events(events) dict[str, object]
+        +present_all_trips(overview) dict[str, object]
+    }
+    class TripData["application::answers::TripData"]
+    class TripEvents["application::answers::TripEvents"]
+    class TripStats["application::answers::TripStats"]
+    class TripsOverview["application::answers::TripsOverview"]
+    web_dashboard_presenters ..> TripData : «use»
+    web_dashboard_presenters ..> TripEvents : «use»
+    web_dashboard_presenters ..> TripStats : «use»
+    web_dashboard_presenters ..> TripsOverview : «use»
+```
+
+## The "Board" button
+
+```mermaid
+%% uml classes LR: web/dashboard/board_page.py Fact | BoardStatus UploadRun NextWakeUp BoardStatusRepository UploadHistory
+%%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
+classDiagram
+    direction LR
+    class web_dashboard_board_page["dashboard::board_page"] {
+        <<module>>
+        +ago(seconds: float | None) str
+        +lasting(seconds: float) str
+        +ahead(seconds: float) str
+        +megabytes(sectors: int) str
+        +archive_facts(status, upload, now) list[Fact]
+        +board_facts(content) list[Fact]
+        +bus_facts(status: BoardStatus) list[Fact]
+        +firmware_facts(content) list[Fact]
+        +link_facts(status, now) list[Fact]
+        +present_board(status, upload, now) dict[str, Any]
+        +get_board(last_status, uploads, request) Response
+    }
+    class Fact {
+        +section: str
+        +label: str
+        +value: str
+        +alert: bool | None
+        +tip: str | None
+        +times: dict[str, float] | None
+        +to_json() dict[str, Any]
+    }
+    class BoardStatus["domain::board::BoardStatus"]
+    class UploadRun["domain::board::UploadRun"]
+    class NextWakeUp["domain::board::NextWakeUp"]
+    class BoardStatusRepository["application::board::BoardStatusRepository"] {
+        <<interface>>
+    }
+    class UploadHistory["application::board::UploadHistory"] {
+        <<interface>>
+    }
+    web_dashboard_board_page ..> Fact : «create»
+    web_dashboard_board_page ..> NextWakeUp : «use»
+    BoardStatusRepository ..> BoardStatus : «use»
+    UploadHistory ..> UploadRun : «use»
+    web_dashboard_board_page ..> BoardStatusRepository : «use»
+    web_dashboard_board_page ..> UploadHistory : «use»
+```
+
+States and texts: [`board-status.md`](../../board-status.md).

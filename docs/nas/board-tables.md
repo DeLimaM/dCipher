@@ -7,7 +7,7 @@ without flashing.
 %%{init: {"sequence": {"actorMargin": 15, "width": 100}}}%%
 sequenceDiagram
     actor Board
-    participant C as :TableController
+    participant C as web/reception.py
     participant T as :BoardTable
 
     Board->>C: GET /api/poll?format=text, If-None-Match
@@ -26,7 +26,7 @@ sequenceDiagram
 | `/api/poll` | `PollPlan` | `tc_poll_plan_parse` (`tripcore.h`) |
 | `/api/decode` | `LiveTable` | `live_table_parse` (`livecore.h`), in the MediaNav key |
 
-Classes: [`domain/boardtables`](classes/domain-boardtables.md). An `etag` depends on the content served only: a comment
+Code: [`domain/boardtables`](classes/domain-boardtables.md). An `etag` depends on the content served only: a comment
 changed in `definitions.yaml` does not make the board reload.
 
 ## Polling list
@@ -80,7 +80,7 @@ end 2
 | `per` | `<name> <rate> <speed> <factor> <scale> <min speed>` |
 | `out` | `<key> <digits> <cap or -> <sources>`, then per source `<signal> <factor> <offset> <count> <valid>… <count> <skip>…` |
 
-- Keys are those of `medianav/src/values.h`; `DashboardTable` chooses the measure of each.
+- Keys are those of `medianav/src/values.h`; `dashboard_table` chooses the measure of each.
 - The first source that has a finite value gives it: here boost comes from `boost_rel_bar`, otherwise from
   `boost_kpa` × 0.01. Coolant drops the raw 215 (`0xFF` in the frame). No source left: the MediaNav shows `--`.
 - `rate` and `per` (`Flow`): steps of the fuel counter over 2 s, at most once a second, 0 once it stays still; then per

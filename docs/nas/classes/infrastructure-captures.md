@@ -3,19 +3,21 @@
 Captures of a card, cut into trips as they arrive.
 
 ```mermaid
-%% uml packages TB: infrastructure/captures
-flowchart TB
-    application_ports["«package»<br/><b>application::ports</b>"]
+%% uml packages LR: infrastructure/captures
+flowchart LR
+    application_reception["«package»<br/><b>application::reception</b>"]
+    domain_cutting["«package»<br/><b>domain::cutting</b>"]
     domain_dating["«package»<br/><b>domain::dating</b>"]
+    domain_recording["«package»<br/><b>domain::recording</b>"]
     domain_signals["«package»<br/><b>domain::signals</b>"]
-    domain_trip["«package»<br/><b>domain::trip</b>"]
     infrastructure_captures["«package»<br/><b>infrastructure::captures</b>"]
     infrastructure_sessions["«package»<br/><b>infrastructure::sessions</b>"]
     infrastructure_tripformat["«package»<br/><b>infrastructure::tripformat</b>"]
-    infrastructure_captures -. «import» .-> application_ports
+    infrastructure_captures -. «import» .-> application_reception
+    infrastructure_captures -. «import» .-> domain_cutting
     infrastructure_captures -. «import» .-> domain_dating
+    infrastructure_captures -. «import» .-> domain_recording
     infrastructure_captures -. «import» .-> domain_signals
-    infrastructure_captures -. «import» .-> domain_trip
     infrastructure_captures -. «import» .-> infrastructure_sessions
     infrastructure_captures -. «import» .-> infrastructure_tripformat
 ```
@@ -23,7 +25,7 @@ flowchart TB
 ## Receiving the pieces
 
 ```mermaid
-%% uml classes LR: CaptureStore SettledTrip | TripAssembler CaptureFolder CaptureChaining
+%% uml classes LR: CaptureStore SettledTrip | TripAssembler CaptureFolder domain/dating.py
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction LR
@@ -43,11 +45,13 @@ classDiagram
     }
     class TripAssembler
     class CaptureFolder
-    class CaptureChaining["domain::dating::CaptureChaining"]
+    class domain_dating["dating"] {
+        <<module>>
+    }
     CaptureStore --> "0..1" SettledTrip : -settled
     CaptureStore --> "1" TripAssembler : -trips
     CaptureStore --> "1" CaptureFolder : -folder
-    CaptureStore ..> CaptureChaining : «create»
+    CaptureStore ..> domain_dating : «use»
     TripAssembler ..> SettledTrip : «create»
 ```
 
@@ -92,7 +96,7 @@ classDiagram
         +close()
         +abandon()
     }
-    class TripCutter["domain::trip::TripCutter"]
+    class TripCutter["domain::cutting::TripCutter"]
     class TripRebuilder
     TripAssembler --> "0..1" CurrentCapture : +capture
     TripAssembler --> "0..1" OpenTrip : +trip

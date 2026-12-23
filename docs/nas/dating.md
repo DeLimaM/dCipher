@@ -1,39 +1,34 @@
 # Dating a trip
 
-The board has no set clock. The sources are asked in order; the first that can tell wins.
+The board has no set clock. Each source is tried in order; the first that can tell wins.
 
 ```mermaid
 %%{init: {"sequence": {"actorMargin": 15, "width": 100}}}%%
 sequenceDiagram
     participant S as :CaptureStore
-    participant D as :DateCapture
+    participant R as :ReceptionStorage
     participant C as :ClockCalibrationFile
-    participant T as :TripDater
-    participant X as :DatingSource
-    participant H as :CaptureChaining
+    participant D as domain/dating.py
 
-    S->>D: execute(capture, arrival)
-    D->>C: read()
-    C-->>D: ClockCalibration
-    D->>T: date(trip, arrival)
-    loop until one answers
-        T->>X: date(trip, arrival)
-        X-->>T: TripTime, or None
-    end
-    D-->>S: TripTime
-    S->>H: chain(boot_id, when)
-    H-->>S: TripTime, moved if it follows the previous capture
+    Note over S,R: a new capture calls the function given by the storage
+    R->>C: read()
+    C-->>R: ClockCalibration
+    R->>D: date_trip(trip, arrival, calibration)
+    D-->>R: TripTime
+    R-->>S: TripTime
+    S->>D: chain(when, boot_id, previous_boot, previous_end)
+    D-->>S: TripTime, moved if it follows the previous capture
 ```
 
-| Order | Source | Class | When it can tell | Time given |
-|---|---|---|---|---|
-| 1 | `anchor` | `AnchorDating` | time written by the board, after 2020, at most 1 h ahead | exact |
-| 2 | `same_boot` | `SameBootDating` | same boot of the board as at reception | NAS time - uptime |
-| 3 | `vehicle_clock` | `VehicleClockDating` | vehicle minute counter, at most 2 years old, at most 1 h ahead | to the minute |
-| 4 | `reception` | `ReceptionDating` | always | approximate, never joined to another capture |
-| then | `chained` | `CaptureChaining` | date from `vehicle_clock`, within 90 s of the end of the previous capture, recorded by another boot | previous end + 4 s |
+| Order | Source | When it can tell | Time given |
+|---|---|---|---|
+| 1 | `anchor` | time written by the board, after 2020, at most 1 h ahead | exact |
+| 2 | `same_boot` | same boot of the board as at reception | NAS time - uptime |
+| 3 | `vehicle_clock` | vehicle minute counter, at most 2 years old, at most 1 h ahead | to the minute |
+| 4 | `reception` | always | approximate, never joined to another capture |
+| then | `chained` | date from `vehicle_clock`, within 90 s of the end of the previous capture, recorded by another boot | previous end + 4 s |
 
-Classes: [`domain/dating`](classes/domain-dating.md).
+Code: [`domain/dating`](classes/domain-dating.md).
 
 ## Rules
 

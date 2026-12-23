@@ -6,19 +6,13 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 
-from ...application.ports.storage_error import StorageError
-from ...application.ports.written_piece import WrittenPiece
-from ...domain.dating.arrival import Arrival
-from ...domain.dating.capture_chaining import CaptureChaining
-from ...domain.trip.trip import Trip
-from ...domain.trip.trip_cutter import BACKWARDS_S, CUT_AFTER_S
-from ...domain.trip.trip_time import TripTime
-from ..tripformat.trip_format_error import TripFormatError
-from ..tripformat.trip_parser import TripParser
-from .capture_folder import CaptureFolder
-from .capture_meta import CaptureMeta
-from .settled_trip import SettledTrip
-from .trip_assembler import TripAssembler
+from ...application.reception import StorageError, WrittenPiece
+from ...domain.cutting import BACKWARDS_S, CUT_AFTER_S
+from ...domain.dating import Arrival, TripTime, chain
+from ...domain.recording import Trip
+from ..tripformat import TripFormatError, parse_trip
+from .assembly import SettledTrip, TripAssembler
+from .folder import CaptureFolder, CaptureMeta
 
 SETTLE_SECONDS = 150.0  # nothing received for this long: the engine has been off for more than 2 min, trip finished
 
@@ -69,7 +63,7 @@ class CaptureStore:
                     if offset:
                         raise TripFormatError("capture without its start")
                     # The whole piece: a time anchor may already be in it.
-                    self._begin(name, TripParser.parse(data), arrival)
+                    self._begin(name, parse_trip(data), arrival)
                 if self._trips.capture is not None and name == self._trips.capture.name:
                     self._continue_settled(data, offset)
                     self._trips.feed(data)
@@ -129,7 +123,7 @@ class CaptureStore:
         previous = self._trips.capture
         if previous is None:
             return when
-        return CaptureChaining(previous.meta.boot, self._trips.last_ts).chain(capture.boot_id, when)
+        return chain(when, capture.boot_id, previous.meta.boot, self._trips.last_ts)
 
     def _catch_up(self, latest: str) -> None:
         """Captures the archive wrote after `latest` and that were never cut.

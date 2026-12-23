@@ -10,7 +10,7 @@ flowchart TB
     infrastructure_definitions -. «import» .-> domain_signals
 ```
 
-## Classes
+## Contents
 
 ```mermaid
 %% uml classes LR: infrastructure/definitions | Definitions Signal Broadcast Derived EngineGate Formula
@@ -18,12 +18,6 @@ flowchart TB
 classDiagram
     direction LR
     class DefinitionError
-    class DefinitionsFile {
-        +read() Definitions
-    }
-    class DefinitionsParser {
-        +parse(text: str) Definitions
-    }
     class EntryFields {
         +integer(key: str, low: int, high: int) int
         +positive(key: str, default: float) float
@@ -33,20 +27,24 @@ classDiagram
         +formula() Formula
         +byte_formula(nbytes: int) Formula
     }
+    class infrastructure_definitions["definitions"] {
+        <<module>>
+        +parse_definitions(text: str) Definitions
+        +read_definitions(path: Path) Definitions
+    }
     class Definitions["domain::signals::Definitions"]
     class Signal["domain::signals::Signal"]
     class Broadcast["domain::signals::Broadcast"]
     class Derived["domain::signals::Derived"]
     class EngineGate["domain::signals::EngineGate"]
     class Formula["domain::signals::Formula"]
-    DefinitionsFile ..> DefinitionsParser : «create»
-    DefinitionsParser ..> DefinitionError : «create»
-    DefinitionsParser ..> EntryFields : «create»
-    DefinitionsParser ..> Definitions : «create»
-    DefinitionsParser ..> Signal : «create»
-    DefinitionsParser ..> Broadcast : «create»
-    DefinitionsParser ..> Derived : «create»
-    DefinitionsParser ..> EngineGate : «create»
     EntryFields ..> DefinitionError : «create»
     EntryFields ..> Formula : «create»
+    infrastructure_definitions ..> DefinitionError : «create»
+    infrastructure_definitions ..> EntryFields : «create»
+    infrastructure_definitions ..> Definitions : «create»
+    infrastructure_definitions ..> Signal : «create»
+    infrastructure_definitions ..> Broadcast : «create»
+    infrastructure_definitions ..> Derived : «create»
+    infrastructure_definitions ..> EngineGate : «create»
 ```

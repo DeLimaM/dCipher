@@ -3,19 +3,23 @@
 One SQLite database and one raw log per trip.
 
 ```mermaid
-%% uml packages TB: infrastructure/sessions
-flowchart TB
-    application_ports["«package»<br/><b>application::ports</b>"]
+%% uml packages LR: infrastructure/sessions
+flowchart LR
+    application_answers["«package»<br/><b>application::answers</b>"]
     domain_analysis["«package»<br/><b>domain::analysis</b>"]
+    domain_dating["«package»<br/><b>domain::dating</b>"]
+    domain_recording["«package»<br/><b>domain::recording</b>"]
     domain_signals["«package»<br/><b>domain::signals</b>"]
-    domain_trip["«package»<br/><b>domain::trip</b>"]
+    domain_trips["«package»<br/><b>domain::trips</b>"]
     infrastructure_sessions["«package»<br/><b>infrastructure::sessions</b>"]
     infrastructure_tripcache["«package»<br/><b>infrastructure::tripcache</b>"]
     infrastructure_tripformat["«package»<br/><b>infrastructure::tripformat</b>"]
-    infrastructure_sessions -. «import» .-> application_ports
+    infrastructure_sessions -. «import» .-> application_answers
     infrastructure_sessions -. «import» .-> domain_analysis
+    infrastructure_sessions -. «import» .-> domain_dating
+    infrastructure_sessions -. «import» .-> domain_recording
     infrastructure_sessions -. «import» .-> domain_signals
-    infrastructure_sessions -. «import» .-> domain_trip
+    infrastructure_sessions -. «import» .-> domain_trips
     infrastructure_sessions -. «import» .-> infrastructure_tripcache
     infrastructure_sessions -. «import» .-> infrastructure_tripformat
 ```
@@ -23,7 +27,7 @@ flowchart TB
 ## Publishing a trip
 
 ```mermaid
-%% uml classes LR: SessionFolder TripDecoder DecodedTrip | TripReader FrameRecorder
+%% uml classes LR: SessionFolder infrastructure/sessions/decoding.py DecodedTrip | TripReader FrameRecorder
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction LR
@@ -32,8 +36,9 @@ classDiagram
         +holds(session_id: str) bool
         +publish(session_id, built, truncated, when) ClockReading | None
     }
-    class TripDecoder {
-        +decode(trip_file, truncated, when, found)
+    class infrastructure_sessions_decoding["sessions::decoding"] {
+        <<module>>
+        +decode_trip(defs, trip_file, truncated, when, found)
     }
     class DecodedTrip {
         +clock_reading: ClockReading | None
@@ -41,16 +46,16 @@ classDiagram
     }
     class TripReader["infrastructure::tripformat::TripReader"]
     class FrameRecorder
-    SessionFolder --> "1" TripDecoder : -decoder
+    SessionFolder ..> infrastructure_sessions_decoding : «use»
     SessionFolder ..> DecodedTrip : «create»
-    TripDecoder ..> TripReader : «create»
-    TripDecoder ..> FrameRecorder : «create»
+    infrastructure_sessions_decoding ..> TripReader : «create»
+    infrastructure_sessions_decoding ..> FrameRecorder : «create»
 ```
 
 ## Writing each frame
 
 ```mermaid
-%% uml classes TB: FrameRecorder RawLog RawFrame SessionDb | Decoder PassiveIsoTp
+%% uml classes TB: FrameRecorder RawLog RawFrame SessionDb infrastructure/sessions/recording.py | Decoder PassiveIsoTp
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction TB
@@ -62,7 +67,6 @@ classDiagram
     }
     class RawLog {
         +path: Path
-        +read(path: Path) Iterator[RawFrame]$
         +write(frame: RawFrame)
         +flush()
         +close()
@@ -79,11 +83,15 @@ classDiagram
     }
     class SessionDb {
         +path: Path
-        +utc_iso(ts: float | None) str$
         +add(samples, events)
         +commit()
         +suspend()
         +close(ended_utc: str | None)
+    }
+    class infrastructure_sessions_recording["sessions::recording"] {
+        <<module>>
+        +read_raw_log(path: Path) Iterator[RawFrame]
+        +utc_iso(ts: float | None) str
     }
     class Decoder["domain::signals::Decoder"]
     class PassiveIsoTp["domain::signals::PassiveIsoTp"]
@@ -91,7 +99,8 @@ classDiagram
     FrameRecorder --> "1" SessionDb : +db
     FrameRecorder *--> "1" Decoder : +decoder
     FrameRecorder *--> "1" PassiveIsoTp : +isotp
-    RawLog ..> RawFrame : «use»
+    SessionDb ..> infrastructure_sessions_recording : «use»
+    infrastructure_sessions_recording ..> RawFrame : «use»
 ```
 
 ## Reading the trips
@@ -144,7 +153,7 @@ classDiagram
     }
     class TripDescriber
     class SeriesStore["infrastructure::tripcache::SeriesStore"]
-    class TripList["domain::trip::TripList"]
+    class TripList["domain::trips::TripList"]
     class TripSeries["domain::analysis::TripSeries"]
     SqliteTripRepository *--> "1" SeriesCache : -memory
     SqliteTripRepository ..> TripDatabase : «create»
@@ -154,36 +163,36 @@ classDiagram
     SqliteTripRepository ..> TripSeries : «create»
     SeriesCache *--> "*" TripSeries : -series
     TripDatabase ..> SessionHeader : «create»
-    TripDatabase ..> TripSeries : «use»
     TripDescriber ..> TripDatabase : «create»
 ```
 
 ## Describing a trip for the list
 
 ```mermaid
-%% uml classes LR: TripDescriber SummaryReader SilenceFinder | DescriptionStore TripDescription TripSummary Silence
+%% uml classes TB: TripDescriber infrastructure/sessions/describing.py SilenceFinder | DescriptionStore TripDescription TripSummary Silence
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
-    direction LR
+    direction TB
     class TripDescriber {
         +describe(path: Path) TripDescription | None
     }
-    class SummaryReader {
-        +summary() TripSummary
-        +changing(signals: list[str]) list[str]
+    class infrastructure_sessions_describing["sessions::describing"] {
+        <<module>>
+        +read_summary(db: TripDatabase) TripSummary
+        +changing_signals(db, signals) list[str]
     }
     class SilenceFinder {
         +silences() list[Silence]
     }
     class DescriptionStore["infrastructure::tripcache::DescriptionStore"]
-    class TripDescription["domain::trip::TripDescription"]
-    class TripSummary["domain::trip::TripSummary"]
-    class Silence["domain::trip::Silence"]
-    TripDescriber ..> SummaryReader : «create»
-    TripDescriber ..> SilenceFinder : «create»
+    class TripDescription["domain::trips::TripDescription"]
+    class TripSummary["domain::trips::TripSummary"]
+    class Silence["domain::trips::Silence"]
+    TripDescriber ..> infrastructure_sessions_describing : «use»
     TripDescriber --> "1" DescriptionStore : -store
     TripDescriber --> "*" TripDescription : -described
-    SummaryReader ..> TripSummary : «create»
+    infrastructure_sessions_describing ..> SilenceFinder : «create»
+    infrastructure_sessions_describing ..> TripSummary : «create»
     SilenceFinder --> "*" Silence : -found
     SilenceFinder --> "*" Silence : -paused
     SilenceFinder --> "0..1" Silence : -unsent

@@ -4,20 +4,19 @@ import os
 
 import pytest
 
-from dcipher.infrastructure.files.atomic_file import AtomicFile
-from dcipher.infrastructure.files.json_lines_file import JsonLinesFile
+from dcipher.infrastructure.files import JsonLinesFile, write_atomically
 
 
 def test_a_failed_write_leaves_the_old_content(tmp_path, monkeypatch):
     path = tmp_path / "device.json"
-    AtomicFile(path).write(b"old")
+    write_atomically(path, b"old")
 
     def full_disk(_):
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(os, "fsync", full_disk)
     with pytest.raises(OSError, match="No space"):
-        AtomicFile(path).write(b"new")
+        write_atomically(path, b"new")
     assert path.read_bytes() == b"old"
 
 
