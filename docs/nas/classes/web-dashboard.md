@@ -1,6 +1,6 @@
 # Package `web/dashboard`
 
-Routes of `dcipher dash`: [`protocols.md`](../../protocols.md#15-dashboard-api).
+Routes of `dcipher dash`: [`dashboard-api.md`](../../protocols/dashboard-api.md).
 
 ```mermaid
 %% uml packages TB: web/dashboard

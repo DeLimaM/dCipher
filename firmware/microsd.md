@@ -1,79 +1,56 @@
-# WiCAN Pro microSD: whole-bus archive
+# Archive: microSD, otherwise internal memory
 
-The board archives **every** 11-bit frame on the bus, then sends them to the NAS over whatever link is available
-(known network or phone hotspot). On the WiCAN Pro, the archive goes on the microSD; without a card (or with a failed
-card), into internal memory, only ~20 min of bus (`standalone.md`).
+The whole bus, kept until the NAS has it. Code: `main/archive.c`, `components/tripcore/tcarchive.c`.
 
-## Commissioning
+```mermaid
+stateDiagram-v2
+    state "microSD" as Card
+    state "Internal memory" as Flash
+    state "Failed: nothing kept" as Failed
+    [*] --> Card: card found at boot
+    [*] --> Flash: no card
+    Card --> Flash: 3 failed writes in a row
+    Flash --> Failed: internal memory fails too
+```
 
-1. **Real capacity** (counterfeits are common). With a USB reader: `lsblk`, then
-   `sudo f3probe --destructive --time-ops /dev/sdX`. Without a reader: the WiCAN does it (step 4).
-2. Card inserted **before** plugging in the WiCAN: it is only looked for at boot. The slot is on the front face, no need
-   to open the case.
-3. Flash, WiCAN on the OBD port with ignition off, USB-C to the laptop (NVS kept):
-   `firmware/flash.sh`.
-4. `dcipher board status`: `archive on SD card`. `dcipher board sd`: `SD card: ready, 29.x GB, archive xxxxxxxx
-   (new)`. Then `dcipher board sd-check --erase`: `SD card OK: 80 blocks written and read back…`. `FAILED`: return the
-   card. `absent`: card not seen (badly inserted).
-5. First test: laptop unplugged (the bridge hands over to the recorder within 3 s), ignition on for 1 to 2 min,
-   ignition off, then plug the laptop back in **without waiting for sleep** (asleep, USB does not wake it):
-   `dcipher board status` should show sectors (~185 per minute of whole bus) waiting for the NAS.
-6. Within range of a known network: `archive/<card>/` fills up on the NAS, the dashboard shows `Archive`
-   (`SD card, 29.x GB`), `Waiting for the NAS`, `Uploads since start`, `Records lost` (expected: 0).
+| | microSD, 32 GB | Internal memory, 12.5 MB |
+|---|---|---|
+| Holds | Hundreds of hours of bus | About 15 min |
+| Longer trip without a network | Kept whole | Oldest sectors overwritten |
 
-## On the card (`components/tripcore/tcarchive.c`)
+Back to the card at the next boot only. Volume: about 45 MB per hour of driving, a third of it once compressed.
 
-- No file system: a ring of 4 KB sectors starting at block 2048 (1 MiB), written one after another. A power cut only
-  damages the current sector (CRC). The original FAT is overwritten.
-- Sector header (32 bytes): `DCAR`, archive identifier (drawn at formatting), increasing number, capture number since
-  boot, length, flags (first sector), CRC32, then `0xFF`. A sector from an old format or from a previous lap is never
-  taken for a new one.
-- Checkpoint (blocks 0 and 1, alternating, the most recent valid one wins): head, next number, first number not yet
-  confirmed by the NAS, overwritten sectors. Written every 256 sectors written (1 MB, ~80 s of bus), every 256 sectors
-  confirmed by the NAS, before sleep, and before reusing a sector whose upload is not yet recorded. An acknowledgement
-  lost in a power cut causes sectors to be sent again, which the NAS recognises. At boot, only the sectors written
-  since then are reread: scanning 32 GB would take an hour.
-- Card full of unsent sectors: the oldest are overwritten and counted (`overwritten`). 32 GB ≈ 700 h of bus.
-- Content: each capture in the trip format (`src/dcipher/core/tripfile.py`), **unfiltered**: every 11-bit frame,
-  events, one time anchor per chunk.
-- Same ring in internal memory (`ta_flash_dev`): checkpoints in the partition's first two sectors, data after them,
-  each sector erased before being written.
-- Pinout (wican-fw v4.52p `hw_config.h`): CLK 21, CMD 47, D0 to D3 = 14, 13, 12, 48, card detect 40 (read for `XD`,
-  not used to decide), 4-bit, 40 MHz.
+## Life of a sector
 
-## In the firmware (`main/archive.c`, `main/auto_mode.c`)
+```mermaid
+stateDiagram-v2
+    state "In memory" as Ram
+    state "Written, waiting" as Waiting
+    state "Sent" as Sent
+    state "Overwritten, counted" as Over
+    state "Lost, counted" as Lost
+    [*] --> Ram: frames
+    Ram --> Waiting: buffer full, capture closed
+    Ram --> Lost: 1 MB of buffers all in use
+    Waiting --> Sent: hash returned by the NAS
+    Waiting --> Over: ring full
+    Sent --> [*]: reused
+```
 
-- The recorder never waits for the card: it fills buffers taken from a pool of 256 (1 MB in PSRAM, ~80 s of whole bus)
-  and hands them to the `archive` task (core 1, priority 7, below the recorder). No free buffer left: the capture is
-  cut between two records, then resumes as a new chunk (header, then `archive_gap` event = 6, number of lost records,
-  counted in `archive_lost`).
-- 3 failed writes in a row on the microSD: the archive switches to internal memory until the next boot
-  (`store: flash`, `sd: failed`), the capture resumes as a new chunk. Internal memory failing too: `state: failed`,
-  nothing is kept any more (fault LED, `led.md`).
-- Upload by the network task, over the strongest network of its list, the **phone hotspot** included (mobile data,
-  ~45 MB per hour of driving), from the oldest sector to the newest. Chunks of 128 sectors (512 KiB, about a third of
-  it once compressed) through the Tailscale tunnel, reread and checked on the board, SHA-256 hash. If the NAS refuses or does not answer as
-  expected: nothing is marked, new attempt in 10 min. An unreadable sector at the head is skipped (`skipped`): the NAS
-  sees a gap.
-- Sleep and switch to bridge mode: capture closed, buffers written, checkpoint set, then the `archive` task stops (the
-  SDMMC host stays initialised, the card stays powered).
-- The bridge (laptop plugged in) archives nothing: the laptop records the whole bus itself.
+No file system: a ring of 4 KB sectors, each with its CRC. A power cut damages the current one only. Bytes, checkpoints:
+[`docs/protocols/archive-format.md`](../docs/protocols/archive-format.md).
 
-## USB commands (bridge, channel closed)
+## Putting a card in
 
-| Command | Response |
+1. Insert it **before** plugging in the WiCAN: it is only looked for at boot.
+2. WiCAN on the OBD port, ignition off, USB-C to the laptop: `dcipher board sd` says `ready`.
+3. `dcipher board sd-check --erase`: writes and reads back 80 blocks. `FAILED`: the card lies about its size, return it.
+4. Drive, then look at the board button of the dashboard: records lost must stay at 0.
+
+| Pin | GPIO |
 |---|---|
-| `XD` | `XD ready detect MB card sectors next first_unsent overwritten reread new`; `XD absent`, `XD failed` |
-| `XT erase` | **Destructive** capacity check: 80 blocks (32 GB card) stamped with their address (positions that overlap on a fake card of 2^k blocks, regular sweep, last block), read back; checkpoints erased, new archive. `XT ok 80 0 MB` or `XT bad 80 n MB` |
+| CLK, CMD | 21, 47 |
+| D0 to D3 | 14, 13, 12, 48 |
+| Card detect | 40, shown by `XD`, not used to decide |
 
-`XI` gives the storage in use (`sd`, `flash`). On the laptop: `dcipher board status`, `dcipher board sd`,
-`dcipher board sd-check --erase` (`src/dcipher/sync/board.py`).
-
-## On the NAS (`src/dcipher/core/archive.py`, `PUT /api/archive`)
-
-- Each chunk is checked in full (CRC, identifier, consecutive numbers) before anything is written.
-- Each capture becomes `archive/<card>/<number of the first sector>.bin`, readable by `parse_trip`. A gap closes the
-  current capture; the continuation without a start is set aside (`orphans` in `state.json`). A chunk sent again:
-  ignored (`duplicate`). A cut between data and state: repaired on the next chunk.
-- On the NAS (`dcipher ingest`), trips, the live view and the dashboard are derived from the archive
-  (`../docs/reception.md`).
+USB commands `XD` and `XT erase`: [`docs/protocols/usb-service.md`](../docs/protocols/usb-service.md).

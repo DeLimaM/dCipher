@@ -67,11 +67,11 @@ The first that applies:
 
 ## Last upload
 
-Line of the "Archive" section, kept until the next upload: its end, and under it the megabytes sent, the duration,
-what was left and the network.
-`UploadRun` draws it from the end of `heap.jsonl`: consecutive `uploading` statuses of one boot, less than 2 min
-apart, then the status after them. The board sends one status every 30 s, hence the precision of the duration.
-An upload cut before its end shows `MB left`; a stop out of reach of any known Wi-Fi is no upload and shows nothing.
+Line of the "Archive" section: when it ended, megabytes sent, duration (to 30 s), what was left, network. Kept until the
+next upload.
+
+- Drawn by `UploadRun` from the end of `heap.jsonl`: `uploading` statuses of one boot, less than 2 min apart.
+- Cut before its end, it shows `MB left`. Out of reach of any known Wi-Fi, there is no upload.
 
 ## Next scheduled wake-up
 
