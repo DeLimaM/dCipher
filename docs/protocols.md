@@ -417,7 +417,7 @@ USB.
 | `XI` | `XI firmware list storage waiting sectors overwritten errors`; storage `sd`, `flash` or `none` (nothing is kept); `list`: polling list version |
 | `XD` | WiCAN microSD (`firmware/microsd.md`): `XD ready detect MB card sectors next first_unsent overwritten reread new`, or `XD absent detect`, `XD failed detect` |
 | `XT erase` | microSD capacity check, **erases the archive**: `XT ok positions 0 MB`, `XT bad positions fake MB` (-1: write refused) |
-| `XV`, `XS`, `XO` | WiCAN sleep (`firmware/sleep.md`) |
+| `XV`, `XS`, `XO` | WiCAN sleep (`firmware/sleep-commands.md`) |
 | other | `XE unknown`; error: `XE reason` |
 
 On the laptop: `dcipher board status`, `sd`, `sd-check --erase` (`board/usb.py`).

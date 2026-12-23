@@ -1,88 +1,93 @@
-# WiCAN Pro sleep
+# Sleep
 
-Hardware side ported from the wican-fw **v4.52p** sleep mode (`main/sleep_mode.c` and `main/elm327.c`, © 2022 Meatpi Electronics,
-**GPL-3.0**: `main/sleep_mode.c` and `components/tripcore/tripsleep.c` derive from it). Reference copy of the wican-fw
-code: `~/.cache/voiture-ecu/references/` (**not** in `third_party/`, which the build takes whole as ESP-IDF
-components).
+The CAN bus decides when the board sleeps and wakes, not the battery voltage: the engine computer can hold the battery
+at about 12 V with the engine running.
 
-## What the board does
+```mermaid
+stateDiagram-v2
+    state "Awake, bus talking" as normal
+    state "Awake, bus silent" as quiet
+    state "Asleep" as sleeping
+    state "Asleep, voltage back" as pending
+    [*] --> normal: boot
+    normal --> quiet: no frame, no host
+    quiet --> normal: frame or host
+    normal --> sleeping: battery guard, XS
+    quiet --> sleeping: silent long enough
+    sleeping --> pending: 13.2 V or more
+    pending --> sleeping: below 13.2 V
+    sleeping --> [*]: bus traffic, or 6 h
+    pending --> [*]: after 1 s
+```
 
-The CAN bus decides when the board sleeps and wakes, not the battery voltage: the engine computer drives the
-alternator and can hold the battery at about 12 V for minutes with the engine running, idle or driving.
+Every wake-up is a restart. Awake, the board reads the bus and the battery every 3 s; asleep, it naps 2 s at a time.
 
-- Every 3 s, awake: bus activity (frames received since the previous reading, `can_rx_count`) and battery voltage
-  (GPIO4, ADC1 channel 3, 6 dB, 8 calibrated readings, × 11 + 0.1 V, rounded to the tenth: `ts_battery_mv`).
-- **Bus silent for 5 min** (wican-fw sleep time): the current mode stops (recorder: capture closed and written, CAN
-  closed, LED off, Wi-Fi off, ongoing upload given up to 60 s, the MediaNav key off the USB so that the head unit sees
-  it unplugged; bridge: tasks stopped, CAN closed), transceiver in standby, OBD chip put to sleep, then a 2 s *light
-  sleep* in a loop. The bus stays awake 3.5 to 5 min after the engine
-  stops, so the board sleeps about 10 min after it.
-- **Battery guard**: below 11.5 V for 5 min, asleep even with the bus talking or a host on the USB (lower than the 11.7 V the engine
-  computer holds with the engine running). That sleep wakes on the voltage only.
-- **Wake-up on the bus**: in standby, the TJA1044 watches the bus and drives RXD low on a wake-up pattern (dominant,
-  recessive, dominant: any CAN traffic). The TWAI RX pin (GPIO1) is taken back as a GPIO and wakes the light sleep on a
-  low level; the board restarts at once (`reset` `sleep_bus`). The bus wakes up with the ignition, before the engine
-  starts, so the capture holds the starter. RXD already low once in standby (the bus came back while the board was
-  tidying up) ends the first nap at once. Not armed after two bus wake-ups in a row with no frame received afterwards
-  (`TS_IDLE_BUS_WAKES_MAX`): RXD is then not trusted until a frame arrives again.
-- **Wake-up on the voltage, fallback**: above 13.2 V for 1 s (`reset` `sleep`), once the voltage has been seen below
-  13.2 V during this sleep (a charger on the battery would otherwise restart the board at every nap).
-- The OBD chip is checked at every nap, as in wican-fw: found awake, it is put back to sleep, six times in a row at
-  most.
-- Differences from wican-fw: the bus decides instead of the voltage; no sleep while a host uses the USB (the head unit
-  reading the MediaNav key: configured and not suspended, `tu_key_in_use`; the computer on the bridge), the battery guard aside;
-  after six attempts without effect, the chip is put in reset and the board keeps sleeping (wican-fw restarts).
-- **Work left for the NAS**: during a session (`tst_hold_session`), while archive sectors remain to be sent or a
-  firmware image waits to be installed (`ota_peek` when a session opens, docs/protocols.md), whatever the network,
-  phone hotspot included; between two sessions (`tst_hold_between`), while archive sectors remain and a scan found a
-  known network since the last capture closed, or since boot without a capture (a network set aside after a failed
-  session is not probed, and a phone hotspot may only answer a probe: once found, it counts until the limit). Sleep
-  then waits up to 10 more minutes (`TS_HOLD_MAX_MS`), counted from the start of the silence, so 15 min of silent
-  bus at most. Once everything is sent, sleep comes at the next reading; without any known network found, after the
-  usual delay. The price: with sectors left, a network found then lost (the phone hotspot leaving with the driver)
-  or a NAS out of reach keeps the board awake to the limit at every such stop, with an attempt every 2 min. The
-  image only installs once the capture is over and the archive sent; installed, the board restarts (`update`) and the
-  5 min start over. No hold for an image once it installed, refused or failed. What the limit leaves unsent goes at
-  the next wake-up.
-- **Scheduled wake-up**: after 6 h asleep (`TS_SCHEDULED_MS`, measured by the clock), the board restarts on its own
-  (`reset` `sleep_scheduled`, `sleep.reason` 3), so that an update published meanwhile installs and what the limit left
-  unsent goes, even with the car parked for days. Not below 12.2 V read asleep (`TS_SCHEDULED_MIN_MV`), nor after the
-  battery guard. Awake on schedule, the board sleeps again as soon as the network task has finished a pass (a scan
-  without a known network, or a session) with nothing held and no restart waiting, without the 5 min of silent bus;
-  the hold and its limit apply as usual. The bus talking meanwhile makes it an ordinary wake-up. Nothing is
-  transmitted on the bus: the recorder only polls during a capture. The count of bus wake-ups without a frame is kept
-  across it.
-- Same ESP32 side as wican-fw: CPU power-down in light sleep, flash and PSRAM leakage fixes, internal RTC clock, no
-  automatic light sleep (`PM_ENABLE`). AW2023 LED left active, PWM at 0.
-- Rule in plain C tested on the host: the decision awake is the board's state machine (`tripstate.{h,c}`, `tst_step`:
-  silent bus, battery guard, host, hold, scheduled wake-up); asleep, `tripsleep.{h,c}` (voltage and scheduled
-  wake-ups, bus wake-up arming, voltage conversion, chip monitoring).
+## Reasons to sleep
 
-## OBD chip status pin (GPIO7): 0 = running, 1 = asleep
+Checked in this order, `slept` being the name in the wake-up log:
 
-The comment in wican-fw's `hw_config.h` says the opposite ("High = Active, Low = Sleep"); its code does not:
-`elm327.h` defines `ELM327_READY = 0` and `ELM327_SLEEP = 1`, `elm327_chip_get_status()` returns the pin level, and its
-sleep mode puts the chip back to sleep when it reads 0. dCipher follows the code.
-
-- Out of reset: 0 while NRST holds it, 1 while the chip boots, then 0: running, answers `ATI`.
-- `STSLEEP0` → `OK`, pin at 1 about 550 ms later; asleep, the chip no longer answers (`UART_WAKE` is cut) and transmits
-  nothing. POWER DOWN (GPIO9) is held at 0 while it falls asleep, as in wican-fw.
-- Chip: **MIC3624**, UART1 at 2 Mbit/s (TX GPIO16, RX GPIO15), `VTPPSWS` = `10` (what wican-fw enforces). Factory sleep
-  settings (`STSLCS`) left as they are. Wake-up: reset pulse.
-
-## Service commands (channel closed)
-
-| Command | Effect |
+| `slept` | When |
 |---|---|
-| `XV` | `XV <mV> <state>` then the report of the previous sleep (RTC, survives restart): input and wake-up voltage, naps, forced or not, reason (1 voltage, 2 bus), `obd` (1 asleep at the last check, 0 awake, 2 gave up → reset), `asleep-ms` (time to first fall asleep, -1: failed), `resleeps` (times put back to sleep), `woke-nap` (first nap where it was awake), `bus` (wake-up on the bus armed), `rxd-low` (RXD already low in standby), `guard` (battery guard), `idle` (bus wake-ups in a row without a frame) |
-| `XS` | Sleep right away, even with the laptop plugged in (testing). **USB drops; bus activity (ignition), starting the engine or unplugging wakes it.** With the bus talking, it wakes at once |
-| `XO` | OBD chip probe, ~10 s, nothing on CAN: status pin out of reset, banner, `ATI`, `VTVERS`, `STSLCS`, then the sleep sequence with the board awake (falling asleep, state 5 s later, `ATI`, second fall asleep) and back into reset |
+| `forced` | `XS` command |
+| `battery_guard` | Below 11.5 V for 5 min, even with the bus talking or a host on the USB |
+| `scheduled_done` | Scheduled wake-up, bus silent since boot, no host: network pass over, nothing held for the NAS |
+| `bus_silent` | Bus silent for 5 min, no host on the USB, nothing held for the NAS |
 
-The report of the sleep a boot comes out of also goes to the NAS in each status (`sleep`: `reason`, `bus_armed`,
-`rxd_low`, `guard`, `forced`, `naps`, `enter_mv`, `wake_mv`, `idle`), kept in `status/boots.jsonl` with the boot.
-The same sleep, with its lowest voltage and whether the scheduled wake-up was held back by the battery, goes into the
-boot's record of the wake-up log (`components/tripcore/include/tripwake.h`, `main/wake_log.c`), with why the boot went
-to sleep (`slept`: `bus_silent`, `scheduled_done`, `battery_guard`, `forced`). The log stays in RTC memory until the
-NAS stores it: a boot with no network reaches the NAS with the next contact.
+A host is the head unit reading the MediaNav key, or the computer using the bridge.
+The bus outlives the engine by a few minutes: the board sleeps about 10 min after the engine stops.
 
-Laptop plugged in during sleep: USB may re-enumerate several times.
+## Reasons to wake
+
+| `reset` | When | Not when |
+|---|---|---|
+| `sleep_bus` | Any traffic: the transceiver, in standby, pulls RXD low | After the battery guard, or two bus wake-ups in a row without a frame |
+| `sleep_scheduled` | 6 h asleep, to fetch an update and send what is left | After the battery guard, or below 12.2 V |
+| `sleep` | 13.2 V or more for 1 s: fallback | Voltage never seen below 13.2 V during this sleep (charger) |
+
+The bus wakes up with the ignition, before the engine starts: the capture holds the starter.
+
+## Work held for the NAS
+
+| Moment | Sleep waits while |
+|---|---|
+| During a session | archive sectors are left, or a firmware image waits |
+| Between two sessions | archive sectors are left, and a known network was found since the last capture (or since boot) |
+| At most | 15 min of silent bus in all; what is left goes at the next wake-up |
+
+A network found, then lost, keeps the board awake up to that limit, with an attempt every 2 min.
+
+## Falling asleep, step by step
+
+```mermaid
+sequenceDiagram
+    participant S as sleep_mode.c
+    participant A as auto_mode.c
+    participant B as board layer
+    S->>A: auto_mode_park()
+    Note over A: capture written, CAN closed,<br/>upload given 60 s, Wi-Fi off,<br/>key off the USB
+    S->>B: board_transceiver(false)
+    S->>B: board_led_rgb(0, 0, 0)
+    S->>B: board_obd_chip_sleep()
+    S->>B: board_can_wake_arm(armed)
+    loop until a reason to wake
+        S->>B: board_nap(2 s)
+        B-->>S: bus activity
+        S->>B: board_battery_mv()
+        S->>B: board_obd_chip_asleep()
+    end
+    S->>B: board_restart()
+```
+
+In bridge mode, `bridge_park()` (`main.c`) replaces `auto_mode_park()`: tasks stopped, CAN closed.
+
+## See also
+
+| Subject | Where |
+|---|---|
+| Commands `XV`, `XS`, `XO`, and the report of a sleep | [`sleep-commands.md`](sleep-commands.md) |
+| OBD chip: status pin, falling asleep, retries | [`obd-chip.md`](obd-chip.md) |
+| Decision awake: `tst_step` | `components/tripcore/tripstate.c` |
+| Decision asleep, every delay and threshold | `components/tripcore/tripsleep.c`, `include/tripsleep.h` |
+
+Hardware side ported from wican-fw **v4.52p** (© 2022 Meatpi Electronics, **GPL-3.0**): `main/sleep_mode.c` and
+`components/tripcore/tripsleep.c` derive from it. There, the voltage decides instead of the bus.
