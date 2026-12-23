@@ -57,3 +57,15 @@ make check
 | `tests/` | [Tests](docs/tests.md) |
 
 `make deploy` updates the NAS, `make flash` the board.
+
+## Licence
+
+GNU GPL, version 3 or later: [`LICENSE`](LICENSE).
+
+| Part | Comes from |
+|---|---|
+| Sleep of the board, its pins | [wican-fw](https://github.com/meatpiHQ/wican-fw), © 2022 Meatpi Electronics, GPL 3 or later |
+| `medianav/vm/` | Built inside QEMU: `medianav.c` is under GPL 2 or later, the patches under the licence of the files they change |
+| B612 fonts | © 2012 The B612 Project Authors, SIL Open Font License 1.1 |
+
+Not affiliated with Renault, Dacia or MeatPi.
