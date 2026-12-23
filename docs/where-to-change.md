@@ -1,0 +1,27 @@
+# Where to change what
+
+```mermaid
+flowchart LR
+    DEF["«artifact»<br/><b>definitions.yaml</b>"] --> NAS["NAS: decoding,<br/>polling list"]
+    DEF -->|"gen_tables.py"| FW["Firmware:<br/>built-in tables"]
+    WL["«artifact»<br/><b>whitelist.py</b>"] --> NAS
+    WL -->|"gen_tables.py"| FW
+    CAT["«artifact»<br/><b>measure_catalog.py</b>"] --> WEB["Dashboard"]
+```
+
+After a change in the first two, run `firmware/tools/gen_tables.py`: a test fails otherwise.
+
+| To change | Where | Then |
+|---|---|---|
+| A signal | `definitions.yaml` | The board gets the polling list by itself; the MediaNav key needs a new firmware |
+| An allowed service | `whitelist.py` (`domain/signals/`) | New firmware. [Read-only](architecture/read-only.md) comes first |
+| A measurement of the dashboard | `MEASURES`, `measure_catalog.py` (`domain/analysis/`) | Its type needs a colour: `style.css`, `TYPES` in `plot.js` |
+| Figures of Stats, All trips | `domain/analysis/` | Their JSON: `web/dashboard/presenters.py` |
+| A page of the dashboard | `PAGE_VIEWS`, `view.js` | Button in `index.html`; a new script goes in `SCRIPTS` (`routes.py`) |
+| A drawing | `plot.js`, `cluster.js`, `gauges.js` | |
+| A route | `web/dashboard/` or `web/reception.py`, then `composition/` | Routes of the board: `test_board_contract.py` |
+| Cutting, dating | `domain/cutting.py`, `domain/dating.py` | [Cutting](nas/cutting.md), [dating](nas/dating.md) |
+| Networks, hotspot, polling off | `config/board.env` on the NAS | Nothing to flash: [settings](nas/board-settings.md) |
+| The board | [`firmware/code-map.md`](../firmware/code-map.md) | Raise `PROJECT_VER`, then [publish or flash](../firmware/build.md) |
+| The MediaNav dashboard | [`medianav/docs/code-map.md`](../medianav/docs/code-map.md) | `make` in `medianav/`, then a new firmware |
+| The NAS | `deploy/nas/` | [`make deploy`](../deploy/nas/README.md) |

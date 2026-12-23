@@ -1,6 +1,6 @@
 # Package `web/reception`
 
-Routes of `dcipher ingest`: [`protocols.md`](../../protocols.md#13-http-reception).
+Routes of `dcipher ingest`: [`reception-api.md`](../../protocols/reception-api.md).
 
 ```mermaid
 %% uml packages TB: web/reception

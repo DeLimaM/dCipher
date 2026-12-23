@@ -13,8 +13,18 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 PAGES = [ROOT / "README.md", *sorted(DOCS.rglob("*.md"))]
+EVERY_PAGE = [
+    *PAGES,
+    *sorted(page for part in ("firmware", "medianav", "deploy") for page in (ROOT / part).rglob("*.md")),
+]
 BLOCK = re.compile(r"^```mermaid\n(.*?)^```", re.S | re.M)
 DOC_LINK = re.compile(r"\]\((?!https?:)([^)#\s]*)(?:#([^)\s]+))?\)")
+
+# A source file named in a page or a diagram; programs, images and files made at run time have other endings.
+SOURCE_FILE = re.compile(
+    r"(?<![\w/.*~$-])((?:[\w.-]+/)*[\w.-]+\.(?:c|h|py|js|mjs|sh|md|yaml|css|html|csv|patch|def))(?![\w/*])"
+)
+OF_OTHER_PROJECTS = {"hw_config.h"}  # the factory firmware of the WiCAN
 
 PARTICIPANT = re.compile(r"^(?:participant|actor) (\w+)(?: as (.+))?$")
 PARTICIPANT_LINE = re.compile(r"participant .+")
@@ -151,12 +161,52 @@ def anchors_of(page):
 
 def test_les_liens_entre_pages_menent_quelque_part():
     fautes = []
-    for page in [*PAGES, *(ROOT / "firmware").glob("*.md"), ROOT / "deploy/nas/README.md"]:
+    for page in EVERY_PAGE:
         for path, anchor in DOC_LINK.findall(page.read_text(encoding="utf-8")):
             target = (page.parent / path).resolve() if path else page
             if not target.exists() or (anchor and anchor not in anchors_of(target)):
                 fautes.append(f"{page.relative_to(ROOT)} → {path}#{anchor}")
     assert not fautes, fautes
+
+
+def files_of_the_repository():
+    """Every file, as `/path/from/the/root`, hidden folders left out."""
+    return {
+        f"/{path.relative_to(ROOT)}"
+        for part in ROOT.iterdir()
+        if not part.name.startswith(".")
+        for path in ([part] if part.is_file() else part.rglob("*"))
+    }
+
+
+def missing_files(text, files):
+    """Source files a text names, by their name or the end of their path, that the repository does not hold."""
+    names = {name.removeprefix("./").replace("../", "") for name in SOURCE_FILE.findall(text)} - OF_OTHER_PROJECTS
+    return sorted(name for name in names if not any(path.endswith(f"/{name}") for path in files))
+
+
+def test_les_fichiers_cites_existent():
+    files = files_of_the_repository()
+    fautes = {
+        str(page.relative_to(ROOT)): found
+        for page in EVERY_PAGE
+        if (found := missing_files(page.read_text(encoding="utf-8"), files))
+    }
+    assert not fautes, fautes
+
+
+@pytest.mark.parametrize(
+    ("texte", "manquants"),
+    [
+        ("`domain/dating.py`, `dating.py`", []),
+        ("`core/dating.py`", ["core/dating.py"]),
+        ("A[main.c<br/>vanished.c]", ["vanished.c"]),
+        ("[`x`](../docs/nas/dating.md#rules)", []),
+        ("`board*.c`, `values.txt`, `hw_config.h`", []),
+    ],
+)
+def test_le_controle_des_fichiers_cites_voit_un_absent(texte, manquants):
+    assert missing_files(texte, {"/src/dcipher/domain/dating.py", "/docs/nas/dating.md", "/main.c"}) == manquants
 
 
 @pytest.mark.parametrize(

@@ -1,138 +1,39 @@
-# MediaNav key: the shared code
+# MediaNav key
 
-The MediaNav's USB key, whatever board serves it: on the native USB of an ESP32-S3 it is a mass storage device whose
-sectors are built on each read. The unit's launcher finds `ULC2_recovery.exe` (the dashboard, `../src/dash.c`) at
-its root and starts it, and the dashboard reads `values.txt`, a record of the values file (`../src/values.h`) that the
-board writes from the values of the moment, decoded from the raw bus with the NAS decoder's meaning. It also
-measures what the unit does with them and shows the result in `report.txt` on the key (Probe below).
+The board plays the head unit's USB key: a small disk whose sectors are built when they are read. The dashboard on it is
+real, its values are those of the moment.
 
-The code is one ESP-IDF component (`key`, this folder) and plain C cores (`core/`, also built on the laptop). The
-board's firmware gives it the raw bus as packets of the buslink format (`key_bus_deliver`) and starts it
-(`key_usb_start`). The WiCAN serves the key itself (`../../firmware/main/medianav_key.c`): its recorder hands the
-packets straight over, and the laptop asks it for the slcan bridge with a vendor request the key passes on
-(`../../firmware/standalone.md`, "Bridge or recorder").
+```mermaid
+flowchart LR
+    REC["«component»<br/>recorder of the board"] -->|"packets of raw bus"| BUS["«task» link<br/>key_bus.c, core 1"]
+    BUS -->|"record, every 50 ms"| USB["«task» usb<br/>key_usb.c, core 0"]
+    USB <-->|"USB mass storage"| UNIT["«device»<br/>MediaNav"]
+    UNIT -->|"log of the dashboard"| USB
+    USB -->|"counters"| STATUS["Status sent<br/>to the NAS"]
+```
 
-## Key disk (`core/`)
-
-`core/keydisk.c` builds the disk sector by sector, without allocation or I/O, for the board and for the laptop:
-
-| Sectors | Content |
+| Page | Subject |
 |---|---|
-| 0 | MBR: one FAT32 (LBA) partition, 67584 sectors from sector 2048, the layout of `make key` |
-| 2048, 2054 | boot sector and its backup: 512-byte sectors, one sector per cluster, 32 reserved sectors, two FATs |
-| 2049, 2055 | FSInfo: free clusters counted |
-| 2080, 2600 | the two FATs (520 sectors each): root folder, program, record and report chains |
-| 3120 | root folder (cluster 2): label `DCIPHER`, `ULC2_recovery.exe` (long name), `values.txt`, `report.txt` |
-| 3121 ... | the program, then the two sectors of the record, then the 24 sectors of the report |
-
-The FAT and the folder never change, so the unit's FAT driver may keep them cached: only the record's and the
-report's sectors change. The report is placed after the record, so the program and the record keep the sectors
-they have on a key from `make key`. The record is taken from the producer when its first sector is read and frozen until the next such read,
-so a read cut in pieces never mixes two records. The report (12 KiB of text from a second producer set by
-`keydisk_set_report`, spaces without one) is frozen the same way by its first sector.
-
-Writes go to an overlay given by the caller and are read back from it, so the unit's driver sees a consistent file
-system for as long as the board stays powered: the dashboard's log, a file it creates. Writes to the record's and
-the report's sectors are dropped. Once the overlay is full, a write to a sector it does not hold fails (`KEYDISK_FULL`); on the
-board the unit then gets a write fault. A failed write stops dash.exe before it draws or reads anything more (the
-`full` case of the VM test), so the board shows the key write protected rather than run with a small overlay. `keydisk_file` reads a file of the root folder as the unit left it, by its
-long or short name: what the unit writes back to the board.
-
-`core/record.c` encodes a record (header, one line per value, `END` with the sum, padding) and holds the demo
-drive, the same as `values_file.demo`.
-
-## Live values (`core/keylive.c`)
-
-The frames of each packet the receiver accepts go through the live decoding core
-(`../../firmware/components/livecore/`) with the decoding table built in (`live_table.h`, the one the NAS serves at
-`GET /api/decode`), timed by the board's clock carried in the packet.
-Every 50 ms, when frames came since the last record, the board writes the next record: the values of the table that
-have one, in table order, then `link_fps` (frames received in the last second), `link_age_ms` (age of the
-first frame of the last packet) and what the board says of itself: `link_cpu0` and `link_cpu1` (load of each core over
-the last second, percent), `link_ram_kb` (least internal RAM left since the boot), `link_uptime_min`, `link_firmware`
-and `link_table` (version of the decoding table, without its dashes). On a silent bus the record stays as it is and the
-dashboard turns stale after 2 s by itself. A change of formula means building and flashing the key again.
-
-At power on the bus task runs a self-test: 5,000 made-up frames for the table's signals, timed, and the C library's
-`%.*f` and `strtod` checked against Python's on the cases of `core/format_cases.h` (ties included, generated by
-`../../firmware/tools/gen_tables.py`), so that the key writes each value as the NAS does. The result is in
-`report.txt`.
-
-Tests on the laptop: `../../firmware/test/host/test_keylive.c` (every line), and
-`../tests/test_medianav_keylive.py`, which sends random frames through the WiCAN's sender and the key's receiver
-(`host/keylive_replay.c`) and decodes the frames the key received with the NAS decoder: every record holds the same
-values, written the same way. The NAS keeps fewer samples of a fast signal (`min_period`) by comparing differences of
-its own times, Unix times with a millisecond resolution; the key compares differences of the WiCAN's uptime. Fed the
-same frames, the two may keep neighbouring samples of an acceleration or the steering angle, so a value shown can be
-the one of a frame next to the NAS's.
-
-## Probe (`core/probe.c`)
-
-What the board sees of the unit since its power on, so that a drive is judged from the key afterwards:
-
-- each read of the record: intervals between reads (up to 150, 250, 500, 1000 ms, longer), the longest and when,
-  those over 500 ms, records skipped or read twice, and the longest run of reads with no interval over 500 ms;
-- USB mount, unmount, suspend and resume, with their times;
-- the dashboard's log (`ULC2_recovery.log`) read back from the overlay: lines, `start`, `seq` (and the last seq
-  shown), `state` changes, `read:` failures, and its last 160 characters;
-- the board's own saves (the dashboard's log read into the probe): their count and longest length. A save stalls the
-  key, so an interval over 500 ms that spans one is counted apart and does not end the run;
-- the raw bus from the recorder: packets and frames received, the last one's time, packets and frames lost, packets
-  refused (malformed, queue full);
-- the values: where they come from (the bus, or none), frames decoded, records written, formula errors; and the self-test: time to decode its frames, formatting and reading cases that disagree
-  with Python's, and the link task's stack never used.
-
-The report states the P3 criterion: 600 s of reads with no interval over 500 ms and no `read:`
-line in the dashboard's log. Times are counted from the board's power on.
-
-A save runs once a minute when something changed, every ten minutes otherwise, and at once on a USB suspend or
-unmount. Nothing is kept across a power off: the board's status sent to the NAS carries the counters of each drive.
-
-## Component (`key`)
+| [`disk.md`](disk.md) | What is on the key, what happens to a write |
+| [`live-values.md`](live-values.md) | From the raw bus to `values.txt` |
+| [`probe.md`](probe.md) | `report.txt`: how the unit reads the key |
+| [`laptop.md`](laptop.md) | The same key served to the virtual unit |
 
 | File | Role |
 |---|---|
-| `key_usb.{h,c}` | TinyUSB mass storage callbacks on the key disk; overlay in PSRAM (4096 sectors, 2 MiB), key shown write protected without it; the last record decoded from the bus; the probe of this power on, USB event callbacks; vendor requests on the control endpoint handed to the board's hooks (stalled without them); TinyUSB's state (configured, suspended) and leaving the bus before a light sleep; the disk, the probe and the saves all in the TinyUSB task (core 0, 8 KiB stack in internal RAM) |
-| `key_bus.{h,c}` | The raw bus received and decoded: `key_bus_deliver` copies each packet into a queue (PSRAM, 32 packets, a full queue drops and counts), a task on core 1 counts it (`buslink.h`: `bl_rx_t`), decodes its frames and writes a record every 50 ms (`keylive.h`; table, state and record in PSRAM, the first record written before the USB starts); its stack in PSRAM; the TinyUSB task takes a copy of the last record and of the counters |
-| `usb_descriptors.c` | Device, configuration (one bulk-only mass storage interface, full speed) and string descriptors |
-| `tusb_config.h` | TinyUSB configuration: device mode, mass storage only, 4096-byte transfer buffer |
+| `core/` | Disk, records, live values, probe: plain C, tested on the laptop |
+| `key_usb.c`, `key_bus.c` | The two tasks; memory mostly in PSRAM |
+| `usb_descriptors.c`, `tusb_config.h` | One mass storage interface, `303a:4002` |
+| `host/` | Programs for the laptop |
 
-The disk, the probe and the packet buffers are marked `EXT_RAM_BSS_ATTR`: in PSRAM on a board whose build
-allows it (`CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY`, the WiCAN), in internal RAM otherwise.
+The board starts it in `firmware/main/medianav_key.c`. The laptop's [request for the
+bridge](../../firmware/standalone.md#bridge-or-recorder) arrives here, as a vendor request.
 
-TinyUSB comes from `~/.cache/voiture-ecu/components/tinyusb` (version 0.21.0~2 of the Espressif registry, the
-component manager is off). esp_tinyusb is not used: with its mass storage module enabled it defines the same
-callbacks. The program on the key is embedded at build time: `DASH_EXE`, by default the MIPS build of `../` (`make`
-there first; the build stops without it).
+## Building
 
-Commands the unit sends, all answered by TinyUSB's built-in handlers: INQUIRY, TEST UNIT READY, REQUEST SENSE,
-MODE SENSE(6), READ CAPACITY(10), READ(10), WRITE(10). `tud_msc_scsi_cb` accepts SYNCHRONIZE CACHE and refuses the
-rest.
+| Needed first | Why |
+|---|---|
+| `make` in `medianav/` | `dash.exe` is embedded in the firmware (`DASH_EXE`): the build stops without it |
+| TinyUSB `0.21.0~2`, in `~/.cache/voiture-ecu/components/tinyusb` | The component manager is off; `esp_tinyusb` would define the same functions |
 
-## On the laptop (`host/keydisk_host.c`)
-
-The same core, for the tests and the virtual unit:
-
-```sh
-cc -Icore core/keydisk.c core/probe.c core/record.c host/keydisk_host.c -o keydisk_host
-./keydisk_host image dash.exe key.img        # the whole disk in a file (fsck.fat, mtools)
-./keydisk_host serve dash.exe $XDG_RUNTIME_DIR/key.sock --file ULC2_recovery.log=dash.log
-qemu-system-mipsel -M medianav ... \
-    -drive if=none,id=key,format=raw,file=nbd+unix:///?socket=$XDG_RUNTIME_DIR/key.sock \
-    -device usb-storage,bus=ehci.0,drive=key
-```
-
-`serve` is an NBD server (fixed newstyle, simple replies) on a Unix socket: QEMU's `usb-storage` reads the disk
-from it, so the virtual unit gets the board's sectors. It prints each sector written, copies the named root files
-out of the overlay after each write (`report.txt`: the probe's report, record reads timed by the server's clock),
-and its counters when the client leaves. `--read-only` flags the export read
-only (QEMU then needs `readonly=on` on the drive). A Unix socket path holds 107 bytes at most.
-
-A board serving the key goes to the virtual unit with QEMU built with libusb (`../vm/build.sh` does it when
-`libusb-1.0-0-dev` is installed) and read-write access to its USB device node (a udev rule for `303a:4002`); it is
-full speed, so on the OHCI bus: `-device usb-host,vendorid=0x303a,productid=0x4002,bus=ohci.0`.
-
-Tests: `../tests/test_medianav_keydisk.py` (image against `fsck.fat` and mtools, records against
-`values_file.py`, overlay, root files, NBD against `qemu-img` and a minimal client; built with AddressSanitizer)
-and `test_dashboard_reads_the_board_record_from_the_built_key_disk` in `../tests/test_medianav_vm.py` (dash.exe
-started by the virtual unit's launcher from the served disk, writable and write protected).
+A changed formula in `definitions.yaml` needs a new firmware: the decoding table is built in.

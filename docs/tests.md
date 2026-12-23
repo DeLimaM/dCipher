@@ -1,0 +1,36 @@
+# Tests
+
+```mermaid
+flowchart LR
+    subgraph CHECK["make check"]
+        direction LR
+        LINT["ruff, vulture,<br/>mypy"] --> PY["Python<br/>98 % at least"] --> REF["Real trips<br/>if copied here"] --> FW["Firmware:<br/>plain C"] --> JS["JavaScript<br/>in Node"]
+    end
+    CHECK --> DEPLOY["make deploy"]
+    MN["make check-medianav"]
+```
+
+| Command | Runs |
+|---|---|
+| `make check` | All of the above; required before a deployment |
+| `make check-fast` | Lint and Python tests, no coverage, stops at the first failure |
+| `make check-medianav` | [MediaNav programs and virtual unit](../medianav/docs/tests.md) |
+
+| Tests | Prove |
+|---|---|
+| `tests/test_architecture.py` | Who may import what; only `logger` reaches the bus |
+| `tests/test_doc_diagrams.py` | This documentation: diagrams, links, files it names |
+| `tests/reception/test_board_contract.py` | The routes the flashed firmware uses do not move |
+| `tests/reception/test_nas_use_cases.py` | Board and browser against both services: late or cut uploads, new card, full disk |
+| `tests/reception/test_reference_trips.py` | The same with real trips, copied by `tools/fetch_reference.sh` |
+| `tests/firmware/` | [Simulated firmware](../firmware/test/sim/README.md), up to the NAS |
+| `tests/js/` | Pure functions of the dashboard |
+
+| Tool | For |
+|---|---|
+| `tools/uml.py` | Draws the class and package diagrams again |
+| `tools/screenshots.sh` | Every page of the dashboard, before and after a change |
+| `tools/display_times.py`, `tools/bench.sh` | Display times in three browsers; decoding and answers |
+
+Sequences between classes are written by hand and checked against the code; class diagrams are only written by
+`tools/uml.py`, from the first line of their block (`%% uml classes ...`).

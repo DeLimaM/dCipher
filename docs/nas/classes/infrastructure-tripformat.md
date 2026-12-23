@@ -1,6 +1,6 @@
 # Package `infrastructure/tripformat`
 
-Trip files of the board. Format: [`protocols.md`](../../protocols.md#10-binary-trip-format).
+Trip files of the board. Format: [`trip-format.md`](../../protocols/trip-format.md).
 
 ```mermaid
 %% uml packages TB: infrastructure/tripformat

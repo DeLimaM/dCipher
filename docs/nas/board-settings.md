@@ -30,7 +30,7 @@ Source: the file of `--board-config` (on the NAS, `config/board.env`), in the fo
 | `WIFI_SSID`, `WIFI_PASS`, then `_1` to `_3` | Networks added after the provisioned ones, four in all; a provisioned name is never replaced |
 | `HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL` (all or none) | Replace the provisioned hotspot and Tailscale settings |
 | `POLL` | `0` turns polling off; `1` keeps it only if the provisioning allowed it |
-| `MEDIANAV_MAC`, `MEDIANAV_SECRET` (both or none) | Served, ignored by the firmware (which serves the key itself): station MAC, then 32 bytes in hexadecimal, ESP-NOW's primary master key and the key's local master key |
+| `MEDIANAV_MAC`, `MEDIANAV_SECRET` (both or none) | Served, ignored by the firmware: it serves the key itself |
 | `INGEST_URL`, `INGEST_TOKEN`, `BENCH`, `SYNC_URL`, `SYNC_TOKEN` | Ignored: provisioning only, so a mistake here cannot cut the board off |
 
 Refused (503, names the key, never its value):

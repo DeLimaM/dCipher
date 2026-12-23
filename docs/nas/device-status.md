@@ -56,7 +56,7 @@ classDiagram
 | Field | Content |
 |---|---|
 | `boot` | Number drawn at each boot |
-| `reset`, `crash`, `sleep_scheduled` | Why it booted; cause and call stack of a crash; wake-up after 6 h asleep |
+| `reset`, `crash` | Why it booted (`tn_reset_name`, `tripnet.c`); cause and call stack of a crash |
 | `phase` | What the board is doing: state of its state machine (`tst_name`, `tripstate.c`) |
 | `state`, `upload_done`, `upload_total` | `uploading`, and progress in sectors: not to be confused with `phase` |
 | `upload` | Since boot: `raw_kb` read from the archive and acknowledged, `sent_kb` of it on the link, `deflate_ms` spent compressing, `put_ms` spent in the uploads; `plain`: chunks go raw (NAS without `archive_deflate`, a compressed chunk refused, or no memory); `stack_free`: lowest free stack of the network task, in bytes |
@@ -102,4 +102,4 @@ Interrupts taken during the idle task count as idle: the figure is a floor.
 
 ## `key`: MediaNav key
 
-[`protocols.md`](../protocols.md#raw-bus-to-the-medianav-key).
+[`key-packets.md`](../protocols/key-packets.md#status-field-key).

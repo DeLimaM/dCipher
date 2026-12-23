@@ -1,6 +1,6 @@
 # Package `infrastructure/archive`
 
-Sectors sent by the board, one file per capture. Format: [`protocols.md`](../../protocols.md#11-whole-bus-archive).
+Sectors sent by the board, one file per capture. Format: [`archive-format.md`](../../protocols/archive-format.md).
 
 ```mermaid
 %% uml packages TB: infrastructure/archive
