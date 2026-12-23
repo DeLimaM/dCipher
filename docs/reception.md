@@ -6,23 +6,20 @@ The board sends the whole bus, as it recorded it; the NAS alone derives trips an
 %%{init: {"sequence": {"actorMargin": 15, "width": 100}}}%%
 sequenceDiagram
     actor Board
-    participant C as :ArchiveController
-    participant R as :ReceiveArchive
+    participant C as web/reception.py
     participant A as :ArchiveStore
     participant T as :CuttingThread
 
     Board->>C: PUT /api/archive, 128 sectors, compressed
     Note right of C: inflates, checks the count and the hash
-    C->>R: execute(card, first, body, arrival)
-    R->>A: receive(card, first, body)
+    C->>A: receive(card, first, body)
     Note right of A: checks every sector, then writes
-    A-->>R: ArchiveResult
-    R-)T: cut(card, written, arrival)
-    R-->>C: ArchiveResult
+    A-->>C: ArchiveResult
+    C-)T: cut(card, written, arrival)
     C-->>Board: 200, next sector expected
 ```
 
-The board never waits for the cutting. Classes: [`web/reception`](nas/classes/web-reception.md),
+The board never waits for the cutting. Code: [`web/reception`](nas/classes/web-reception.md),
 [`application/reception`](nas/classes/application-reception.md),
 [`infrastructure/archive`](nas/classes/infrastructure-archive.md).
 
@@ -34,7 +31,7 @@ sequenceDiagram
     participant T as :CuttingThread
     participant K as :CutArchive
     participant S as :CaptureStore
-    participant D as :DateCapture
+    participant D as domain/dating.py
     participant M as :TripAssembler
     participant U as :TripCutter
 
@@ -42,7 +39,7 @@ sequenceDiagram
     loop each piece written
         K->>S: received(piece, arrival)
         opt new capture
-            S->>D: execute(capture, arrival)
+            S->>D: date_trip(trip, arrival, calibration)
             D-->>S: TripTime
             S->>M: follow(name, meta)
             S->>M: extend(name, approximate)
@@ -63,15 +60,14 @@ How a capture is dated: [`nas/dating.md`](nas/dating.md).
 %%{init: {"sequence": {"actorMargin": 15, "width": 100}}}%%
 sequenceDiagram
     participant M as :TripAssembler
-    participant N as :NameTrip
+    participant N as application/reception.py
     participant L as :LiveSession
     participant R as :TripRebuilder
-    participant P as :PublishTrip
     participant F as :SessionFolder
     participant C as :ClockCalibrationFile
 
     alt trip started
-        M->>N: execute(start)
+        M->>N: free_name(start, trips, open_trips)
         N-->>M: session id
         M->>L: «create»
     else trip open
@@ -81,15 +77,15 @@ sequenceDiagram
         M->>L: close()
         M->>R: «create»
         M->>R: write(out)
-        M->>P: execute(session_id, built, truncated, when)
-        P->>F: publish(session_id, built, truncated, when)
+        M->>N: publish_trip(trips, clock, session_id, built, truncated, when)
+        N->>F: publish(session_id, built, truncated, when)
         Note right of F: .bin kept, .log and .sqlite decoded
-        F-->>P: ClockReading
-        P->>C: save(calibration)
+        F-->>N: ClockReading
+        N->>C: save(calibration)
     end
 ```
 
-Classes: [`infrastructure/captures`](nas/classes/infrastructure-captures.md),
+Code: [`infrastructure/captures`](nas/classes/infrastructure-captures.md),
 [`infrastructure/sessions`](nas/classes/infrastructure-sessions.md). Who builds them:
 [`composition`](nas/classes/composition.md).
 

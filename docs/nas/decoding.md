@@ -5,7 +5,7 @@ The same code decodes the laptop's recordings, the board's trips and `redecode`.
 ```mermaid
 %%{init: {"sequence": {"actorMargin": 15, "width": 100}}}%%
 sequenceDiagram
-    participant T as :TripDecoder
+    participant T as infrastructure/sessions/decoding.py
     participant F as :FrameRecorder
     participant R as :RawLog
     participant I as :PassiveIsoTp
@@ -46,5 +46,5 @@ A `Measure` (`domain/analysis/measure_catalog.py`) holds its `MeasureSource`s in
 trip is used. Battery: frame `4AC`, otherwise PID `42`, otherwise no tile. List:
 [`dashboard-measures.md`](../dashboard-measures.md).
 
-Classes: [`domain/signals`](classes/domain-signals.md), [`domain/analysis`](classes/domain-analysis.md),
+Code: [`domain/signals`](classes/domain-signals.md), [`domain/analysis`](classes/domain-analysis.md),
 [`infrastructure/sessions`](classes/infrastructure-sessions.md).

@@ -33,6 +33,8 @@ RESERVED = {"can": {"logger"}, "serial": {"board"}}
 LAYER_RESERVED = {"sqlite3": "infrastructure", "yaml": "infrastructure", "http.server": "web"}
 HTTP_SERVER_FOLDER = "web/http/"  # the only one of `web` that knows the HTTP server
 FILE_ACCESS = {"open", "read_text", "write_text", "read_bytes", "write_bytes"}
+LONGEST_MODULE = 400  # lines
+TABLES = {"domain/analysis/measure_catalog.py"}  # one entry per measure: as long as the list
 # Content received from the network: the only untyped dictionary of the inner layers.
 UNTYPED_ALLOWED = {"domain/board/status.py"}
 
@@ -127,6 +129,11 @@ def test_fichiers_bases_et_serveur_http_chacun_dans_sa_couche():
         if layer not in ("infrastructure", "composition"):
             fautes += [f"{path.relative_to(SRC)}:{line} → file access" for line in file_accesses(path)]
     assert not fautes, fautes
+
+
+def test_un_module_reste_court():
+    lignes = {str(path.relative_to(SRC)): path.read_text("utf-8").count("\n") for path, _ in layer_files()}
+    assert not {name: n for name, n in lignes.items() if n > LONGEST_MODULE and name not in TABLES}
 
 
 def test_pas_de_dictionnaire_anonyme_dans_les_regles_ni_les_actions():

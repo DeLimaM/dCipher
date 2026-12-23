@@ -87,7 +87,7 @@ class PollPlan:
     @classmethod
     def of(cls, defs: Definitions) -> Self:
         """The list drawn from the definitions; PollPlanError if the board would refuse it."""
-        cls._check_identifiers(defs)
+        _check_identifiers(defs)
         if len(defs.polled) > POLL_MAX:
             raise PollPlanError(f"{len(defs.polled)} requests (> {POLL_MAX})")
         min_interval_ms = round(defs.min_interval * 1000)
@@ -115,15 +115,6 @@ class PollPlan:
         if len(plan.to_text().encode()) > PLAN_MAX_TEXT:
             raise PollPlanError(f"text form over {PLAN_MAX_TEXT} bytes")
         return plan
-
-    @staticmethod
-    def _check_identifiers(defs: Definitions) -> None:
-        try:
-            check_tx_id(defs.tx_id)
-        except ForbiddenRequest as exc:
-            raise PollPlanError(str(exc)) from exc
-        if not RX_IDS[0] <= defs.rx_id <= RX_IDS[1]:
-            raise PollPlanError(f"rx_id 0x{defs.rx_id:03X} outside 0x{RX_IDS[0]:03X}..0x{RX_IDS[1]:03X}")
 
     @cached_property
     def etag(self) -> str:
@@ -169,3 +160,12 @@ class PollPlan:
             f"end {len(self.requests)}",
         ]
         return "\n".join(lines) + "\n"
+
+
+def _check_identifiers(defs: Definitions) -> None:
+    try:
+        check_tx_id(defs.tx_id)
+    except ForbiddenRequest as exc:
+        raise PollPlanError(str(exc)) from exc
+    if not RX_IDS[0] <= defs.rx_id <= RX_IDS[1]:
+        raise PollPlanError(f"rx_id 0x{defs.rx_id:03X} outside 0x{RX_IDS[0]:03X}..0x{RX_IDS[1]:03X}")

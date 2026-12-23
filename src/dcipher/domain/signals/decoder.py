@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from .definitions import OBD_CURRENT_DATA, UDS_READ_DID, Definitions
 from .formula import FormulaError, byte_variables
-from .identification import OBD_TEXT_INFOTYPES, UDS_ID_RANGE, Identification
+from .identification import OBD_TEXT_INFOTYPES, UDS_ID_RANGE, readable
 
 
 @dataclass(frozen=True)
@@ -77,9 +77,9 @@ class Decoder:
         elif sid == UDS_READ_DID + 0x40:
             self._uds22(ts, payload, samples, events)
         elif sid == 0x49:
-            self._mode09(ts, payload, events)
+            _mode09(ts, payload, events)
         elif sid == 0x43:
-            self._mode03(ts, payload, events)
+            _mode03(ts, payload, events)
         elif sid == 0x59:
             events.append(Event(ts, "uds_dtc", payload.hex()))
         elif sid == 0x7F:
@@ -141,28 +141,11 @@ class Decoder:
             if used is None:
                 if self.defs.signal_for(UDS_READ_DID, did) is None:
                     if did in UDS_ID_RANGE:  # identification: a single identifier per answer
-                        events.append(Event(ts, "uds_id", f"{did:04X}={Identification.render(data)}"))
+                        events.append(Event(ts, "uds_id", f"{did:04X}={readable(data)}"))
                     else:
                         events.append(Event(ts, "unknown_did", f"{did:04X}: {data.hex()}"))
                 return
             pos += 2 + used
-
-    @staticmethod
-    def _mode09(ts: float, payload: bytes, events: list[Event]) -> None:
-        if len(payload) < 2:
-            events.append(Event(ts, "truncated", f"09: {payload.hex()}"))
-            return
-        info = payload[1]
-        if info in OBD_TEXT_INFOTYPES and len(payload) >= 3:
-            events.append(Event(ts, OBD_TEXT_INFOTYPES[info], Identification.render(payload[3:])))
-        else:
-            events.append(Event(ts, f"mode09_{info:02X}", payload[2:].hex()))
-
-    @staticmethod
-    def _mode03(ts: float, payload: bytes, events: list[Event]) -> None:
-        count = payload[1] if len(payload) >= 2 else 0
-        codes = [fault_code(payload[i], payload[i + 1]) for i in range(2, min(len(payload) - 1, 2 + 2 * count), 2)]
-        events.append(Event(ts, "dtc", ",".join(codes) if codes else "aucun"))
 
     def _derived(self, ts: float, updated: set[str]) -> list[Sample]:
         out: list[Sample] = []
@@ -175,6 +158,23 @@ class Decoder:
                 self.latest[derived.name] = value
                 out.append(Sample(ts, derived.name, value))
         return out
+
+
+def _mode09(ts: float, payload: bytes, events: list[Event]) -> None:
+    if len(payload) < 2:
+        events.append(Event(ts, "truncated", f"09: {payload.hex()}"))
+        return
+    info = payload[1]
+    if info in OBD_TEXT_INFOTYPES and len(payload) >= 3:
+        events.append(Event(ts, OBD_TEXT_INFOTYPES[info], readable(payload[3:])))
+    else:
+        events.append(Event(ts, f"mode09_{info:02X}", payload[2:].hex()))
+
+
+def _mode03(ts: float, payload: bytes, events: list[Event]) -> None:
+    count = payload[1] if len(payload) >= 2 else 0
+    codes = [fault_code(payload[i], payload[i + 1]) for i in range(2, min(len(payload) - 1, 2 + 2 * count), 2)]
+    events.append(Event(ts, "dtc", ",".join(codes) if codes else "aucun"))
 
 
 def fault_code(high: int, low: int) -> str:

@@ -37,7 +37,7 @@ class SilenceFinder:
         """The silences, in the order they began."""
         for ts, kind, detail in self._db.events_of(POLLING_EVENTS):
             self._take(ts, kind, detail or "")
-        return [silence for silence in self._found if self._is_reported(silence)]
+        return [silence for silence in self._found if _is_reported(silence)]
 
     def _take(self, ts: float, kind: str, detail: str) -> None:
         at = round(ts - self._t0, 1)
@@ -71,9 +71,9 @@ class SilenceFinder:
         service, ident = detail[:2].upper(), detail[2:REQUEST_LENGTH].upper()
         return self._db.signal_of_source(f"{service}:{ident[2:] if service == '01' else ident}")  # as SessionDb writes
 
-    @staticmethod
-    def _is_reported(silence: Silence) -> bool:
-        return silence.kind != UNSENT or silence.end is None or silence.end - silence.start >= UNSENT_MIN_S
+
+def _is_reported(silence: Silence) -> bool:
+    return silence.kind != UNSENT or silence.end is None or silence.end - silence.start >= UNSENT_MIN_S
 
 
 COOLANT_UNKNOWN = 215.0  # 0x5DA sends 0xFF at key-on

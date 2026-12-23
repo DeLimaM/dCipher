@@ -3,14 +3,16 @@
 Usage: python tools/uml.py          rewrites the diagrams of docs/
 A Mermaid block of a page starts with the line that says what it shows; the script writes the rest:
 
-    %% uml classes TB: domain/dating | TripTime     classes in detail (a package: all of its own) | name only
+    %% uml classes TB: domain/dating | TripTime     in detail (a package: all that it holds) | name only
     %% uml layers                                   the layers and their imports
     %% uml packages TB: web/http                    a package and those it imports
     %% uml inside LR: web                           the packages of a layer and the imports between them
 
 Class diagrams follow UML: an attribute that holds a shown class is an association with its role and multiplicity (a
 composition if the class creates it itself); what a method creates or calls is a dependency; a class that has every
-operation of an interface realises it. Classes of other packages carry their qualified name (`domain::trip::TripTime`).
+operation of an interface realises it. A package is a folder of a layer, or a module directly in it. The functions of a
+module are the operations of a box «module», named by its path (`domain/dating.py`). What belongs to another package
+carries its qualified name (`domain::dating::TripTime`).
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import sys
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
+from typing import ClassVar
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "dcipher"
@@ -62,12 +65,24 @@ class ClassInfo:
 
     name: str
     package: str
-    node: ast.ClassDef
+    node: ast.ClassDef | ast.Module
     module: ast.Module
     bases: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
-        self.bases = [ast.unparse(base) for base in self.node.bases]
+        self.bases = [ast.unparse(base) for base in self.node.bases] if isinstance(self.node, ast.ClassDef) else []
+
+    @property
+    def key(self) -> str:
+        """What names the box inside a diagram."""
+        return _id(self.name.removesuffix(".py"))
+
+    def label(self, home: str) -> str:
+        """What the box shows in a diagram about the package `home`."""
+        if self.name.endswith(".py"):
+            qualified = self.name.removesuffix(".py").replace("/", "::")
+            return qualified.removeprefix(self.package.rpartition("/")[0].replace("/", "::") + "::")
+        return self.name if self.package == home else self.package.replace("/", "::") + "::" + self.name
 
     @property
     def keyword(self) -> str | None:
@@ -203,10 +218,37 @@ class ClassInfo:
         text = " ".join(
             ast.unparse(kind)
             for method in self.methods
-            for kind in [*(arg.annotation for arg in method.args.args), method.returns]
+            for kind in [*(arg.annotation for arg in [*method.args.args, *method.args.kwonlyargs]), method.returns]
             if kind is not None
         )
         return set(re.findall(r"\w+", text))
+
+
+class ModuleInfo(ClassInfo):
+    """The functions of one module, shown as one box: its operations are the public ones."""
+
+    keyword = "module"
+    attributes: ClassVar[list[Attribute]] = []
+
+    def __post_init__(self) -> None:
+        """No base to read."""
+
+    @cached_property
+    def methods(self) -> list[ast.FunctionDef]:
+        """Functions of the module."""
+        return [node for node in self.module.body if isinstance(node, ast.FunctionDef)]
+
+    def operation(self, method: ast.FunctionDef) -> tuple[list[str], str]:
+        """Names of the parameters, and type returned."""
+        returned = self._type(method.returns) if method.returns else ""
+        names = [arg.arg for arg in [*method.args.args, *method.args.kwonlyargs]]
+        return names, "" if returned == "None" else returned
+
+
+def package_of(path: Path) -> str:
+    """The package of a module: the folder of its layer that holds it, or itself; `composition` is one package."""
+    layer, *inner = path.relative_to(SRC).with_suffix("").parts
+    return layer if layer == "composition" else f"{layer}/{inner[0]}"
 
 
 def _self_attribute(target: ast.expr | None) -> str | None:
@@ -237,15 +279,18 @@ def _agree(mine: str, expected: str) -> bool:
 
 
 def read_code() -> dict[str, ClassInfo]:
-    """The classes of the NAS by name."""
+    """The classes of the NAS by name, and the modules that hold public functions by path."""
     found = {}
     for layer in LAYERS:
         for path in sorted((SRC / layer).rglob("*.py")):
             module = ast.parse(path.read_text(encoding="utf-8"))
+            package, name = package_of(path), str(path.relative_to(SRC))
             for node in module.body:
                 if isinstance(node, ast.ClassDef):
-                    package = str(path.parent.relative_to(SRC))
                     found[node.name] = ClassInfo(node.name, package, node, module)
+            functions = ModuleInfo(name, package, module, module)
+            if functions.operations:
+                found[name] = functions
     return found
 
 
@@ -254,17 +299,17 @@ def read_imports() -> dict[str, set[str]]:
     found: dict[str, set[str]] = {}
     for layer in LAYERS:
         for path in sorted((SRC / layer).rglob("*.py")):
-            here = path.relative_to(SRC).parts
+            here, package = path.relative_to(SRC).parts, package_of(path)
             if path.name == "__init__.py":
                 continue
-            imported = found.setdefault("/".join(here[:-1]), set())
+            imported = found.setdefault(package, set())
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 if isinstance(node, ast.ImportFrom) and node.level and node.module:
                     target = [*here[: len(here) - node.level], *node.module.split(".")]
-                    if not SRC.joinpath(*target).is_dir():  # a module: its package
-                        target.pop()
-                    if target and target[0] in LAYERS and target != list(here[:-1]):
-                        imported.add("/".join(target))
+                    if len(target) < 2 or target[0] not in LAYERS:
+                        continue
+                    if (used := package_of(SRC.joinpath(*target))) != package:
+                        imported.add(used)
     return found
 
 
@@ -307,8 +352,8 @@ class Uml:
         lines = [SETTINGS, "classDiagram", f"    direction {direction}"]
         home = shown[0].package
         for info in shown:
-            qualified = info.package.replace("/", "::") + "::" + info.name
-            name = info.name if info.package == home else f'{info.name}["{qualified}"]'
+            label = info.label(home)
+            name = info.key if label == info.key else f'{info.key}["{label}"]'
             content = [f"<<{info.keyword}>>"] if info.keyword else []
             content += info.members(shown) if info.name in detailed else []
             if content:
@@ -332,28 +377,30 @@ class Uml:
             users = [user for user in shown if user is not other and other.name in user.signature_types]
             if users:
                 user = min(users, key=lambda info: info.keyword != "interface")
-                links[user.name, other.name] = [f"{user.name} ..> {other.name} : «use»"]
+                links[user.name, other.name] = [f"{user.key} ..> {other.key} : «use»"]
         linked = {name for pair in links for name in pair}
         for user in shown:  # a class still alone: what its own signatures name
             if user.name not in linked:
                 for other in shown:
                     if other is not user and other.name in user.signature_types:
-                        links[user.name, other.name] = [f"{user.name} ..> {other.name} : «use»"]
+                        links[user.name, other.name] = [f"{user.key} ..> {other.key} : «use»"]
         return [line for found in links.values() for line in found]
 
     @staticmethod
     def _link(user: ClassInfo, other: ClassInfo) -> list[str]:
         if other.name in user.bases:
-            return [f"{other.name} <|-- {user.name}"]
+            return [f"{other.key} <|-- {user.key}"]
         if user.realises(other):
-            return [f"{other.name} <|.. {user.name}"]
+            return [f"{other.key} <|.. {user.key}"]
         held = [attribute for attribute in user.attributes if _names(attribute.type, other)]
         if held:
             return [
-                f'{user.name} {"*-->" if a.created else "-->"} "{a.multiplicity}" {other.name} : {a.role}' for a in held
+                f'{user.key} {"*-->" if a.created else "-->"} "{a.multiplicity}" {other.key} : {a.role}' for a in held
             ]
         if other.name in user.used:
-            return [f"{user.name} ..> {other.name} : «{user.used[other.name]}»"]
+            return [f"{user.key} ..> {other.key} : «{user.used[other.name]}»"]
+        if other.keyword == "module" and set(other.operations) & set(user.used):
+            return [f"{user.key} ..> {other.key} : «use»"]
         return []
 
     def _layers(self) -> str:

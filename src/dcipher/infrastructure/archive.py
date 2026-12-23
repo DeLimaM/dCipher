@@ -107,7 +107,7 @@ class ChunkWriter:
             for sector in sectors:
                 self._add(sector)
             if self._out is not None:
-                self._sync(self._out)
+                _sync(self._out)
         finally:
             if self._out is not None:
                 self._out.close()
@@ -161,15 +161,15 @@ class ChunkWriter:
 
     def _close_capture(self) -> None:
         if self._out is not None:
-            self._sync(self._out)
+            _sync(self._out)
             self._out.close()
             self._out = None
         self._state.close_capture()
 
-    @staticmethod
-    def _sync(out: BinaryIO) -> None:
-        out.flush()
-        os.fsync(out.fileno())
+
+def _sync(out: BinaryIO) -> None:
+    out.flush()
+    os.fsync(out.fileno())
 
 
 STATE = "state.json"

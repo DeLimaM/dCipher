@@ -93,36 +93,36 @@ class NextWakeUp:
         if received is None or not status.phase or status.phase in NO_SLEEP_AHEAD:
             return None
         first = received + SCHEDULED_SECONDS
-        doubt = cls._longest_time_before_sleep(status)
-        missed = cls._missed(now - first - doubt)
+        doubt = _longest_time_before_sleep(status)
+        missed = _missed(now - first - doubt)
         earliest = first + missed * SCHEDULED_SECONDS
         # A missed wake-up may have kept the board awake, looking for a Wi-Fi: each one adds to the doubt.
         latest = earliest + doubt + missed * SLEEP_DELAY_SECONDS
-        return cls(earliest, latest, missed, cls._low_battery(status))
+        return cls(earliest, latest, missed, _low_battery(status))
 
     @property
     def is_exact(self) -> bool:
         """True if the wake-up is known to the second."""
         return self.earliest == self.latest
 
-    @staticmethod
-    def _longest_time_before_sleep(status: BoardStatus) -> int:
-        """The longest the board can have stayed awake after this status."""
-        # The bus was already silent: a capture would have cut the connection.
-        if status.unsent_sectors:
-            return SLEEP_DELAY_SECONDS + HOLD_MAX_SECONDS
-        # After a scheduled wake-up with nothing to send, the board sleeps right after its status.
-        return 0 if status.phase == "scheduled" else SLEEP_DELAY_SECONDS
 
-    @staticmethod
-    def _missed(late: float) -> int:
-        """How many wake-ups are missed, `late` seconds after the first one was due at the latest."""
-        period = SCHEDULED_SECONDS + SLEEP_DELAY_SECONDS
-        return max(0, math.ceil((late - MISSED_AFTER_SECONDS) / period))
+def _longest_time_before_sleep(status: BoardStatus) -> int:
+    """The longest the board can have stayed awake after this status."""
+    # The bus was already silent: a capture would have cut the connection.
+    if status.unsent_sectors:
+        return SLEEP_DELAY_SECONDS + HOLD_MAX_SECONDS
+    # After a scheduled wake-up with nothing to send, the board sleeps right after its status.
+    return 0 if status.phase == "scheduled" else SLEEP_DELAY_SECONDS
 
-    @staticmethod
-    def _low_battery(status: BoardStatus) -> int | None:
-        millivolts = status.content.block("sleep").get("wake_mv")
-        if status.phase == "scheduled" and type(millivolts) is int and millivolts < LOW_BATTERY_MV:
-            return millivolts
-        return None
+
+def _missed(late: float) -> int:
+    """How many wake-ups are missed, `late` seconds after the first one was due at the latest."""
+    period = SCHEDULED_SECONDS + SLEEP_DELAY_SECONDS
+    return max(0, math.ceil((late - MISSED_AFTER_SECONDS) / period))
+
+
+def _low_battery(status: BoardStatus) -> int | None:
+    millivolts = status.content.block("sleep").get("wake_mv")
+    if status.phase == "scheduled" and type(millivolts) is int and millivolts < LOW_BATTERY_MV:
+        return millivolts
+    return None

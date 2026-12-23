@@ -5,19 +5,19 @@ What was computed about each trip, kept in `<sessions>/.cache/`.
 ```mermaid
 %% uml packages TB: infrastructure/tripcache
 flowchart TB
-    application_ports["«package»<br/><b>application::ports</b>"]
+    application_answers["«package»<br/><b>application::answers</b>"]
     domain_analysis["«package»<br/><b>domain::analysis</b>"]
-    domain_trip["«package»<br/><b>domain::trip</b>"]
+    domain_trips["«package»<br/><b>domain::trips</b>"]
     infrastructure_tripcache["«package»<br/><b>infrastructure::tripcache</b>"]
-    infrastructure_tripcache -. «import» .-> application_ports
+    infrastructure_tripcache -. «import» .-> application_answers
     infrastructure_tripcache -. «import» .-> domain_analysis
-    infrastructure_tripcache -. «import» .-> domain_trip
+    infrastructure_tripcache -. «import» .-> domain_trips
 ```
 
 ## The folder, and what is kept in it
 
 ```mermaid
-%% uml classes LR: TripCache SeriesStore DescriptionStore AnswerStore
+%% uml classes LR: TripCache SeriesStore DescriptionStore AnswerStore TotalsStore | TripTotals
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction LR
@@ -46,45 +46,31 @@ classDiagram
         +save(entry, answer) bool
         +keep_only(subjects: set[str])
     }
-    SeriesStore --> "1" TripCache : -cache
-    DescriptionStore --> "1" TripCache : -cache
-    AnswerStore --> "1" TripCache : -cache
-```
-
-## The totals
-
-```mermaid
-%% uml classes LR: TotalsStore TotalsCodec | TripCache TripTotals
-%%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
-classDiagram
-    direction LR
     class TotalsStore {
         +find(trip) TripTotals | None
         +save(trip, totals)
         +forget_others(trips: TripList)
     }
-    class TotalsCodec {
-        +to_json(totals: TripTotals) dict[str, Any]$
-        +from_json(stored) TripTotals$
-    }
-    class TripCache
     class TripTotals["domain::analysis::TripTotals"]
-    TotalsStore ..> TotalsCodec : «use»
+    SeriesStore --> "1" TripCache : -cache
+    DescriptionStore --> "1" TripCache : -cache
+    AnswerStore --> "1" TripCache : -cache
     TotalsStore --> "1" TripCache : -cache
     TotalsStore --> "*" TripTotals : -memory
-    TotalsCodec ..> TripTotals : «create»
 ```
 
 ## When the code changes
 
 ```mermaid
-%% uml classes LR: CodeFingerprint | TripActions
+%% uml classes LR: infrastructure/tripcache.py | RecordedTrips
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction LR
-    class CodeFingerprint {
-        +value() str
+    class infrastructure_tripcache["tripcache"] {
+        <<module>>
+        +modules_among(code) list[Path]
+        +code_fingerprint(code: Iterable[Path]) str
     }
-    class TripActions["composition::TripActions"]
-    TripActions ..> CodeFingerprint : «create»
+    class RecordedTrips["composition::RecordedTrips"]
+    RecordedTrips ..> infrastructure_tripcache : «use»
 ```

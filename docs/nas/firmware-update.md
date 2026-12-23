@@ -6,14 +6,14 @@ The NAS offers an image; only one signed with the key of the running firmware ca
 %%{init: {"sequence": {"actorMargin": 15, "width": 100}}}%%
 sequenceDiagram
     actor Board
-    participant C as :FirmwareController
-    participant F as :FirmwareFile
-    participant P as :FirmwareParser
+    participant C as web/reception.py
+    participant F as :WatchedFile
+    participant P as infrastructure/board/firmware.py
 
     Board->>C: GET /api/firmware?format=text
     C->>F: current()
     opt file changed
-        F->>P: parse(data)
+        F->>P: parse_firmware(data)
         P-->>F: FirmwareImage
     end
     F-->>C: FirmwareImage, or the reason of the refusal
@@ -31,7 +31,7 @@ sequenceDiagram
 |---|---|
 | Image | `<root>/firmware/dcipher.bin`, put there by `firmware/publish.sh`, read again when it changes |
 | On the board | `firmware/main/ota.c`, manifest in `tripota.h` |
-| Classes | [`infrastructure/board`](classes/infrastructure-board.md), [`web/reception`](classes/web-reception.md) |
+| Code | [`infrastructure/board`](classes/infrastructure-board.md), [`web/reception`](classes/web-reception.md) |
 
 ```text
 dcipher-firmware 1

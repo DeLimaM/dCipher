@@ -19,15 +19,15 @@ stateDiagram-v2
     Disk --> Missing: stale
 ```
 
-Classes it goes through: [`nas/open-a-trip.md`](nas/open-a-trip.md).
+What it goes through: [`nas/open-a-trip.md`](nas/open-a-trip.md).
 
 ## What is kept
 
 | Where | What | Stale when |
 |---|---|---|
 | Memory (`ResponseCache`) | Compressed responses, incomplete trips included | Trip file, statuses |
-| Memory (`SeriesCache`) | Samples of the last 4 trips, 2.5 million at most: compact arrays (`TripSeries.empty_curve`), 40 MB | Trip file |
-| `<sessions>/.cache/` `*.data.bin`, `*.stats.bin`, `*.events.bin` | Answers of every complete trip, All trips | Trip file, code (`CodeFingerprint`), definitions, statuses |
+| Memory (`SeriesCache`) | Samples of the last 4 trips, 2.5 million at most: compact arrays (`empty_curve`), 40 MB | Trip file |
+| `<sessions>/.cache/` `*.data.bin`, `*.stats.bin`, `*.events.bin` | Answers of every complete trip, All trips | Trip file, code (`code_fingerprint`), definitions, statuses |
 | `*.series.bin` | Samples as numbers, from 300,000 samples | Trip file, code |
 | JSON files | Trip descriptions, totals of each trip | Trip file, code |
 
@@ -40,7 +40,7 @@ reception has prepared it again, newest trips first.
 | All trips | ~5 s | 2 ms |
 | One more trip | its own totals, then ~100 ms for 50 trips | |
 
-Also: statistics grouped by value (`HeldValues`), curves sent as steps (`TripDataPresenter`, half the size).
+Also: statistics grouped by value (`HeldValues`), curves sent as steps (`present_curve`, half the size).
 `TripList.find` walks the list, ~1 ms for 60 trips: to revisit with thousands.
 
 ## In the browser

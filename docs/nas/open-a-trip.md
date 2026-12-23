@@ -4,41 +4,40 @@
 %%{init: {"sequence": {"actorMargin": 15, "width": 100}}}%%
 sequenceDiagram
     actor Browser
-    participant C as :TripController
-    participant L as :ListTrips
-    participant V as :VersionedResponses
-    participant M as :ResponseCache
+    participant C as :TripRoutes
+    participant L as :SqliteTripRepository
     participant A as :TripAnswers
+    participant M as :ResponseCache
     participant S as :AnswerStore
     participant R as :TripRenderer
 
     Browser->>C: GET /api/session/id/data
-    C->>L: execute()
+    C->>L: all()
     L-->>C: TripList
-    C->>V: fetch(trips, question, compute)
-    V->>M: fetch(key, compute)
+    C->>A: of_trip(trip, kind)
+    A->>M: fetch(key, compute)
     opt not in memory
-        M->>A: of_trip(trip, kind)
+        Note over A,M: calls compute, given by the first
         A->>S: read(entry)
         S-->>A: RenderedAnswer, or None
         opt not prepared
-            A->>R: respond(trip, kind)
-            R-->>A: Response
+            A->>R: of_trip(trip, kind)
+            R-->>A: RenderedAnswer
         end
         A-->>M: Response
     end
-    M-->>V: Response
-    V-->>C: Response
+    M-->>A: Response
+    A-->>C: Response
     C-->>Browser: 200, gzip, ETag
 ```
 
-| Route | Action | Presenter |
+| Route | `TripPages` | `presenters.py` |
 |---|---|---|
-| `…/data` | `ShowTripData` | `TripDataPresenter` |
-| `…/events` | `ShowTripEvents` | `TripEventsPresenter` |
-| `…/stats` | `ShowTripStats` | `TripStatsPresenter` |
-| `…/stats?from=&to=` | `ShowTripStats`, never prepared | `TripStatsPresenter` |
-| `/api/overall` | `ShowAllTrips` | `AllTripsPresenter` |
+| `…/data` | `data` | `present_data` |
+| `…/events` | `events` | `present_events` |
+| `…/stats` | `stats` | `present_stats` |
+| `…/stats?from=&to=` | `stats`, never prepared | `present_stats` |
+| `/api/overall` | `all_trips` | `present_all_trips` |
 
 A key in memory holds the question, the version of the trip file and the statuses of the signals: a trip decoded again,
 or a badge lifted, never gets an old answer.
@@ -49,14 +48,14 @@ or a badge lifted, never gets an old answer.
 %%{init: {"sequence": {"actorMargin": 15, "width": 100}}}%%
 sequenceDiagram
     participant R as :TripRenderer
-    participant A as :ShowTripData
+    participant A as :TripPages
     participant T as :SqliteTripRepository
     participant M as :SeriesCache
     participant D as :TripDatabase
     participant S as :SeriesStore
-    participant P as :TripDataPresenter
+    participant P as web/dashboard/presenters.py
 
-    R->>A: execute(trip)
+    R->>A: data(trip)
     A->>T: series(trip)
     T->>M: get(version)
     opt not among the last trips opened
@@ -69,7 +68,7 @@ sequenceDiagram
     end
     T-->>A: TripSeries
     A-->>R: TripData
-    R->>P: present(data)
+    R->>P: present_data(data)
     P-->>R: dict
 ```
 
@@ -81,13 +80,13 @@ The NAS dashboard only reads the folder: the reception service computes for it, 
 %%{init: {"sequence": {"actorMargin": 15, "width": 100}}}%%
 sequenceDiagram
     participant T as :PreparingThread
-    participant P as :PrepareAnswers
+    participant P as application/answers.py
     participant D as :SqliteTripRepository
     participant S as :AnswerStore
     participant R as :TripRenderer
-    participant U as :SumUpTrip
+    participant U as :TripPages
 
-    T->>P: execute()
+    T->>P: prepare_answers(trips, pages, renderer, cache)
     P->>D: all()
     D-->>P: TripList
     loop each complete trip, newest first
@@ -102,13 +101,13 @@ sequenceDiagram
         opt long trip
             P->>D: store_series(trip)
         end
-        P->>U: execute(trip)
+        P->>U: totals(trip)
         P->>D: release_series()
     end
     P->>S: keep_only(subjects)
     P->>R: of_all(trips)
 ```
 
-Classes: [`web/dashboard`](classes/web-dashboard.md), [`application/trips`](classes/application-trips.md),
+Code: [`web/dashboard`](classes/web-dashboard.md), [`application/answers`](classes/application-answers.md),
 [`infrastructure/sessions`](classes/infrastructure-sessions.md),
 [`infrastructure/tripcache`](classes/infrastructure-tripcache.md). Figures: [`performance.md`](../performance.md).

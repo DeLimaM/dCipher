@@ -7,11 +7,8 @@ flowchart TB
     subgraph web["«package» web"]
         direction TB
         web_dashboard["«package»<br/><b>dashboard</b>"]
-        web_dashboard_board["«package»<br/><b>dashboard.board</b>"]
         web_http["«package»<br/><b>http</b>"]
         web_reception["«package»<br/><b>reception</b>"]
-        web_dashboard ~~~ web_http
-        web_dashboard_board ~~~ web_reception
     end
     subgraph infrastructure["«package» infrastructure"]
         direction TB
@@ -33,24 +30,25 @@ flowchart TB
     end
     subgraph application["«package» application"]
         direction TB
+        application_answers["«package»<br/><b>answers</b>"]
         application_board["«package»<br/><b>board</b>"]
-        application_ports["«package»<br/><b>ports</b>"]
         application_reception["«package»<br/><b>reception</b>"]
-        application_trips["«package»<br/><b>trips</b>"]
-        application_board ~~~ application_reception
-        application_ports ~~~ application_trips
     end
     subgraph domain["«package» domain"]
         direction TB
         domain_analysis["«package»<br/><b>analysis</b>"]
         domain_board["«package»<br/><b>board</b>"]
         domain_boardtables["«package»<br/><b>boardtables</b>"]
+        domain_cutting["«package»<br/><b>cutting</b>"]
         domain_dating["«package»<br/><b>dating</b>"]
+        domain_recording["«package»<br/><b>recording</b>"]
         domain_signals["«package»<br/><b>signals</b>"]
-        domain_trip["«package»<br/><b>trip</b>"]
-        domain_analysis ~~~ domain_dating
-        domain_board ~~~ domain_signals
-        domain_boardtables ~~~ domain_trip
+        domain_trips["«package»<br/><b>trips</b>"]
+        domain_analysis ~~~ domain_cutting
+        domain_board ~~~ domain_dating
+        domain_boardtables ~~~ domain_recording
+        domain_cutting ~~~ domain_signals
+        domain_dating ~~~ domain_trips
     end
     composition -. «import» .-> web
     composition -. «import» .-> infrastructure
@@ -65,21 +63,26 @@ flowchart TB
 
 | Layer | Role | Contents |
 |---|---|---|
-| `composition` | Builds the objects, wires them | [classes](classes/composition.md) |
-| `web` | Reads the request, calls an action, writes the answer | [http](classes/web-http.md) · [reception](classes/web-reception.md) · [dashboard](classes/web-dashboard.md) · [dashboard/board](classes/web-dashboard-board.md) |
+| `composition` | Builds the objects, wires them, reads the command line | [contents](classes/composition.md) |
+| `web` | Reads the request, calls `application`, writes the answer | [http](classes/web-http.md) · [reception](classes/web-reception.md) · [dashboard](classes/web-dashboard.md) |
 | `infrastructure` | Files, SQLite, threads | [archive](classes/infrastructure-archive.md) · [captures](classes/infrastructure-captures.md) · [tripformat](classes/infrastructure-tripformat.md) · [sessions](classes/infrastructure-sessions.md) · [tripcache](classes/infrastructure-tripcache.md) · [board](classes/infrastructure-board.md) · [definitions](classes/infrastructure-definitions.md) · [files](classes/infrastructure-files.md) · [background](classes/infrastructure-background.md) |
-| `application` | One class per action, and the interfaces it needs | [reception](classes/application-reception.md) · [trips](classes/application-trips.md) · [board](classes/application-board.md) · [ports](classes/application-ports.md) |
-| `domain` | Rules, without file nor network | [trip](classes/domain-trip.md) · [dating](classes/domain-dating.md) · [signals](classes/domain-signals.md) · [analysis](classes/domain-analysis.md) · [board](classes/domain-board.md) · [boardtables](classes/domain-boardtables.md) |
+| `application` | What the NAS does, and the interfaces it needs from the outside | [reception](classes/application-reception.md) · [answers](classes/application-answers.md) · [board](classes/application-board.md) |
+| `domain` | Rules, without file nor network | [recording, cutting, trips](classes/domain-trips.md) · [dating](classes/domain-dating.md) · [signals](classes/domain-signals.md) · [analysis](classes/domain-analysis.md) · [board](classes/domain-board.md) · [boardtables](classes/domain-boardtables.md) |
 
-| Word | Meaning |
+A package is a folder of a layer, or a module directly in it.
+
+| Rule | |
 |---|---|
-| Action | Class of `application` that does one thing, through `execute` |
-| Port | Interface of `application/ports`; a class of `infrastructure` or `web` realises it, `composition` chooses which |
-| Controller, presenter | Classes of `web`: one reads the request and calls an action, the other turns the result into JSON |
+| Module | One subject; 400 lines at most, the measure catalogue aside |
+| Function | By default: rules, conversions, requests |
+| `dataclass`, `NamedTuple` | Data |
+| Other class | Only when it keeps a state: open file, thread, cache, trip being cut |
+| `Protocol` | What `application` needs from the outside; `composition` chooses who provides it |
 
-One file per class, same name; exceptions: `whitelist.py`, `measure_catalog.py`, the command modules. `tests/test_architecture.py` refuses any other import between layers.
+`tests/test_architecture.py` refuses any import against the direction of the arrows, and a file, database or network in
+`domain` and `application`.
 
-Each package page starts with the packages it imports. Below, the imports inside each layer.
+Each page starts with the packages imported, if any. Below, the imports inside each layer.
 
 ## `web`
 
@@ -88,12 +91,10 @@ Each package page starts with the packages it imports. Below, the imports inside
 flowchart LR
     subgraph web["«package» web"]
         web_dashboard["«package»<br/><b>dashboard</b>"]
-        web_dashboard_board["«package»<br/><b>dashboard.board</b>"]
         web_http["«package»<br/><b>http</b>"]
         web_reception["«package»<br/><b>reception</b>"]
     end
     web_dashboard -. «import» .-> web_http
-    web_dashboard_board -. «import» .-> web_http
     web_reception -. «import» .-> web_http
 ```
 
@@ -127,14 +128,10 @@ flowchart LR
 %% uml inside LR: application
 flowchart LR
     subgraph application["«package» application"]
+        application_answers["«package»<br/><b>answers</b>"]
         application_board["«package»<br/><b>board</b>"]
-        application_ports["«package»<br/><b>ports</b>"]
         application_reception["«package»<br/><b>reception</b>"]
-        application_trips["«package»<br/><b>trips</b>"]
     end
-    application_board -. «import» .-> application_ports
-    application_reception -. «import» .-> application_ports
-    application_trips -. «import» .-> application_ports
 ```
 
 ## `domain`
@@ -146,12 +143,14 @@ flowchart LR
         domain_analysis["«package»<br/><b>analysis</b>"]
         domain_board["«package»<br/><b>board</b>"]
         domain_boardtables["«package»<br/><b>boardtables</b>"]
+        domain_cutting["«package»<br/><b>cutting</b>"]
         domain_dating["«package»<br/><b>dating</b>"]
+        domain_recording["«package»<br/><b>recording</b>"]
         domain_signals["«package»<br/><b>signals</b>"]
-        domain_trip["«package»<br/><b>trip</b>"]
+        domain_trips["«package»<br/><b>trips</b>"]
     end
-    domain_analysis -. «import» .-> domain_trip
+    domain_analysis -. «import» .-> domain_trips
     domain_boardtables -. «import» .-> domain_analysis
     domain_boardtables -. «import» .-> domain_signals
-    domain_dating -. «import» .-> domain_trip
+    domain_dating -. «import» .-> domain_recording
 ```

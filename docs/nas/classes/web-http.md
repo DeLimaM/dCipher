@@ -1,19 +1,11 @@
 # Package `web/http`
 
-The only package that knows the HTTP server.
-
-```mermaid
-%% uml packages TB: web/http
-flowchart TB
-    web_http["«package»<br/><b>web::http</b>"]
-```
-
-It imports no other package.
+The only package that knows the HTTP server. It imports no other package.
 
 ## Serving a request
 
 ```mermaid
-%% uml classes TB: HttpService ServiceHandler Router Route Access ResponseWriter | Request Response
+%% uml classes TB: HttpService ServiceHandler Router Route Access web/http/server.py | Request Response
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction TB
@@ -41,17 +33,17 @@ classDiagram
         +client_allowed(address: str) bool
         +host_allowed(host: str) bool
         +scopes(authorization: str) frozenset[str]
-        +parse_networks(specs) tuple[Network, ...]$
     }
-    class ResponseWriter {
-        +write(handler, request, response)
+    class web_http_server["http::server"] {
+        <<module>>
+        +write_response(handler, request, response)
     }
     class Request
     class Response
     HttpService ..> ServiceHandler : «use»
     ServiceHandler --> "1" Router : -router
     ServiceHandler --> "1" Access : -access
-    ServiceHandler *--> "1" ResponseWriter : -writer
+    ServiceHandler ..> web_http_server : «use»
     ServiceHandler ..> Request : «create»
     ServiceHandler ..> Response : «use»
     Router --> "*" Route : -routes
@@ -60,7 +52,7 @@ classDiagram
 ## Request, response, refusal
 
 ```mermaid
-%% uml classes TB: Request Response ResponseCache HttpError Disconnected
+%% uml classes TB: Request Response ResponseCache HttpError Disconnected web/http/messages.py
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction TB
@@ -103,8 +95,14 @@ classDiagram
         +message: str
     }
     class Disconnected
+    class web_http_messages["http::messages"] {
+        <<module>>
+        +content_tag(body: bytes) str
+        +parse_networks(specs) tuple[Network, ...]
+    }
     Request ..> HttpError : «create»
     Request ..> Disconnected : «use»
+    Response ..> web_http_messages : «use»
     ResponseCache *--> "*" Response : -entries
 ```
 

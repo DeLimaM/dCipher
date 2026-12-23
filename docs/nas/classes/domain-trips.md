@@ -1,32 +1,18 @@
-# Package `domain/trip`
+# Package `domain/trips`
 
-A trip: what the board recorded, where it is cut, how it is described.
-
-```mermaid
-%% uml packages TB: domain/trip
-flowchart TB
-    domain_trip["«package»<br/><b>domain::trip</b>"]
-```
-
-It imports no other package.
+A trip: what the board recorded (`domain/recording`), where it is cut (`domain/cutting`), how it is described
+(`domain/trips`). None of the three imports another package.
 
 ## Recording and cutting
 
 ```mermaid
-%% uml classes TB: Trip TripFrame TripEvent ClockReading TripCutter Cut TripTime | AnchorDating
+%% uml classes TB: domain/recording domain/cutting | domain/dating.py
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction TB
-    class Trip {
-        +mode: str
-        +boot_id: int
-        +session: int
-        +start_uptime_ms: int
-        +firmware: str
-        +truncated: bool
-        +duration_s: float
-        +clock_reading: ClockReading | None
-        +anchored_start: float | None
+    class ClockReading {
+        +ms: int
+        +minutes: int
     }
     class TripFrame {
         +ms: int
@@ -40,38 +26,42 @@ classDiagram
         +detail: str
         +anchored_start: float | None
     }
-    class ClockReading {
-        +ms: int
-        +minutes: int
+    class Trip {
+        +mode: str
+        +boot_id: int
+        +session: int
+        +start_uptime_ms: int
+        +firmware: str
+        +truncated: bool
+        +duration_s: float
+        +clock_reading: ClockReading | None
+        +anchored_start: float | None
     }
-    class TripCutter {
+    class Cut["domain::cutting::Cut"] {
+        +started: bool
+        +ts: float
+    }
+    class TripCutter["domain::cutting::TripCutter"] {
         +in_trip: bool
         +last_engine: float
         +last_ts: float
         +stop() Cut | None
         +feed(ts, can_id, data) list[Cut]
     }
-    class Cut {
-        +started: bool
-        +ts: float
+    class domain_dating["dating"] {
+        <<module>>
     }
-    class TripTime {
-        +start: float
-        +approximate: bool
-        +source: str
-    }
-    class AnchorDating["domain::dating::AnchorDating"]
+    TripFrame ..> ClockReading : «create»
     Trip --> "*" TripFrame : +frames
     Trip --> "*" TripEvent : +events
-    TripFrame ..> ClockReading : «create»
     TripCutter ..> Cut : «create»
-    AnchorDating ..> TripTime : «create»
+    domain_dating ..> Trip : «use»
 ```
 
 ## The list of trips
 
 ```mermaid
-%% uml classes LR: TripList TripDescription Silence TripSummary | SummaryReader
+%% uml classes LR: TripList TripDescription Silence TripSummary domain/trips.py | TripDescriber
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction LR
@@ -111,7 +101,6 @@ classDiagram
         +end: float
         +version: tuple[str, str]
         +window(from_s, to_s) tuple[float, float]
-        +kind_of(distance_km, samples) str$
         +to_json() dict[str, object]
     }
     class Silence {
@@ -129,16 +118,21 @@ classDiagram
         +eco: str | None
         +coolant_start: float | None
     }
-    class SummaryReader["infrastructure::sessions::SummaryReader"]
+    class domain_trips["trips"] {
+        <<module>>
+        +kind_of(distance_km, samples) str
+    }
+    class TripDescriber["infrastructure::sessions::TripDescriber"]
     TripList ..> TripDescription : «use»
     TripDescription --> "*" Silence : +silenced
-    SummaryReader ..> TripSummary : «create»
+    TripDescriber --> "*" TripDescription : -described
+    TripDescriber ..> domain_trips : «use»
 ```
 
 ## What a recording holds
 
 ```mermaid
-%% uml classes LR: TripDiagnostics LoggedEvent SignalRate RecordedSignal CatalogEntry | SignalCatalog TripDatabase
+%% uml classes LR: TripDiagnostics LoggedEvent SignalRate RecordedSignal CatalogEntry | TripPages TripDatabase
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction LR
@@ -170,11 +164,11 @@ classDiagram
         +status: str
         +to_json() dict[str, object]
     }
-    class SignalCatalog["application::trips::SignalCatalog"]
+    class TripPages["application::answers::TripPages"]
     class TripDatabase["infrastructure::sessions::TripDatabase"]
     TripDiagnostics --> "*" LoggedEvent : +events
     TripDiagnostics --> "*" SignalRate : +rates
-    SignalCatalog ..> CatalogEntry : «create»
+    TripPages ..> CatalogEntry : «create»
     TripDatabase ..> LoggedEvent : «create»
     TripDatabase ..> SignalRate : «create»
     TripDatabase ..> RecordedSignal : «create»

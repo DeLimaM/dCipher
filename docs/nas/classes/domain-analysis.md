@@ -6,26 +6,26 @@ Measures, statistics of a trip, totals of all of them.
 %% uml packages TB: domain/analysis
 flowchart TB
     domain_analysis["«package»<br/><b>domain::analysis</b>"]
-    domain_trip["«package»<br/><b>domain::trip</b>"]
-    domain_analysis -. «import» .-> domain_trip
+    domain_trips["«package»<br/><b>domain::trips</b>"]
+    domain_analysis -. «import» .-> domain_trips
 ```
 
 ## One trip, or a part of it
 
 ```mermaid
-%% uml classes TB: Span TripSeries TripIndicators Movement SwitchPresses TripPhases PhaseRun
+%% uml classes TB: Span TripSeries TripIndicators domain/analysis/series.py | domain/analysis/driving.py
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction TB
     class Span {
         +start: float
         +end: float
-        +phases: TripPhases
+        +phases: list[str]
         +band_columns: dict[str, Column]
         +indicators() TripIndicators
         +band_counts() dict[str, list[int]]
         +heat_map() HeatMap | None
-        +map_column(engine_map: EngineMap) Column
+        +map_column(measure: Measure) Column
         +speed_profile() list[float]
         +gg_cloud() GGCloud | None
         +table(statuses) list[MeasureRow]
@@ -33,15 +33,12 @@ classDiagram
     class TripSeries {
         +samples: Samples
         +on_change: frozenset[str]
-        +empty_curve() tuple[array[float], array[float]]$
-        +on_change_among(signals) frozenset[str]$
         +cap(signal: str) float
         +of_source(source: MeasureSource) Curve
         +source_of(measure) MeasureSource | None
         +first(measure: Measure) float | None
         +signal_column(name, start, seconds) Column
         +measure_column(measure, start, seconds) Column
-        +hold(ts, vs, start, n, step, cap) Column$
     }
     class TripIndicators {
         +duration_s: int
@@ -65,56 +62,53 @@ classDiagram
         +clutch_s: int | None
         +reverse_count: int | None
     }
-    class Movement {
-        +distance_km() float
-        +moving_s() int
-        +running_s() int
-        +idle_s() int
-        +longest_idle_s() int
-        +stops() int
+    class domain_analysis_series["analysis::series"] {
+        <<module>>
+        +empty_curve() tuple[array[float], array[float]]
+        +broadcast_among(signals) frozenset[str]
+        +hold(ts, vs, start, n, step, cap) Column
     }
-    class SwitchPresses {
-        +count(start: float, end: float) int | None
-        +held_s(start, seconds) int | None
+    class domain_analysis_driving["analysis::driving"] {
+        <<module>>
     }
-    class TripPhases {
-        +cut_s() int
-        +runs() list[PhaseRun]
+    Span --> "1" TripSeries : +series
+    Span ..> TripIndicators : «create»
+    Span ..> domain_analysis_driving : «use»
+    TripSeries ..> domain_analysis_series : «use»
+    domain_analysis_driving ..> domain_analysis_series : «use»
+```
+
+## How it was driven
+
+```mermaid
+%% uml classes TB: domain/analysis/driving.py PhaseRun HeatMap GGCloud | Measure ValueBins
+%%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
+classDiagram
+    direction TB
+    class domain_analysis_driving["analysis::driving"] {
+        <<module>>
+        +heat_measure(series) Measure | None
+        +heat_map(measure, rpm, values) HeatMap | None
+        +fine_cells(measure, rpm, values) Cells
+        +heat_map_of_cells(measure, cells) HeatMap | None
+        +distance_km(speed: Column) float
+        +moving_s(speed: Column) int
+        +running_s(rpm: Column) int
+        +idle_runs(speed, rpm) list[int]
+        +stop_count(speed: Column) int
+        +trip_phases(speed, rpm, rate, quantity, load) list[str]
+        +phase_runs(phases) list[PhaseRun]
+        +press_count(series, switch, start, end) int | None
+        +pressed_s(series, switch, start, seconds) int | None
+        +speed_profile(column: Column) list[float]
+        +speed_profile_of_bins(bins) list[float]
+        +band_seconds(measure_id, column) list[int]
+        +band_labels(measure_id: str) list[str]
     }
     class PhaseRun {
         +offset_s: int
         +length_s: int
         +phase: str
-    }
-    Span --> "1" TripSeries : +series
-    Span ..> TripIndicators : «create»
-    Span ..> Movement : «create»
-    Span ..> SwitchPresses : «create»
-    Span ..> TripPhases : «create»
-    SwitchPresses ..> TripSeries : «use»
-    TripPhases ..> PhaseRun : «create»
-```
-
-## Its distributions
-
-```mermaid
-%% uml classes TB: Bands SpeedProfile EngineMap HeatMap GGCloud ValueBins | Span Measure
-%%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
-classDiagram
-    direction TB
-    class Bands {
-        +count(column: Column) list[int]
-        +labels() list[str]
-    }
-    class SpeedProfile {
-        +of_trip(column: Column) list[float]$
-        +of_bins(bins: ValueBins) list[float]$
-    }
-    class EngineMap {
-        +of(series: TripSeries) EngineMap | None$
-        +of_trip(rpm, values) HeatMap | None
-        +fine_cells(rpm, values) Cells
-        +of_cells(cells: Cells) HeatMap | None
     }
     class HeatMap {
         +low: float
@@ -127,24 +121,12 @@ classDiagram
         +p95: float
         +of(lat, long) GGCloud | None$
     }
-    class ValueBins {
-        +step: float
-        +of(pairs, step) ValueBins$
-        +step_of(measure: Measure) float$
-        +add(other: ValueBins)
-        +quantile(q, low, high) float | None
-        +shape(low: float, high: float) list[float]
-    }
-    class Span
     class Measure
-    Bands --> "1" Measure : +measure
-    SpeedProfile ..> ValueBins : «use»
-    EngineMap ..> HeatMap : «create»
+    class ValueBins
+    domain_analysis_driving ..> PhaseRun : «create»
+    domain_analysis_driving ..> HeatMap : «create»
+    domain_analysis_driving ..> ValueBins : «use»
     HeatMap --> "1" Measure : +measure
-    Span ..> Bands : «create»
-    Span ..> SpeedProfile : «use»
-    Span ..> EngineMap : «use»
-    Span ..> GGCloud : «use»
 ```
 
 ## Measures
@@ -200,7 +182,7 @@ classDiagram
 ## Statistics of the values
 
 ```mermaid
-%% uml classes LR: ValueStats HeldValues CounterFlow CounterRate
+%% uml classes LR: ValueStats HeldValues ValueBins domain/analysis/statistics.py
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction LR
@@ -227,22 +209,47 @@ classDiagram
         +quantiles() list[float]
         +shape(low, high, slices) list[float]
     }
+    class ValueBins {
+        +step: float
+        +of(pairs, step) ValueBins$
+        +add(other: ValueBins)
+        +quantile(q, low, high) float | None
+        +shape(low: float, high: float) list[float]
+    }
+    class domain_analysis_statistics["analysis::statistics"] {
+        <<module>>
+        +bin_step(measure: Measure) float
+    }
+    ValueStats ..> HeldValues : «use»
+    ValueBins ..> HeldValues : «create»
+```
+
+## Fuel
+
+```mermaid
+%% uml classes LR: domain/analysis/fuel.py CounterFlow CounterRate
+%%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
+classDiagram
+    direction LR
+    class domain_analysis_fuel["analysis::fuel"] {
+        <<module>>
+        +counter_total(values: list[float]) float
+        +counter_series(rows) Samples
+    }
     class CounterFlow {
-        +over(rows) Samples$
         +feed(ts, name, value) list[tuple[str, float, float]]
     }
     class CounterRate {
         +feed(ts, value) list[tuple[float, float]]
-        +total(values: list[float]) float$
     }
-    ValueStats ..> HeldValues : «use»
+    domain_analysis_fuel ..> CounterFlow : «create»
     CounterFlow *--> "1" CounterRate : -rate
 ```
 
 ## All trips
 
 ```mermaid
-%% uml classes TB: AllTrips TripTotals MeasureMoments MeasureTotal Extreme | ValueBins EngineMap SpeedProfile TripIndicators HeldValues
+%% uml classes TB: AllTrips TripTotals MeasureMoments MeasureTotal Extreme | ValueBins TripIndicators HeldValues domain/analysis/driving.py
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction TB
@@ -288,17 +295,17 @@ classDiagram
         +t: float
     }
     class ValueBins
-    class EngineMap
-    class SpeedProfile
     class TripIndicators
     class HeldValues
+    class domain_analysis_driving["analysis::driving"] {
+        <<module>>
+    }
     AllTrips --> "*" TripTotals : +trips
     AllTrips --> "*" MeasureTotal : -measures
-    AllTrips ..> EngineMap : «create»
-    AllTrips ..> SpeedProfile : «use»
+    AllTrips ..> domain_analysis_driving : «use»
     TripTotals --> "*" MeasureMoments : +measures
-    TripTotals ..> EngineMap : «use»
     TripTotals --> "1" TripIndicators : +kpis
+    TripTotals ..> domain_analysis_driving : «use»
     MeasureMoments --> "1" ValueBins : +bins
     MeasureMoments ..> HeldValues : «use»
     MeasureTotal *--> "1" Extreme : +low

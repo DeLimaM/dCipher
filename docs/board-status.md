@@ -6,15 +6,15 @@
 %%{init: {"sequence": {"actorMargin": 15, "width": 100}}}%%
 sequenceDiagram
     actor Board
-    participant D as :DeviceController
-    participant S as :SaveBoardStatus
+    participant D as web/reception.py
+    participant S as application/board.py
     participant W as :WakeJournal
     participant F as :DeviceStatusFile
     participant J as :BootJournal
     participant H as :HeapJournal
 
     Board->>D: POST /api/device, every 30 s while connected
-    D->>S: execute(message, now)
+    D->>S: save_board_status(message, now)
     S->>W: save(records, received)
     W-->>S: highest record kept
     S->>F: read()
@@ -34,27 +34,22 @@ sequenceDiagram
 %%{init: {"sequence": {"actorMargin": 15, "width": 100}}}%%
 sequenceDiagram
     actor Browser
-    participant C as :BoardController
-    participant S as :ShowBoardStatus
+    participant C as web/dashboard/board_page.py
     participant F as :DeviceStatusFile
     participant H as :HeapJournal
-    participant P as :BoardPresenter
 
     Browser->>C: GET /api/board, every 10 s
-    C->>S: execute()
-    S->>F: read()
-    F-->>S: BoardStatus
-    S->>H: last_upload()
-    H-->>S: UploadRun
-    S-->>C: BoardStatus, UploadRun
-    C->>P: present(status, upload, now)
-    P-->>C: state, sentence, facts by section
+    C->>F: read()
+    F-->>C: BoardStatus
+    C->>H: last_upload()
+    H-->>C: UploadRun
+    Note right of C: state, sentence, facts by section
     C-->>Browser: JSON
 ```
 
-Classes: [`application/board`](nas/classes/application-board.md), [`domain/board`](nas/classes/domain-board.md),
+Code: [`application/board`](nas/classes/application-board.md), [`domain/board`](nas/classes/domain-board.md),
 [`infrastructure/board`](nas/classes/infrastructure-board.md),
-[`web/dashboard/board`](nas/classes/web-dashboard-board.md).
+[`web/dashboard`](nas/classes/web-dashboard.md#the-board-button).
 
 ## State of the button
 

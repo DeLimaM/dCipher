@@ -131,8 +131,6 @@ class ValueStats:
 
 # Over all trips, percentiles are read from an additive histogram: each trip counts its time per cell of this
 # width (unit of the measure), the total adds the cells. Precision: half a cell.
-# Over all trips, percentiles are read from an additive histogram: each trip counts its time per cell of this
-# width (unit of the measure), the total adds the cells. Precision: half a cell.
 PERCENTILE_STEP = {
     "speed": 1.0,
     "rpm": 25.0,

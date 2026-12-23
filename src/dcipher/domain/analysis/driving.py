@@ -36,6 +36,7 @@ class HeatMap:
 ENGINE_RUNNING_RPM = 300.0
 HEAT_RPM_STEP = 250
 HEAT_RPM_MAX = 5000
+HEAT_COLUMNS = HEAT_RPM_MAX // HEAT_RPM_STEP
 HEAT_Y_BINS = 16
 # Over all trips, the engine map's vertical scale is only known at the end: each trip counts its time in fine
 # cells, grouped afterwards into whole packs. A fine cell never straddles two cells.
@@ -43,9 +44,6 @@ HEAT_MEASURES = ("torque", "load", "boost")
 HEAT_FINE_STEP = {"torque": 5.0, "load": 2.0, "boost": 0.05}
 
 Cells = dict[tuple[int, int], int]  # seconds per (engine speed column, row)
-
-
-HEAT_COLUMNS = HEAT_RPM_MAX // HEAT_RPM_STEP
 
 
 def heat_measure(series: TripSeries) -> Measure | None:

@@ -1,4 +1,4 @@
-"""The results of the actions, in the form the browser reads."""
+"""What each page shows, in the form the browser reads."""
 
 from itertools import chain, pairwise
 

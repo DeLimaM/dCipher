@@ -9,7 +9,7 @@ sequenceDiagram
     participant H as :ServiceHandler
     participant A as :Access
     participant R as :Router
-    participant W as :ResponseWriter
+    participant W as web/http/server.py
 
     Client->>H: GET /api/…
     H->>A: client_allowed(address)
@@ -19,8 +19,8 @@ sequenceDiagram
     R-->>H: Route
     H->>A: scopes(authorization)
     A-->>H: scopes of the token
-    Note right of H: calls the handler of the route, a controller
-    H->>W: write(handler, request, response)
+    Note right of H: calls the function of the route
+    H->>W: write_response(handler, request, response)
     W-->>Client: 200, or 304 if the ETag is the same
 ```
 
@@ -37,4 +37,4 @@ sequenceDiagram
 | Interface files, finished or incomplete trips, All trips | gzip level 6 | yes, 128 MB at most |
 | Trip list, board status | gzip level 1 | no, computed again |
 
-Refusals are logged, a token never. Classes: [`web/http`](classes/web-http.md).
+Refusals are logged, a token never. Code: [`web/http`](classes/web-http.md).

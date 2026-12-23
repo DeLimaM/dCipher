@@ -19,14 +19,13 @@ responses: the same path (`FrameRecorder`) serves recording, listen-only, `redec
 | File | Role |
 |---|---|
 | `domain/signals/whitelist.py` | Allowed services 0x01, 0x03, 0x09, 0x19, 0x22; IDs 0x7DF, 0x7E0–0x7E7 |
-| `definitions.yaml`, read by `infrastructure/definitions/` | Signals, formulas, periods, versioned |
+| `definitions.yaml`, read by `infrastructure/definitions.py` | Signals, formulas, periods, versioned |
 | `domain/signals/formula.py` | Safe formula evaluation (AST, no `eval`) |
 | `domain/signals/decoder.py` | Responses → samples (+ derived: boost, L/100 km) and events (VIN, supported PIDs, faults, refusals) |
-| `domain/signals/passive_iso_tp.py` | ISO-TP reassembly from raw frames |
-| `infrastructure/sessions/frame_recorder.py` | Frame → raw layer and decoded layer, without bus access |
-| `infrastructure/sessions/raw_log.py`, `session_db.py` | candump file; SQLite (tables `session`, `signal`, `sample`, `event`, WAL) |
+| `domain/signals/isotp.py` | ISO-TP reassembly from raw frames |
+| `infrastructure/sessions/recording.py` | Frame → raw layer and decoded layer, without bus access: candump file; SQLite (tables `session`, `signal`, `sample`, `event`, WAL) |
 | `domain/signals/identification.py` | ISO 14229 F180–F19F names, text/hex rendering, identification sheet |
-| `infrastructure/tripformat/` | Board trip format |
+| `infrastructure/tripformat.py` | Board trip format |
 | `logger/transport.py` | `IsoTpClient.request` = the only transmit path; handles NRC 0x78 |
 | `logger/poller.py` | Identification (VIN, PID masks) then loop; ≥ `min_interval` between requests; counts misses |
 | `logger/recorder.py` | Plugs `FrameRecorder` into python-can |

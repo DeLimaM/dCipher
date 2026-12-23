@@ -24,14 +24,14 @@ class UploadRun:
     @classmethod
     def latest(cls, statuses: Sequence[BoardStatus]) -> UploadRun | None:
         """The last upload told by `statuses`, oldest first; None if they tell none."""
-        last = next((i for i in reversed(range(len(statuses))) if cls._is_uploading(statuses[i])), None)
+        last = next((i for i in reversed(range(len(statuses))) if _is_uploading(statuses[i])), None)
         if last is None:
             return None
         first = last
         for i in reversed(range(last)):
-            if not cls._follows(statuses[i], statuses[first]):
+            if not _follows(statuses[i], statuses[first]):
                 break
-            if cls._is_uploading(statuses[i]):
+            if _is_uploading(statuses[i]):
                 first = i
         after = statuses[last + 1] if last + 1 < len(statuses) else None
         return cls._between(statuses[first], cls._end(statuses[last], after))
@@ -39,7 +39,7 @@ class UploadRun:
     @classmethod
     def _end(cls, last: BoardStatus, after: BoardStatus | None) -> BoardStatus:
         """The status that tells how the upload ended: the one `after` it, unless it has nothing to say about it."""
-        if after is None or not after.archive.has_count("unsent") or not cls._follows(last, after):
+        if after is None or not after.archive.has_count("unsent") or not _follows(last, after):
             return last
         recording_again = after.unsent_sectors > last.unsent_sectors
         return last if recording_again else after
@@ -55,21 +55,21 @@ class UploadRun:
             network=str(end.content.get("ssid") or ""),
         )
 
-    @staticmethod
-    def _is_uploading(status: BoardStatus) -> bool:
-        return (
-            status.content.get("state") == "uploading"
-            and status.archive.has_count("unsent")
-            and status.reception_time is not None
-        )
 
-    @staticmethod
-    def _follows(before: BoardStatus, after: BoardStatus) -> bool:
-        """True if both belong to one connection: same boot, no silence between them."""
-        start, end = before.reception_time, after.reception_time
-        return (
-            before.content.get("boot") == after.content.get("boot")
-            and start is not None
-            and end is not None
-            and end - start < UPLOAD_STALE_SECONDS
-        )
+def _is_uploading(status: BoardStatus) -> bool:
+    return (
+        status.content.get("state") == "uploading"
+        and status.archive.has_count("unsent")
+        and status.reception_time is not None
+    )
+
+
+def _follows(before: BoardStatus, after: BoardStatus) -> bool:
+    """True if both belong to one connection: same boot, no silence between them."""
+    start, end = before.reception_time, after.reception_time
+    return (
+        before.content.get("boot") == after.content.get("boot")
+        and start is not None
+        and end is not None
+        and end - start < UPLOAD_STALE_SECONDS
+    )

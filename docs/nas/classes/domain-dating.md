@@ -6,56 +6,22 @@ When a capture started. Rules: [`dating.md`](../dating.md).
 %% uml packages TB: domain/dating
 flowchart TB
     domain_dating["«package»<br/><b>domain::dating</b>"]
-    domain_trip["«package»<br/><b>domain::trip</b>"]
-    domain_dating -. «import» .-> domain_trip
+    domain_recording["«package»<br/><b>domain::recording</b>"]
+    domain_dating -. «import» .-> domain_recording
 ```
 
-## The sources, asked in order
+## Contents
 
 ```mermaid
-%% uml classes TB: TripDater DatingSource AnchorDating SameBootDating VehicleClockDating ReceptionDating | DateCapture
+%% uml classes TB: domain/dating | ReceptionStorage CaptureStore
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction TB
-    class TripDater {
-        +date(trip: Trip, arrival: Arrival) TripTime
+    class TripTime {
+        +start: float
+        +approximate: bool
+        +source: str
     }
-    class DatingSource {
-        <<interface>>
-        +date(trip, arrival) TripTime | None
-    }
-    class AnchorDating {
-        +date(trip, arrival) TripTime | None$
-    }
-    class SameBootDating {
-        +date(trip, arrival) TripTime | None$
-    }
-    class VehicleClockDating {
-        +date(trip, arrival) TripTime | None
-    }
-    class ReceptionDating {
-        +date(trip: Trip, arrival: Arrival) TripTime$
-    }
-    class DateCapture["application::reception::DateCapture"]
-    TripDater --> "*" DatingSource : -sources
-    TripDater ..> AnchorDating : «create»
-    TripDater ..> SameBootDating : «create»
-    TripDater ..> VehicleClockDating : «create»
-    TripDater *--> "1" ReceptionDating : -last_resort
-    DatingSource <|.. AnchorDating
-    DatingSource <|.. SameBootDating
-    DatingSource <|.. VehicleClockDating
-    DatingSource <|.. ReceptionDating
-    DateCapture ..> TripDater : «create»
-```
-
-## What they compare
-
-```mermaid
-%% uml classes LR: Arrival ClockCalibration CaptureChaining | VehicleClockDating SameBootDating CaptureStore
-%%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
-classDiagram
-    direction LR
     class Arrival {
         +boot_id: int
         +uptime_ms: int
@@ -68,14 +34,16 @@ classDiagram
         +start_of(reading: ClockReading) float
         +updated(reading, when) ClockCalibration
     }
-    class CaptureChaining {
-        +chain(boot_id, when) TripTime
+    class domain_dating["dating"] {
+        <<module>>
+        +date_trip(trip, arrival, calibration) TripTime
+        +chain(when, boot_id, previous_boot, previous_end) TripTime
     }
-    class VehicleClockDating
-    class SameBootDating
+    class ReceptionStorage["composition::ReceptionStorage"]
     class CaptureStore["infrastructure::captures::CaptureStore"]
-    VehicleClockDating --> "0..1" ClockCalibration : -calibration
+    domain_dating ..> TripTime : «create»
+    ReceptionStorage ..> domain_dating : «use»
     CaptureStore ..> Arrival : «create»
-    CaptureStore ..> CaptureChaining : «create»
-    SameBootDating ..> Arrival : «use»
+    CaptureStore ..> domain_dating : «use»
+    domain_dating ..> ClockCalibration : «use»
 ```

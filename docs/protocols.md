@@ -327,7 +327,7 @@ flowchart TB
 
 ## 10. Binary trip format
 
-Format of a board capture: written by `firmware/components/tripcore`, read by `infrastructure/tripformat/`. **Both must change
+Format of a board capture: written by `firmware/components/tripcore`, read by `infrastructure/tripformat.py`. **Both must change
 together.** Little-endian.
 
 Header, 40 bytes:
@@ -373,7 +373,7 @@ A power cut can truncate the last record. What precedes it stays readable and th
 
 ## 11. Whole-bus archive
 
-Code: `firmware/components/tripcore/tcarchive.c` (board), `infrastructure/archive/` (NAS). Ring of 4,096-byte sectors written
+Code: `firmware/components/tripcore/tcarchive.c` (board), `infrastructure/archive.py` (NAS). Ring of 4,096-byte sectors written
 one after another, no file system: WiCAN microSD from block 2048, otherwise the internal memory's `trips` partition
 (12.5 MB) from its third sector. Each capture is stored there in the section 10 format, cut into sectors.
 

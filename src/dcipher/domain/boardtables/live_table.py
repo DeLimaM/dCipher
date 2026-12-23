@@ -79,41 +79,16 @@ class LiveTable:
             if len(name.encode()) >= NAME_SIZE or not name.isidentifier():
                 raise LiveTableError(f"signal name {name!r}")
         positions = {name: position for position, name in enumerate(names)}
-        formulas = [cls._entry(signal, positions) for signal in signals]
+        formulas = [_entry(signal, positions) for signal in signals]
         entries: list[Entry] = [*formulas]
         if read_flow is not None:
-            entries += cls._flow_entries(read_flow, defs, positions)
+            entries += _flow_entries(read_flow, defs, positions)
         for output in outputs:
             output.check()
-        cls._check_size(formulas)
+        _check_size(formulas)
         table = cls(defs.version, tuple(entries), tuple(outputs))
         table.to_text()  # every number is one the text can carry exactly, or LiveTableError
         return table
-
-    @staticmethod
-    def _entry(signal: Signal | Broadcast | Derived, positions: Mapping[str, int]) -> FormulaEntry:
-        if isinstance(signal, Derived):
-            triggers = tuple(sorted(positions[trigger] for trigger in signal.triggers))
-            if len(triggers) > MAX_TRIGGERS:
-                raise LiveTableError(f"{signal.name}: {len(triggers)} triggers (> {MAX_TRIGGERS})")
-            return DerivedEntry(signal.name, triggers, RpnFormula(signal.formula.text, positions))
-        formula = RpnFormula(signal.formula.text)  # bytes within `nbytes`: checked when the definitions are read
-        if isinstance(signal, Signal):
-            return PolledEntry(signal, formula)
-        return BroadcastEntry(signal, formula)
-
-    @staticmethod
-    def _flow_entries(flow: Flow, defs: Definitions, positions: Mapping[str, int]) -> list[Entry]:
-        flow.check(defs)
-        rate = RateEntry(flow, counter=positions[flow.counter])
-        return [rate, PerDistanceEntry(flow, rate=positions[flow.rate], speed=positions[flow.speed])]
-
-    @staticmethod
-    def _check_size(entries: Sequence[FormulaEntry]) -> None:
-        tokens = sum(len(entry.formula.tokens) for entry in entries)
-        constants = sum(entry.formula.constants for entry in entries)
-        if tokens > MAX_TOKENS or constants > MAX_CONSTS:
-            raise LiveTableError(f"{tokens} tokens, {constants} constants (limits {MAX_TOKENS}, {MAX_CONSTS})")
 
     @cached_property
     def _positions(self) -> dict[str, int]:
@@ -148,6 +123,31 @@ class LiveTable:
             f"end {len(self.outputs)}",
         ]
         return "\n".join(lines) + "\n"
+
+
+def _entry(signal: Signal | Broadcast | Derived, positions: Mapping[str, int]) -> FormulaEntry:
+    if isinstance(signal, Derived):
+        triggers = tuple(sorted(positions[trigger] for trigger in signal.triggers))
+        if len(triggers) > MAX_TRIGGERS:
+            raise LiveTableError(f"{signal.name}: {len(triggers)} triggers (> {MAX_TRIGGERS})")
+        return DerivedEntry(signal.name, triggers, RpnFormula(signal.formula.text, positions))
+    formula = RpnFormula(signal.formula.text)  # bytes within `nbytes`: checked when the definitions are read
+    if isinstance(signal, Signal):
+        return PolledEntry(signal, formula)
+    return BroadcastEntry(signal, formula)
+
+
+def _flow_entries(flow: Flow, defs: Definitions, positions: Mapping[str, int]) -> list[Entry]:
+    flow.check(defs)
+    rate = RateEntry(flow, counter=positions[flow.counter])
+    return [rate, PerDistanceEntry(flow, rate=positions[flow.rate], speed=positions[flow.speed])]
+
+
+def _check_size(entries: Sequence[FormulaEntry]) -> None:
+    tokens = sum(len(entry.formula.tokens) for entry in entries)
+    constants = sum(entry.formula.constants for entry in entries)
+    if tokens > MAX_TOKENS or constants > MAX_CONSTS:
+        raise LiveTableError(f"{tokens} tokens, {constants} constants (limits {MAX_TOKENS}, {MAX_CONSTS})")
 
 
 DASHBOARD_FLOW = Flow(

@@ -41,10 +41,10 @@ classDiagram
     WakeJournal ..> WakeRecord : «create»
 ```
 
-## Last status
+## Last status, last calibration of the vehicle clock
 
 ```mermaid
-%% uml classes LR: DeviceStatusFile | AtomicFile BoardStatus
+%% uml classes LR: DeviceStatusFile ClockCalibrationFile | BoardStatus ClockCalibration infrastructure/files.py
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction LR
@@ -53,75 +53,63 @@ classDiagram
         +read() BoardStatus | None
         +save(status: BoardStatus)
     }
-    class AtomicFile["infrastructure::files::AtomicFile"]
-    class BoardStatus["domain::board::BoardStatus"]
-    DeviceStatusFile ..> AtomicFile : «create»
-    DeviceStatusFile ..> BoardStatus : «create»
-```
-
-## Last calibration of the vehicle clock
-
-```mermaid
-%% uml classes LR: ClockCalibrationFile | AtomicFile ClockCalibration
-%%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
-classDiagram
-    direction LR
     class ClockCalibrationFile {
         +path: Path
         +read() ClockCalibration
         +save(calibration: ClockCalibration)
     }
-    class AtomicFile["infrastructure::files::AtomicFile"]
+    class BoardStatus["domain::board::BoardStatus"]
     class ClockCalibration["domain::dating::ClockCalibration"]
-    ClockCalibrationFile ..> AtomicFile : «create»
+    class infrastructure_files["files"] {
+        <<module>>
+    }
+    DeviceStatusFile ..> BoardStatus : «create»
+    DeviceStatusFile ..> infrastructure_files : «use»
     ClockCalibrationFile ..> ClockCalibration : «create»
+    ClockCalibrationFile ..> infrastructure_files : «use»
 ```
 
 ## Settings
 
 ```mermaid
-%% uml classes TB: BoardConfigFile BoardConfigWriter BoardEnvParser BoardConfigError | BoardConfig
+%% uml classes TB: BoardConfigFile infrastructure/board/settings.py BoardConfigError | BoardConfig WatchedFile
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction TB
     class BoardConfigFile {
+        +path: Path | None
         +current() tuple[BoardConfig | None, str]
     }
-    class BoardConfigWriter {
-        +write(values: dict[str, str]) BoardConfig
-    }
-    class BoardEnvParser {
-        +parse(text: str) dict[str, str]$
+    class infrastructure_board_settings["board::settings"] {
+        <<module>>
+        +parse_board_env(text: str) dict[str, str]
+        +write_board_config(values, secret) BoardConfig
     }
     class BoardConfigError
     class BoardConfig["domain::board::BoardConfig"]
-    BoardConfigFile *--> "1" BoardConfigWriter : -writer
-    BoardConfigFile ..> BoardEnvParser : «use»
-    BoardConfigFile ..> BoardConfigError : «use»
-    BoardConfigFile --> "0..1" BoardConfig : -config
-    BoardConfigWriter ..> BoardConfigError : «create»
-    BoardConfigWriter ..> BoardConfig : «create»
-    BoardEnvParser ..> BoardConfigError : «create»
+    class WatchedFile["infrastructure::files::WatchedFile"]
+    BoardConfigFile ..> infrastructure_board_settings : «use»
+    BoardConfigFile ..> WatchedFile : «create»
+    infrastructure_board_settings ..> BoardConfigError : «create»
+    infrastructure_board_settings ..> BoardConfig : «create»
 ```
 
 ## Firmware
 
 ```mermaid
-%% uml classes LR: FirmwareFile FirmwareParser FirmwareError | FirmwareImage
+%% uml classes LR: FirmwareFile infrastructure/board/firmware.py FirmwareError | FirmwareImage WatchedFile
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction LR
-    class FirmwareFile {
-        +current() tuple[FirmwareImage | None, str]
-    }
-    class FirmwareParser {
-        +parse(data: bytes) FirmwareImage$
+    class FirmwareFile
+    class infrastructure_board_firmware["board::firmware"] {
+        <<module>>
+        +parse_firmware(data: bytes) FirmwareImage
     }
     class FirmwareError
     class FirmwareImage["domain::board::FirmwareImage"]
-    FirmwareFile ..> FirmwareParser : «use»
-    FirmwareFile ..> FirmwareError : «use»
-    FirmwareFile --> "0..1" FirmwareImage : -image
-    FirmwareParser ..> FirmwareError : «create»
-    FirmwareParser ..> FirmwareImage : «create»
+    class WatchedFile["infrastructure::files::WatchedFile"]
+    FirmwareFile ..> infrastructure_board_firmware : «use»
+    infrastructure_board_firmware ..> FirmwareError : «create»
+    infrastructure_board_firmware ..> FirmwareImage : «create»
 ```
