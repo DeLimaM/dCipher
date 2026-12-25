@@ -26,6 +26,7 @@ sequenceDiagram
 | `test_sim_wakes.py` | Wake-up log, up to the NAS |
 | `test_sim_usb.py` | Head unit reading the key, key overloaded, laptop asking for the bridge |
 | `test_sim_poll.py` | Engine computer silent for a while, request never answered, CAN driver refusing |
+| `test_sim_stopstart.py` | Stop & Start: one press per ignition, the driver first, no effect, refused, turned off from the NAS |
 | `test_sim_coverage.py` | Share of `main/` run, held above a floor |
 | `test_hardware_layer.py` | Only `board*.c` reach the hardware |
 

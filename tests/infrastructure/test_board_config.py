@@ -56,6 +56,8 @@ def test_minimal_et_stable():
     vide = write_board_config(parse_board_env(""), SECRET)
     assert lignes(vide.text) == ["dcipher-config 1", f"etag {vide.etag}", "end 0"]
     assert write_board_config(parse_board_env("POLL=0"), SECRET).text.endswith("poll 0\nend 0\n")
+    both = write_board_config(parse_board_env("STOPSTART=0\nPOLL=1"), SECRET)
+    assert both.text.endswith("poll 1\nstopstart 0\nend 0\n")
     # Same settings, same etag: a comment or the order of the keys does not make the board reload.
     a = write_board_config(parse_board_env("WIFI_SSID=Home\nWIFI_PASS=password1\n"), SECRET)
     b = write_board_config(parse_board_env("# note\nWIFI_PASS=password1\n\nWIFI_SSID=Home\n"), SECRET)
@@ -124,6 +126,7 @@ def test_ssid_utf8():
         ),
         ("HOTSPOT_SSID=i\nHOTSPOT_PASS=password1\nTS_AUTHKEY=" + "k" * 128 + "\nTS_URL=http://x:1", "TS_AUTHKEY"),
         ("POLL=yes", "POLL: 0 or 1"),
+        ("STOPSTART=off", "STOPSTART: 0 or 1"),
         ("MEDIANAV_MAC=a4:cb:8f:00:cf:4c", "go together"),
         (f"MEDIANAV_SECRET={LINK}", "go together"),
         (f"MEDIANAV_MAC=a4cb8f00cf4c\nMEDIANAV_SECRET={LINK}", "MEDIANAV_MAC: aa:bb"),

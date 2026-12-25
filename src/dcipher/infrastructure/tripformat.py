@@ -29,6 +29,7 @@ EVENT_NAMES = {
     8: recording.POLL_RESUMED,
     9: recording.POLL_UNSENT,
     10: recording.POLL_SENT_AGAIN,
+    11: recording.STOP_START,
 }
 
 

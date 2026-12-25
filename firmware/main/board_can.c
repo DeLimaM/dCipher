@@ -5,7 +5,8 @@
  * - at boot and in listen-only mode, the TWAI does not drive its TX pin: it is forced high (recessive) as a plain GPIO;
  * - transceiver in standby when the CAN is closed;
  * - no automatic recovery after bus-off: the host must close then reopen;
- * - every transmission goes through slcan_tx_allowed (read-only).
+ * - every transmission goes through slcan_tx_allowed (read-only), but the press of the Stop & Start button, which has
+ *   its own guard (ss_press_allowed).
  */
 
 #include <string.h>
@@ -19,6 +20,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "slcan.h"
+#include "stopstart.h"
 
 /* 500 kbit/s bit set by hand: 80 MHz (APB) / 8 = 20 quanta of 100 ns, sample point after 1 + 16 quanta (85 %).
  * The driver's computation (esp_twai.c) gives the same bit but a SJW of 1 quantum (phase_seg2 / 2), too short to
@@ -214,13 +216,10 @@ static int claim_slot(void)
     return slot;
 }
 
-/* The only first transmission to the TWAI (retries resend a frame that went through here): the read-only guard sits
- * here, whoever the caller is. */
+/* The only first transmission to the TWAI (retries resend a frame that went through here). Called by the two functions
+ * that hold a guard, and by nothing else. */
 static bool node_transmit(const slcan_frame_t *f)
 {
-    if (!slcan_tx_allowed(f)) {
-        return false;
-    }
     /* Pool full: wait instead of refusing. The kernel slcan driver
      * ignores BELL, a refusal would be a frame silently lost; while
      * waiting, the USB FIFO is not read and the host is throttled (NAK). */
@@ -329,7 +328,22 @@ void board_can_close(void)
 
 bool board_can_transmit(const slcan_frame_t *f)
 {
-    return node_transmit(f);
+    return slcan_tx_allowed(f) && node_transmit(f);
+}
+
+bool board_can_press_stopstart(const tc_frame_t *f, const tc_frame_t *received)
+{
+    static bool pressed;
+    static uint64_t pressed_ms;
+    uint64_t now = board_now_ms();
+    if (!ss_press_allowed(f, received) || (pressed && now - pressed_ms < SS_MIN_GAP_MS)) {
+        return false;
+    }
+    pressed = true;
+    pressed_ms = now;
+    slcan_frame_t frame = {.id = f->id, .dlc = f->dlc};
+    memcpy(frame.data, f->data, sizeof(frame.data));
+    return node_transmit(&frame);
 }
 
 void board_can_retry_pending(void)

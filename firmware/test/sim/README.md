@@ -25,7 +25,7 @@ same state folder. Same input, same bytes.
 | `sim_idf.c` | Memory, clock, NVS, microSD, internal flash |
 | `sim_boot.c` | Restarts, RTC memory, bootloader and rollback, light sleep, battery, power cuts |
 | `sim_net.c` | Wi-Fi, tunnel, HTTP, and their faults |
-| `sim_bus.c` | CAN controller and the car's bus; an engine computer that answers, on request |
+| `sim_bus.c` | CAN controller and the car's bus; an engine computer that answers and holds the Stop & Start state, on request |
 | `sim_usb.c` | Head unit or laptop on the USB |
 | `sim_fakes.c` | `board.c` and `board_cpu.c`, the only files of `main/` replaced |
 | `idf/` | The headers the firmware includes |

@@ -2,15 +2,17 @@
  * Board settings served by the NAS (GET /api/config?format=text), in plain C (also built on the host).
  *
  * The NAS supplies what may change without flashing: extra known Wi-Fi networks, the phone hotspot, Tailscale,
- * whether polling is wanted. The bootstrap written by tools/provision.py (first network, NAS address, token) stays in
- * NVS and is never replaced: a mistake on the NAS cannot cut the board off from it. Text format, one directive per
- * line, strings in hexadecimal (an SSID or a password may hold spaces or any byte):
+ * whether polling and the Stop & Start press (stopstart.h) are wanted. The bootstrap written by tools/provision.py
+ * (first network, NAS address, token) stays in NVS and is never replaced: a mistake on the NAS cannot cut the board off
+ * from it. Text format, one directive per line, strings in hexadecimal (an SSID or a password may hold spaces or any
+ * byte):
  *   dcipher-config 1
  *   etag <16 hex>
  *   wifi <ssid hex> <password hex>      (as many as there are extra networks)
  *   hotspot <ssid hex> <password hex>   (with tailnet, or neither)
  *   tailnet <NAS url on the tailnet hex> <auth key hex>
  *   poll <0 or 1>
+ *   stopstart <0 or 1>
  *   end <number of wifi lines>
  * Unknown directives are ignored (added by a newer NAS). The settings are kept in NVS and take effect at the next boot,
  * which the board starts right away (tcfg_restart_check). The NAS keeps the hotspot apart; the board puts it in its
@@ -35,7 +37,7 @@ typedef struct {
     char pass[TCFG_PASS_SIZE];
 } tcfg_network_t;
 
-typedef enum { TCFG_POLL_UNSET, TCFG_POLL_OFF, TCFG_POLL_ON } tcfg_poll_t;
+typedef enum { TCFG_UNSET, TCFG_OFF, TCFG_ON } tcfg_switch_t;
 
 typedef struct {
     char etag[TCFG_ETAG_SIZE];
@@ -45,7 +47,8 @@ typedef struct {
     tcfg_network_t hotspot;
     char ts_url[TCFG_URL_SIZE];
     char ts_key[TCFG_KEY_SIZE];
-    tcfg_poll_t poll;
+    tcfg_switch_t poll;
+    tcfg_switch_t stopstart;
 } tcfg_t;
 
 /* False if a line is missing, malformed or out of bounds; *out is only filled if everything passes. */
@@ -60,8 +63,9 @@ size_t tcfg_merge_networks(tcfg_network_t *dst, size_t count, const tcfg_network
 size_t tcfg_link_list(const tcfg_network_t *net, size_t count, const tcfg_network_t *hotspot,
                       const tcfg_network_t **out);
 
-/* Polling in effect: the provisioned value is a ceiling, the NAS can only turn it off. */
-bool tcfg_poll_allowed(bool provisioned, tcfg_poll_t nas);
+/* A transmission in effect (polling, the Stop & Start press): what the board allows is a ceiling, the NAS can only
+ * turn it off. */
+bool tcfg_transmission_allowed(bool board, tcfg_switch_t nas);
 
 typedef enum {
     TCFG_RESTART_NONE,  /* nothing waiting */

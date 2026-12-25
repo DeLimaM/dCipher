@@ -45,6 +45,7 @@ flowchart LR
 | Component | Role |
 |---|---|
 | `slcan` | slcan protocol and read-only guard |
+| `stopstart` | [Stop & Start off by default](stop-start.md): when to press, its guard |
 | `buslink` | Packets of raw bus for the MediaNav key: sender and receiver |
 | `livecore` | Decoding for the MediaNav dashboard, same results as the NAS decoder; run by the key |
 | `tripcore` | The board's decisions, one file per subject, below |

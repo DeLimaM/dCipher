@@ -17,12 +17,13 @@ OTA := ../../components/tripcore/tripota.c
 HEAP := ../../components/tripcore/tripheap.c
 CPU := ../../components/tripcore/tripcpu.c
 WAKE := ../../components/tripcore/tripwake.c
+STOPSTART := ../../components/stopstart/stopstart.c
 LIVE := ../../components/livecore/livecore.c
 LINK := ../../components/buslink/buslink.c
 KEY := ../../../medianav/key/core
 CFLAGS := -std=c11 -Wall -Wextra -Werror -Wconversion -Wno-sign-conversion -O0 -g --coverage -ffp-contract=off \
           -fsanitize=address,undefined -fno-sanitize-recover=all -I$(abspath ../../components/slcan/include) \
-          -I$(abspath ../../components/tripcore/include) \
+          -I$(abspath ../../components/tripcore/include) -I$(abspath ../../components/stopstart/include) \
           -I$(abspath ../../components/livecore/include) -I$(abspath ../../components/buslink/include) -I$(abspath .) \
           -I$(abspath $(KEY))
 
@@ -34,7 +35,7 @@ endef
 
 .PHONY: test clean build-dir
 test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive $(BUILD)/test_tripconf $(BUILD)/test_tripota \
-      $(BUILD)/test_tripheap $(BUILD)/test_tripcpu $(BUILD)/test_tripwake $(BUILD)/test_livecore $(BUILD)/test_buslink $(BUILD)/test_keylive
+      $(BUILD)/test_tripheap $(BUILD)/test_tripcpu $(BUILD)/test_tripwake $(BUILD)/test_livecore $(BUILD)/test_buslink $(BUILD)/test_keylive $(BUILD)/test_stopstart
 	cd $(BUILD) && ./test_slcan
 	$(call cover,test_slcan-slcan.gcda,slcan.c)
 	cd $(BUILD) && ./test_tripcore
@@ -61,6 +62,14 @@ test: $(BUILD)/test_slcan $(BUILD)/test_tripcore $(BUILD)/test_tcarchive $(BUILD
 	$(call cover,test_buslink-buslink.gcda,buslink.c)
 	cd $(BUILD) && ./test_keylive
 	$(call cover,test_keylive-keylive.gcda,keylive.c)
+	cd $(BUILD) && ./test_stopstart
+	$(call cover,test_stopstart-stopstart.gcda,stopstart.c)
+
+$(BUILD)/test_stopstart: test_stopstart.c $(STOPSTART) $(SRC) ../../components/stopstart/include/stopstart.h \
+                         ../../components/tripcore/include/tripcore.h ../../components/slcan/include/slcan.h
+	mkdir -p $(BUILD)
+	rm -f $(BUILD)/test_stopstart-*.gcda
+	cd $(BUILD) && $(CC) $(CFLAGS) $(abspath $(STOPSTART)) $(abspath $(SRC)) $(abspath test_stopstart.c) -o test_stopstart
 
 $(BUILD)/test_keylive: test_keylive.c $(KEY)/keylive.c $(KEY)/keylive.h $(KEY)/format_cases.h $(KEY)/record.c $(LIVE) \
                        $(LINK) ../../components/livecore/include/live_table.h

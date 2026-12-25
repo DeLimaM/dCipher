@@ -231,15 +231,20 @@ class LocalNas:
 
 
 @contextlib.contextmanager
-def local_nas(root: Path) -> Iterator[LocalNas]:
+def local_nas(root: Path, board_env: str | None = None) -> Iterator[LocalNas]:
+    """`board_env`: the settings it serves to the board, as in the file of `--board-config`."""
     log: list[str] = []
     root.mkdir(parents=True)
+    settings = None
+    if board_env is not None:
+        settings = root / "board.env"
+        settings.write_text(board_env)
     clock = BoardClock(root / "clock")
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(reception, "time", clock)
         mp.setattr(http_server, "time", clock)
         store = bus_store(root)
-        with ingest_server(store, log=log.append) as server:
+        with ingest_server(store, settings, log=log.append) as server:
             yield LocalNas(store, server, log, clock)
 
 

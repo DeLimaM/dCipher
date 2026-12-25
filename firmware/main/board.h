@@ -15,6 +15,7 @@
 #include "freertos/queue.h"
 #include "slcan.h"
 #include "tcarchive.h"
+#include "tripcore.h"
 #include "tripcpu.h"
 #include "tripnet.h"
 
@@ -131,8 +132,11 @@ typedef struct {
 void board_can_init(void);
 bool board_can_open(slcan_mode_t mode);
 void board_can_close(void);
-/* Every transmission goes through slcan_tx_allowed (read-only), whoever the caller is. */
+/* Goes through slcan_tx_allowed (read-only), whoever the caller is. */
 bool board_can_transmit(const slcan_frame_t *f);
+/* The one exception: the press of the Stop & Start button made from the frame `received` (ss_press_allowed), at most
+ * once per SS_MIN_GAP_MS. The bridge never calls it. */
+bool board_can_press_stopstart(const tc_frame_t *f, const tc_frame_t *received);
 void board_can_retry_pending(void);
 QueueHandle_t board_can_rx_queue(void);
 bool board_can_error_active(void);

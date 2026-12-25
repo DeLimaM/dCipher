@@ -13,7 +13,8 @@ static void read_str(const char *key, char *out, size_t size)
     board_settings_get_str(NAMESPACE, key, out, size);
 }
 
-/* Last settings received from the NAS, on top of the bootstrap: extra networks, hotspot and Tailscale, polling off. */
+/* Last settings received from the NAS, on top of the bootstrap: extra networks, hotspot and Tailscale, transmissions
+ * off. */
 static void apply_nas_config(auto_config_t *cfg)
 {
     static tcfg_t nas;
@@ -26,7 +27,8 @@ static void apply_nas_config(auto_config_t *cfg)
         snprintf(cfg->ts_url, sizeof(cfg->ts_url), "%s", nas.ts_url);
         snprintf(cfg->ts_key, sizeof(cfg->ts_key), "%s", nas.ts_key);
     }
-    cfg->poll = tcfg_poll_allowed(cfg->poll, nas.poll);
+    cfg->poll = tcfg_transmission_allowed(cfg->poll, nas.poll);
+    cfg->stopstart = tcfg_transmission_allowed(cfg->poll, nas.stopstart);
     snprintf(cfg->config_etag, sizeof(cfg->config_etag), "%s", nas.etag);
 }
 
@@ -57,5 +59,6 @@ void auto_config_load(auto_config_t *cfg)
     read_str("ts_url", cfg->ts_url, sizeof(cfg->ts_url));
     uint8_t v = 0;
     cfg->poll = board_settings_get_u8(NAMESPACE, "poll", &v) && v == 1;
+    cfg->stopstart = cfg->poll;
     apply_nas_config(cfg);
 }

@@ -100,6 +100,15 @@ static bool etag(const cfg_line_t *l, tcfg_t *c)
 
 enum { SEEN_ETAG = 1, SEEN_HOTSPOT = 2, SEEN_TAILNET = 4 };
 
+static bool on_off(const cfg_line_t *l, tcfg_switch_t *out)
+{
+    if (l->count != 2 || (strcmp(l->word[1], "0") != 0 && strcmp(l->word[1], "1") != 0)) {
+        return false;
+    }
+    *out = l->word[1][0] == '1' ? TCFG_ON : TCFG_OFF;
+    return true;
+}
+
 static bool directive(const cfg_line_t *l, tcfg_t *c, unsigned *seen)
 {
     const char *key = l->word[0];
@@ -119,10 +128,10 @@ static bool directive(const cfg_line_t *l, tcfg_t *c, unsigned *seen)
         return tailnet(l, c);
     }
     if (strcmp(key, "poll") == 0) {
-        if (l->count != 2 || (strcmp(l->word[1], "0") != 0 && strcmp(l->word[1], "1") != 0)) {
-            return false;
-        }
-        c->poll = l->word[1][0] == '1' ? TCFG_POLL_ON : TCFG_POLL_OFF;
+        return on_off(l, &c->poll);
+    }
+    if (strcmp(key, "stopstart") == 0) {
+        return on_off(l, &c->stopstart);
     }
     return true; /* unknown directive: added by a newer NAS, no effect here */
 }
@@ -208,9 +217,9 @@ size_t tcfg_link_list(const tcfg_network_t *net, size_t count, const tcfg_networ
     return n;
 }
 
-bool tcfg_poll_allowed(bool provisioned, tcfg_poll_t nas)
+bool tcfg_transmission_allowed(bool board, tcfg_switch_t nas)
 {
-    return provisioned && nas != TCFG_POLL_OFF;
+    return board && nas != TCFG_OFF;
 }
 
 tcfg_restart_t tcfg_restart_check(const char *applied, const char *stored, const char *retried)

@@ -15,6 +15,7 @@ flowchart LR
 | Known networks | One at least | Added after them, four in all, never replaced |
 | Hotspot, Tailscale | Optional | Replace the provisioned ones |
 | Polling | `POLL`: a ceiling | Can turn it off, never on |
+| [Stop & Start press](stop-start.md) | On with polling | `STOPSTART=0` turns it off |
 | Token of the NAS | Yes | Never: a mistake cannot cut the board off |
 
 Compiled in, never served: whitelist, bit rate, polling bounds, sleep thresholds.

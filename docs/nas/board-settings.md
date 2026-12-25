@@ -30,6 +30,7 @@ Source: the file of `--board-config` (on the NAS, `config/board.env`), in the fo
 | `WIFI_SSID`, `WIFI_PASS`, then `_1` to `_3` | Networks added after the provisioned ones, four in all; a provisioned name is never replaced |
 | `HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL` (all or none) | Replace the provisioned hotspot and Tailscale settings |
 | `POLL` | `0` turns polling off; `1` keeps it only if the provisioning allowed it |
+| `STOPSTART` | `0` leaves Stop & Start as the car sets it; `1` or nothing: the board [turns it off](../../firmware/stop-start.md), if it polls |
 | `MEDIANAV_MAC`, `MEDIANAV_SECRET` (both or none) | Served, ignored by the firmware: it serves the key itself |
 | `INGEST_URL`, `INGEST_TOKEN`, `BENCH`, `SYNC_URL`, `SYNC_TOKEN` | Ignored: provisioning only, so a mistake here cannot cut the board off |
 

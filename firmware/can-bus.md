@@ -19,7 +19,8 @@ stateDiagram-v2
 
 ## Read-only guard
 
-Every frame sent goes through `slcan_tx_allowed`. Refused: nothing on the bus.
+Every frame sent goes through `slcan_tx_allowed`, but [one press of a button](stop-start.md), which has its own guard.
+Refused: nothing on the bus.
 
 | Check | Allowed |
 |---|---|

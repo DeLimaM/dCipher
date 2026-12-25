@@ -7,6 +7,9 @@
  * computer sits on the bus (sim_bus_ecu): it answers each request to 0x7E0 from 0x7E8, a few milliseconds later, but
  * one PID it does not support, and nothing at all over a window. The driver can also refuse transmissions over a window
  * (sim_bus_tx_refuse), as when no transmission slot frees up.
+ *
+ * With sim_bus_stop_start, the engine computer also holds the Stop & Start state: on at each ignition, toggled by each
+ * press seen in 0x4AC, the car's or the board's. The replayed 0x41A and 0x41D then carry it, whatever the replay says.
  */
 #include <stdio.h>
 #include <string.h>
@@ -44,6 +47,9 @@ static struct {
     sim_frame_t answer;
 } g_ecu;
 static uint64_t g_refuse_from_us, g_refuse_to_us;
+static struct {
+    bool on, deaf, off, pressed;
+} g_ss;
 #define MAX_RUNS 64
 static struct {
     size_t first, last;
@@ -78,6 +84,41 @@ static uint64_t bus_next_us(void *ctx)
     return replay_next_us() < ecu_next_us() ? replay_next_us() : ecu_next_us();
 }
 
+/* A frame of the bus that bears on Stop & Start, seen by the engine computer. */
+static void ss_seen(uint32_t id, const uint8_t *data, bool from_board)
+{
+    if (id == 0x350 && (data[0] & 0x0F) <= 4) {
+        g_ss.off = false; /* ignition off */
+    } else if (id == 0x4AC) {
+        bool pressed = (data[3] & 0x30) == 0x10;
+        if (pressed && !g_ss.pressed && !(from_board && g_ss.deaf)) {
+            g_ss.off = !g_ss.off;
+        }
+        g_ss.pressed = pressed;
+    }
+}
+
+/* The frame as the car sends it: the engine computer's state written into its own frames. */
+static sim_frame_t ss_live(const sim_frame_t *f)
+{
+    sim_frame_t out = *f;
+    if (g_ss.on) {
+        ss_seen(f->id, f->data, false);
+        if (f->id == 0x41A) {
+            out.data[0] = (uint8_t)((f->data[0] & ~0x04) | (g_ss.off ? 0x04 : 0));
+        } else if (f->id == 0x41D) {
+            out.data[0] = (uint8_t)((f->data[0] & ~0x03) | (g_ss.off ? 2 : 1));
+        }
+    }
+    return out;
+}
+
+void sim_bus_stop_start(bool deaf)
+{
+    g_ss.on = true;
+    g_ss.deaf = deaf;
+}
+
 /* True if the controller was open to receive it. */
 static bool deliver(const sim_frame_t *f)
 {
@@ -101,11 +142,14 @@ static void bus_fire(void *ctx, uint64_t now_us)
             if (deliver(&g_ecu.answer)) {
                 g_stats.answered++;
             }
-        } else if (deliver(&g_frames[g_pos++])) {
-            g_stats.delivered++;
-            note_delivered(g_pos - 1);
         } else {
-            g_stats.missed++;
+            sim_frame_t f = ss_live(&g_frames[g_pos++]);
+            if (deliver(&f)) {
+                g_stats.delivered++;
+                note_delivered(g_pos - 1);
+            } else {
+                g_stats.missed++;
+            }
         }
     }
 }
@@ -302,6 +346,9 @@ esp_err_t twai_node_transmit(twai_node_handle_t node, const twai_frame_t *frame,
     }
     if (g_ecu.on) {
         ecu_request(frame);
+    }
+    if (g_ss.on) {
+        ss_seen(frame->header.id, frame->buffer, true);
     }
     if (node->cbs.on_tx_done != NULL) {
         twai_tx_done_event_data_t done = {.is_tx_success = true, .done_tx_frame = frame};

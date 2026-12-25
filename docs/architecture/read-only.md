@@ -1,6 +1,7 @@
 # Read-only: the barriers
 
-Nothing here can write to the car. Each barrier holds alone.
+No request here can write to the car. Each barrier holds alone. One frame that is not a request leaves the board:
+[the press of the Stop & Start button](#the-one-exception).
 
 ```mermaid
 flowchart TB
@@ -27,3 +28,15 @@ Allowed identifiers: `7DF`, `7E0` to `7E7`.
 
 Adding a service is a decision made in `src/dcipher/domain/signals/whitelist.py` only; the firmware rules are generated
 from it. The factory firmware of the WiCAN filters nothing: with it, barriers 4 and 5 do not exist.
+
+## The one exception
+
+The recorder presses the Stop & Start button once per ignition: [`firmware/stop-start.md`](../../firmware/stop-start.md).
+It goes around barriers 1 to 4, with its own guard:
+
+| Barrier | Where |
+|---|---|
+| Copy of the `4AC` just received, only the two bits of the button changed | `ss_press_allowed`, called by `board_can.c` |
+| At most one every 10 s, whatever asks for it | `board_can_press_stopstart` |
+| Out of reach of the bridge and of the logger | `slcan_tx_allowed` and `whitelist.py` still refuse `4AC` |
+| Off without `POLL=1`, or with `STOPSTART=0` on the NAS | `auto_config.c` |

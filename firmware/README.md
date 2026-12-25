@@ -31,6 +31,7 @@ Dotted arrows: «use». Only the `board*.c` files touch the hardware; `tests/fir
 | How do I build, sign, flash, publish? | [`build.md`](build.md), [`updates.md`](updates.md) |
 | The WiCAN: flashing it, getting it back | [`wican.md`](wican.md), [`usb-switch.md`](usb-switch.md) |
 | Recording | [`standalone.md`](standalone.md), [`microsd.md`](microsd.md), [`polling.md`](polling.md) |
+| Stop & Start off by default | [`stop-start.md`](stop-start.md) |
 | Sending to the NAS | [`upload.md`](upload.md), [`tunnel.md`](tunnel.md) |
 | Networks, tokens, provisioning | [`settings.md`](settings.md) |
 | Bridge for the laptop | [`bridge.md`](bridge.md) |

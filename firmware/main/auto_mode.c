@@ -12,6 +12,8 @@
  * - one request at a time, at least 50 ms apart, from the NAS list that tc_poll_plan_parse restricts to read-only
  *   services (OBD 01, UDS 22);
  * - a service refusal (NRC 0x11, sent when the ignition is turned off) stops everything until the next engine start;
+ * - one press of the Stop & Start button per ignition cycle (stopstart.h), under the same conditions as polling, with
+ *   its own guard (board_can_press_stopstart);
  * - Wi-Fi never touches the CAN: it only reads the archive, under lock, sector by sector.
  */
 #include "auto_mode.h"
@@ -32,6 +34,7 @@
 #include "psa/crypto.h"
 #include "reset_info.h"
 #include "machine.h"
+#include "stopstart.h"
 #include "tcarchive.h"
 #include "tripcore.h"
 #include "tripusb.h"
@@ -84,6 +87,7 @@ typedef struct {
     bool anchor_written;
     uint32_t dropped_seen;
     bool bus_off_noted;
+    ss_t stopstart;
 } logger_t;
 
 static uint8_t capture_mode(void)
@@ -246,7 +250,26 @@ static void handle_frame(logger_t *l, const tc_frame_t *f, uint64_t t)
         tc_poll_response(&am_poll, f, t, &note);
         record_poll_note(l, t, &note);
     }
+    ss_frame(&l->stopstart, f, t);
     record_frame(l, f, t);
+}
+
+static void record_stop_start(logger_t *l, uint64_t t, ss_note_t note)
+{
+    if (note != SS_NOTE_NONE) {
+        uint8_t payload = (uint8_t)note;
+        record_event(l, t, TC_EV_STOP_START, &payload, 1);
+    }
+}
+
+/* Called where a request may be sent: engine running, no error on the bus. */
+static void stop_start_step(logger_t *l, uint64_t t)
+{
+    tc_frame_t press;
+    if (ss_press_due(&l->stopstart, t, &press)) {
+        record_stop_start(l, t, ss_sent(&l->stopstart, board_can_press_stopstart(&press, &l->stopstart.button), t));
+    }
+    record_stop_start(l, t, ss_answer(&l->stopstart, t));
 }
 
 static void poll_step(logger_t *l, uint64_t t)
@@ -266,6 +289,7 @@ static void poll_step(logger_t *l, uint64_t t)
     if (!board_can_error_active()) {
         return; /* errors on the bus: stay silent, keep listening */
     }
+    stop_start_step(l, t);
     tc_frame_t req;
     tc_poll_note_t note;
     if (tc_poll_next(&am_poll, t, &req, &note)) {
@@ -315,6 +339,7 @@ static void logger_task(void *arg)
     static logger_t l;
     tc_capture_init(&l.capture);
     tc_capture_set_engine(&l.capture, &am_poll.plan.engine);
+    ss_init(&l.stopstart, am_cfg.stopstart);
     l.arc_on = archive_stream_init(&l.arc);
     if (!l.arc_on) {
         am_note_error("archive unavailable");

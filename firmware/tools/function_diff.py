@@ -25,7 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-COMPONENTS = ("main", "tripcore", "livecore", "buslink", "slcan", "key")
+COMPONENTS = ("main", "tripcore", "stopstart", "livecore", "buslink", "slcan", "key")
 REPOSITORY = Path(__file__).resolve().parents[2]
 MEMBER = re.compile(r"^(?P<member>\S+\.obj):\s+file format")
 CONTENTS = re.compile(r"^Contents of section (?P<section>\S+):$")

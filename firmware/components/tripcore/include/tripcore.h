@@ -33,7 +33,8 @@ typedef struct {
  * uint32, records lost in between. The board does not write 4 (tripfile.py still reads it).
  * Polling events (tc_poll_note_event): service, then identifier on two bytes, most significant first;
  * TC_EV_POLL_RESUMED and TC_EV_POLL_SENT_AGAIN add a uint16, little-endian: requests left without an answer while the
- * request was silent, requests the CAN driver refused in a row. */
+ * request was silent, requests the CAN driver refused in a row.
+ * TC_EV_STOP_START: the board pressed the Stop & Start button, or what became of it; one byte (ss_note_t, stopstart.h). */
 enum {
     TC_EV_RX_OVERRUN = 1,
     TC_EV_BUS_OFF = 2,
@@ -44,6 +45,7 @@ enum {
     TC_EV_POLL_RESUMED = 8,
     TC_EV_POLL_UNSENT = 9,
     TC_EV_POLL_SENT_AGAIN = 10,
+    TC_EV_STOP_START = 11,
 };
 
 size_t tc_encode_header(uint8_t *out, uint8_t mode, uint32_t boot_id, uint32_t session, uint64_t start_uptime_ms,

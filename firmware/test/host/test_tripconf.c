@@ -38,14 +38,16 @@ static void test_parse(void)
     CHECK(strcmp(c.net[0].ssid, "Home 2") == 0 && strcmp(c.net[0].pass, "password1") == 0);
     CHECK(c.has_hotspot && strcmp(c.hotspot.ssid, "iPhone de-M") == 0 && strcmp(c.hotspot.pass, "hotspot-pass") == 0);
     CHECK(strcmp(c.ts_url, "http://100.1.2.3:30131") == 0 && strcmp(c.ts_key, "tskey-abc") == 0);
-    CHECK(c.poll == TCFG_POLL_ON);
+    CHECK(c.poll == TCFG_ON);
     CHECK(parse("dcipher-config 1\n" ETAG MEDIANAV "end 0\n", &c) && c.net_count == 0);
     CHECK(parse("dcipher-config 1\n" ETAG "medianav a4cb8f00cf4c\nend 0\n", &c)); /* even malformed */
 
     /* Minimal: no network, no hotspot, polling left to the provisioning. CRLF and blank lines accepted. */
     CHECK(parse("\r\ndcipher-config 1\r\n\r\n" ETAG "end 0\r\n", &c));
-    CHECK(c.net_count == 0 && !c.has_hotspot && c.poll == TCFG_POLL_UNSET);
-    CHECK(parse("dcipher-config 1\n" ETAG "poll 0\nend 0", &c) && c.poll == TCFG_POLL_OFF);
+    CHECK(c.net_count == 0 && !c.has_hotspot && c.poll == TCFG_UNSET);
+    CHECK(parse("dcipher-config 1\n" ETAG "poll 0\nend 0", &c) && c.poll == TCFG_OFF && c.stopstart == TCFG_UNSET);
+    CHECK(parse("dcipher-config 1\n" ETAG "stopstart 0\nend 0", &c) && c.stopstart == TCFG_OFF && c.poll == TCFG_UNSET);
+    CHECK(parse("dcipher-config 1\n" ETAG "stopstart 1\nend 0", &c) && c.stopstart == TCFG_ON);
 
     /* Four networks at most. */
     CHECK(parse("dcipher-config 1\n" ETAG HOME2 HOME2 HOME2 HOME2 "end 4\n", &c) && c.net_count == 4);
@@ -136,7 +138,7 @@ static void test_nas_text(void)
     CHECK(c.net_count == 2 && strcmp(c.net[1].ssid, "Box de Caf\xc3\xa9") == 0 && strcmp(c.net[1].pass, "pass word 2") == 0);
     CHECK(c.has_hotspot && strcmp(c.hotspot.ssid, "iPhone de M") == 0);
     CHECK(strcmp(c.ts_url, "http://100.99.89.56:30131") == 0 && strcmp(c.ts_key, "tskey-auth-abc") == 0);
-    CHECK(c.poll == TCFG_POLL_ON && strcmp(c.etag, "4857ea1a65bf018b") == 0);
+    CHECK(c.poll == TCFG_ON && strcmp(c.etag, "4857ea1a65bf018b") == 0);
 }
 
 static void test_merge(void)
@@ -160,12 +162,12 @@ static void test_merge(void)
 
 static void test_poll_ceiling(void)
 {
-    CHECK(tcfg_poll_allowed(true, TCFG_POLL_UNSET));
-    CHECK(tcfg_poll_allowed(true, TCFG_POLL_ON));
-    CHECK(!tcfg_poll_allowed(true, TCFG_POLL_OFF));
-    CHECK(!tcfg_poll_allowed(false, TCFG_POLL_ON)); /* the NAS never turns transmission on by itself */
-    CHECK(!tcfg_poll_allowed(false, TCFG_POLL_UNSET));
-    CHECK(!tcfg_poll_allowed(false, TCFG_POLL_OFF));
+    CHECK(tcfg_transmission_allowed(true, TCFG_UNSET));
+    CHECK(tcfg_transmission_allowed(true, TCFG_ON));
+    CHECK(!tcfg_transmission_allowed(true, TCFG_OFF));
+    CHECK(!tcfg_transmission_allowed(false, TCFG_ON)); /* the NAS never turns transmission on by itself */
+    CHECK(!tcfg_transmission_allowed(false, TCFG_UNSET));
+    CHECK(!tcfg_transmission_allowed(false, TCFG_OFF));
 }
 
 static void test_restart(void)

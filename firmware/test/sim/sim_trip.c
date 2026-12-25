@@ -15,6 +15,7 @@
  *                 [--time-ms UNIX_MS]
  *                 [--version V] [--power-cut AT_S:OFF_S] [--battery AT_S:MV]... [--stall TASK:FROM_S:TO_S] [--tx-log FILE]
  *                 [--end AT_S] [--poll] [--ecu MUTE_FROM_S:MUTE_TO_S:PID] [--tx-refuse FROM_S:TO_S]
+ *                 [--stop-start hears|deaf]
  *                 [--head-unit ON_S:OFF_S [--reads FILE] | --laptop IN_S:OUT_S[:WVALUE] [--serial FILE] [--slcan AT_S:LINE]...]
  *                 [--nas URL --token TOKEN [--net SSID:PASS]... [--wifi SSID:PASS:RSSI:FROM_S:TO_S]...
  *                  [--nas-down FROM_S:TO_S]... [--scan-fail FROM_S:TO_S]... [--cut NTH:BYTES] [--rate BYTES_PER_S]
@@ -39,7 +40,8 @@
  * --poll: with --nas, the board is provisioned to poll the engine computer during captures (POLL=1).
  * --ecu MUTE_FROM_S:MUTE_TO_S:PID: an engine computer answers the board's requests (sim_bus_ecu), but over that
  * window ("0:0": it always answers) and but OBD 01 PID (hex), which it does not support. --tx-refuse FROM_S:TO_S: the
- * CAN driver refuses transmissions over that window.
+ * CAN driver refuses transmissions over that window. --stop-start: the car's Stop & Start follows the presses of the
+ * replay and of the board, or not the board's (sim_bus_stop_start).
  * --end AT_S: the board sleeps on until then (scheduled wake-ups included), instead of the run ending as soon as
  * nothing outside the board can wake it.
  *
@@ -73,7 +75,7 @@
 
 typedef struct {
     const char *replay, *out, *sd, *flash, *nas, *token, *clock, *state, *version, *power_cut;
-    const char *head_unit, *reads, *laptop, *serial, *stall, *tx_log, *sd_fail, *end, *ecu, *tx_refuse;
+    const char *head_unit, *reads, *laptop, *serial, *stall, *tx_log, *sd_fail, *end, *ecu, *tx_refuse, *stop_start;
     const char *slcan[MAX_REPEAT], *battery[MAX_REPEAT];
     size_t nslcan, nbattery;
     uint32_t sd_mb;
@@ -123,6 +125,8 @@ static args_t parse_args(int argc, char **argv)
             a.ecu = v;
         } else if (strcmp(k, "--tx-refuse") == 0) {
             a.tx_refuse = v;
+        } else if (strcmp(k, "--stop-start") == 0) {
+            a.stop_start = v;
         } else if (strcmp(k, "--sd") == 0) {
             a.sd = v;
         } else if (strcmp(k, "--sd-fail") == 0) {
@@ -320,6 +324,13 @@ static void world(const args_t *a)
             sim_fail("--ecu %s: MUTE_FROM_S:MUTE_TO_S:PID expected", a->ecu);
         }
         sim_bus_ecu(seconds_ms(from), seconds_ms(to), (uint8_t)pid);
+    }
+    if (a->stop_start != NULL) {
+        bool deaf = strcmp(a->stop_start, "deaf") == 0;
+        if (!deaf && strcmp(a->stop_start, "hears") != 0) {
+            sim_fail("--stop-start %s: hears or deaf expected", a->stop_start);
+        }
+        sim_bus_stop_start(deaf);
     }
     if (a->tx_refuse != NULL) {
         char from[24], to[24];

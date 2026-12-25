@@ -18,8 +18,13 @@ NETWORK_KEYS = [("WIFI_SSID", "WIFI_PASS")] + [(f"WIFI_SSID_{n}", f"WIFI_PASS_{n
 HOTSPOT_KEYS = ("HOTSPOT_SSID", "HOTSPOT_PASS", "TS_AUTHKEY", "TS_URL")
 MEDIANAV_KEYS = ("MEDIANAV_MAC", "MEDIANAV_SECRET")
 IGNORED_KEYS = ("INGEST_URL", "INGEST_TOKEN", "BENCH", "SYNC_URL", "SYNC_TOKEN")
+SWITCH_KEYS = {"POLL": "poll", "STOPSTART": "stopstart"}  # what the board transmits, and its name in the text form
 KNOWN_KEYS = (
-    {k for pair in NETWORK_KEYS for k in pair} | set(HOTSPOT_KEYS) | set(MEDIANAV_KEYS) | set(IGNORED_KEYS) | {"POLL"}
+    {k for pair in NETWORK_KEYS for k in pair}
+    | set(HOTSPOT_KEYS)
+    | set(MEDIANAV_KEYS)
+    | set(IGNORED_KEYS)
+    | set(SWITCH_KEYS)
 )
 
 
@@ -33,6 +38,8 @@ def parse_board_env(text: str) -> dict[str, str]:
     - `HOTSPOT_SSID`, `HOTSPOT_PASS`, `TS_AUTHKEY`, `TS_URL`: phone hotspot and Tailscale, all four or none;
     - `POLL`: 0 turns polling off; 1 only keeps it on if the provisioning allowed it (the NAS never turns transmission
       on);
+    - `STOPSTART`: 0 leaves Stop & Start as the car sets it; 1 changes nothing, the board turns it off by itself as long
+      as polling is on;
     - `MEDIANAV_MAC`, `MEDIANAV_SECRET`: a MediaNav key reached over ESP-NOW, both or none, ignored by the firmware (it
       serves the key itself): the key's station MAC (`aa:bb:cc:dd:ee:ff`) and 32 bytes in hexadecimal, ESP-NOW's
       primary master key then the key's local master key.
@@ -76,7 +83,7 @@ def write_board_config(values: dict[str, str], secret: bytes) -> BoardConfig:
     """
     networks = _networks(values)
     lines = [f"wifi {ssid.hex()} {password.hex()}" for ssid, password in networks]
-    lines += [*_hotspot(values), *_poll(values), *_medianav(values)]
+    lines += [*_hotspot(values), *_switches(values), *_medianav(values)]
     lines.append(f"end {len(networks)}")
     etag = hmac.new(secret, "\n".join(lines).encode(), hashlib.sha256).hexdigest()[:16]
     text = "\n".join([TEXT_FORMAT, f"etag {etag}", *lines]) + "\n"
@@ -108,11 +115,15 @@ def _hotspot(values: dict[str, str]) -> list[str]:
     return [f"hotspot {ssid.hex()} {password.hex()}", f"tailnet {url.hex()} {key.hex()}"]
 
 
-def _poll(values: dict[str, str]) -> list[str]:
-    poll = values.get("POLL", "")
-    if poll not in ("", "0", "1"):
-        raise BoardConfigError("POLL: 0 or 1")
-    return [f"poll {poll}"] if poll else []
+def _switches(values: dict[str, str]) -> list[str]:
+    lines = []
+    for key, name in SWITCH_KEYS.items():
+        value = values.get(key, "")
+        if value not in ("", "0", "1"):
+            raise BoardConfigError(f"{key}: 0 or 1")
+        if value:
+            lines.append(f"{name} {value}")
+    return lines
 
 
 def _medianav(values: dict[str, str]) -> list[str]:

@@ -19,13 +19,15 @@ MAIN_SIM := archive auto_config auto_mode auto_net board_can board_net board_ota
             cpu_load main medianav_key nas_config ota poll_plan reset_info sleep_mode machine usb_service wake_log
 CORES := $(COMP)/tripcore/tripcore.c $(COMP)/tripcore/tcarchive.c $(COMP)/tripcore/tripnet.c \
          $(COMP)/tripcore/tripconf.c $(COMP)/tripcore/tripheap.c $(COMP)/tripcore/tripsleep.c $(COMP)/tripcore/tripota.c \
-         $(COMP)/tripcore/tripusb.c $(COMP)/tripcore/tripcpu.c $(COMP)/tripcore/tripstate.c $(COMP)/tripcore/tripwake.c $(COMP)/slcan/slcan.c
+         $(COMP)/tripcore/tripusb.c $(COMP)/tripcore/tripcpu.c $(COMP)/tripcore/tripstate.c $(COMP)/tripcore/tripwake.c $(COMP)/slcan/slcan.c \
+         $(COMP)/stopstart/stopstart.c
 # The MediaNav key (medianav/key) and its decoding, unchanged: built with the board's flags, outside main/'s count.
 KEY_SRCS := $(KEY)/key_usb.c $(KEY)/key_bus.c $(KEY)/core/keydisk.c $(KEY)/core/probe.c $(KEY)/core/record.c \
             $(KEY)/core/keylive.c $(COMP)/buslink/buslink.c $(COMP)/livecore/livecore.c
 SIM := sim_kernel.c sim_idf.c sim_boot.c sim_bus.c sim_net.c sim_usb.c sim_fakes.c
 
 INCLUDES := -I$(abspath idf) -I$(abspath .) -I$(MAIN) -I$(COMP)/slcan/include -I$(COMP)/tripcore/include \
+            -I$(COMP)/stopstart/include \
             -I$(COMP)/livecore/include -I$(COMP)/buslink/include -I$(KEY) -I$(KEY)/core
 SANITIZE := -fsanitize=address,undefined -fno-sanitize-recover=all
 BASE := -std=c11 -D_GNU_SOURCE -O0 -g $(SANITIZE) $(INCLUDES)
