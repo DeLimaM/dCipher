@@ -210,10 +210,7 @@ def test_the_dashboard_table_is_the_catalogue(replay, tmp_path, defs):
     replay_both(replay, tmp_path, defs, outputs, frames, packet_every=5, flow=DASHBOARD_FLOW)
 
 
-def test_dashboard_keys_are_those_of_values_h(defs):
-    header = (ROOT / "medianav" / "src" / "values.h").read_text()
-    keys = re.findall(r'X\(\w+, "(\w+)"', header)
-    assert [k for k in keys if not k.startswith("link_")] == list(KEYS)
+def test_every_dashboard_key_has_a_source_on_the_board(defs):
     assert [o.key for o in dashboard_outputs(defs)] == list(KEYS)
 
 

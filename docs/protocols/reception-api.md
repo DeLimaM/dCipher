@@ -5,7 +5,7 @@ Service `ingest`, port 30131, HTTP inside the tunnel. Checks before a route: [`h
 ```mermaid
 flowchart LR
     B["«device»<br/>board"] -->|"PUT archive<br/>POST device"| N["«component»<br/>ingest"]
-    N -->|"GET health, poll, decode,<br/>config, firmware"| B
+    N -->|"GET health, poll,<br/>config, firmware"| B
 ```
 
 | Route | The board sends | It receives |
@@ -14,7 +14,7 @@ flowchart LR
 | `PUT /api/archive` | Sectors, below | `sha256`, `next`, `stored`, `duplicate`, `gaps` |
 | `POST /api/device` | [Status](../nas/device-status.md), 8 KiB at most | `ok`, `wakes_ack` |
 | `GET /api/poll` | `format` | [What to ask the car](../nas/board-tables.md) |
-| `GET /api/decode` | `format` | [How to decode the MediaNav values](../nas/board-tables.md) |
+| `GET /api/decode` | `format` | [How to decode the MediaNav values](../nas/board-tables.md); the board has its own copy and does not ask |
 | `GET /api/config` | `format=text` | [Settings](../nas/board-settings.md) |
 | `GET /api/firmware`, `/api/firmware/image` | `format=text` | [Manifest, image](../nas/firmware-update.md) |
 

@@ -1,7 +1,7 @@
 /*
  * The WiCAN's native USB, in plain C (also built on the host): one PHY behind the USB-C connector, two uses chosen at
  * boot and never mixed.
- * - Key (every boot by default): the MediaNav's USB key (medianav/key) on the OTG controller, the recorder running.
+ * - Key (every boot by default): the MediaNav's USB key (components/key) on the OTG controller, the recorder running.
  * - slcan bridge: on the USB-Serial-JTAG, for the laptop (reading the bus, flashing). The laptop asks for it with a
  *   vendor request on the key's control endpoint (tu_bridge_request); once the request is acknowledged, the board
  *   closes the capture, marks its RTC memory and restarts. The mark counts for that one boot (tu_boot_mode). The

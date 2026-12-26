@@ -1,7 +1,7 @@
 /*
  * The native USB of the WiCAN and what is plugged into it, scripted over world time.
  *
- * Key mode: TinyUSB's device stack (tusb.h) under the MediaNav key, unchanged (medianav/key/key_usb.c). The callbacks
+ * Key mode: TinyUSB's device stack (tusb.h) under the MediaNav key, unchanged (components/key/key_usb.c). The callbacks
  * run in tud_task_ext alone, in the key's TinyUSB task, as TinyUSB runs them. One host at a time is on the cable:
  * - the head unit (sim_head_unit): powered on, it enumerates the key, finds values.txt through the FAT as a host does,
  *   then reads it every HEAD_UNIT_READ_MS; powered off, it cuts its port: the bus goes idle and the key sees a suspend;

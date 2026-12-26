@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Firmware tables generated from the Python sources, so that each rule has a single source.
+"""Tables generated from the Python sources, so that each rule has a single source.
 
 - `poll_table.h`: fallback poll list, drawn from definitions.yaml by the same code as the NAS one.
 - `live_table.h`: fallback table of the MediaNav dashboard's values (`LiveTable`, keys in `KEYS`), the same as
@@ -8,6 +8,7 @@
   `domain/signals/whitelist.py`.
 - `format_cases.h`: numbers formatted ("%.*f") and read (strtod) by Python, which the MediaNav key checks its own C
   library against at power on: values shown on the dashboard are written as the NAS writes them.
+- `contract/values.json`: the values the board gives to the program of the head unit, with their meaning and unit.
 - `whitelist_corpus.h`: requests with the verdict of `domain/signals/whitelist.py`, replayed by the firmware host tests:
   the C guard and the Python whitelist are proven to agree.
 
@@ -28,7 +29,8 @@ OUT = HERE.parent / "components" / "tripcore" / "include" / "poll_table.h"
 LIVE_OUT = HERE.parent / "components" / "livecore" / "include" / "live_table.h"
 WHITELIST_OUT = HERE.parent / "components" / "slcan" / "include" / "slcan_whitelist.h"
 CORPUS_OUT = HERE.parent / "test" / "host" / "whitelist_corpus.h"
-FORMAT_OUT = ROOT / "medianav" / "key" / "core" / "format_cases.h"
+FORMAT_OUT = HERE.parent / "components" / "key" / "core" / "format_cases.h"
+CONTRACT_OUT = ROOT / "contract" / "values.json"
 FORMAT_DIGITS = 4  # outputs show 0 to 2 decimals: a margin
 
 # Sources as the headers cite them: the text of a header is part of the firmware, which only changes with an image.
@@ -239,12 +241,51 @@ def render_format_cases() -> str:
     return "\n".join(lines)
 
 
+# What the board says of itself (keylive.c), after the values of the table: key, meaning, unit.
+BOARD_VALUES = (
+    ("link_fps", "Frames received from the bus", "/s"),
+    ("link_age_ms", "Age of the oldest frame just decoded", "ms"),
+    ("link_cpu0", "Load of the board's core 0", "%"),
+    ("link_cpu1", "Load of the board's core 1", "%"),
+    ("link_ram_kb", "Least free memory of the board since its start", "kB"),
+    ("link_uptime_min", "Time since the board's start", "min"),
+    ("link_firmware", "Version of the firmware", ""),
+    ("link_table", "Version of the decoding table", ""),
+)
+
+
+def contract_values(defs_path: Path = DEFS) -> list[dict[str, str]]:
+    """The values the board can give, in the order of its records. A key has its signal's unit, or its measure's when
+    the measure converts the signal."""
+    _import_core()
+    from dcipher.domain.analysis.measure_catalog import MEASURE_BY_ID  # noqa: PLC0415
+    from dcipher.domain.boardtables.live_table import KEYS  # noqa: PLC0415
+    from dcipher.infrastructure.definitions import read_definitions  # noqa: PLC0415
+
+    signals = {signal.name: signal for signal in read_definitions(defs_path).all_entries()}
+    values = []
+    for key, ident in KEYS.items():
+        signal, measure = signals[key], MEASURE_BY_ID[ident]
+        converted = any(source.signal == key and source.factor != 1 for source in measure.sources)
+        value = {"key": key, "meaning": measure.title, "unit": measure.unit if converted else signal.unit}
+        values.append(value | ({"status": signal.status} if signal.status else {}))
+    return values + [{"key": key, "meaning": meaning, "unit": unit} for key, meaning, unit in BOARD_VALUES]
+
+
+def render_contract() -> str:
+    import json  # noqa: PLC0415
+
+    rows = ",\n".join(f"    {json.dumps(value, ensure_ascii=False)}" for value in contract_values())
+    return f'{{\n  "format": "DCV1",\n  "record_bytes": 1024,\n  "value_chars": 11,\n  "values": [\n{rows}\n  ]\n}}\n'
+
+
 OUTPUTS: dict[Path, Callable[[], str]] = {
     OUT: render,
     LIVE_OUT: render_live,
     WHITELIST_OUT: render_whitelist,
     CORPUS_OUT: render_corpus,
     FORMAT_OUT: render_format_cases,
+    CONTRACT_OUT: render_contract,
 }
 
 

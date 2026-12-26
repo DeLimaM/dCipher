@@ -166,8 +166,8 @@ DASHBOARD_FLOW = Flow(
     scale=100,
     min_speed=CounterFlow.MIN_KMH,
 )
-# Dashboard key → catalogue measure, in the order of VALUE_LIST; the link_* values come from the sender, not from the
-# table.
+# Dashboard key → catalogue measure, in the order of the contract (contract/values.json, written from here by
+# gen_tables.py); the link_* values come from the board, not from the table.
 KEYS: dict[str, str] = {
     "fuel_l100": "fuel_l100",
     "boost_rel_bar": "boost",

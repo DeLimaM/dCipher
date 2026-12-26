@@ -31,7 +31,7 @@ flowchart LR
 | Board to NAS: routes, codes | [`reception-api.md`](protocols/reception-api.md) |
 | Board to NAS: one connection | [`board-session.md`](protocols/board-session.md) |
 | Board to MediaNav key: packets | [`key-packets.md`](protocols/key-packets.md) |
-| MediaNav key to dashboard | [`medianav/docs/values-file.md`](../medianav/docs/values-file.md) |
+| MediaNav key to the program of the head unit | [`contract/README.md`](../contract/README.md) |
 | NAS to browser | [`dashboard-api.md`](protocols/dashboard-api.md) |
 
 | Files | Page |

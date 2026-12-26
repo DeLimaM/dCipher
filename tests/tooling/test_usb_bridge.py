@@ -36,7 +36,7 @@ def test_request_matches_the_firmware():
     assert f"#define TU_REQUEST_TYPE 0x{usb_bridge.REQUEST_TYPE:02X}u" in header
     assert f"#define TU_REQUEST_BRIDGE 0x{usb_bridge.REQUEST_BRIDGE:02X}u" in header
     assert f"#define TU_BRIDGE_VALUE 0x{usb_bridge.BRIDGE_VALUE:04X}u" in header
-    descriptors = (PATH.parents[2] / "medianav" / "key" / "usb_descriptors.c").read_text()
+    descriptors = (PATH.parents[1] / "components" / "key" / "usb_descriptors.c").read_text()
     assert f"#define VID 0x{usb_bridge.VID:04X}" in descriptors
     assert f"#define PID 0x{usb_bridge.KEY_PID:04X}" in descriptors
 

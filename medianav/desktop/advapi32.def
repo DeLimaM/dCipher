@@ -1,6 +1,0 @@
-LIBRARY advapi32.dll
-EXPORTS
-RegOpenKeyExW
-RegEnumKeyExW
-RegEnumValueW
-RegCloseKey

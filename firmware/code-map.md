@@ -4,7 +4,7 @@
 flowchart LR
     MAIN["«component»<br/>main/: application"] -. «use» .-> CORE["«component»<br/>components/<br/>plain C"]
     MAIN -. «use» .-> HW["«component»<br/>main/board*.c<br/>hardware layer"]
-    KEY["«component»<br/>medianav/key"] -. «use» .-> CORE
+    KEY["«component»<br/>components/key"] -. «use» .-> CORE
     MAIN -. «use» .-> KEY
     HW -. «use» .-> IDF["«component»<br/>ESP-IDF, MicroLink"]
     GEN["tools/gen_tables.py"] -->|"generated headers"| CORE
@@ -20,7 +20,7 @@ flowchart LR
 | `auto_config.c`, `nas_config.c` | [Settings](settings.md): provisioned, received from the NAS |
 | `poll_plan.c` | [Polling list](polling.md) received from the NAS |
 | `archive.c` | [Archive](microsd.md) task: microSD, otherwise internal memory |
-| `medianav_key.c` | The [MediaNav key](../medianav/key/README.md) on the native USB; the laptop's request for the bridge |
+| `medianav_key.c` | The [MediaNav key](components/key/README.md) on the native USB; the laptop's request for the bridge |
 | `machine.c` | State of the board, [LED](led.md) task |
 | `sleep_mode.c`, `wake_log.c` | [Sleep](sleep.md), log of the wake-ups |
 | `ota.c` | [Updates over the air](updates.md) |
@@ -50,6 +50,8 @@ flowchart LR
 | `livecore` | Decoding for the MediaNav dashboard, same results as the NAS decoder; run by the key |
 | `tripcore` | The board's decisions, one file per subject, below |
 
+`components/key`, the [MediaNav key](components/key/README.md), is plain C in its `core/` only.
+
 | `tripcore/` | Decides |
 |---|---|
 | `tripcore.c` | Start and end of a capture, trip format, polling |
@@ -65,7 +67,7 @@ flowchart LR
 |---|---|
 | `idf.sh`, `sign.sh`, `flash.sh`, `publish.sh` | [Build, sign, flash, publish](build.md) |
 | `sdkconfig.defaults`, `partitions.csv` | ESP-IDF configuration; flash layout |
-| `tools/gen_tables.py` | Generated headers: whitelist, its test corpus, fallback polling list and decoding table |
+| `tools/gen_tables.py` | Generated headers: whitelist, its test corpus, fallback polling list, decoding table of the key; `contract/values.json` |
 | `tools/provision.py` | Writes the [settings](settings.md) |
 | `tools/usb_bridge.py`, `tools/wican_rescue.py` | Asks for the bridge; [flashes a board that no longer answers](wican.md) |
 | `tools/fetch_tailnet.py` | Downloads and patches the [Tailscale components](tunnel.md) |

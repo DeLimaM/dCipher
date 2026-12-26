@@ -1,7 +1,7 @@
-# Tables sent to the board
+# Tables for the board
 
-Two tables drawn from `definitions.yaml`: what to ask the car, how to decode the MediaNav dashboard. Both change
-without flashing.
+Two tables drawn from `definitions.yaml`: what to ask the car, how to decode the values of the MediaNav. The board
+fetches the first at every connection; the second is built into its firmware, and changes with it.
 
 ```mermaid
 %%{init: {"sequence": {"actorMargin": 15, "width": 100}}}%%
@@ -24,7 +24,7 @@ sequenceDiagram
 | Route | Table | Read by |
 |---|---|---|
 | `/api/poll` | `PollPlan` | `tc_poll_plan_parse` (`tripcore.h`) |
-| `/api/decode` | `LiveTable` | `live_table_parse` (`livecore.h`), in the MediaNav key |
+| `/api/decode` | `LiveTable` | `live_table_parse` (`livecore.h`), in the MediaNav key, from `live_table.h`: no board asks for this route |
 
 Code: [`domain/boardtables`](classes/domain-boardtables.md). An `etag` depends on the content served only: a comment
 changed in `definitions.yaml` does not make the board reload.
@@ -80,13 +80,13 @@ end 2
 | `per` | `<name> <rate> <speed> <factor> <scale> <min speed>` |
 | `out` | `<key> <digits> <cap or -> <sources>`, then per source `<signal> <factor> <offset> <count> <valid>… <count> <skip>…` |
 
-- Keys are those of `medianav/src/values.h`; `dashboard_table` chooses the measure of each.
+- Keys are those of the [contract](../../contract/README.md) (`KEYS`); `dashboard_table` chooses the measure of each.
 - The first source that has a finite value gives it: here boost comes from `boost_rel_bar`, otherwise from
   `boost_kpa` × 0.01. Coolant drops the raw 215 (`0xFF` in the frame). No source left: the MediaNav shows `--`.
 - `rate` and `per` (`Flow`): steps of the fuel counter over 2 s, at most once a second, 0 once it stays still; then per
   distance, no value under 5 km/h. The NAS dates a point at the middle of the window, the board at its end.
 - Numbers are written as Python does, sums done as CPython 3.12 does: both sides agree to the bit (`LiveReference`).
-- Limits (503 beyond, `livecore.h`): 160 signals, 2,048 formula tokens, 384 constants, 28 values with keys of 19
+- Limits (503 beyond, `livecore.h`): 160 signals, 2,048 formula tokens, 384 constants, 24 values with keys of 19
   characters, 4 sources, 8 filtered values per list; a source missing from
   `definitions.yaml` is refused too.
-- `firmware/tools/gen_tables.py` writes the same table as a fallback header, built into the key.
+- `firmware/tools/gen_tables.py` writes the same table in `live_table.h`, the one the key uses.

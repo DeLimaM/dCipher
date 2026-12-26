@@ -1,0 +1,31 @@
+{
+  "format": "DCV1",
+  "record_bytes": 1024,
+  "value_chars": 11,
+  "values": [
+    {"key": "fuel_l100", "meaning": "Instant consumption", "unit": "L/100km"},
+    {"key": "boost_rel_bar", "meaning": "Boost pressure", "unit": "bar"},
+    {"key": "boost_sp_rel_bar", "meaning": "Boost target", "unit": "bar"},
+    {"key": "power_kw", "meaning": "Power (estimated)", "unit": "hp"},
+    {"key": "torque_can", "meaning": "Torque", "unit": "Nm"},
+    {"key": "requested_torque", "meaning": "Requested torque", "unit": "Nm"},
+    {"key": "load_can", "meaning": "Engine load", "unit": "%"},
+    {"key": "fuel_inj_lh", "meaning": "Fuel flow", "unit": "L/h"},
+    {"key": "coolant_can", "meaning": "Coolant temperature", "unit": "°C"},
+    {"key": "speed_can", "meaning": "Speed", "unit": "km/h"},
+    {"key": "battery", "meaning": "Battery voltage", "unit": "V"},
+    {"key": "battery_soc", "meaning": "Battery state of charge", "unit": "%"},
+    {"key": "dpf_warning", "meaning": "Particulate filter warning", "unit": "1=clogged", "status": "unseen"},
+    {"key": "fuel_level_l", "meaning": "Fuel in tank (displayed)", "unit": "L", "status": "unverified"},
+    {"key": "lat_g", "meaning": "Lateral acceleration", "unit": "g"},
+    {"key": "long_g", "meaning": "Longitudinal acceleration", "unit": "g"},
+    {"key": "link_fps", "meaning": "Frames received from the bus", "unit": "/s"},
+    {"key": "link_age_ms", "meaning": "Age of the oldest frame just decoded", "unit": "ms"},
+    {"key": "link_cpu0", "meaning": "Load of the board's core 0", "unit": "%"},
+    {"key": "link_cpu1", "meaning": "Load of the board's core 1", "unit": "%"},
+    {"key": "link_ram_kb", "meaning": "Least free memory of the board since its start", "unit": "kB"},
+    {"key": "link_uptime_min", "meaning": "Time since the board's start", "unit": "min"},
+    {"key": "link_firmware", "meaning": "Version of the firmware", "unit": ""},
+    {"key": "link_table", "meaning": "Version of the decoding table", "unit": ""}
+  ]
+}

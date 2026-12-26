@@ -29,6 +29,7 @@ sequenceDiagram
 | `test_sim_stopstart.py` | Stop & Start: one press per ignition, the driver first, no effect, refused, turned off from the NAS |
 | `test_sim_coverage.py` | Share of `main/` run, held above a floor |
 | `test_hardware_layer.py` | Only `board*.c` reach the hardware |
+| `test_keydisk.py`, `test_keylive.py` | The [key](../../components/key/README.md) alone, not simulated: its disk, its decoding |
 
 ## Replay file
 

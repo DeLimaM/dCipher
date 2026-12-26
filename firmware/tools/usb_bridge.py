@@ -29,7 +29,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 VID = 0x303A  # Espressif
-KEY_PID = 0x4002  # the MediaNav key (medianav/key/usb_descriptors.c)
+KEY_PID = 0x4002  # the MediaNav key (components/key/usb_descriptors.c)
 BRIDGE_PID = 0x1001  # the ESP32-S3's USB-Serial-JTAG
 # The bridge request (firmware/components/tripcore/include/tripusb.h).
 REQUEST_TYPE = 0x40

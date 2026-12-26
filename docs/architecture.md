@@ -7,7 +7,7 @@ flowchart TB
     subgraph CAR["Car"]
         ECU["«device»<br/>engine computer<br/>and the others"]
         BOARD["«device» <b>WiCAN Pro</b><br/>dCipher firmware"]
-        UNIT["«device» <b>MediaNav</b><br/>dash.exe"]
+        UNIT["«device» <b>MediaNav</b><br/>dTour's dashboard"]
     end
     subgraph HOME["Home"]
         NAS["«device» <b>NAS</b><br/>ingest, dash"]
@@ -34,5 +34,5 @@ flowchart TB
 | Recording with the laptop | [`recording.md`](recording.md), [`commands.md`](commands.md) |
 | Code of the NAS, in layers | [`nas/packages.md`](nas/packages.md) |
 | Firmware of the board | [`firmware/README.md`](../firmware/README.md) |
-| Dashboard on the head unit | [`medianav/README.md`](../medianav/README.md) |
+| Values for the head unit | [`contract/README.md`](../contract/README.md) |
 | What travels between them | [`protocols.md`](protocols.md) |

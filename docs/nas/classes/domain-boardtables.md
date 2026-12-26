@@ -1,6 +1,6 @@
 # Package `domain/boardtables`
 
-Tables drawn from the definitions and sent to the board.
+Tables drawn from the definitions for the board: [what it does with them](../board-tables.md).
 
 ```mermaid
 %% uml packages TB: domain/boardtables

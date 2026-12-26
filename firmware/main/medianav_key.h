@@ -1,5 +1,5 @@
 /*
- * The MediaNav's USB key served by the WiCAN itself (medianav/key), on the native USB, and the slcan bridge asked for
+ * The MediaNav's USB key served by the WiCAN itself (components/key), on the native USB, and the slcan bridge asked for
  * on it (tripusb.h).
  *
  * The recorder task hands it every frame it receives, unfiltered (medianav_key_frame, medianav_key_tick), in packets

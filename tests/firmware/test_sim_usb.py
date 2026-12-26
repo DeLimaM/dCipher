@@ -57,7 +57,7 @@ def dashboard_trip(defs, seed: int, count: int) -> list[BusFrame]:
 
 def head_unit_reads(path: Path) -> list[tuple[int, int, dict[str, str], dict[str, str]]]:
     """(world ms, record number, values, the board's own values) of each read of values.txt by the head unit."""
-    decode = module("values_file", ROOT / "medianav" / "tools" / "values_file.py").decode
+    decode = module("values_file", ROOT / "contract" / "values_file.py").decode
     data = path.read_bytes()
     size = READ.size + RECORD_SIZE
     assert len(data) % size == 0

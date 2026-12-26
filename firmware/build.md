@@ -60,4 +60,5 @@ An archive partition that moved is formatted again at the next boot.
 ## Configuration
 
 `sdkconfig.defaults` is the only versioned file; `idf.sh` rebuilds `sdkconfig` when it changes. The
-[Tailscale components](tunnel.md) and [TinyUSB](../medianav/key/README.md) are fetched first, or the build stops.
+[Tailscale components](tunnel.md) and [TinyUSB](components/key/README.md#building) are fetched first, the
+[program of the head unit](components/key/README.md#building) is built first, or the build stops.

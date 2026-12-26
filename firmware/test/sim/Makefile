@@ -11,7 +11,7 @@ BUILD ?= $(HOME)/.cache/voiture-ecu/firmware-sim/$(TREE)
 FW := $(abspath ../..)
 MAIN := $(FW)/main
 COMP := $(FW)/components
-KEY := $(abspath ../../../medianav/key)
+KEY := $(COMP)/key
 PY := $(abspath ../../../.venv/bin/python)
 
 # Modules of firmware/main built here; the others are replaced by sim_fakes.c or not built.
@@ -21,7 +21,7 @@ CORES := $(COMP)/tripcore/tripcore.c $(COMP)/tripcore/tcarchive.c $(COMP)/tripco
          $(COMP)/tripcore/tripconf.c $(COMP)/tripcore/tripheap.c $(COMP)/tripcore/tripsleep.c $(COMP)/tripcore/tripota.c \
          $(COMP)/tripcore/tripusb.c $(COMP)/tripcore/tripcpu.c $(COMP)/tripcore/tripstate.c $(COMP)/tripcore/tripwake.c $(COMP)/slcan/slcan.c \
          $(COMP)/stopstart/stopstart.c
-# The MediaNav key (medianav/key) and its decoding, unchanged: built with the board's flags, outside main/'s count.
+# The MediaNav key (components/key) and its decoding, unchanged: built with the board's flags, outside main/'s count.
 KEY_SRCS := $(KEY)/key_usb.c $(KEY)/key_bus.c $(KEY)/core/keydisk.c $(KEY)/core/probe.c $(KEY)/core/record.c \
             $(KEY)/core/keylive.c $(COMP)/buslink/buslink.c $(COMP)/livecore/livecore.c
 SIM := sim_kernel.c sim_idf.c sim_boot.c sim_bus.c sim_net.c sim_usb.c sim_fakes.c

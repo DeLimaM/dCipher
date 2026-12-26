@@ -4,12 +4,12 @@ set(tailnet_dir "$ENV{HOME}/.cache/voiture-ecu/third_party")
 if(NOT EXISTS "${tailnet_dir}/microlink/CMakeLists.txt")
     message(FATAL_ERROR "Tailscale components missing: run .venv/bin/python firmware/tools/fetch_tailnet.py")
 endif()
-# The MediaNav key (../medianav/key) and TinyUSB under it, outside Nextcloud at a pinned version (medianav/key/README.md).
+# TinyUSB, under the MediaNav key: outside Nextcloud at a pinned version (components/key/README.md).
 set(tinyusb_dir "$ENV{HOME}/.cache/voiture-ecu/components/tinyusb")
 if(NOT EXISTS "${tinyusb_dir}/CMakeLists.txt")
-    message(FATAL_ERROR "${tinyusb_dir} missing: see medianav/key/README.md")
+    message(FATAL_ERROR "${tinyusb_dir} missing: see firmware/components/key/README.md")
 endif()
-set(EXTRA_COMPONENT_DIRS "${tailnet_dir}" "${CMAKE_CURRENT_LIST_DIR}/../medianav/key" "${tinyusb_dir}")
+set(EXTRA_COMPONENT_DIRS "${tailnet_dir}" "${tinyusb_dir}")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # The only version number: in the image's esp_app_desc_t (FW_VERSION, status, trip headers, update manifest).
 # No spaces (XI line of the USB service).

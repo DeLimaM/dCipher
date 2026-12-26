@@ -15,7 +15,7 @@ DOCS = ROOT / "docs"
 PAGES = [ROOT / "README.md", *sorted(DOCS.rglob("*.md"))]
 EVERY_PAGE = [
     *PAGES,
-    *sorted(page for part in ("firmware", "medianav", "deploy") for page in (ROOT / part).rglob("*.md")),
+    *sorted(page for part in ("firmware", "contract", "deploy") for page in (ROOT / part).rglob("*.md")),
 ]
 BLOCK = re.compile(r"^```mermaid\n(.*?)^```", re.S | re.M)
 DOC_LINK = re.compile(r"\]\((?!https?:)([^)#\s]*)(?:#([^)\s]+))?\)")

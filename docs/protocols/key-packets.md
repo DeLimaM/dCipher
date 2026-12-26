@@ -1,6 +1,6 @@
 # Raw bus to the MediaNav key
 
-The recorder hands every frame to the [key](../../medianav/key/README.md), which decodes them for the head unit.
+The recorder hands every frame to the [key](../../firmware/components/key/README.md), which decodes them for the head unit.
 Format: `firmware/components/buslink/include/buslink.h`.
 
 ```mermaid

@@ -20,7 +20,7 @@ WAKE := ../../components/tripcore/tripwake.c
 STOPSTART := ../../components/stopstart/stopstart.c
 LIVE := ../../components/livecore/livecore.c
 LINK := ../../components/buslink/buslink.c
-KEY := ../../../medianav/key/core
+KEY := ../../components/key/core
 CFLAGS := -std=c11 -Wall -Wextra -Werror -Wconversion -Wno-sign-conversion -O0 -g --coverage -ffp-contract=off \
           -fsanitize=address,undefined -fno-sanitize-recover=all -I$(abspath ../../components/slcan/include) \
           -I$(abspath ../../components/tripcore/include) -I$(abspath ../../components/stopstart/include) \

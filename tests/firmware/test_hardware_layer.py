@@ -16,8 +16,8 @@ MAIN = ROOT / "firmware" / "main"
 PROJECT_DIRS = [
     MAIN,
     *sorted((ROOT / "firmware" / "components").glob("*/include")),
-    ROOT / "medianav" / "key",
-    ROOT / "medianav" / "key" / "core",
+    ROOT / "firmware" / "components" / "key",
+    ROOT / "firmware" / "components" / "key" / "core",
 ]
 PLATFORM_ALLOWED = {"esp_attr.h", "psa/crypto.h"}
 INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)

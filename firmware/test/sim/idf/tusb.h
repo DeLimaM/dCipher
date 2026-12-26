@@ -1,5 +1,5 @@
 /*
- * TinyUSB's device stack as the MediaNav key uses it (medianav/key/key_usb.c), with TinyUSB's names, types and fields;
+ * TinyUSB's device stack as the MediaNav key uses it (components/key/key_usb.c), with TinyUSB's names, types and fields;
  * implemented by sim_usb.c, where the host on the other end of the cable is scripted. The key defines the callbacks
  * declared here; the stack calls them from tud_task_ext alone, in the task that runs it.
  */

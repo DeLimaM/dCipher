@@ -23,5 +23,6 @@ After a change in the first two, run `firmware/tools/gen_tables.py`: a test fail
 | Cutting, dating | `domain/cutting.py`, `domain/dating.py` | [Cutting](nas/cutting.md), [dating](nas/dating.md) |
 | Networks, hotspot, polling off | `config/board.env` on the NAS | Nothing to flash: [settings](nas/board-settings.md) |
 | The board | [`firmware/code-map.md`](../firmware/code-map.md) | Raise `PROJECT_VER`, then [publish or flash](../firmware/build.md) |
-| The MediaNav dashboard | [`medianav/docs/code-map.md`](../medianav/docs/code-map.md) | `make` in `medianav/`, then a new firmware |
+| A value given to the head unit | `KEYS`, `live_table.py` (`domain/boardtables/`) | `gen_tables.py`, a new firmware, then the copy in dTour: [contract](../contract/README.md) |
+| The dashboard on the MediaNav | dTour, another repository | Built there, then a new firmware embeds it |
 | The NAS | `deploy/nas/` | [`make deploy`](../deploy/nas/README.md) |

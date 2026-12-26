@@ -8,7 +8,7 @@ flowchart LR
     TEST["«component»<br/>tests/firmware<br/>pytest"] -->|"replay file, options"| BOOT
     subgraph BOOT["«process» one boot: sim_trip.c"]
         direction TB
-        FW["«component»<br/>firmware/main, medianav/key"]
+        FW["«component»<br/>firmware/main, components/key"]
         FAKE["«component»<br/>simulated ESP-IDF, FreeRTOS,<br/>TinyUSB, hardware"]
         FW --> FAKE
     end
