@@ -28,6 +28,8 @@ where = ["src"]
 testpaths = ["tests"]
 addopts = "--cov=dcipher --cov-branch --cov-report=term-missing --cov-fail-under=98"
 cache_dir = "$HOME/.cache/voiture-ecu/pytest"
+# The suite writes large temporary files: a passing test leaves none behind.
+tmp_path_retention_policy = "failed"
 markers = ["reference: replays a real trip, about 15 s each (left out of `make check-fast`)"]
 
 [tool.coverage.run]
