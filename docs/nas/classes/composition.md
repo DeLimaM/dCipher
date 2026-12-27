@@ -15,6 +15,7 @@ classDiagram
         +read_token(path: Path) str
         +cmd_ingest(args: argparse.Namespace) int
         +cmd_redecode(args: argparse.Namespace) int
+        +cmd_screenlog(args: argparse.Namespace) int
         +cmd_dash(args: argparse.Namespace) int
         +add_commands(sub)
     }
@@ -171,6 +172,7 @@ classDiagram
         +read_token(path: Path) str
         +cmd_ingest(args: argparse.Namespace) int
         +cmd_redecode(args: argparse.Namespace) int
+        +cmd_screenlog(args: argparse.Namespace) int
         +cmd_dash(args: argparse.Namespace) int
         +add_commands(sub)
     }

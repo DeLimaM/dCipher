@@ -19,6 +19,7 @@
 #include "esp_private/usb_phy.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/task.h"
 #include "keydisk.h"
 #include "key_bus.h"
@@ -33,6 +34,13 @@
 #define SAVE_CHANGED_MS 60000u
 #define SAVE_IDLE_MS 600000u
 #define LOG_MAX (512u * 1024)
+#define DASH_LOG "ULC2_recovery.log"
+/* The journal: what the recorder writes into the trip. The log leaves room for the USB events, which cannot wait. */
+#define NOTES 128u
+#define NOTES_FOR_USB 16u
+#define LOG_PASS 256u         /* bytes of the log taken at once, between two transfers */
+#define LOG_SETTLED_MS 20u    /* the unit writes a line, then its folder entry: read once it is done */
+#define READS_STOPPED_MS 2000u
 
 static const char *TAG = "medianav-key";
 
@@ -89,7 +97,7 @@ static void save(void)
 {
     if (log_buffer) {
         uint32_t size = 0;
-        if (keydisk_file(&disk, "ULC2_recovery.log", log_buffer, LOG_MAX, &size) == KEYDISK_OK)
+        if (keydisk_file(&disk, DASH_LOG, log_buffer, LOG_MAX, &size) == KEYDISK_OK)
             probe_log(&current, log_buffer, size < LOG_MAX ? size : LOG_MAX);
     }
     uint32_t start = now_ms();
@@ -100,15 +108,72 @@ static void save(void)
 
 static bool save_wanted;
 
+static QueueHandle_t notes; /* in PSRAM; NULL: no journal */
+static keydisk_tail log_tail;
+static uint32_t last_write_ms;
+
+static void note(uint8_t kind, const uint8_t *data, uint8_t len)
+{
+    key_note n = {.kind = kind, .len = len};
+    memcpy(n.data, data, len);
+    if (notes)
+        xQueueSend(notes, &n, 0);
+}
+
+static void note_unit(uint8_t what)
+{
+    note(KEY_NOTE_UNIT, &what, 1);
+}
+
+/* The dashboard's new log lines, as far as the queue has room: what does not fit is read later, nothing is skipped. */
+static void follow_log(void)
+{
+    static uint32_t seen_writes;
+    if (!notes || disk.writes == seen_writes || now_ms() - last_write_ms < LOG_SETTLED_MS)
+        return;
+    if (NOTES - uxQueueMessagesWaiting(notes) < NOTES_FOR_USB + LOG_PASS / KEY_NOTE_MAX)
+        return;
+    uint8_t text[LOG_PASS];
+    uint32_t n = keydisk_follow(&disk, DASH_LOG, &log_tail, text, sizeof text);
+    if (!n)
+        seen_writes = disk.writes;
+    for (uint32_t at = 0; at < n; at += KEY_NOTE_MAX)
+        note(KEY_NOTE_LOG, text + at, (uint8_t)(n - at < KEY_NOTE_MAX ? n - at : KEY_NOTE_MAX));
+}
+
+/* The dashboard reads the record without a pause: when it no longer does, it has stopped, whatever it wrote. */
+static void watch_reads(void)
+{
+    static uint32_t seen, last_ms;
+    static bool reading;
+    if (current.reads != seen) {
+        seen = current.reads;
+        last_ms = now_ms();
+        if (!reading)
+            note_unit(KEY_UNIT_READS);
+        reading = true;
+    } else if (reading && now_ms() - last_ms >= READS_STOPPED_MS) {
+        note_unit(KEY_UNIT_SILENT);
+        reading = false;
+    }
+}
+
+bool key_usb_note(key_note *out)
+{
+    return notes && xQueueReceive(notes, out, 0) == pdTRUE;
+}
+
 /* USB events, from the TinyUSB task. A suspend may be the unit going off: saved at once. */
 void tud_mount_cb(void)
 {
     probe_usb(&current, PROBE_MOUNT, now_ms());
+    note_unit(KEY_UNIT_MOUNT);
 }
 
 void tud_umount_cb(void)
 {
     probe_usb(&current, PROBE_UNMOUNT, now_ms());
+    note_unit(KEY_UNIT_UNMOUNT);
     save_wanted = true;
 }
 
@@ -116,12 +181,14 @@ void tud_suspend_cb(bool remote_wakeup_en)
 {
     (void)remote_wakeup_en;
     probe_usb(&current, PROBE_SUSPEND, now_ms());
+    note_unit(KEY_UNIT_SUSPEND);
     save_wanted = true;
 }
 
 void tud_resume_cb(void)
 {
     probe_usb(&current, PROBE_RESUME, now_ms());
+    note_unit(KEY_UNIT_RESUME);
 }
 
 /* The overlay in PSRAM, or none (0 slots). */
@@ -215,6 +282,7 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
 {
     (void)lun;
     failure[0] = 0;
+    last_write_ms = now_ms();
     if (!writable)
         return fail(SCSI_SENSE_DATA_PROTECT, 0x27, 0x00); /* write protected */
     if (offset || bufsize % KEYDISK_SECTOR)
@@ -263,6 +331,8 @@ static void usb_task(void *argument)
     uint32_t last_save = now_ms(), saved_reads = 0, saved_events = 0, saved_writes = 0;
     for (;;) {
         tud_task_ext(1000, false);
+        follow_log();
+        watch_reads();
         uint32_t now = now_ms();
         uint32_t events = current.mounts + current.unmounts + current.suspends + current.resumes;
         bool changed = current.reads != saved_reads || events != saved_events || disk.writes != saved_writes;
@@ -297,6 +367,7 @@ bool key_usb_start(const key_usb_config *with)
         log_buffer = heap_caps_malloc(LOG_MAX, MALLOC_CAP_SPIRAM);
     ESP_LOGI(TAG, "dash.exe %u bytes, record at LBA %u, overlay %u sectors%s", (unsigned)disk.exe_size,
              (unsigned)keydisk_record_lba(&disk), (unsigned)slots, writable ? "" : ", write protected");
+    notes = xQueueCreateWithCaps(NOTES, sizeof(key_note), MALLOC_CAP_SPIRAM);
     usb_phy_handle_t phy = NULL;
     usb_phy_config_t phy_config = {
         .controller = USB_PHY_CTRL_OTG,

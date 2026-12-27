@@ -13,6 +13,7 @@
  *
  * Script commands, one per line: `r LBA` (sector in hex), `w LBA BYTE` (sector filled with BYTE, then the outcome),
  * `W LBA HEX` (sector of 512 bytes given in hex, then the outcome), `f NAME` (size, then the contents in hex),
+ * `t MAX NAME` (what follows of the file since the last `t`: size, then the contents in hex),
  * `s STEP` (demo step of the next records, then ok), `e SEQ COUNT LENGTH` (outcome of record_encode for COUNT
  * values of LENGTH characters), `c` (counters). The probe (../core/probe.c), whose report is report.txt:
  * `pr MS SEQ` (a read of the record), `pu EVENT MS` (a USB event), `ps START END` (a save), `pl` (the dashboard's
@@ -179,6 +180,7 @@ static int script(int argc, char **argv)
     char line[2 * KEYDISK_SECTOR + 64], name[200], hex[2 * KEYDISK_SECTOR + 1];
     uint8_t s[KEYDISK_SECTOR];
     unsigned long lba, value, length;
+    keydisk_tail tail = {0};
     while (fgets(line, sizeof line, stdin)) {
         if (sscanf(line, "r %lu", &lba) == 1) {
             if (keydisk_read(&disk, (uint32_t)lba, s) == KEYDISK_OK)
@@ -204,6 +206,10 @@ static int script(int argc, char **argv)
                 printf("%u ", size);
                 print_hex(file, size < sizeof file ? size : sizeof file);
             }
+        } else if (sscanf(line, "t %lu %199[^\n]", &value, name) == 2 && value <= sizeof s) {
+            uint32_t n = keydisk_follow(&disk, name, &tail, s, (uint32_t)value);
+            printf("%u ", n);
+            print_hex(s, n);
         } else if (sscanf(line, "s %lu", &value) == 1) {
             p.step = (uint32_t)value;
             printf("ok\n");

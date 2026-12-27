@@ -166,6 +166,8 @@ sim_net_stats_t sim_net_stats(void);
 /* The head unit, powered on from `on_ms` to `off_ms` of world time (UINT64_MAX: until the end), its cable in from
  * `on_ms`. Each read of values.txt goes to `reads_path` if not NULL: u64 world ms, then the 1024 bytes read. */
 void sim_head_unit(uint64_t on_ms, uint64_t off_ms, const char *reads_path);
+/* The log its program writes on the key, from the file at `path`: a line every tenth of a second once powered on. */
+void sim_head_unit_log(const char *path);
 /* The laptop, plugged in from `in_ms` to `out_ms` of world time. On the key, it asks for the bridge with
  * `bridge_value` as wValue once enumerated; on the bridge, what the board writes goes to `serial_path` if not NULL. */
 void sim_laptop(uint64_t in_ms, uint64_t out_ms, uint16_t bridge_value, const char *serial_path);

@@ -164,6 +164,17 @@ static void record_poll_note(logger_t *l, uint64_t t, const tc_poll_note_t *note
     }
 }
 
+/* One thing the head unit did with the key, or a piece of its program's log; they wait in the key while nothing is
+ * being recorded. */
+static void record_screen(logger_t *l, uint64_t t)
+{
+    uint16_t type;
+    uint8_t payload[TC_EVENT_MAX], len;
+    if (l->capture.capturing && ready(l, t) && medianav_key_event(&type, payload, &len)) {
+        record_event(l, t, type, payload, len);
+    }
+}
+
 static void capture_begin(logger_t *l, uint64_t t)
 {
     l->session = ++l->sessions;
@@ -361,6 +372,7 @@ static void logger_task(void *arg)
         t = am_now_ms();
         medianav_key_tick(t);
         poll_step(&l, t);
+        record_screen(&l, t);
         housekeeping(&l, t);
         if (medianav_key_bridge_requested()) {
             restart_for_bridge(&l);

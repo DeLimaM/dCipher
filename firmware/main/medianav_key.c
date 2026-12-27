@@ -83,6 +83,20 @@ void medianav_key_tick(uint64_t now_ms)
     deliver();
 }
 
+_Static_assert(KEY_NOTE_MAX <= TC_EVENT_MAX, "a note of the key fits an event of the trip");
+
+bool medianav_key_event(uint16_t *type, uint8_t *payload, uint8_t *len)
+{
+    key_note note;
+    if (!s_key || !key_usb_note(&note)) {
+        return false;
+    }
+    *type = note.kind == KEY_NOTE_LOG ? TC_EV_SCREEN_LOG : TC_EV_SCREEN;
+    *len = note.len;
+    memcpy(payload, note.data, note.len);
+    return true;
+}
+
 void medianav_key_cpu(const tcpu_reading_t r[TCPU_CORES])
 {
     static tcpu_reading_t last[TCPU_CORES]; /* esp_timer task only */

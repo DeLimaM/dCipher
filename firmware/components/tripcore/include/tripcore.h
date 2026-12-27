@@ -34,7 +34,9 @@ typedef struct {
  * Polling events (tc_poll_note_event): service, then identifier on two bytes, most significant first;
  * TC_EV_POLL_RESUMED and TC_EV_POLL_SENT_AGAIN add a uint16, little-endian: requests left without an answer while the
  * request was silent, requests the CAN driver refused in a row.
- * TC_EV_STOP_START: the board pressed the Stop & Start button, or what became of it; one byte (ss_note_t, stopstart.h). */
+ * TC_EV_STOP_START: the board pressed the Stop & Start button, or what became of it; one byte (ss_note_t, stopstart.h).
+ * TC_EV_SCREEN_LOG: a piece of the log of the program on the head unit, cut anywhere. TC_EV_SCREEN: what the head unit
+ * does with the key, one byte (KEY_UNIT_*, key_usb.h). */
 enum {
     TC_EV_RX_OVERRUN = 1,
     TC_EV_BUS_OFF = 2,
@@ -46,6 +48,8 @@ enum {
     TC_EV_POLL_UNSENT = 9,
     TC_EV_POLL_SENT_AGAIN = 10,
     TC_EV_STOP_START = 11,
+    TC_EV_SCREEN_LOG = 12,
+    TC_EV_SCREEN = 13,
 };
 
 size_t tc_encode_header(uint8_t *out, uint8_t mode, uint32_t boot_id, uint32_t session, uint64_t start_uptime_ms,
@@ -53,7 +57,8 @@ size_t tc_encode_header(uint8_t *out, uint8_t mode, uint32_t boot_id, uint32_t s
 size_t tc_encode_frame(uint8_t *out, uint32_t delay_ms, const tc_frame_t *f);
 size_t tc_encode_event(uint8_t *out, uint32_t delay_ms, uint16_t type, const uint8_t *payload, uint8_t len);
 size_t tc_encode_time_anchor(uint8_t *out, uint32_t delay_ms, uint64_t unix_ms);
-#define TC_RECORD_MAX (5u + 2u + 1u + 32u)
+#define TC_EVENT_MAX 32u /* bytes of an event's content */
+#define TC_RECORD_MAX (5u + 2u + 1u + TC_EVENT_MAX)
 
 /* ------------------------------------------------------- captures ---- */
 

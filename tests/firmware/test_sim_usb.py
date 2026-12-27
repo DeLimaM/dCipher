@@ -28,6 +28,8 @@ from simrun import (
 
 from dcipher.domain.boardtables.live_reference import LiveReference
 from dcipher.domain.boardtables.live_table import DASHBOARD_FLOW, dashboard_outputs, dashboard_table
+from dcipher.domain.recording import SCREEN_LOG
+from dcipher.domain.screen_journal import KEY_USES, screen_journal
 from dcipher.infrastructure.definitions import read_definitions
 
 READ = struct.Struct("<Q")
@@ -138,6 +140,35 @@ def test_a_record_holds_frames_a_few_hundredths_of_a_second_old(sim_trip, tmp_pa
     assert c["key_frames"] == str(len(frames)) and c["key_lost_packets"] == "0" and c["rx_dropped"] == "0"
     said = [int(board["link_age_ms"]) for at, _, _, board in head_unit_reads(reads_file) if 5_000 < at < 15_000]
     assert len(said) == 199 and max(said) <= 50 and sum(said) / len(said) < 45
+
+
+def screen_run(sim_trip: Path, tmp_path: Path, log: bytes, head_unit: str) -> list:
+    """The captures of the fabricated trip (40 s, 15 s of silence, 25 s), the screen writing `log` on the key."""
+    (tmp_path / "screen.log").write_bytes(log)
+    out = tmp_path / "out"
+    out.mkdir()
+    options = ["--out", str(out), "--head-unit", head_unit, "--screen-log", str(tmp_path / "screen.log")]
+    simulate(sim_trip, tmp_path / "board", fabricated_trip(), options)
+    return stored_captures(out, tmp_path / "nas")[0]
+
+
+def test_the_log_of_the_screen_and_its_use_of_the_key_are_in_the_capture(sim_trip, tmp_path):
+    lines = [f"{i * 100} line {i} {'x' * (i % 90)}" for i in range(300)]
+    log = "".join(line + "\r\n" for line in lines).encode()
+    captures = screen_run(sim_trip, tmp_path, log, "0.5:35")  # the head unit goes off during the first capture
+    notes = list(screen_journal(captures[0].events))
+    assert [n.text for n in notes if not n.by_board] == lines  # 100 ms a line: all written by 31 s
+    written = [n.ms for n in notes if not n.by_board][BOOT_MS // 100 :]  # the first ones precede the first frame
+    assert all(50 <= b - a <= 150 for a, b in itertools.pairwise(written))  # each one dated as it was written
+    assert [n.text for n in notes if n.by_board] == [KEY_USES[code] for code in (1, 5, 3, 6)]
+    assert not list(screen_journal(captures[1].events))
+
+
+def test_what_the_screen_writes_while_nothing_is_recorded_waits_for_the_next_capture(sim_trip, tmp_path):
+    log = "".join(f"{i * 100} line {i} {'y' * 60}\r\n" for i in range(780)).encode()  # 78 s
+    captures = screen_run(sim_trip, tmp_path, log, "0.5:90")
+    pieces = [b"".join(bytes.fromhex(e.detail) for e in c.events if e.kind == SCREEN_LOG) for c in captures]
+    assert b"".join(pieces) == log and all(pieces)
 
 
 def test_a_full_key_queue_loses_packets_for_the_key_alone(sim_trip, tmp_path):

@@ -11,13 +11,15 @@ from typing import BinaryIO
 from ... import __version__
 from ...domain.cutting import TAIL_S, TripCutter
 from ...domain.dating import ANCHOR, CHAINED, RECEPTION, TripTime
-from ...domain.recording import TIME_ANCHOR, Trip, TripEvent, TripFrame
+from ...domain.recording import SCREEN_LOG, TIME_ANCHOR, Trip, TripEvent, TripFrame
 from ...domain.signals.decoder import Event
 from ...domain.signals.definitions import Definitions
 from ..sessions.decoding import IFACE
 from ..sessions.recording import FrameRecorder, RawFrame, RawLog, SessionDb, utc_iso
 from ..tripformat import TripReader, TripWriter
 from .folder import Capture, CaptureFolder, CaptureMeta, CurrentCapture, TripManifest, TripState
+
+KEPT_IN_THE_FILE = (TIME_ANCHOR, SCREEN_LOG)  # events the session leaves in the trip file
 
 
 class LiveSession:
@@ -45,7 +47,7 @@ class LiveSession:
         """Adds one record, dated `ts`."""
         if isinstance(record, TripFrame):
             self._recorder.handle(RawFrame(ts, IFACE, record.can_id, False, False, record.data))
-        elif record.kind != TIME_ANCHOR:
+        elif record.kind not in KEPT_IN_THE_FILE:
             self._recorder.add_events([Event(ts, record.kind, record.detail)])
 
     def commit(self) -> None:

@@ -377,7 +377,8 @@ static int read_chain(keydisk *disk, uint32_t cluster, uint32_t size, uint8_t *o
     return KEYDISK_OK;
 }
 
-int keydisk_file(keydisk *disk, const char *name, uint8_t *out, uint32_t max, uint32_t *size)
+/* First cluster and size of a file of the root folder, by its long name or its short name. */
+static int find_file(keydisk *disk, const char *name, uint32_t *first, uint32_t *size)
 {
     uint8_t s[KEYDISK_SECTOR];
     char long_name[LONG_PARTS * 13 + 1];
@@ -425,9 +426,45 @@ int keydisk_file(keydisk *disk, const char *name, uint8_t *out, uint32_t max, ui
             if (!same_name(name, short_text) && !(has_long && same_name(name, long_name)))
                 continue;
             *size = get32(e + 28);
-            return read_chain(disk, get16(e + 20) << 16 | get16(e + 26), *size, out, max);
+            *first = get16(e + 20) << 16 | get16(e + 26);
+            return KEYDISK_OK;
         }
         cluster = next_cluster(disk, cluster);
     }
     return KEYDISK_NOT_FOUND;
+}
+
+int keydisk_file(keydisk *disk, const char *name, uint8_t *out, uint32_t max, uint32_t *size)
+{
+    uint32_t first;
+    int outcome = find_file(disk, name, &first, size);
+    return outcome == KEYDISK_OK ? read_chain(disk, first, *size, out, max) : outcome;
+}
+
+uint32_t keydisk_follow(keydisk *disk, const char *name, keydisk_tail *tail, uint8_t *out, uint32_t max)
+{
+    uint32_t first, size;
+    if (find_file(disk, name, &first, &size) != KEYDISK_OK || !first)
+        return 0;
+    if (first != tail->first || size < tail->offset)
+        *tail = (keydisk_tail){.first = first, .cluster = first};
+    if (size == tail->offset)
+        return 0;
+    uint32_t at = tail->offset % KEYDISK_SECTOR;
+    if (tail->offset && !at) { /* the cluster held is read to its end */
+        uint32_t next = next_cluster(disk, tail->cluster);
+        if (!next)
+            return 0; /* the host has not linked it yet */
+        tail->cluster = next;
+    }
+    uint32_t n = size - tail->offset;
+    if (n > KEYDISK_SECTOR - at)
+        n = KEYDISK_SECTOR - at;
+    if (n > max)
+        n = max;
+    uint8_t s[KEYDISK_SECTOR];
+    keydisk_read(disk, cluster_lba(disk, tail->cluster), s);
+    memcpy(out, s + at, n);
+    tail->offset += n;
+    return n;
 }

@@ -95,6 +95,11 @@ class Script:
         size, _, data = answer.partition(" ")
         return int(size), bytes.fromhex(data)
 
+    def follow(self, name, most=SECTOR):
+        size, _, data = self.ask(f"t {most} {name}").partition(" ")
+        assert int(size) == len(data) // 2 <= most
+        return bytes.fromhex(data)
+
     def close(self):
         self.process.stdin.close()
         code = self.process.wait(timeout=10)
@@ -369,6 +374,40 @@ def write_log(host, image, tmp_path, script, log):
     )
     for sector, data in changed_sectors(before, after.read_bytes()).items():
         assert script.write(sector, data) == 0
+
+
+def test_a_file_is_followed_as_the_host_appends_to_it(host, image, tmp_path):
+    s = Script(host, slots=64)
+    assert s.follow("ULC2_recovery.log") == b""  # no such file yet
+    log = b"".join(b"%06d line %d\r\n" % (i * 10, i) for i in range(120))
+    read = b""
+    # up to a sector's end, one byte past it, then several sectors at once
+    for size in (1, 40, SECTOR, SECTOR + 1, 2 * SECTOR, len(log)):
+        write_log(host, image, tmp_path, s, log[:size])
+        while piece := s.follow("ulc2_recovery.log", 100):
+            read += piece
+        assert read == log[:size]
+    # another log in its place, shorter: read from its start
+    write_log(host, image, tmp_path, s, b"again\r\n")
+    assert s.follow("ULC2_recovery.log") == b"again\r\n" and s.follow("ULC2_recovery.log") == b""
+    s.close()
+
+
+def test_a_cluster_not_linked_yet_is_waited_for(host, image, tmp_path):
+    """The host writes the folder entry, then the FAT: the size may announce a cluster the chain does not reach."""
+    s = Script(host, slots=64)
+    write_log(host, image, tmp_path, s, b"a" * SECTOR)
+    assert s.follow("ULC2_recovery.log") == b"a" * SECTOR
+    before = {lba: s.read(lba) for lba in range(PART_START + 32, PART_START + 34)}
+    write_log(host, image, tmp_path, s, b"a" * SECTOR + b"b")
+    linked = {lba: s.read(lba) for lba in before}
+    for lba, data in before.items():
+        s.write(lba, data)
+    assert s.follow("ULC2_recovery.log") == b""
+    for lba, data in linked.items():
+        s.write(lba, data)
+    assert s.follow("ULC2_recovery.log") == b"b"
+    s.close()
 
 
 def test_probe_reads_the_dashboard_log_from_the_overlay(host, image, tmp_path):

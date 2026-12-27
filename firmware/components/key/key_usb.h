@@ -18,6 +18,27 @@ typedef struct {
     const char *firmware; /* version shown by the dashboard; the string stays the caller's, NULL: none shown */
 } key_usb_config;
 
+/* What the unit does with the key, for the board's recorder. KEY_NOTE_LOG: a piece of the dashboard's log, as written,
+ * cut anywhere. KEY_NOTE_UNIT: one byte below. */
+enum { KEY_NOTE_LOG, KEY_NOTE_UNIT };
+enum {
+    KEY_UNIT_MOUNT = 1,
+    KEY_UNIT_UNMOUNT,
+    KEY_UNIT_SUSPEND,
+    KEY_UNIT_RESUME,
+    KEY_UNIT_READS,  /* the dashboard started to read the record */
+    KEY_UNIT_SILENT, /* it stopped reading it */
+};
+#define KEY_NOTE_MAX 32u
+typedef struct {
+    uint8_t kind, len;
+    uint8_t data[KEY_NOTE_MAX];
+} key_note;
+
+/* The next note, false when there is none. One task, never waits. Notes wait there until taken: the log then waits on
+ * the disk, and USB events past the queue's end are lost. */
+bool key_usb_note(key_note *out);
+
 /* Once: the probe, the disk, the decoding's first record (key_bus_values_start), the native USB given to the OTG
  * controller and the TinyUSB task. config: copied; NULL (or NULL hooks): every vendor request stalled. False when the disk, the PHY or the TinyUSB task cannot start: no key on the USB. */
 bool key_usb_start(const key_usb_config *config);

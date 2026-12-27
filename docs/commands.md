@@ -6,7 +6,7 @@ flowchart LR
     CLI --> CC["«module»<br/>composition/commands.py"]
     CLI --> BC["«module»<br/>board/commands.py"]
     LC --> L["record, identify, sim,<br/>dids, dids-compare"]
-    CC --> C["ingest, dash, redecode"]
+    CC --> C["ingest, dash, redecode,<br/>screenlog"]
     BC --> B["board status, sd, sd-check"]
 ```
 
@@ -19,6 +19,7 @@ flowchart LR
 | `dids-compare` | Compares it with a database, without extracting it |
 | `dash` | [Dashboard](dashboard.md) at `http://127.0.0.1:8765/` |
 | `redecode` | Decodes a `.log` again with the present definitions |
+| `screenlog` | What the program on the head unit wrote in its log during a trip (`.bin`), and how the head unit used the key |
 | `ingest` | [Reception](reception.md) on the NAS |
 | `board` | Board on the laptop's USB, below |
 

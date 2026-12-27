@@ -42,6 +42,8 @@ POLL_RESUMED = "poll_resumed"
 POLL_UNSENT = "poll_unsent"  # the board's CAN driver refused a request: the engine computer did not receive it
 POLL_SENT_AGAIN = "poll_sent_again"
 STOP_START = "stop_start"
+SCREEN_LOG = "screen_log"  # a piece of the log of the program on the head unit
+SCREEN = "screen"  # what the head unit does with the key
 MIN_ANCHOR_MS = 1_577_836_800_000  # 2020: below that, the board did not have a valid time yet
 ANCHOR_BYTES = 8
 

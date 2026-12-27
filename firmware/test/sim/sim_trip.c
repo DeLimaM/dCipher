@@ -16,7 +16,7 @@
  *                 [--version V] [--power-cut AT_S:OFF_S] [--battery AT_S:MV]... [--stall TASK:FROM_S:TO_S] [--tx-log FILE]
  *                 [--end AT_S] [--poll] [--ecu MUTE_FROM_S:MUTE_TO_S:PID] [--tx-refuse FROM_S:TO_S]
  *                 [--stop-start hears|deaf]
- *                 [--head-unit ON_S:OFF_S [--reads FILE] | --laptop IN_S:OUT_S[:WVALUE] [--serial FILE] [--slcan AT_S:LINE]...]
+ *                 [--head-unit ON_S:OFF_S [--reads FILE] [--screen-log FILE] | --laptop IN_S:OUT_S[:WVALUE] [--serial FILE] [--slcan AT_S:LINE]...]
  *                 [--nas URL --token TOKEN [--net SSID:PASS]... [--wifi SSID:PASS:RSSI:FROM_S:TO_S]...
  *                  [--nas-down FROM_S:TO_S]... [--scan-fail FROM_S:TO_S]... [--cut NTH:BYTES] [--rate BYTES_PER_S]
  *                  [--clock FILE] [--old-nas] [--spoil-deflate]]
@@ -32,7 +32,7 @@
  * chunks reach it damaged (sim_http_spoil_deflate).
  *
  * The board's USB (sim_usb.c), one host per run: --head-unit ON_S:OFF_S, the head unit powered over that window, its
- * reads of values.txt kept in --reads FILE; or --laptop IN_S:OUT_S[:WVALUE], the laptop plugged in over that window,
+ * reads of values.txt kept in --reads FILE, the log its program writes on the key taken from --screen-log FILE; or --laptop IN_S:OUT_S[:WVALUE], the laptop plugged in over that window,
  * asking the key for the bridge (wValue in hex, the right one by default), the lines --slcan AT_S:LINE sent on the
  * bridge and its answers kept in --serial FILE. --stall TASK:FROM_S:TO_S: that task gets no CPU over the window.
  * --battery AT_S:MV: the battery's voltage from AT_S on (12.6 V before the first step); repeated, in time order.
@@ -75,7 +75,7 @@
 
 typedef struct {
     const char *replay, *out, *sd, *flash, *nas, *token, *clock, *state, *version, *power_cut;
-    const char *head_unit, *reads, *laptop, *serial, *stall, *tx_log, *sd_fail, *end, *ecu, *tx_refuse, *stop_start;
+    const char *head_unit, *reads, *screen_log, *laptop, *serial, *stall, *tx_log, *sd_fail, *end, *ecu, *tx_refuse, *stop_start;
     const char *slcan[MAX_REPEAT], *battery[MAX_REPEAT];
     size_t nslcan, nbattery;
     uint32_t sd_mb;
@@ -163,6 +163,8 @@ static args_t parse_args(int argc, char **argv)
             a.head_unit = v;
         } else if (strcmp(k, "--reads") == 0) {
             a.reads = v;
+        } else if (strcmp(k, "--screen-log") == 0) {
+            a.screen_log = v;
         } else if (strcmp(k, "--laptop") == 0) {
             a.laptop = v;
         } else if (strcmp(k, "--serial") == 0) {
@@ -282,6 +284,9 @@ static void world(const args_t *a)
             sim_fail("--head-unit %s: ON_S:OFF_S expected", a->head_unit);
         }
         sim_head_unit(seconds_ms(on), seconds_ms(off), a->reads);
+        if (a->screen_log != NULL) {
+            sim_head_unit_log(a->screen_log);
+        }
     }
     if (a->laptop != NULL) {
         char in[24], out[24];

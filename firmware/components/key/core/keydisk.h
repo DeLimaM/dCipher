@@ -88,4 +88,15 @@ uint32_t keydisk_report_lba(const keydisk *disk);
  */
 int keydisk_file(keydisk *disk, const char *name, uint8_t *out, uint32_t max, uint32_t *size);
 
+/* Where the reading of a file that the host appends to stands; zeroed: at its start. */
+typedef struct {
+    uint32_t first;   /* the file's first cluster: another one is another file */
+    uint32_t cluster; /* holds the last byte read */
+    uint32_t offset;
+} keydisk_tail;
+
+/* The next bytes of the file, at most `max` and never past a sector: their number, 0 without anything new or without
+ * the file. A file replaced or cut short is read again from its start. */
+uint32_t keydisk_follow(keydisk *disk, const char *name, keydisk_tail *tail, uint8_t *out, uint32_t max);
+
 #endif

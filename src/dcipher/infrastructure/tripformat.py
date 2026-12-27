@@ -30,6 +30,8 @@ EVENT_NAMES = {
     9: recording.POLL_UNSENT,
     10: recording.POLL_SENT_AGAIN,
     11: recording.STOP_START,
+    12: recording.SCREEN_LOG,
+    13: recording.SCREEN,
 }
 
 

@@ -4,7 +4,7 @@
  * Key mode: TinyUSB's device stack (tusb.h) under the MediaNav key, unchanged (components/key/key_usb.c). The callbacks
  * run in tud_task_ext alone, in the key's TinyUSB task, as TinyUSB runs them. One host at a time is on the cable:
  * - the head unit (sim_head_unit): powered on, it enumerates the key, finds values.txt through the FAT as a host does,
- *   then reads it every HEAD_UNIT_READ_MS; powered off, it cuts its port: the bus goes idle and the key sees a suspend;
+ *   then reads it every HEAD_UNIT_READ_MS and appends its log (sim_head_unit_log) a line at a time; powered off, it cuts its port: the bus goes idle and the key sees a suspend;
  * - the laptop (sim_laptop): plugged in, it enumerates the key, then sends the bridge's vendor request (setup stage,
  *   then the status stage's acknowledgement when the key accepts it); unplugged, the key sees the host leave.
  * tud_disconnect takes the key off the bus until the board boots again.
@@ -34,6 +34,10 @@
 #define RECORD_BYTES 1024u
 #define MAX_LINES 16
 #define NEVER UINT64_MAX
+/* The log written by the program on the head unit: a line at a time, in clusters of its own far from the key's files. */
+#define LOG_EVERY_MS 100u
+#define LOG_FIRST_CLUSTER 40000u
+#define LOG_MAX_BYTES (64u * 1024)
 
 __asm__(".section .rodata\n"
         ".global _binary_dash_exe_start\n"
@@ -64,6 +68,10 @@ static struct {
     bool head_unit_found; /* values.txt located since the head unit enumerated the key */
     uint32_t values_lba;
     uint64_t next_read_us;
+    uint32_t fat_lba, data_lba, root_lba; /* first sector of the FAT, of the data and of the root folder */
+    char log[LOG_MAX_BYTES];
+    uint32_t log_size, log_written;
+    uint64_t next_line_us;
     bool laptop_asked;
     bool serial_installed;
     sim_usb_stats_t stats;
@@ -88,6 +96,16 @@ void sim_head_unit(uint64_t on_ms, uint64_t off_ms, const char *reads_path)
             sim_fail("cannot open %s", reads_path);
         }
     }
+}
+
+void sim_head_unit_log(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) {
+        sim_fail("cannot open %s", path);
+    }
+    g.log_size = (uint32_t)fread(g.log, 1, sizeof(g.log), f);
+    fclose(f);
 }
 
 void sim_laptop(uint64_t in_ms, uint64_t out_ms, uint16_t bridge_value, const char *serial_path)
@@ -187,6 +205,12 @@ static void find_values(void)
         sim_fail("the key's partition is not FAT32 with 512-byte sectors");
     }
     uint32_t data = part + reserved + fats * fat_size;
+    if (per_cluster != 1) {
+        sim_fail("the key's clusters are not of one sector");
+    }
+    g.fat_lba = part + reserved;
+    g.data_lba = data;
+    g.root_lba = data + root - 2u;
     for (uint32_t i = 0; i < per_cluster; i++) {
         read_sectors(data + (root - 2u) * per_cluster + i, s, SECTOR);
         for (uint32_t e = 0; e < SECTOR; e += 32) {
@@ -214,6 +238,82 @@ static void read_values(void)
             sim_fail("cannot write the head unit's reads");
         }
     }
+}
+
+static void write_sector(uint32_t lba, uint8_t *s)
+{
+    if (tud_msc_write10_cb(0, lba, 0, s, SECTOR) != (int32_t)SECTOR) {
+        sim_fail("the key refused a write of LBA %" PRIu32, lba);
+    }
+}
+
+static void put32(uint8_t *p, uint32_t v)
+{
+    for (int i = 0; i < 4; i++) {
+        p[i] = (uint8_t)(v >> (8 * i));
+    }
+}
+
+/* The log's folder entry: its long name in two parts, then the short one. */
+static void write_log_entry(void)
+{
+    static const char long_name[] = "ULC2_recovery.log", short_name[] = "ULC2_R~2LOG";
+    static const uint8_t offsets[13] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
+    static uint8_t s[SECTOR];
+    read_sectors(g.root_lba, s, SECTOR);
+    uint32_t at = 0;
+    while (at + 96 <= SECTOR && s[at] != 0 && memcmp(s + at + 64, short_name, 11) != 0) {
+        at += 32;
+    }
+    if (at + 96 > SECTOR) {
+        sim_fail("no room for the log in the key's root directory");
+    }
+    uint8_t sum = 0;
+    for (int i = 0; i < 11; i++) {
+        sum = (uint8_t)((sum >> 1 | sum << 7) + short_name[i]);
+    }
+    memset(s + at, 0, 96);
+    for (uint32_t part = 0; part < 2; part++) {
+        uint8_t *e = s + at + 32 * part;
+        uint32_t from = part == 0 ? 13 : 0;
+        e[0] = part == 0 ? 0x42 : 0x01;
+        e[11] = 0x0F;
+        e[13] = sum;
+        for (uint32_t i = 0; i < 13; i++) {
+            bool past = from + i >= sizeof(long_name);
+            e[offsets[i]] = past ? 0xFF : (uint8_t)long_name[from + i];
+            e[offsets[i] + 1] = past ? 0xFF : 0;
+        }
+    }
+    uint8_t *e = s + at + 64;
+    memcpy(e, short_name, 11);
+    e[11] = 0x20;
+    e[20] = LOG_FIRST_CLUSTER >> 16;
+    e[26] = LOG_FIRST_CLUSTER & 0xFF;
+    e[27] = LOG_FIRST_CLUSTER >> 8 & 0xFF;
+    put32(e + 28, g.log_written);
+    write_sector(g.root_lba, s);
+}
+
+/* The next line of the log appended as the unit's FAT driver does: the data, the FAT, then the folder entry. */
+static void write_log_line(void)
+{
+    static uint8_t s[SECTOR];
+    uint32_t from = g.log_written, to = from;
+    while (to < g.log_size && g.log[to++] != '\n') {
+    }
+    /* From the cluster of the last byte written: full, it gets its link to the next one. */
+    for (uint32_t c = (from > 0 ? from - 1u : 0) / SECTOR; c <= (to - 1) / SECTOR; c++) {
+        uint32_t left = to - c * SECTOR, cluster = LOG_FIRST_CLUSTER + c;
+        memset(s, 0, SECTOR);
+        memcpy(s, g.log + c * SECTOR, left < SECTOR ? left : SECTOR);
+        write_sector(g.data_lba + cluster - 2u, s);
+        read_sectors(g.fat_lba + cluster / 128u, s, SECTOR);
+        put32(s + 4u * (cluster % 128u), left <= SECTOR ? 0x0FFFFFFFu : cluster + 1u);
+        write_sector(g.fat_lba + cluster / 128u, s);
+    }
+    g.log_written = to;
+    write_log_entry();
 }
 
 /* The bridge's vendor request: the setup packet, then, when the key accepts it, the status stage acknowledged. */
@@ -272,6 +372,10 @@ static void host_events(void)
         while (g.next_read_us <= sim_now_us()) {
             read_values();
             g.next_read_us += HEAD_UNIT_READ_MS * 1000u;
+        }
+        if (g.log_written < g.log_size && g.next_line_us <= sim_now_us()) {
+            write_log_line();
+            g.next_line_us = sim_now_us() + LOG_EVERY_MS * 1000u;
         }
     }
     if (laptop && !g.laptop_asked) {

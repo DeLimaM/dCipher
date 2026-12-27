@@ -22,6 +22,9 @@ bool medianav_key_start(void);
 /* Recorder task. Ignored without the key. */
 void medianav_key_frame(const tc_frame_t *f, uint64_t now_ms);
 void medianav_key_tick(uint64_t now_ms);
+/* The next thing the head unit did with the key, as an event of the capture: its type, its content (TC_EVENT_MAX bytes)
+ * and its length. False when there is none. Recorder task, never waits. */
+bool medianav_key_event(uint16_t *type, uint8_t *payload, uint8_t *len);
 /* A reading of both cores, once a second (esp_timer task): their load, shown by the dashboard. */
 void medianav_key_cpu(const tcpu_reading_t r[TCPU_CORES]);
 /* A host uses the key (tu_key_in_use): no network, no sleep. */

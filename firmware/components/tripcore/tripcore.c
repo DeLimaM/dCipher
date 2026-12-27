@@ -65,8 +65,8 @@ size_t tc_encode_time_anchor(uint8_t *out, uint32_t delay_ms, uint64_t unix_ms)
 
 size_t tc_encode_event(uint8_t *out, uint32_t delay_ms, uint16_t type, const uint8_t *payload, uint8_t len)
 {
-    if (len > 32) {
-        len = 32;
+    if (len > TC_EVENT_MAX) {
+        len = TC_EVENT_MAX;
     }
     size_t n = varint(out, delay_ms);
     put16(out + n, (uint16_t)(TC_EVENT_FLAG | (type & 0x7FFFu)));

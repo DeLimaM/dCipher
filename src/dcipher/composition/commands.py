@@ -1,4 +1,4 @@
-"""The commands of the NAS: `dash`, `ingest`, `redecode`."""
+"""The commands of the NAS: `dash`, `ingest`, `redecode`, `screenlog`."""
 
 import argparse
 from pathlib import Path
@@ -6,10 +6,13 @@ from pathlib import Path
 from .. import __version__
 from ..cli_error import CliError
 from ..default_paths import DEFAULT_DEFS, DEFAULT_OUT
+from ..domain.recording import TripEvent
+from ..domain.screen_journal import screen_journal
 from ..domain.signals.definitions import Definitions
 from ..infrastructure.board.settings import BoardConfigFile
 from ..infrastructure.definitions import read_definitions
 from ..infrastructure.sessions.recording import FrameRecorder, SessionDb, read_raw_log, utc_iso
+from ..infrastructure.tripformat import TripFormatError, TripReader
 from ..web.http.messages import parse_networks
 from .dashboard_app import STATIC_DIR, dashboard_access, dashboard_server
 from .reception_app import ReceptionStorage, board_access, preparing_thread, reception_server
@@ -113,6 +116,17 @@ def cmd_redecode(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_screenlog(args: argparse.Namespace) -> int:
+    """`dcipher screenlog`: what the head unit did during a recording, a line each, dated from its start."""
+    try:
+        events = (record for record in TripReader(args.recording) if isinstance(record, TripEvent))
+        for note in screen_journal(events):
+            print(f"{note.ms / 1000:10.3f} {'*' if note.by_board else ' '} {note.text}")
+    except TripFormatError as error:
+        raise CliError(f"{args.recording}: {error}") from error
+    return 0
+
+
 def cmd_dash(args: argparse.Namespace) -> int:
     """`dcipher dash`: the dashboard web server."""
     if not (STATIC_DIR / "index.html").is_file():
@@ -132,7 +146,7 @@ def cmd_dash(args: argparse.Namespace) -> int:
 
 
 def _add_viewing(sub: argparse._SubParsersAction) -> None:
-    """Adds `dash` and `redecode` to the `dcipher` command."""
+    """Adds `dash`, `redecode` and `screenlog` to the `dcipher` command."""
     b = sub.add_parser("dash", help="local dashboard: recorded trips, replay, stats (read-only)")
     b.add_argument("--out", type=Path, default=DEFAULT_OUT, help="sessions folder")
     b.add_argument("--defs", type=Path, default=DEFAULT_DEFS)
@@ -154,6 +168,10 @@ def _add_viewing(sub: argparse._SubParsersAction) -> None:
     d.add_argument("--out", type=Path, default=None)
     d.add_argument("--overwrite", action="store_true", help="replace an existing .redecode.sqlite")
     d.set_defaults(func=cmd_redecode)
+
+    s = sub.add_parser("screenlog", help="what the head unit did during a recording of the board (.bin)")
+    s.add_argument("recording", type=Path)
+    s.set_defaults(func=cmd_screenlog)
 
 
 def add_commands(sub: argparse._SubParsersAction) -> None:

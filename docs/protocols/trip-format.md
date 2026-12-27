@@ -41,6 +41,11 @@ cut by a power loss reads up to the last whole record.
 | 7, 8 | `poll_paused`, `poll_resumed` | Request; 8 adds u16, requests left without an answer |
 | 9, 10 | `poll_unsent`, `poll_sent_again` | Request refused by the CAN driver; 10 adds u16, how many |
 | 11 | `stop_start` | u8: 1 [button pressed](../../firmware/stop-start.md), 2 function off, 3 no effect, 4 refused by the CAN driver |
+| 12 | `screen_log` | A piece of the log of the program on the head unit, cut anywhere |
+| 13 | `screen` | u8, what the head unit does with the key: 1 mounted, 2 unmounted, 3 suspended, 4 resumed, 5 the program reads the values, 6 it stopped |
+
+The log is taken from the key as the program writes it; while nothing is recorded, it waits there for the next capture.
+12 stays in the file: the session database does not hold it. `dcipher screenlog FILE.bin` prints 12 and 13 as text.
 
 A request is its service (u8), then its identifier on two bytes, most significant first. What they mean:
 [`firmware/polling.md`](../../firmware/polling.md). An unknown type reads as `event_<type>`.
