@@ -1,6 +1,8 @@
 # Everyday commands. `make check` must pass before any deployment (deploy/nas/deploy.sh runs it).
 PY := .venv/bin/python
 RUFF := .venv/bin/ruff
+# A process per processor, each taking tests from the others once it has none left.
+PARALLEL := -n auto --dist worksteal
 
 .PHONY: check check-fast lint test test-reference test-firmware test-js deploy deploy-rollback flash
 
@@ -8,7 +10,7 @@ check: lint test test-reference test-firmware test-js
 
 # Short loop while coding: no coverage, no real trip, stops at the first failure.
 check-fast: lint
-	$(PY) -m pytest -q --no-cov -x -m "not reference"
+	$(PY) -m pytest -q $(PARALLEL) --no-cov -x -m "not reference"
 
 lint:
 	$(RUFF) check src tests bench contract firmware/tools
@@ -17,14 +19,14 @@ lint:
 	$(PY) -m mypy
 
 test:
-	$(PY) -m pytest -q -m "not reference"
+	$(PY) -m pytest -q $(PARALLEL) -m "not reference"
 
 # Real trips through the NAS code: without coverage, which makes them four times longer.
 test-reference:
-	$(PY) -m pytest -q --no-cov -m reference -rs tests/reception/test_reference_trips.py
+	$(PY) -m pytest -q $(PARALLEL) --no-cov -m reference -rs tests/reception/test_reference_trips.py
 
 test-firmware:
-	$(MAKE) -s -C firmware/test/host
+	$(MAKE) -s -j$(shell nproc) -C firmware/test/host
 	$(MAKE) -s -C firmware/test/sim test
 
 test-js:

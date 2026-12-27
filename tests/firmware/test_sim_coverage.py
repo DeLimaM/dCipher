@@ -6,6 +6,8 @@ ratchet: raised to the measured share, rounded down, whenever the simulation bui
 
 from __future__ import annotations
 
+import shutil
+
 from simrun import (
     BUILD,
     HOME,
@@ -51,7 +53,11 @@ BUILT = {
 }
 
 
-def test_share_of_firmware_main_run(sim_trip, tmp_path):
+def test_share_of_firmware_main_run(sim_trip, tmp_path, monkeypatch):
+    # The counts go beside a copy of what gcov reads: the tests running at the same time add nothing to them.
+    monkeypatch.setenv("GCOV_PREFIX", str(tmp_path / "counts"))
+    counts = tmp_path / "counts" / (BUILD / "main").relative_to("/")
+    shutil.copytree(BUILD / "main", counts, ignore=shutil.ignore_patterns("*.gcda", "*.o"))
     frames = fabricated_trip()
     end_s = frames[-1].t_ms / 1000
     run_trip(sim_trip, tmp_path / "sd", frames, time_ms=UNIX_AT_BOOT)
@@ -96,7 +102,7 @@ def test_share_of_firmware_main_run(sim_trip, tmp_path):
     bridge_session(sim_trip, tmp_path / "bridge", BRIDGE_VALUE)
     bridge_session(sim_trip, tmp_path / "refused", 0x1234)
     tool = sim_coverage()
-    rows = tool.report(BUILD / "main", ROOT / "firmware" / "main")
+    rows = tool.report(counts, ROOT / "firmware" / "main")
     assert len(rows) == len(list((ROOT / "firmware" / "main").glob("*.c")))
     assert {r.name for r in rows if r.built} == BUILT
     assert tool.share(rows) >= MIN_MAIN_SHARE

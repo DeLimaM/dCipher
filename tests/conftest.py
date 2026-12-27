@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import fcntl
+import os
 import subprocess
 from pathlib import Path
 
@@ -31,10 +33,18 @@ def defs() -> Definitions:
 
 @pytest.fixture(scope="session")
 def sim_trip() -> Path:
-    """The simulated firmware (firmware/test/sim), built once per session (make, about ten seconds the first time).
-    Its coverage counts this session's runs only."""
+    """The simulated firmware (firmware/test/sim), built once per session (make, about ten seconds the first time), by
+    the first of its processes that needs it. Its coverage counts this session's runs only."""
     build = SIM_BUILD
-    subprocess.run(["make", "-s", "-C", str(SIM_DIR)], check=True, timeout=600)
-    for stale in (build / "main").glob("*.gcda"):
-        stale.unlink(missing_ok=True)  # another test session may have removed it first
+    build.mkdir(parents=True, exist_ok=True)
+    session = os.environ.get("PYTEST_XDIST_TESTRUNUID", str(os.getpid()))
+    with (build / "session").open("a+") as last:
+        fcntl.flock(last, fcntl.LOCK_EX)
+        last.seek(0)
+        if last.read() != session:
+            subprocess.run(["make", "-s", f"-j{os.cpu_count()}", "-C", str(SIM_DIR)], check=True, timeout=600)
+            for stale in (build / "main").glob("*.gcda"):
+                stale.unlink(missing_ok=True)
+            last.truncate(0)
+            last.write(session)
     return build / "sim_trip"

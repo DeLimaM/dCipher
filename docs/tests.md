@@ -14,6 +14,10 @@ flowchart LR
 | `make check` | All of the above; required before a deployment |
 | `make check-fast` | Lint and Python tests, no coverage, stops at the first failure |
 
+The Python tests run side by side, a process per processor (`PARALLEL` in the Makefile; `make test PARALLEL=` runs them
+one after the other). A test therefore keeps to its own folder and its own ports, and shares only the simulated firmware,
+built once.
+
 | Tests | Prove |
 |---|---|
 | `tests/test_architecture.py` | Who may import what; only `logger` reaches the bus |
