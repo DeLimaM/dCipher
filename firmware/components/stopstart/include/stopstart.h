@@ -4,8 +4,13 @@
  * it on or off.
  *
  * The button is a toggle that the body computer broadcasts in 0x4AC every 100 ms, without counter or checksum. A press
- * is one copy of the last 0x4AC received, its switch bits changed from "released" to "pressed", sent halfway to the
- * next one so that the two never meet on the bus.
+ * is one copy of the last 0x4AC received, its switch bits changed from "released" to "pressed".
+ *
+ * The engine computer reads the last 0x4AC received once per cycle of 100 ms, at most 5 ms before its own 0x41A, and
+ * answers in the next one. The body computer's next 0x4AC says "released" again: a press that it overwrites before that
+ * reading does nothing. The two computers have their own clocks, so that the reading falls anywhere between two 0x4AC,
+ * and drifts. Hence the press goes out right after a 0x4AC, and only if the 0x41A expected comes late enough after it
+ * and before the next 0x4AC; otherwise it waits until the drift makes room.
  *
  * Never against the driver:
  * - only if the engine computer says that the function is on (0x41A) and available (0x41D);
@@ -23,8 +28,10 @@
 #define SS_BUTTON_ID 0x4ACu
 #define SS_BUTTON_DLC 5u
 #define SS_SETTLE_MS 12000u    /* engine running for this long: earliest press of a driver known to be taken */
-#define SS_SLOT_FROM_MS 40u    /* the copy goes out this long after the frame it copies... */
-#define SS_SLOT_TO_MS 60u      /* ...or waits for the next one */
+#define SS_CYCLE_MS 100u       /* between two 0x41A */
+#define SS_AFTER_BUTTON_MS 2u  /* the copy goes out this long after the frame it copies, at the earliest... */
+#define SS_BEFORE_STATE_MS 10u /* ...and this long before the next 0x41A, at the latest: the reading, then the jitter */
+#define SS_ORDER_MS 3u         /* from a 0x41A to the 0x4AC copied: closer, the next two may come the other way round */
 #define SS_FRESH_MS 500u       /* the engine computer's state, broadcast every 100 ms */
 #define SS_ANSWER_MS 1000u     /* the state changes 0.2 s after a driver's press */
 #define SS_MIN_GAP_MS 10000u   /* between two presses, whatever asks for them (board_can.c) */

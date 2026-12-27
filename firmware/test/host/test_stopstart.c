@@ -28,6 +28,7 @@ typedef struct {
     bool off, available, pressed;
     bool no_switch; /* the body computer does not know the button's position */
     bool mute_state, mute_available, mute_button; /* a frame that stops coming */
+    uint32_t state_after; /* the engine computer's frames, this long after the body computer's */
     uint32_t presses; /* of the board */
     uint64_t press_ms, running_ms;
     tc_frame_t press;
@@ -35,7 +36,7 @@ typedef struct {
 
 static car_t car(bool enabled)
 {
-    car_t c = {.now = 1000, .vehicle = OFF, .available = true};
+    car_t c = {.now = 1000, .vehicle = OFF, .available = true, .state_after = 55};
     ss_init(&c.ss, enabled);
     return c;
 }
@@ -53,16 +54,18 @@ static void drive(car_t *c, uint64_t ms)
     for (uint64_t end = c->now + ms; c->now < end; c->now++) {
         if (c->now % 100 == 0) {
             send(c, 0x350, 8, (uint8_t[8]){(uint8_t)(0xC0 | c->vehicle), 0x53});
+            if (!c->mute_button) {
+                send(c, SS_BUTTON_ID, 5, (uint8_t[5]){0x83, 0x8C, 0x48, c->no_switch ? 0x00 : c->pressed ? 0x10 : 0x20, 0xA0});
+            }
+            send(c, 0x186, 7, (uint8_t[7]){0x20, 0x00});
+        }
+        if (c->now % 100 == c->state_after) {
             if (!c->mute_state) {
                 send(c, 0x41A, 4, (uint8_t[4]){c->off ? 0x84 : 0x00});
             }
             if (!c->mute_available) {
                 send(c, 0x41D, 3, (uint8_t[3]){c->available ? 0x51 : 0x52});
             }
-            if (!c->mute_button) {
-                send(c, SS_BUTTON_ID, 5, (uint8_t[5]){0x83, 0x8C, 0x48, c->no_switch ? 0x00 : c->pressed ? 0x10 : 0x20, 0xA0});
-            }
-            send(c, 0x186, 7, (uint8_t[7]){0x20, 0x00});
         }
         tc_frame_t press;
         if (ss_press_due(&c->ss, c->now, &press)) {
@@ -94,7 +97,7 @@ static void test_one_press_per_ignition(void)
     drive(&c, 60000);
     CHECK(c.presses == 1); /* once, even if the function stays on */
     CHECK(c.press_ms >= c.running_ms + SS_SETTLE_MS && c.press_ms < c.running_ms + SS_SETTLE_MS + 200);
-    CHECK(c.press_ms % 100 >= SS_SLOT_FROM_MS && c.press_ms % 100 <= SS_SLOT_TO_MS);
+    CHECK(c.press_ms % 100 == SS_AFTER_BUTTON_MS);
     static const uint8_t PRESS[5] = {0x83, 0x8C, 0x48, 0x10, 0xA0};
     CHECK(c.press.id == SS_BUTTON_ID && c.press.dlc == 5 && memcmp(c.press.data, PRESS, 5) == 0);
 
@@ -106,6 +109,33 @@ static void test_one_press_per_ignition(void)
     car_t disabled = car(false);
     start(&disabled, 60000);
     CHECK(disabled.presses == 0);
+}
+
+/* Wherever the engine computer's cycle falls: a press before it reads the button and not overwritten since, or none. */
+static void test_the_engine_computer_reads_it(void)
+{
+    uint32_t pressed = 0;
+    for (uint32_t after = 0; after < 100; after++) {
+        car_t c = car(true);
+        c.state_after = after;
+        start(&c, 60000);
+        CHECK(c.presses <= 1);
+        if (c.presses == 1) {
+            pressed++;
+            uint32_t at = (uint32_t)(c.press_ms % 100);
+            CHECK(at >= SS_AFTER_BUTTON_MS && at + 5 < after); /* read 5 ms before its frame at the earliest */
+        }
+        CHECK((c.presses == 1) == (after >= SS_AFTER_BUTTON_MS + SS_BEFORE_STATE_MS && after <= 100 - SS_ORDER_MS));
+    }
+    CHECK(pressed == 86);
+
+    car_t c = car(true); /* no room, then the two clocks have drifted apart */
+    c.state_after = 5;
+    start(&c, 60000);
+    CHECK(c.presses == 0);
+    c.state_after = 12;
+    drive(&c, 1000);
+    CHECK(c.presses == 1);
 }
 
 static void test_never_against_the_driver(void)
@@ -263,6 +293,7 @@ static void test_guard(void)
 int main(void)
 {
     test_one_press_per_ignition();
+    test_the_engine_computer_reads_it();
     test_never_against_the_driver();
     test_board_woken_up_on_the_way();
     test_only_on_what_the_car_says();

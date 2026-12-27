@@ -119,7 +119,8 @@ void sim_bus_tx_log(const char *path);
  * frame, but OBD 01 `unsupported_pid`; over [mute_from_ms, mute_to_ms) of world time it answers nothing. */
 void sim_bus_ecu(uint64_t mute_from_ms, uint64_t mute_to_ms, uint8_t unsupported_pid);
 /* The engine computer turns Stop & Start on at each ignition and off or on at each press of 0x4AC, and says so in the
- * replayed 0x41A and 0x41D. `deaf`: the board's own presses do nothing. */
+ * replayed 0x41A and 0x41D. It reads the button once per 0x41A, a few milliseconds before. `deaf`: the board's own
+ * presses do nothing. */
 void sim_bus_stop_start(bool deaf);
 /* The driver refuses every transmission over [from_ms, to_ms) of world time. */
 void sim_bus_tx_refuse(uint64_t from_ms, uint64_t to_ms);

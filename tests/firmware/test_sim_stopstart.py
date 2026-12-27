@@ -1,6 +1,6 @@
 """Stop & Start off by default (stopstart.c, auto_mode.c, board_can.c), with a car whose engine computer follows the
-presses of the button: one press per ignition cycle, between two frames of the car's, never against the driver, and
-what became of it in the trip the NAS receives.
+presses of the button that it reads: one press per ignition cycle, when the engine computer can see it, never against
+the driver, and what became of it in the trip the NAS receives.
 
 Times are seconds of world time.
 """
@@ -15,7 +15,7 @@ import pytest
 from simrun import BOOT_MS, BusFrame, NetRun, local_nas, run_net
 
 BUTTON_ID = 0x4AC
-BUTTON_EVERY_MS = 100
+BUTTON_EVERY_MS, BUTTON_AT_MS = 100, 10
 RELEASED, PRESSED = bytes.fromhex("838c4820a0"), bytes.fromhex("838c4810a0")
 PRESS_TX = f"{BUTTON_ID:03X} {PRESSED.hex().upper()}"
 SETTLE_S = 12  # SS_SETTLE_MS
@@ -26,9 +26,15 @@ START_S = sum(seconds for _, seconds in START)
 SINGLE = [*START, (RUNNING, 40.0), (OFF, 3.0)]
 
 
-def car(steps: Sequence[tuple[int, float]], presses_s: Sequence[float] = ()) -> list[BusFrame]:
-    """The bus over `steps` (vehicle state, how long): engine speed every 10 ms, the four Stop & Start frames every
-    100 ms, a few milliseconds apart. `presses_s`: the driver's presses, 0.2 s each, from the first frame."""
+def car(
+    steps: Sequence[tuple[int, float]],
+    presses_s: Sequence[float] = (),
+    state_after_ms: int = 55,
+    state_every_ms: int = 100,
+) -> list[BusFrame]:
+    """The bus over `steps` (vehicle state, how long): engine speed every 10 ms, the vehicle state and the button every
+    100 ms. `presses_s`: the driver's presses, 0.2 s each, from the first frame. The engine computer has its own clock:
+    its two frames start `state_after_ms` after a frame of the button, then come every `state_every_ms`."""
     frames, t = [], BOOT_MS
     for state, seconds in steps:
         rpm = 1600 * 8 if state == RUNNING else 0
@@ -38,13 +44,13 @@ def car(steps: Sequence[tuple[int, float]], presses_s: Sequence[float] = ()) -> 
             phase = (ms - BOOT_MS) % BUTTON_EVERY_MS
             if phase == 0:
                 frames.append(BusFrame(ms, 0x350, bytes([0xC0 | state, 0x53]) + bytes(6)))
-            elif phase == 10:
+            elif phase == BUTTON_AT_MS:
                 held = any(at <= (ms - BOOT_MS) / 1000 < at + 0.2 for at in presses_s)
                 frames.append(BusFrame(ms, BUTTON_ID, PRESSED if held else RELEASED))
-            elif phase == 20:
-                frames += [BusFrame(ms, 0x41A, bytes(4)), BusFrame(ms, 0x41D, bytes([0x50, 0, 0]))]
         t = end
-    return frames
+    for ms in range(BOOT_MS + BUTTON_AT_MS + state_after_ms, t, state_every_ms):
+        frames += [BusFrame(ms, 0x41A, bytes(4)), BusFrame(ms, 0x41D, bytes([0x50, 0, 0]))]
+    return sorted(frames, key=lambda f: f.t_ms)
 
 
 def drive(
@@ -80,15 +86,26 @@ def lamp(result: NetRun) -> list[bool]:
     return out
 
 
-def test_pressed_once_between_two_frames_of_the_car(sim_trip, tmp_path):
-    frames = car(SINGLE)
+# Where the engine computer's cycle falls after a frame of the button: anywhere, from one start to the next.
+@pytest.mark.parametrize("state_after_ms", [15, 40, 65, 85, 97])
+def test_pressed_once_where_the_engine_computer_reads_it(sim_trip, tmp_path, state_after_ms):
+    frames = car(SINGLE, state_after_ms=state_after_ms)
     result, presses = drive(sim_trip, tmp_path, frames, "--poll", "--ecu", "0:0:33")
     (at,) = presses
     assert BOOT_MS + (START_S + SETTLE_S) * 1000 <= at < BOOT_MS + (START_S + SETTLE_S) * 1000 + 200
-    gaps = [abs(f.t_ms - at) for f in frames if f.can_id == BUTTON_ID]
-    assert min(gaps) >= 40  # never together on the bus
+    assert all(f.t_ms != at for f in frames if f.can_id == BUTTON_ID)  # never together on the bus
     assert notes(result) == [PRESSED_NOTE, OFF_NOTE] and lamp(result) == [True]
     assert result.device["poll"]["answers"] > 0 and result.device["poll"]["unsent"] == 0  # the polling goes on
+
+
+def test_waits_for_a_moment_that_the_engine_computer_can_see(sim_trip, tmp_path):
+    """Its cycle right after the button's frame leaves no room; the two clocks drift apart, and the press goes out."""
+    cycles = round((START_S + SETTLE_S) * 1000 / 101)
+    frames = car(SINGLE, state_after_ms=(5 - cycles) % 100, state_every_ms=101)
+    result, presses = drive(sim_trip, tmp_path, frames, "--poll", "--ecu", "0:0:33")
+    (at,) = presses
+    assert at >= BOOT_MS + (START_S + SETTLE_S) * 1000 + 300
+    assert notes(result) == [PRESSED_NOTE, OFF_NOTE] and lamp(result) == [True]
 
 
 def test_each_ignition_has_its_press(sim_trip, tmp_path):

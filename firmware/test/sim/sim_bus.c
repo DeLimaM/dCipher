@@ -9,7 +9,9 @@
  * (sim_bus_tx_refuse), as when no transmission slot frees up.
  *
  * With sim_bus_stop_start, the engine computer also holds the Stop & Start state: on at each ignition, toggled by each
- * press seen in 0x4AC, the car's or the board's. The replayed 0x41A and 0x41D then carry it, whatever the replay says.
+ * press it reads. Like the car's, it reads the last 0x4AC received, the car's or the board's, once per cycle, a few
+ * milliseconds before its own 0x41A, and answers in the next one: a press overwritten before that moment is never seen.
+ * The replayed 0x41A and 0x41D then carry the state, whatever the replay says.
  */
 #include <stdio.h>
 #include <string.h>
@@ -47,8 +49,13 @@ static struct {
     sim_frame_t answer;
 } g_ecu;
 static uint64_t g_refuse_from_us, g_refuse_to_us;
+#define SS_READ_MS 5u /* before 0x41A */
 static struct {
-    bool on, deaf, off, pressed;
+    bool on, deaf;
+    bool off, shown;        /* the state, and what the last 0x41A said of it */
+    bool held, held_before; /* the button in the last 0x4AC received, and in the one before */
+    uint32_t held_ms;       /* when the last one came */
+    bool pressed;           /* the button at the last reading */
 } g_ss;
 #define MAX_RUNS 64
 static struct {
@@ -84,18 +91,23 @@ static uint64_t bus_next_us(void *ctx)
     return replay_next_us() < ecu_next_us() ? replay_next_us() : ecu_next_us();
 }
 
-/* A frame of the bus that bears on Stop & Start, seen by the engine computer. */
-static void ss_seen(uint32_t id, const uint8_t *data, bool from_board)
+/* A 0x4AC on the bus, the car's or the board's. */
+static void ss_button(const uint8_t *data, uint32_t t_ms)
 {
-    if (id == 0x350 && (data[0] & 0x0F) <= 4) {
-        g_ss.off = false; /* ignition off */
-    } else if (id == 0x4AC) {
-        bool pressed = (data[3] & 0x30) == 0x10;
-        if (pressed && !g_ss.pressed && !(from_board && g_ss.deaf)) {
-            g_ss.off = !g_ss.off;
-        }
-        g_ss.pressed = pressed;
+    g_ss.held_before = g_ss.held;
+    g_ss.held = (data[3] & 0x30) == 0x10;
+    g_ss.held_ms = t_ms;
+}
+
+/* The engine computer's cycle, at its 0x41A: what it says was decided at the previous one. */
+static void ss_cycle(uint32_t t_ms)
+{
+    g_ss.shown = g_ss.off;
+    bool pressed = g_ss.held_ms + SS_READ_MS <= t_ms ? g_ss.held : g_ss.held_before;
+    if (pressed && !g_ss.pressed) {
+        g_ss.off = !g_ss.off;
     }
+    g_ss.pressed = pressed;
 }
 
 /* The frame as the car sends it: the engine computer's state written into its own frames. */
@@ -103,11 +115,15 @@ static sim_frame_t ss_live(const sim_frame_t *f)
 {
     sim_frame_t out = *f;
     if (g_ss.on) {
-        ss_seen(f->id, f->data, false);
-        if (f->id == 0x41A) {
-            out.data[0] = (uint8_t)((f->data[0] & ~0x04) | (g_ss.off ? 0x04 : 0));
+        if (f->id == 0x350 && (f->data[0] & 0x0F) <= 4) {
+            g_ss.off = false; /* ignition off */
+        } else if (f->id == 0x4AC) {
+            ss_button(f->data, f->t_ms);
+        } else if (f->id == 0x41A) {
+            ss_cycle(f->t_ms);
+            out.data[0] = (uint8_t)((f->data[0] & ~0x04) | (g_ss.shown ? 0x04 : 0));
         } else if (f->id == 0x41D) {
-            out.data[0] = (uint8_t)((f->data[0] & ~0x03) | (g_ss.off ? 2 : 1));
+            out.data[0] = (uint8_t)((f->data[0] & ~0x03) | (g_ss.shown ? 2 : 1));
         }
     }
     return out;
@@ -347,8 +363,8 @@ esp_err_t twai_node_transmit(twai_node_handle_t node, const twai_frame_t *frame,
     if (g_ecu.on) {
         ecu_request(frame);
     }
-    if (g_ss.on) {
-        ss_seen(frame->header.id, frame->buffer, true);
+    if (g_ss.on && !g_ss.deaf && frame->header.id == 0x4AC) {
+        ss_button(frame->buffer, (uint32_t)(sim_now_us() / 1000u));
     }
     if (node->cbs.on_tx_done != NULL) {
         twai_tx_done_event_data_t done = {.is_tx_success = true, .done_tx_frame = frame};

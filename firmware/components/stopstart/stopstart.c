@@ -73,6 +73,13 @@ static bool function_is_on(const ss_t *s, uint64_t now_ms)
            now_ms - s->available_ms <= SS_FRESH_MS;
 }
 
+/* The engine computer reads the button between now and the car's next 0x4AC. */
+static bool will_be_read(const ss_t *s, uint64_t now_ms)
+{
+    return s->button_ms >= s->off_ms + SS_ORDER_MS && now_ms >= s->button_ms + SS_AFTER_BUTTON_MS &&
+           now_ms + SS_BEFORE_STATE_MS <= s->off_ms + SS_CYCLE_MS;
+}
+
 static void press_of(const tc_frame_t *received, tc_frame_t *out)
 {
     *out = *received;
@@ -85,9 +92,7 @@ bool ss_press_due(ss_t *s, uint64_t now_ms, tc_frame_t *out)
         now_ms - s->running_since_ms < SS_SETTLE_MS || !function_is_on(s, now_ms)) {
         return false;
     }
-    uint64_t age = now_ms - s->button_ms;
-    if (s->button.dlc != SS_BUTTON_DLC || switch_of(&s->button) != SWITCH_RELEASED || age < SS_SLOT_FROM_MS ||
-        age > SS_SLOT_TO_MS) {
+    if (s->button.dlc != SS_BUTTON_DLC || switch_of(&s->button) != SWITCH_RELEASED || !will_be_read(s, now_ms)) {
         return false;
     }
     press_of(&s->button, out);
