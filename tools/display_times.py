@@ -63,8 +63,8 @@ def measure(page: Page, address: str, trip: str) -> dict[str, int]:
     times["selection 1/3"] = after(
         page, f'const a = {start}; S.sel = [a, a + S.duration / 3]; S.page = "stats"; render()'
     )
-    times["all trips"] = after(page, 'goScope("all")')
-    times["back to trip"] = after(page, 'goScope("trip")')
+    times["all trips"] = after(page, 'goPage("all")')
+    times["back to trip"] = after(page, 'goPage("stats")')
     if page.evaluate("Boolean(neighbours().older)"):
         times["older trip"] = after(page, "S.page = 'dash'; await openSession(neighbours().older.id)")
     return times

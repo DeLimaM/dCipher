@@ -21,7 +21,6 @@ measures = SimpleNamespace(
     MEASURES=[measure.to_json() for measure in measure_catalog.MEASURES],
     MEASURE_BY_ID={measure.id: measure.to_json() for measure in measure_catalog.MEASURES},
     GROUPS=measure_catalog.GROUPS,
-    FORMS=measure_catalog.FORMS,
     DIAGNOSTIC_ONLY=measure_catalog.DIAGNOSTIC_ONLY,
     COMPUTED_SIGNALS=measure_catalog.COMPUTED_SIGNALS,
     KW_TO_METRIC_HP=measure_catalog.KW_TO_METRIC_HP,

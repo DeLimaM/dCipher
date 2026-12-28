@@ -66,6 +66,6 @@ GNU GPL, version 3 or later: [`LICENSE`](LICENSE).
 | Part | Comes from |
 |---|---|
 | Sleep of the board, its pins | [wican-fw](https://github.com/meatpiHQ/wican-fw), © 2022 Meatpi Electronics, GPL 3 or later |
-| B612 fonts | © 2012 The B612 Project Authors, SIL Open Font License 1.1 |
+| Figtree font | © 2022 The Figtree Project Authors, SIL Open Font License 1.1 |
 
 Not affiliated with Renault, Dacia or MeatPi.

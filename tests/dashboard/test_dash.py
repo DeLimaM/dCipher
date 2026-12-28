@@ -19,15 +19,11 @@ from dashdata import SessionStore, described, kpis, make_server, measures, phase
 from dcipher import cli
 from dcipher.composition import commands
 from dcipher.composition.dashboard_app import STATIC_DIR
-from dcipher.domain.analysis import driving
 from dcipher.domain.analysis.driving import (
     GGCloud,
-    band_seconds,
     fine_cells,
     heat_map,
     heat_map_of_cells,
-    speed_profile,
-    speed_profile_of_bins,
 )
 from dcipher.domain.analysis.fuel import (
     L100_SIGNAL,
@@ -53,8 +49,8 @@ from dcipher.infrastructure.sessions import describing, trip_repository
 from dcipher.infrastructure.sessions.recording import SessionDb
 from dcipher.infrastructure.sessions.trip_database import TripDatabase
 from dcipher.infrastructure.sessions.trip_repository import SqliteTripRepository
-from dcipher.web.dashboard.presenters import present_bands, present_curve, present_heat_map
-from dcipher.web.dashboard.routes import FONTS, SCRIPTS, STATIC_FILES
+from dcipher.web.dashboard.presenters import present_curve, present_heat_map
+from dcipher.web.dashboard.routes import FONT, SCRIPTS, STATIC_FILES
 from dcipher.web.http.cache import ResponseCache
 from dcipher.web.http.messages import Response, parse_networks
 
@@ -332,20 +328,6 @@ def test_series_calculees_d_un_trajet():
 def test_total_du_compteur_gere_le_modulo_et_la_remise_a_zero():
     assert counter_total([250.0, 255.0, 3.0]) == 9.0
     assert counter_total([100.0, 0.0, 2.0]) == 2.0
-
-
-@pytest.mark.parametrize("measure", ["rpm", "pedal", "boost"])
-def test_une_carte_de_bandes_tient_six_barres(measure):
-    assert len(driving.band_labels(measure)) <= 6
-
-
-def test_bandes(monkeypatch):
-    monkeypatch.setitem(driving.HISTOGRAMS, "rpm", ("Time by engine speed", (0, 800, 1200)))
-    resultat = present_bands("rpm", band_seconds("rpm", [0.0, 500.0, 900.0, 900.0, None, 99999.0]))["bands"]
-    assert [b["seconds"] for b in resultat] == [2, 2]
-    assert resultat[0]["share"] == 0.5 and resultat[0]["label"] == "0–800"
-    assert present_bands("pedal", band_seconds("pedal", [95.0]))["bands"][-1]["label"] == "50–100"
-    assert present_bands("pedal", band_seconds("pedal", []))["bands"][0]["share"] == 0
 
 
 def test_carte_de_chaleur():
@@ -660,13 +642,8 @@ def test_cumul_des_indicateurs_de_deux_trajets():
     assert [(r["id"], r["top_speed"], r["eco_known_s"]) for r in tout["trips"]] == [("A", 36.0, 60), ("B", 72.0, 120)]
 
 
-def test_cumul_des_bandes_et_de_la_carte():
+def test_cumul_de_la_carte():
     tout = cumul(deux_trajets())
-    vitesse = tout["histograms"]["speed"]
-    assert sum(b["seconds"] for b in vitesse["bands"]) == 180 and vitesse["trips"] == 2
-    assert {b["label"]: b["seconds"] for b in vitesse["bands"]}["70–90"] == 120
-    assert vitesse["title"] == "Time by speed" and vitesse["unit"] == "km/h" and vitesse["type"] == "speed"
-    assert tout["histograms"]["boost"]["trips"] == 1  # B has no boost
     carte = tout["heatmap"]
     assert carte["y_label"] == "Torque (Nm)" and carte["trips"] == 2
     assert sum(map(sum, carte["cells"])) == 180 and len(carte["cells"]) <= 16
@@ -813,8 +790,7 @@ def test_reponse_en_cache_suit_un_statut_leve_par_une_autre_session(tmp_path, de
 def test_api_stats_globales(serveur, monkeypatch):
     data = get_json(serveur, "/api/overall")
     assert data["totals"]["trips"] == 1 and [t["id"] for t in data["trips"]] == [SESSION_ID]
-    assert data["heatmap"]["y_label"] == "Torque (Nm)" and data["histograms"]["rpm"]["trips"] == 1
-    assert sum(data["speed_hist"]) == 60
+    assert data["heatmap"]["y_label"] == "Torque (Nm)"
     assert data["trips"][0]["coolant_start"] == pytest.approx(60.0)  # first value of the trip, for the trips cloud
     vitesse = next(r for r in data["table"] if r["id"] == "speed")
     assert len(vitesse["shape"]) == 24 and sum(vitesse["shape"]) == pytest.approx(vitesse["covered_s"])
@@ -826,16 +802,17 @@ def test_api_stats_globales(serveur, monkeypatch):
 def test_chaque_page_est_connue_et_rendue():
     page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     vue = (STATIC_DIR / "view.js").read_text(encoding="utf-8")
-    style = (STATIC_DIR / "style.css").read_text(encoding="utf-8")
     scripts = "".join((STATIC_DIR / f"{nom}.js").read_text(encoding="utf-8") for nom in SCRIPTS)
     boutons = re.findall(r'data-page="([a-z]+)"', page)
     registre = re.search(r"const PAGE_VIEWS = \{\n(.*?)\n\};", vue, re.S).group(1)
     pages = re.findall(r"^  (\w+): \{ (draw|load): (\w+),", registre, re.M)
-    assert boutons == ["dash", "meas", "stats"] and [p[0] for p in pages] == [*boutons, "diag"]  # diag: link icon
+    assert boutons == ["dash", "meas", "stats", "all", "diag"]
+    assert [p[0] for p in pages] == [
+        nom for nom in boutons if nom != "all"
+    ]  # all: every trip, not a page of the open one
     for _, _, fonction in pages:
         assert re.search(rf"^(async )?function {fonction}\(view\)", scripts, re.M), fonction
-    assert re.findall(r'data-scope="([a-z]+)"', page) == ["trip", "all"]
-    assert '<span id="incomplete" hidden></span>' in page and "#incomplete::before" in style  # the incomplete mark
+    assert '<span id="incomplete" class="mark" hidden>Incomplete</span>' in page
     # Old shared links: their tabs lead to the page that replaces them.
     assert 'OLD_TABS = { dashboard: "dash", charts: "meas", stats: "stats", diagnostics: "diag" }' in vue
     assert 'tab === "overall"' in vue
@@ -933,8 +910,7 @@ def test_valeurs_invalides_du_reservoir_et_des_scores_eco_ecartees():
 
 def test_temoin_de_reserve_absent_du_tableau_de_bord():
     """The bus bit `fuel_low` is not the cluster's lamp: diagnostics only, neither a telltale nor a state."""
-    dash, lampes = _dash_lamps()
-    assert "fuel_low" not in dash and "fuel" not in {lampe[0] for lampe in lampes}
+    assert not any("fuel_low" in p.read_text(encoding="utf-8") for p in STATIC_DIR.glob("*.js"))
     assert "fuel_low" not in measures.MEASURE_BY_ID and "fuel_low" in measures.DIAGNOSTIC_ONLY
 
 
@@ -1029,7 +1005,7 @@ def test_chaque_type_de_mesure_a_sa_couleur():
     feuille = (STATIC_DIR / "style.css").read_text(encoding="utf-8")
     dessin = (STATIC_DIR / "plot.js").read_text(encoding="utf-8")
     for type_ in {m["type"] for m in measures.MEASURES}:
-        assert f"--c-{type_}:" in feuille and f'[data-g="{type_}"]' in feuille, type_
+        assert f"--c-{type_}:" in feuille and f'[data-c="{type_}"]' in feuille, type_
         assert f'"{type_}"' in dessin.split("const TYPES = ", 1)[1].split("\n", 1)[0], type_
 
 
@@ -1040,11 +1016,14 @@ def test_tableau_de_bord_et_page_des_mesures_designent_des_mesures_existantes():
     choix = re.search(r"const PICK = \{(.*?)\};", dash, re.S).group(1)
     for ident in re.findall(r'"([a-z_0-9]+)"', choix):
         assert ident in connues, ident
-    # The Measures page follows the catalogue sections: no list of its own to keep in step.
-    assert "MEAS_ORDER" not in dash and "measure.group" in dash
+    barres = re.search(
+        r"const BAR_SCALE = \{(.*?)\};", (STATIC_DIR / "gauges.js").read_text(encoding="utf-8"), re.S
+    ).group(1)
+    assert set(re.findall(r"\b([a-z_0-9]+): \[", barres)) <= connues
+    lignes = re.search(r"const RANGE_ROWS = \[(.*?)\];", (STATIC_DIR / "stats.js").read_text(encoding="utf-8")).group(1)
+    assert set(re.findall(r'"([a-z_0-9]+)"', lignes)) <= connues
     icones = re.search(r"const MEASURE_ICON = \{(.*?)\};", base, re.S).group(1)
     assert set(re.findall(r"\b([a-z_0-9]+): ", icones)) <= connues
-    assert "CLUTCH" not in base and "STATE_LABEL" not in base
 
 
 def test_chaque_etat_a_une_icone_dessinee():
@@ -1145,7 +1124,7 @@ def test_interface_sans_ressource_externe():
     """No network in the car: everything must be served locally."""
     page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     scripts = [p.read_text(encoding="utf-8") for p in STATIC_DIR.glob("*.js")]
-    assert len(scripts) == len(SCRIPTS) == 13
+    assert len(scripts) == len(SCRIPTS) == 15
     for texte in (page, *scripts):
         assert "http://" not in texte and "https://" not in texte
 
@@ -1154,7 +1133,7 @@ def test_logo_dans_l_en_tete_et_en_icone_d_onglet(serveur):
     """The rev counter: needle in the accent, the rest in the ink of the theme (of the browser for the tab icon)."""
     page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     assert '<link rel="icon" href="/logo.svg" type="image/svg+xml">' in page
-    assert '<span class="brand"><svg class="logo"' in page
+    assert '<span class="brand"><svg class="logo"' in page and 'aria-label="dCipher"' in page
     status, corps, kind = get(serveur, "/logo.svg")
     assert (status, kind) == (200, "image/svg+xml")
     assert corps.startswith(b"<svg") and b"prefers-color-scheme:dark" in corps
@@ -1238,12 +1217,9 @@ def test_api_statistiques_entiere_et_portion(serveur):
     assert lignes["boost"]["name"] == "boost_rel_bar"  # and a single line, not map_kpa or boost_kpa as well
     assert lignes["pedal"]["covered_s"] == 60.0  # on-change signal: held to the end
     assert "eco" not in lignes
-    assert sum(b["seconds"] for b in entiere["histograms"]["speed"]["bands"]) == 60
     assert entiere["heatmap"]["y_label"] == "Torque (Nm)"
-    assert sum(b["seconds"] for b in entiere["histograms"]["boost"]["bands"]) == 60
-    assert entiere["histograms"]["boost"]["bands"][3]["label"] == "0.5–0.8"
     assert entiere["phases"][0] == [0, 10, "idle"] and sum(r[1] for r in entiere["phases"]) == 60
-    assert entiere["speed_hist"] == [10.0, 0, 0, 0, 0, 0, 0, 50.0] and entiere["gg"] is None
+    assert entiere["gg"] is None
     assert sum(lignes["rpm"]["shape"]) == pytest.approx(lignes["rpm"]["covered_s"])
     portion = get_json(serveur, "/api/session/20261107T100000Z/stats?from=20&to=30")
     assert portion["kpis"]["duration_s"] == 10 and portion["from"] == 20.0
@@ -1359,19 +1335,11 @@ def test_puissance_en_chevaux():
     mesure = measures.MEASURE_BY_ID["power"]
     assert mesure["unit"] == "hp" and mesure["sources"] == [{"s": "power_kw", "k": measures.KW_TO_METRIC_HP}]
     assert 66 * mesure["sources"][0]["k"] == pytest.approx(90, abs=0.5)  # engine data sheet: 66 kW, 90 hp
-    # Dashboard: power and torque each have their gauge, the torque one with the requested torque.
-    dash = (STATIC_DIR / "dash.js").read_text(encoding="utf-8")
-    assert 'gauge("power", "bipolar", "Power", { "data-m": "power" })' in dash
-    assert '"data-m": "torque", "data-ref": "requested_torque"' in dash
+    assert measures.MEASURE_BY_ID["torque"]["ref"] == "requested_torque"  # shown on its bar and on its track
 
 
 def test_titre_de_la_page():
     assert "<title>dCipher</title>" in (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-
-
-def test_polices_embarquees_avec_licence():
-    assert "SIL Open Font License" in (STATIC_DIR / "B612.LICENSE").read_text(encoding="utf-8")
-    assert not list(STATIC_DIR.glob("uPlot*"))  # home-made canvas drawing: no more library
 
 
 def test_pid_en_double_d_une_trame_ni_interroge_ni_affiche(defs):
@@ -1588,7 +1556,7 @@ def test_gros_fichier_compresse_une_fois():
 def test_pistes_sans_bibliotheque_et_dessinees_par_couches():
     """Track background (grid, curves) kept off-screen: each frame only redraws cursor and selection."""
     dessin = (STATIC_DIR / "plot.js").read_text(encoding="utf-8")
-    assert "canvas._base" in dessin and "if (canvas._key !== key) { drawStripBase(" in dessin
+    assert "canvas._base" in dessin and "if (canvas._key !== full) {" in dessin
     assert "new ResizeObserver(" in dessin  # sizes observed, never read on each frame
     vue = (STATIC_DIR / "view.js").read_text(encoding="utf-8")
     assert "uPlot" not in dessin + vue and 'addEventListener("dblclick", resetZoom)' in (
@@ -1599,34 +1567,16 @@ def test_pistes_sans_bibliotheque_et_dessinees_par_couches():
 # ------------------------------------------------------- monitor and themes ----
 
 
-def test_une_seule_piste_sur_telephone():
-    """On a phone, only the last chosen track stays below the gauges."""
+def test_telephone_une_colonne_et_navigation_en_bas():
+    """Phone: one column that scrolls, tracks of a fixed height, the pages at the bottom, targets of 44 px."""
     feuille = (STATIC_DIR / "style.css").read_text(encoding="utf-8")
-    telephone = feuille[feuille.index("@media (max-width: 600px) {\n") :]
-    assert (
-        ".a-strips .strip { display: none;" in telephone and ".a-strips .strip:last-child { display: grid;" in telephone
-    )
-    assert (
-        ".meas { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 9.5em; overflow: auto;" in telephone
-    )
-
-
-def test_telephone_jauges_lisibles_et_defilement():
-    """Phone, portrait or landscape: gauges keep a fixed height and the page scrolls instead of squashing them."""
-    feuille = (STATIC_DIR / "style.css").read_text(encoding="utf-8")
-    portrait = feuille[feuille.index("@media (max-width: 600px) {\n") :].split("\n}", 1)[0]
-    gauges = ".a-gauges { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(4, 12em);"
-    assert gauges in portrait
-    assert ".a-cluster { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);" in portrait
-    assert ".a-trip, .a-tt { grid-column: 1 / -1; }" in portrait
-    assert "grid-auto-rows: max-content; overflow-y: auto; }" in portrait
-    paysage = feuille[feuille.index("@media (max-height: 500px) and (min-width: 601px) {\n") :].split("\n}", 1)[0]
-    assert ".a-gauges { grid-template-rows: repeat(2, 11.5em); }" in paysage
-    for regle in (".a-grid {", ".meas {", ".all {"):
-        bloc = paysage[paysage.index(regle) :].split("}", 1)[0]
-        assert "overflow" in bloc, regle
+    telephone = feuille[feuille.index("@media (max-width: 700px) {\n") :].split("\n}", 1)[0]
+    assert "body { flex-direction: column-reverse; }" in telephone
+    assert ".dash { grid-template-columns: minmax(0, 1fr); }" in telephone
+    assert ".lane .plot { height: 5.5rem; min-height: 0; }" in telephone
+    assert "min-height: 44px" in telephone and "env(safe-area-inset-bottom)" in telephone
     # Comes after the tablet block, which it overrides at equal specificity.
-    assert feuille.index("@media (max-height: 500px)") > feuille.index("@media (max-width: 1100px)")
+    assert feuille.index("@media (max-width: 700px)") > feuille.index("@media (max-width: 1100px)")
 
 
 def test_ecran_tactile():
@@ -1635,8 +1585,8 @@ def test_ecran_tactile():
     assert "-webkit-text-size-adjust: 100%" in feuille
     survol = feuille[feuille.index("@media (hover: hover) {") :].split("\n}", 1)[0]
     hors_survol = feuille.replace(survol, "")
-    assert ":hover" not in hors_survol and '.trip:not([aria-current="true"]):hover' in survol
-    for regle in (".strip canvas {", ".mc canvas {"):
+    assert ":hover" not in hors_survol and "button.trip:not([aria-current]):hover" in survol
+    for regle in (".plot {", ".when {"):
         assert "touch-action: pan-y;" in feuille[feuille.index(regle) :].split("}", 1)[0], regle
     base = (STATIC_DIR / "base.js").read_text(encoding="utf-8")
     assert '"mouseover"' not in base and 'if (event.pointerType === "touch") return;' in base
@@ -1646,38 +1596,38 @@ def test_ecran_tactile():
 
 def test_bureau_sans_defilement():
     feuille = (STATIC_DIR / "style.css").read_text(encoding="utf-8")
-    corps = feuille[feuille.index("body {") :].split("}", 1)[0]
+    corps = feuille[feuille.index("\nbody {") :].split("}", 1)[0]
     assert "overflow: hidden" in corps and "height: 100dvh" in corps
-    assert ".all { flex: 1; min-height: 0; overflow: hidden;" in feuille
+    grand = feuille[feuille.index("@media (min-width: 1101px)") :].split("\n}", 1)[0]
+    assert ".stats { height: 100%; }" in grand
 
 
-def test_theme_sombre_redefinit_chaque_couleur():
-    """Dark theme: each light theme colour is redefined, otherwise dark text would stay on a dark background."""
+def test_chaque_couleur_a_ses_deux_themes():
+    """Each colour holds its light and its dark value: none stays as in the other theme."""
     feuille = (STATIC_DIR / "style.css").read_text(encoding="utf-8")
-    blocs = re.findall(r":root[^{]*\{([^}]*)\}", feuille)
+    racine = re.search(r"^:root \{(.*?)^\}", feuille, re.S | re.M).group(1)
+    jetons = dict(re.findall(r"--([\w-]+): ([^;]+);", racine))
+    couleurs = {nom: valeur for nom, valeur in jetons.items() if "#" in valeur}
+    assert {"ground", "card", "ink", "sub", "c-speed", "c-temperature", "bad", "warn"} <= set(couleurs)
+    for nom, valeur in couleurs.items():
+        clair, sombre = re.fullmatch(r"light-dark\((#\w{6}), (#\w{6})\)", valeur).groups()
+        assert clair != sombre, nom
+    assert not re.findall(r"#[0-9a-f]{3,6}\b", feuille.replace(racine, ""))  # no colour outside the tokens
+    for theme in ("light", "dark"):
+        assert f':root[data-theme="{theme}"] {{ color-scheme: {theme}; }}' in feuille
 
-    def couleurs(bloc):  # fonts (in quotes) do not change with the theme
-        return {nom for nom, valeur in re.findall(r"--([\w-]+):\s*([^;]+);", bloc) if '"' not in valeur}
 
-    clair = couleurs(blocs[0])
-    assert {"bg", "surface", "ink", "ink3", "c-speed", "c-temperature", "alert"} <= clair
-    assert couleurs(blocs[1]) == clair and couleurs(blocs[2]) == clair  # system preference, then explicit choice
-    assert '@media (prefers-color-scheme: dark) {\n  :root:not([data-theme="light"])' in feuille
-    assert ':root[data-theme="dark"]' in feuille
-
-
-def test_polices_embarquees(serveur):
-    """No network in the car: fonts are served by the dashboard, with their licence."""
-    feuille = (STATIC_DIR / "style.css").read_text(encoding="utf-8")
-    for nom in FONTS:
-        assert f'url("/{nom}.woff2")' in feuille
-        status, body, kind = get(serveur, f"/{nom}.woff2")
-        assert status == 200 and kind == "font/woff2" and body[:4] == b"wOF2"
-    assert "SIL Open Font License" in (STATIC_DIR / "B612.LICENSE").read_text(encoding="utf-8")
+def test_police_embarquee_avec_licence(serveur):
+    """No network in the car: the font is served by the dashboard, with its licence."""
+    assert f'url("/{FONT}.woff2")' in (STATIC_DIR / "style.css").read_text(encoding="utf-8")
+    status, body, kind = get(serveur, f"/{FONT}.woff2")
+    assert status == 200 and kind == "font/woff2" and body[:4] == b"wOF2"
+    assert "SIL OPEN FONT LICENSE" in (STATIC_DIR / "Figtree.LICENSE").read_text(encoding="utf-8").upper()
+    assert [p.stem for p in STATIC_DIR.glob("*.woff2")] == [FONT]
 
 
 def test_echelle_de_l_interface_selon_la_fenetre():
-    """1rem = 16 px at 1920×1080 and 1920×1200, 19 px at 2560×1440, 14 px on phones."""
+    """1rem = 16 px at 1920×1080 and 1920×1200, 19 px at 2560×1440, 14 px under a computer screen."""
     feuille = (STATIC_DIR / "style.css").read_text(encoding="utf-8")
     motif = r"html \{ font-size: clamp\(([\d.]+)px, min\(100vw / ([\d.]+), 100vh / ([\d.]+)\), ([\d.]+)px\);"
     bas, largeur, hauteur, haut = map(float, re.search(motif, feuille).groups())
@@ -1687,31 +1637,31 @@ def test_echelle_de_l_interface_selon_la_fenetre():
 
     assert rem(1920, 1080) == pytest.approx(16) and rem(1920, 1200) == pytest.approx(16)
     assert rem(2560, 1440) == pytest.approx(19)
-    assert "@media (max-width: 600px) { html { font-size: 14px; } }" in feuille
+    assert "@media (max-width: 1100px) {\n  html { font-size: 14px; }" in feuille
 
 
 def test_aide_en_infobulle_plutot_qu_en_phrase():
-    """No sentences in the page: icons first, explanations in tooltips (data-tip)."""
+    """No sentences in the page: names first, explanations in tooltips (data-tip)."""
     scripts = {p.name: p.read_text(encoding="utf-8") for p in STATIC_DIR.glob("*.js")}
-    feuille = (STATIC_DIR / "style.css").read_text(encoding="utf-8")
-    assert not any('class: "hint"' in code for code in scripts.values()) and ".hint" not in feuille
-    for nom in ["dash.js", "stats.js", "view.js", "board.js"]:
-        assert '"data-tip"' in scripts[nom] or "dataset.tip" in scripts[nom], nom
-    assert "kpi(" in scripts["diagnostics.js"]  # key figures as icon + tooltip, like the statistics
-    assert ".tip {" in feuille
+    for nom in ["dash.js", "stats.js", "alltrips.js", "measures.js", "board.js"]:
+        assert '"data-tip"' in scripts[nom], nom
+    assert ".tip {" in (STATIC_DIR / "style.css").read_text(encoding="utf-8")
     # A modal dialog goes above #tip: the bubble goes inside it while it is shown.
     assert 'closest("dialog[open]")' in scripts["base.js"]
 
 
-def test_actions_du_conducteur_sur_la_page_d_un_trajet_seulement():
-    stats = (STATIC_DIR / "stats.js").read_text(encoding="utf-8")
-    trajet = stats.split("async function renderTripStats", 1)[1].split("\nasync function", 1)[0]
-    tous = stats.split("async function renderAll", 1)[1]
-    assert "barcodeCard(" in trajet and "ggCard(data.gg), actionsCard(k)" in trajet
-    assert not any(carte in tous for carte in ("actionsCard", "barcodeCard", "ggCard"))
-    assert all(carte in tous for carte in ("recordsRow(", "weekCard(", "tripsCard("))
-    # Speed: the continuous histogram in both, the driving of the other measures stay.
-    assert 'key === "speed" ? speedCard(' in stats
+def test_chaque_page_de_statistiques_a_ses_cartes():
+    """The same frame for a trip and for all of them; in time, forces and driving only make sense for one."""
+    trajet = (STATIC_DIR / "stats.js").read_text(encoding="utf-8").split("async function renderTripStats", 1)[1]
+    tous = (STATIC_DIR / "alltrips.js").read_text(encoding="utf-8").split("async function renderAll", 1)[1]
+    for carte in ("distributionCard(", "mapCard(", "rangesCard("):
+        assert carte in trajet and carte in tous, carte
+    propres = {
+        "trajet": ("timelineCard(", "forcesCard(", "drivingCard("),
+        "tous": ("recordsCard(", "habitsCard(", "consumptionCard("),
+    }
+    assert all(carte in trajet and carte not in tous for carte in propres["trajet"])
+    assert all(carte in tous and carte not in trajet for carte in propres["tous"])
 
 
 def test_health_reports_the_build(serveur):
@@ -1730,103 +1680,52 @@ def test_client_hors_des_reseaux_permis_refuse_et_journalise(store, capsys):
     assert "dash: client 127.0.0.1 refused" in capsys.readouterr().out
 
 
-def _dash_lamps():
-    dash = (STATIC_DIR / "dash.js").read_text(encoding="utf-8")
-    bloc = re.search(r"const LAMPS = \[\n(.*?)\n\];", dash, re.S).group(1)
-    motif = r'^  \{ k: "(\w+)", at: "(\w+)", g: "(info|warn|sym)", c: .*?, ids: (\[[^\]]*\]|DOORS), .*?nm: "([^"]+)"'
-    return dash, re.findall(motif, bloc, re.M)
-
-
 def test_voyants_du_combine_dessines_et_relies_au_catalogue():
-    """Each telltale has its drawing, a name, a place (a group or a dial's header), and reads the catalogue."""
-    dash, lampes = _dash_lamps()
-    assert len(lampes) == 23
+    """Each telltale has its drawing, a name, a group, and reads the catalogue."""
+    source = (STATIC_DIR / "lamps.js").read_text(encoding="utf-8")
+    bloc = re.search(r"const LAMPS = \[\n(.*?)\n\];", source, re.S).group(1)
+    lampes = re.findall(r'^  \{ k: "(\w+)", at: "(\w+)", ids: (\[[^\]]*\]|DOORS), on: .*, nm: "[^"]+" \},$', bloc, re.M)
+    assert len(lampes) == len(bloc.splitlines()) == 23
     base = (STATIC_DIR / "base.js").read_text(encoding="utf-8")
     dessinees = set(re.findall(r"^  (\w+): '<", re.search(r"const ICONS = \{(.*?)\n\};", base, re.S).group(1), re.M))
-    portes = re.findall(r'"(\w+)"', re.search(r"const DOORS = \[(.*?)\];", dash).group(1))
-    groupes = re.findall(r'\["(\w+)", "\w+"\]', re.search(r"const LAMP_GROUPS = \[(.*?)\];", dash).group(1))
-    assert groupes == ["stop", "check", "lights"]
-    assert "lampsAt(key)" in dash and 'dialCard("rpm", ' in dash and 'dialCard("speed", ' in dash
-    for nom, place, _, ids, _ in lampes:
+    portes = re.findall(r'"(\w+)"', re.search(r"const DOORS = \[(.*?)\];", source).group(1))
+    groupes = re.findall(r'\["(\w+)", "[^"]+"\]', re.search(r"const LAMP_GROUPS = \[(.*?)\];", source).group(1))
+    assert groupes == ["stop", "check", "info"]
+    for nom, place, ids in lampes:
         assert nom in dessinees, nom
-        assert place in (*groupes, "rpm", "speed"), place
+        assert place in groupes, place
         for ident in portes if ids == "DOORS" else re.findall(r'"(\w+)"', ids):
             assert ident in measures.MEASURE_BY_ID, ident
-    # The multifunction lamp is the car's framed trace, amber for SERVICE and red for STOP.
-    assert ("multi", "check", "warn") in {lampe[:3] for lampe in lampes}
     assert "lamp_check" in measures.MEASURE_BY_ID
-    # The ECO telltale is the word, as on the cluster; the eco-mode share on Stats keeps a leaf.
-    assert "ECO</text>" in base and 'kpi("leaf", ' in (STATIC_DIR / "stats.js").read_text(encoding="utf-8")
+    assert "ECO</text>" in base  # the ECO telltale is the word, as on the cluster
 
 
-def test_pas_de_couloirs_sous_le_combine():
-    """The telltales show on the cluster only: no lanes of accessories on the Dashboard's time axis."""
-    dash = (STATIC_DIR / "dash.js").read_text(encoding="utf-8")
-    cluster = (STATIC_DIR / "cluster.js").read_text(encoding="utf-8")
-    assert "LANES" not in cluster and "lanes" not in dash
+def test_consignes_des_mesures():
+    """A setpoint shares the unit of its measure and is not a state."""
+    consignes = {m["id"]: m["ref"] for m in measures.MEASURES if "ref" in m}
+    assert consignes == {"torque": "requested_torque", "boost": "boost_sp", "battery": "alternator_setpoint"}
+    for ident, consigne in consignes.items():
+        cible = measures.MEASURE_BY_ID[consigne]
+        assert cible["unit"] == measures.MEASURE_BY_ID[ident]["unit"] and not cible.get("state"), ident
 
 
-def test_compte_tours_jusqu_a_7000_sans_zone_rouge():
-    cluster = (STATIC_DIR / "cluster.js").read_text(encoding="utf-8")
-    cadrans = re.search(r"const DIALS = \{\n(.*?)\n\};", cluster, re.S).group(1)
-    assert "rpm: { max: 7000," in cadrans and "speed: { max: 220," in cadrans
-    assert "red" not in cadrans
+def test_compteurs():
+    """The counters of the car are shown by their change over the trip."""
+    compteurs = {m["id"] for m in measures.MEASURES if m.get("counter")}
+    assert {"odometer", "trip_km", "trip_fuel", "fuel_tank", "oil_drain"} <= compteurs and "soot" not in compteurs
 
 
-def test_cadrans_et_temoins_en_cartes_dans_les_deux_themes():
-    """No dark binnacle any more: the telltale colours follow the theme, defined in each of its three blocks."""
-    feuille = (STATIC_DIR / "style.css").read_text(encoding="utf-8")
-    assert ".binnacle" not in feuille and "--bn-" not in feuille and "DSEG7" not in feuille
-    clair = feuille[feuille.index(":root {\n") :].split("\n}", 1)[0]
-    sombre = feuille[feuille.index('  :root:not([data-theme="light"]) {\n') :].split("\n  }", 1)[0]
-    force = feuille[feuille.index(':root[data-theme="dark"] {\n') :].split("\n}", 1)[0]
-    for jeton in ("--tt-green", "--tt-amber", "--tt-red", "--tt-blue"):
-        assert jeton in clair and jeton in sombre and jeton in force, jeton
-    assert "--tt-on-amber" in clair
-    dash = (STATIC_DIR / "dash.js").read_text(encoding="utf-8")
-    assert "LCD_PAGES" not in dash and "nextLcdPage" not in dash and "data-lcd" not in dash
-    cluster = (STATIC_DIR / "cluster.js").read_text(encoding="utf-8")
-    for jauge in ("drawBattery", "drawFuel", "drawBipolar"):
-        corps = cluster[cluster.index(f"function {jauge}(") :].split("\n}\n", 1)[0]
-        assert "drawRecent(ctx, " in corps and "recentKey()" in corps, jauge
-
-
-def test_formes_des_mesures():
-    """Each form is a known one; a setpoint shares the unit of its measure; a signed measure can go below zero."""
-    for mesure in measures.MEASURES:
-        forme = mesure.get("form")
-        assert forme is None or forme in measures.FORMS, mesure["id"]
-        assert ("ref" in mesure) == (forme == "ref"), mesure["id"]
-        if forme == "ref":
-            consigne = measures.MEASURE_BY_ID[mesure["ref"]]
-            assert consigne["unit"] == mesure["unit"] and not consigne.get("state"), mesure["id"]
-        if forme == "signed" and "range" in mesure:
-            assert mesure["range"][0] < 0 < mesure["range"][1], mesure["id"]
-    assert measures.MEASURE_BY_ID["boost"]["ref"] == "boost_sp"
-    assert measures.MEASURE_BY_ID["clutch"]["form"] == "switch"
-    trace = (STATIC_DIR / "plot.js").read_text(encoding="utf-8")
-    for forme in measures.FORMS:
-        assert f'"{forme}"' in trace, forme
-
-
-def test_pas_de_chronogramme_des_etats_sur_la_page_measures():
-    """Measures ends with its sections, no timeline of the states below them."""
-    web = "".join(p.read_text(encoding="utf-8") for p in STATIC_DIR.glob("*.[jc]s*"))
-    assert "chrono" not in web.lower() and "timeline" not in web.lower() and "drawTimeLayers" not in web
-    assert "...sections));" in (STATIC_DIR / "dash.js").read_text(encoding="utf-8")
+def test_page_measures_suit_les_sections_du_catalogue():
+    """No list of measures of its own; what the trip did not record is absent, without a word."""
+    page = (STATIC_DIR / "measures.js").read_text(encoding="utf-8")
+    assert "Object.values(S.measures)" in page and "if (!resolve(id)" in page
+    assert "recorded in this trip" not in page.lower()
 
 
 def test_forme_d_une_plage():
     """Time per slice between the min and the max; a constant measure fills the first slice."""
     assert HeldValues([(0.0, 2.0), (5.0, 1.0), (10.0, 3.0)]).shape(0.0, 10.0, slices=4) == [2.0, 0.0, 1.0, 3.0]
     assert HeldValues([(7.0, 1.5)]).shape(7.0, 7.0, slices=3) == [1.5, 0.0, 0.0]
-
-
-def test_histogramme_continu_de_vitesse():
-    """Seconds per 5 km/h from 0; over all trips, the 1 km/h cells regrouped; negative cells left aside."""
-    assert speed_profile([0.0, 0.5, None, 4.9, 5.0, 12.0]) == [3.0, 1.0, 1.0]
-    assert speed_profile([None]) == []
-    assert speed_profile_of_bins(ValueBins(1.0, {0: 10.0, 4: 2.0, 7: 1.5, 12: 4.0, -1: 9.0})) == [12.0, 1.5, 4.0]
 
 
 def test_nuage_g_g():

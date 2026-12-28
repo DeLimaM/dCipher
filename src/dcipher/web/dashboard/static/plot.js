@@ -1,45 +1,27 @@
-/* Canvas drawing, shared helpers and tracks (strips, cards); the cluster: cluster.js; the rest: gauges.js.
-   A track keeps its background (grid, curves) in an off-screen canvas, redrawn only when the view moves by a pixel,
-   or the data or size change: on each frame, only the cursor and the selection are redrawn on top. */
+/* Canvas drawing: colours, sizes, and every curve (tracks, cards, last minute, states in time, overview).
+   A curve keeps its background in an off-screen canvas, redrawn only when the view moves by a pixel, or the data or
+   the size change: on each frame, only the cursor and the selection are redrawn on top. */
 "use strict";
 
 const TYPES = ["speed", "rpm", "power", "pedal", "pressure", "fuel", "temperature", "neutral"];
 const C = {};
 let themeStamp = 0;
 let REM = 16;
+/* The colours of the current theme, read through an element: a token holds one colour per theme, only a real property
+   gives the one in use. */
 function readColors() {
-  const style = getComputedStyle(document.documentElement);
-  for (const name of ["ink", "ink2", "ink3", "grid", "line", "surface", "surface2", "alert", ...TYPES.map((t) => `c-${t}`)]) {
-    C[name] = style.getPropertyValue(`--${name}`).trim();
+  const probe = document.body.appendChild(document.createElement("span"));
+  for (const name of ["ink", "sub", "card", "track", "line", "well", "main", "on-main", ...TYPES.map((t) => `c-${t}`)]) {
+    probe.style.color = `var(--${name})`;
+    C[name] = getComputedStyle(probe).color;
   }
-  REM = parseFloat(style.fontSize) || 16;
+  probe.remove();
+  REM = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   themeStamp += 1;
 }
-function typeColor(type) { return C[`c-${type}`] || C.ink; }
-function colorOf(id) { return typeColor(typeOf(id)); }
-const font = (px, weight = 400) => `${weight} ${px}px B612, system-ui, sans-serif`;
+function colorOf(id) { return C[`c-${typeOf(id)}`]; }
+const font = (px, weight = 500) => `${weight} ${px}px Figtree, system-ui, sans-serif`;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-/* Diagonal hatching: the second state of a mark (lag, engine braking, negative part, alert zone) without a second colour. */
-const hatchTiles = new Map();
-function hatch(ctx, color, gap = 4, width = 1.4) {
-  const ratio = devicePixelRatio || 1;
-  const key = [color, gap, width, ratio].join("|");
-  if (!hatchTiles.has(key)) {
-    const size = Math.max(2, Math.round(gap * 2 * ratio));
-    const tile = document.createElement("canvas");
-    tile.width = tile.height = size;
-    const g = tile.getContext("2d");
-    g.strokeStyle = color;
-    g.lineWidth = width * ratio;
-    g.beginPath();
-    for (const o of [-size, 0, size]) { g.moveTo(o, size); g.lineTo(o + size, 0); }
-    g.stroke();
-    hatchTiles.set(key, tile);
-  }
-  const pattern = ctx.createPattern(hatchTiles.get(key), "repeat");
-  pattern.setTransform(new DOMMatrix().scale(1 / ratio));
-  return pattern;
-}
 
 /* Display size of the canvases, followed by an observer: reading it on each frame would force a layout. */
 const sizes = new WeakMap();
@@ -60,328 +42,375 @@ function prep(canvas, target = canvas) {
   const ctx = target.getContext("2d");
   ctx.setTransform(bw / size.w, 0, 0, bh / size.h, 0, 0);
   ctx.clearRect(0, 0, size.w, size.h);
-  return { ctx, w: size.w, h: size.h, bw, bh };
+  return { ctx, w: size.w, h: size.h };
 }
 
-/* The span shown: the whole trip or the zoom. */
-function currentView() {
-  return S.zoom || [0, Math.max(S.duration, 1)];
+/* ---------- what is shown ---------- */
+/* The whole trip or the zoom; the tracks can also follow the playback, S.follow seconds around it. */
+function wholeView() { return S.zoom || [0, Math.max(S.duration, 1)]; }
+function trackView() {
+  if (!S.follow || S.follow >= S.duration) return wholeView();
+  const start = clamp(S.t - S.follow / 2, 0, S.duration - S.follow);
+  return [start, start + S.follow];
 }
-function cursorT() { return S.hoverT !== null ? S.hoverT : S.t; }
-function statsRange() { return S.sel || currentView(); }
+/* The instant whose values are shown: on Measures, the one under the pointer. */
+function cursorT() { return S.hoverT !== null && S.page === "meas" ? S.hoverT : S.t; }
+function statsRange() { return S.sel || wholeView(); }
+
+/* ---------- a curve, slice by slice ---------- */
+/* Lowest, highest and mean value of n equal slices of [v0, v1], NaN where nothing is known. Between two samples, a
+   frame seen on change holds its value; a polled one goes straight to the next, if it comes within HOLD_CAP. */
+function slicesOf(id, v0, v1, n) {
+  const low = new Float64Array(n).fill(NaN), high = new Float64Array(n).fill(NaN), mean = new Float64Array(n).fill(NaN);
+  const line = resolve(id);
+  if (!line) return { low, high, mean };
+  const { t, v } = S.data[line.s];
+  const held = isOnChange(line.s), width = (v1 - v0) / n;
+  const sliceAt = (x) => Math.floor((x - v0) / width);
+  let value = null, at = 0, count = 0;
+  /* The slices between the last sample and `end`, where the value is `next` (null: held until then). */
+  const bridge = (end, next) => {
+    const straight = !held && next !== null && end - at <= HOLD_CAP;
+    const until = held || straight ? end : Math.min(end, at + HOLD_CAP);
+    for (let i = Math.max(sliceAt(at) + 1, 0); i < Math.min(sliceAt(end), n); i++) {
+      const x = v0 + (i + 0.5) * width;
+      if (x > until) break;
+      low[i] = high[i] = mean[i] = straight ? value + ((next - value) * (x - at)) / (end - at) : value;
+    }
+  };
+  for (let i = Math.max(indexAt(t, v0), 0); i < t.length; i++) {
+    const next = scaledOf(line, v[i]);
+    if (next === null) continue;
+    if (value !== null) bridge(t[i], next);
+    const slice = sliceAt(t[i]);
+    if (slice >= n) { value = null; break; }
+    if (slice >= 0) {
+      count = Number.isNaN(mean[slice]) ? 1 : count + 1;
+      low[slice] = count > 1 ? Math.min(low[slice], next) : next;
+      high[slice] = count > 1 ? Math.max(high[slice], next) : next;
+      mean[slice] = count > 1 ? mean[slice] + (next - mean[slice]) / count : next;
+    }
+    value = next;
+    at = t[i];
+  }
+  if (value !== null) bridge(held ? Math.max(S.duration, at) + width : at + HOLD_CAP, null);
+  if (id in WHILE_MOVING && resolve("speed")) {
+    const speed = slicesOf("speed", v0, v1, n).mean;
+    for (let i = 0; i < n; i++) if (speed[i] < WHILE_MOVING[id]) low[i] = high[i] = mean[i] = NaN;
+  }
+  return { low, high, mean };
+}
+/* Adds the line of these values to the current path, one per pixel, broken where nothing is known. */
+function traceLine(ctx, values, Y) {
+  let pen = false;
+  values.forEach((value, x) => {
+    if (Number.isNaN(value)) { pen = false; return; }
+    if (pen) ctx.lineTo(x + 0.5, Y(value));
+    else { ctx.moveTo(x + 0.5, Y(value)); ctx.lineTo(x + 1, Y(value)); }
+    pen = true;
+  });
+}
+/* Fills between two lines, one run of known values at a time. */
+function fillBetween(ctx, tops, bottoms, alpha) {
+  ctx.globalAlpha = alpha;
+  const n = tops.length;
+  for (let from = 0; from < n; from++) {
+    if (Number.isNaN(tops[from])) continue;
+    let to = from;
+    while (to < n && !Number.isNaN(tops[to])) to += 1;
+    ctx.beginPath();
+    for (let x = from; x < to; x++) ctx.lineTo(x + 0.5, tops[x]);
+    for (let x = to - 1; x >= from; x--) ctx.lineTo(x + 0.5, bottoms[x]);
+    ctx.fill();
+    from = to;
+  }
+  ctx.globalAlpha = 1;
+}
+/* Scale of a curve over the whole trip: from 0, unless the values stay far above it. `clip`: the catalogue's top. */
+function curveScale(ids) {
+  const extents = ids.map((id) => resolve(id)).filter(Boolean).map(extentOf).filter(Boolean);
+  if (!extents.length) return { low: 0, high: 1 };
+  let low = Math.min(...extents.map((e) => e[0])), high = Math.max(...extents.map((e) => e[1]));
+  const measure = S.measures[ids[0]] || {};
+  if (measure.clip) high = Math.min(high, measure.range[1]);
+  if (low > 0.4 * high) low -= 0.1 * (high - low);
+  else low = Math.min(low, 0);
+  const least = 10 ** -(measure.digits ?? 1);
+  return high - low < least ? { low: low - least, high: high + least } : { low, high };
+}
+
+/* The background of a canvas, drawn by `draw` in a canvas of its own when `key` changes, then copied. */
+function drawLayer(canvas, key, draw) {
+  const size = sizes.get(canvas);
+  if (!size || size.w < 2) return null;
+  const full = [size.w, size.h, devicePixelRatio, REM, themeStamp, S.version, S.info && S.info.id, key].join("|");
+  if (canvas._key !== full) {
+    if (!canvas._base) canvas._base = document.createElement("canvas");
+    const box = prep(canvas, canvas._base);
+    if (!box) return null;
+    draw(box);
+    canvas._key = full;
+  }
+  const box = prep(canvas);
+  if (box) box.ctx.drawImage(canvas._base, 0, 0, box.w, box.h);
+  return box;
+}
+function viewKey(canvas, [v0, v1]) {
+  const perSecond = (sizes.get(canvas) || { w: 0 }).w / (v1 - v0);
+  return `${Math.round(v0 * perSecond)}|${Math.round(v1 * perSecond)}`;
+}
+function shade(ctx, a, b, h, alpha) {
+  if (b <= a) return;
+  ctx.fillStyle = C.ink;
+  ctx.globalAlpha = alpha;
+  ctx.fillRect(a, 0, b - a, h);
+  ctx.globalAlpha = 1;
+}
+/* What moves over a curve: the selection, then the cursor. */
+function drawOver({ ctx, w, h }, [v0, v1], cursorWidth = 2) {
+  const X = (t) => ((t - v0) / (v1 - v0)) * w;
+  if (S.sel) shade(ctx, clamp(X(S.sel[0]), 0, w), clamp(X(S.sel[1]), 0, w), h, 0.1);
+  const t = cursorT();
+  if (t < v0 || t > v1) return;
+  ctx.fillStyle = C.ink;
+  ctx.fillRect(clamp(X(t) - cursorWidth / 2, 0, w - cursorWidth), 0, cursorWidth, h);
+}
 
 /* ---------- tracks ---------- */
-const LAYOUT = { strip: { labels: true }, card: { labels: false } };
-function stripScale(ids) {
-  const scales = ids.map(scaleOf);
-  if (scales.length === 1) return scales[0];
-  const low = Math.min(...scales.map((s) => s.low)), high = Math.max(...scales.map((s) => s.high));
-  return { low, high, ticks: niceTicks(low, high, 3) };
-}
-function geometry(canvas, w, h) {
-  const kind = LAYOUT[canvas.dataset.k];
-  const axis = canvas.dataset.axis === "1";
-  return { padL: kind.labels ? 2.5 * REM : 0.25 * REM, padR: kind.labels ? 0.5 * REM : 0.25 * REM, padT: 0.55 * REM, padB: axis ? 1.2 * REM : 0.3 * REM };
-}
-/* Points of a curve, reduced to the pixel column: first, min, max, last. Extremes stay visible. */
-function tracePoints(line, v0, v1, X, Y) {
-  const { t, v } = S.data[line.s];
-  const step = isOnChange(line.s);
-  const first = Math.max(indexAt(t, v0), 0);
-  const last = Math.min(indexAt(t, v1) + 1, t.length - 1);
-  const segments = [];
-  let seg = null, col = NaN, fy = 0, lo = 0, hi = 0, ly = 0, prevT = -Infinity;
-  const flush = () => {
-    if (Number.isNaN(col)) return;
-    seg.push(col, fy);
-    if (lo !== fy) seg.push(col, lo);
-    if (hi !== lo) seg.push(col, hi);
-    if (ly !== hi) seg.push(col, ly);
-  };
-  for (let i = first; i <= last; i++) {
-    const value = scaledOf(line, v[i]);
-    if (value === null || Number.isNaN(value)) continue;
-    const x = Math.round(X(t[i])), y = Y(value);
-    if (!seg || (!step && t[i] - prevT > HOLD_CAP)) { flush(); seg = []; segments.push(seg); col = NaN; }
-    prevT = t[i];
-    if (x !== col) {
-      const held = ly;
-      const had = !Number.isNaN(col);
-      flush();
-      if (step && had) seg.push(x, held); // on-change frame: the value holds until the next one
-      col = x; fy = lo = hi = ly = y;
-    } else {
-      if (y < lo) lo = y;
-      if (y > hi) hi = y;
-      ly = y;
-    }
+/* The mean as a line, lowest to highest around it, the second measure dotted. */
+function drawLaneBase({ ctx, w, h }, canvas, ids, [v0, v1]) {
+  const { low, high } = curveScale(ids);
+  const edge = 0.5 * REM; // room for the dot at the lowest and the highest value
+  const Y = (value) => edge + (h - 2 * edge) * (1 - (clamp(value, low, high) - low) / (high - low));
+  canvas._Y = Y;
+  const color = colorOf(ids[0]), n = Math.round(w);
+  const ticks = niceTicks(low, high, 2);
+  ctx.fillStyle = C.line;
+  for (const tick of ticks) ctx.fillRect(0, Math.round(Y(tick)), w, 1);
+  if (!resolve(ids[0])) {
+    ctx.fillStyle = C.sub;
+    ctx.font = font(0.95 * REM);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("No signal in this trip", w / 2, h / 2);
+    return;
   }
-  flush();
-  if (step && seg && seg.length) seg.push(Math.round(X(Math.min(v1, S.duration))), ly);
-  return segments;
-}
-/* A curve: `fill` "area" (line and a light area down to the base), "signed" (the area above the base light, below it
-   hatched), "line" (line only), "dashed" (a second measure overlaid). */
-function strokeSegments(ctx, segments, color, fill, baseY, clipBox) {
-  for (const seg of segments) {
-    if (seg.length < 2) continue;
-    ctx.beginPath();
-    ctx.moveTo(seg[0], seg[1]);
-    for (let i = 2; i < seg.length; i += 2) ctx.lineTo(seg[i], seg[i + 1]);
-    if (seg.length === 2) ctx.lineTo(seg[0] + 1, seg[1]);
-    ctx.strokeStyle = color;
-    if (fill === "dashed") {
-      ctx.lineWidth = 1.6;
-      ctx.setLineDash([5, 4]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      continue;
-    }
-    ctx.lineWidth = 2;
-    ctx.setLineDash([]);
-    ctx.stroke();
-    if (fill === "line") continue;
-    ctx.lineTo(seg[seg.length - 2], baseY);
-    ctx.lineTo(seg[0], baseY);
-    ctx.closePath();
-    ctx.fillStyle = color;
-    if (fill === "signed") {
-      const [x0, top, x1, bottom] = clipBox;
-      ctx.save();
-      ctx.clip();
-      ctx.globalAlpha = 0.14;
-      ctx.fillRect(x0, top, x1 - x0, baseY - top);
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = hatch(ctx, color, 4, 1.2);
-      ctx.fillRect(x0, baseY, x1 - x0, bottom - baseY);
-      ctx.restore();
-      continue;
-    }
-    ctx.globalAlpha = 0.14;
-    ctx.fill();
-    ctx.globalAlpha = 1;
-  }
-}
-/* Threshold zones of a measure, hatched behind the curve: warning, critical, low. */
-function drawZones(ctx, id, Y, x0, x1) {
-  const m = S.measures[id] || {};
-  const band = (a, b, color) => {
-    const ya = Y(a), yb = Y(b);
-    if (Math.abs(ya - yb) < 1) return;
-    ctx.fillStyle = hatch(ctx, color, 4, 1);
-    ctx.fillRect(x0, Math.min(ya, yb), x1 - x0, Math.abs(ya - yb));
-  };
-  if (m.warn !== undefined) band(m.warn, m.crit ?? Infinity, C.ink3);
-  if (m.crit !== undefined) band(m.crit, Infinity, C.alert);
-  if (m.low !== undefined) band(-Infinity, m.low, C.alert);
-}
-/* Actual against its setpoint: hatched where the actual lags below it by more than `tol`. */
-function hatchGap(ctx, id, ref, X0, x1, v0, v1, Y, tol, color) {
-  ctx.beginPath();
-  for (let x = Math.ceil(X0); x < x1; x++) {
-    const t = v0 + ((x - X0) / (x1 - X0)) * (v1 - v0);
-    const a = valueOf(id, t), r = valueOf(ref, t);
-    if (a !== null && r !== null && r - a > tol) ctx.rect(x, Y(r), 1, Y(a) - Y(r));
-  }
-  ctx.fillStyle = hatch(ctx, color, 3, 1.2);
-  ctx.fill();
-}
-/* Samples as dots, then their median per 10 px column. */
-function drawCloud(ctx, line, v0, v1, X, Y, color) {
-  const { t, v } = S.data[line.s];
-  const xs = [], ys = [];
-  for (let i = Math.max(indexAt(t, v0), 0); i < t.length && t[i] <= v1; i++) {
-    const value = scaledOf(line, v[i]);
-    if (value === null) continue;
-    xs.push(X(t[i])); ys.push(Y(value));
-  }
+  const curve = slicesOf(ids[0], v0, v1, n);
+  const base = Y(clamp(0, low, high)), mean = curve.mean.map(Y);
   ctx.fillStyle = color;
-  ctx.globalAlpha = 0.3;
-  for (let i = 0; i < xs.length; i++) ctx.fillRect(xs[i] - 1, ys[i] - 1, 2, 2);
-  ctx.globalAlpha = 1;
-  const med = bucketMedians(xs, ys, 10);
-  if (med.length < 4) return;
-  ctx.beginPath();
-  ctx.moveTo(med[0], med[1]);
-  for (let i = 2; i < med.length; i += 2) ctx.lineTo(med[i], med[i + 1]);
+  fillBetween(ctx, mean, new Float64Array(n).fill(base), 0.16);
+  fillBetween(ctx, curve.high.map(Y), curve.low.map(Y), 0.3);
   ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
+  ctx.lineJoin = "round";
+  if (ids[1]) {
+    ctx.beginPath();
+    traceLine(ctx, slicesOf(ids[1], v0, v1, n).mean, Y);
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([2, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.beginPath();
+  traceLine(ctx, curve.mean, Y);
+  ctx.lineWidth = 2.2;
   ctx.stroke();
+  drawTicks(ctx, ticks, Y, h);
 }
-/* Form of the first measure of a canvas; "ref" only drawn alone, the strips already overlay a second measure. */
-function formOf(ids) {
-  const form = (S.measures[ids[0]] || {}).form || "area";
-  return ids.length > 1 && (form === "ref" || form === "step") ? "area" : form;
+/* The figures of the scale, over the curve on its left and clear of the cursor at the start of the trip, each on a veil of
+   the card's colour; none over another. */
+function drawTicks(ctx, ticks, Y, h) {
+  const size = 0.82 * REM, left = 0.75 * REM, digits = tickDigits(ticks);
+  ctx.font = font(size);
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  const taken = [];
+  for (const tick of [ticks[0], ...ticks.slice(1).reverse()]) {
+    const text = num(tick, digits), y = Y(tick);
+    const bottom = y < size + 4 ? y + size + 1 : y - 3;
+    if (taken.some((other) => Math.abs(other - bottom) < size + 2)) continue;
+    taken.push(bottom);
+    ctx.fillStyle = C.card;
+    ctx.globalAlpha = 0.8;
+    ctx.fillRect(left - 2, bottom - size, ctx.measureText(text).width + 4, size + 2);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = C.sub;
+    ctx.fillText(text, left, bottom);
+  }
 }
+function drawLane(canvas) {
+  const ids = canvas.dataset.m.split(","), view = trackView();
+  const box = drawLayer(canvas, viewKey(canvas, view), (base) => drawLaneBase(base, canvas, ids, view));
+  if (!box) return;
+  drawOver(box, view);
+  canvas._view = view;
+  const { ctx, w } = box;
+  const value = valueOf(ids[0], S.t);
+  if (value !== null) {
+    const x = ((S.t - view[0]) / (view[1] - view[0])) * w, r = 0.42 * REM;
+    ctx.beginPath();
+    ctx.arc(x, canvas._Y(value), r + 0.1 * REM, 0, 7);
+    ctx.fillStyle = C.card;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x, canvas._Y(value), r - 0.05 * REM, 0, 7);
+    ctx.fillStyle = colorOf(ids[0]);
+    ctx.fill();
+  }
+  if (S.hoverT !== null) drawReading(box, ids, view, canvas.dataset.first === "1");
+}
+/* Under the pointer: the values of every track at that instant, the instant itself on the first one. */
+function drawReading({ ctx, w, h }, ids, [v0, v1], withTime) {
+  const x = ((S.hoverT - v0) / (v1 - v0)) * w;
+  if (x < 0 || x > w) return;
+  const values = ids.filter(resolve).map((id) => fmt(id, valueOf(id, S.hoverT)));
+  const text = [values.length ? `${values.join(" / ")} ${unitOf(ids[0])}` : "", withTime ? elapsed(S.hoverT) : ""].filter(Boolean).join(", ");
+  ctx.fillStyle = C.sub;
+  ctx.fillRect(x, 0, 1, h);
+  if (!text) return;
+  ctx.font = font(0.95 * REM, 700);
+  const width = ctx.measureText(text).width + REM, height = 1.5 * REM;
+  const left = x + width + 6 > w ? x - width - 6 : x + 6;
+  ctx.fillStyle = C.main;
+  ctx.beginPath();
+  ctx.roundRect(left, 0, width, height, 0.5 * REM);
+  ctx.fill();
+  ctx.fillStyle = C["on-main"];
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, left + REM / 2, height / 2 + 1);
+}
+/* The time axis under the tracks. */
 function timeStep(span, width) {
   const wanted = span / Math.max(width / (5.5 * REM), 1);
   return [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200].find((s) => s >= wanted) || 14400;
 }
-function drawStripBase(canvas, ids, view, geo) {
-  if (!canvas._base) canvas._base = document.createElement("canvas");
-  const box = prep(canvas, canvas._base);
-  if (!box) return;
-  const { ctx, w, h } = box;
-  const [v0, v1] = view;
-  const kind = LAYOUT[canvas.dataset.k];
-  const { padL, padR, padT, padB } = geo;
-  const pw = w - padL - padR, ph = h - padT - padB;
-  const form = formOf(ids);
-  const ref = form === "ref" && resolve(S.measures[ids[0]].ref) ? S.measures[ids[0]].ref : null;
-  const span = form === "step" ? windowSpan(ids[0], v0, v1) : null;
-  let scale = stripScale(ref ? [ids[0], ref] : ids);
-  if (span) {
-    const pad = Math.max((span.high - span.low) * 0.15, 10 ** -((S.measures[ids[0]].digits) || 0));
-    scale = { low: span.low - pad, high: span.high + pad, ticks: niceTicks(span.low - pad, span.high + pad, 3) };
-  }
-  const { low, high, ticks } = scale;
-  const X = (t) => padL + ((t - v0) / (v1 - v0)) * pw;
-  const Y = (v) => padT + ph - ((clamp(v, low, high) - low) / (high - low)) * ph;
-  ctx.lineWidth = 1;
-  ctx.font = font(0.7 * REM);
-  ctx.textBaseline = "middle";
-  for (const tick of ticks) {
-    const y = Math.round(Y(tick)) + 0.5;
-    ctx.strokeStyle = C.grid;
-    ctx.beginPath();
-    ctx.moveTo(padL, y);
-    ctx.lineTo(w - padR, y);
-    ctx.stroke();
-    if (kind.labels) {
-      ctx.fillStyle = C.ink3;
-      ctx.textAlign = "right";
-      ctx.fillText(num(tick, Math.max(0, -Math.floor(Math.log10(niceStep(high - low, 3)) + 1e-9))), padL - 0.4 * REM, y);
-    }
-  }
-  if (canvas.dataset.axis === "1") {
-    const step = timeStep(v1 - v0, pw);
-    ctx.fillStyle = C.ink3;
+function drawAxis(canvas) {
+  const [v0, v1] = trackView();
+  drawLayer(canvas, viewKey(canvas, [v0, v1]), ({ ctx, w, h }) => {
+    const step = timeStep(v1 - v0, w);
+    ctx.fillStyle = C.sub;
+    ctx.font = font(0.85 * REM);
     ctx.textBaseline = "alphabetic";
-    for (let t = Math.max(Math.ceil(v0 / step) * step, 0); t <= v1; t += step) { // no label before the start
-      const x = X(t);
-      ctx.textAlign = x < padL + 1.2 * REM ? "left" : x > w - padR - 1.2 * REM ? "right" : "center";
-      ctx.fillText(elapsed(t), x, h - 0.25 * REM);
+    for (let t = Math.ceil(v0 / step) * step; t <= v1; t += step) {
+      const x = ((t - v0) / (v1 - v0)) * w;
+      ctx.textAlign = x < 1.5 * REM ? "left" : x > w - 1.5 * REM ? "right" : "center";
+      ctx.fillText(elapsed(t), clamp(x, 0, w), h - 0.25 * REM);
     }
-  }
-  const baseY = Y(clamp(0, low, high));
-  drawZones(ctx, ids[0], Y, padL, w - padR);
-  if (form === "signed" && low < 0 && high > 0) {
-    ctx.strokeStyle = C.ink3;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(padL, Math.round(baseY) + 0.5);
-    ctx.lineTo(w - padR, Math.round(baseY) + 0.5);
-    ctx.stroke();
-  }
-  ids.forEach((id, index) => {
-    const line = resolve(id);
-    if (!line) {
-      if (index === 0) {
-        ctx.save();
-        ctx.setLineDash([5, 5]);
-        ctx.strokeStyle = C.grid;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(padL, padT + ph / 2);
-        ctx.lineTo(w - padR, padT + ph / 2);
-        ctx.stroke();
-        ctx.restore();
-        ctx.fillStyle = C.ink3;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "bottom";
-        ctx.font = font(0.75 * REM);
-        ctx.fillText("no signal", padL + pw / 2, padT + ph / 2 - 4);
-      }
-      return;
-    }
-    const color = colorOf(id);
-    if (index > 0) { strokeSegments(ctx, tracePoints(line, v0, v1, X, Y), color, "dashed", baseY); return; }
-    if (form === "switch") {
-      ctx.fillStyle = color;
-      ctx.globalAlpha = 0.85;
-      for (const [a, b] of runsWhere(id, v0, v1, (value) => value > (low + high) / 2)) {
-        ctx.fillRect(X(a), padT, Math.max(X(b) - X(a), 1), ph);
-      }
-      ctx.globalAlpha = 1;
-    } else if (form === "cloud") drawCloud(ctx, line, v0, v1, X, Y, color);
-    else {
-      if (ref) {
-        hatchGap(ctx, id, ref, padL, w - padR, v0, v1, Y, (high - low) * 0.02, color);
-        strokeSegments(ctx, tracePoints(resolve(ref), v0, v1, X, Y), C.ink2, "dashed", baseY);
-      }
-      const fill = form === "signed" ? "signed" : form === "area" ? "area" : "line";
-      strokeSegments(ctx, tracePoints(line, v0, v1, X, Y), color, fill, baseY, [padL, padT, w - padR, padT + ph]);
-    }
-    if (index === 0) drawFormNote(ctx, id, form, ref, span, padL, w - padR, padT);
   });
-  canvas._geo = { ...geo, w, v0, v1, X, Y };
 }
-/* A line of text inside the plot: the setpoint drawn dashed, or the change of a counter over the window. */
-function drawFormNote(ctx, id, form, ref, span, x0, x1, top) {
-  let text = "";
-  if (ref) text = `┄ ${S.measures[ref].short || S.measures[ref].title}`;
-  else if (span && form === "step") {
-    const delta = span.last - span.first;
-    text = `${delta >= 0 ? "+" : "−"}${fmt(id, Math.abs(delta))} ${S.measures[id].unit || ""}`.trim();
-  }
-  if (!text) return;
-  ctx.font = font(0.68 * REM);
-  ctx.textBaseline = "top";
-  const right = form === "step";
-  ctx.textAlign = right ? "right" : "left";
-  const x = right ? x1 - 2 : x0 + 2;
-  ctx.fillStyle = C.surface;
-  ctx.globalAlpha = 0.8;
-  const width = ctx.measureText(text).width;
-  ctx.fillRect(right ? x - width - 2 : x - 2, top, width + 4, 0.85 * REM);
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = C.ink2;
-  ctx.fillText(text, x, top + 0.05 * REM);
-}
-function drawStrip(canvas) {
-  const ids = canvas.dataset.m.split(",");
-  const size = sizes.get(canvas);
-  if (!size || size.w < 2) return;
-  const view = currentView();
-  const geo = geometry(canvas, size.w, size.h);
-  const perSecond = (size.w - geo.padL - geo.padR) / (view[1] - view[0]);
-  const key = [size.w, size.h, devicePixelRatio, themeStamp, S.version, S.info && S.info.id, Math.round(view[0] * perSecond), Math.round(view[1] * perSecond), REM].join("|");
-  if (canvas._key !== key) { drawStripBase(canvas, ids, view, geo); canvas._key = key; }
-  const box = prep(canvas);
-  if (!box || !canvas._geo) return;
-  const { ctx, w, h } = box;
-  ctx.drawImage(canvas._base, 0, 0, w, h);
-  const { padT, padB, padL, padR, X, Y } = canvas._geo;
-  if (S.sel) {
-    const a = clamp(X(S.sel[0]), padL, w - padR), b = clamp(X(S.sel[1]), padL, w - padR);
-    if (b > a) { ctx.fillStyle = C.ink; ctx.globalAlpha = 0.09; ctx.fillRect(a, padT, b - a, h - padT - padB); ctx.globalAlpha = 1; }
-  }
-  const t = cursorT();
-  if (t < view[0] || t > view[1]) return;
-  const x = Math.round(X(t)) + 0.5;
-  ctx.strokeStyle = C.ink;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(x, padT - 2);
-  ctx.lineTo(x, h - padB);
-  ctx.stroke();
-  for (const id of ids) {
-    const value = valueOf(id, t);
-    if (value === null) continue;
-    ctx.fillStyle = C.surface;
-    ctx.strokeStyle = colorOf(id);
-    ctx.lineWidth = 2;
+
+/* ---------- cards of the Measures page ---------- */
+/* One capsule per slice of the trip, from its lowest to its highest value. */
+function drawCard(canvas) {
+  const id = canvas.dataset.m, view = wholeView();
+  const box = drawLayer(canvas, viewKey(canvas, view), ({ ctx, w, h }) => {
+    const { low, high } = curveScale([id]);
+    const n = Math.max(20, Math.round(w / (0.34 * REM))), pitch = w / n, r = pitch * 0.36;
+    const Y = (value) => r + 1 + (h - 2 * r - 2) * (1 - (clamp(value, low, high) - low) / (high - low));
+    const curve = slicesOf(id, ...view, n);
+    if (low < 0) { ctx.fillStyle = C.track; ctx.fillRect(0, Math.round(Y(0)), w, 1); }
+    ctx.fillStyle = colorOf(id);
     ctx.beginPath();
-    ctx.arc(x, Y(value), 0.22 * REM, 0, 7);
+    for (let i = 0; i < n; i++) {
+      if (Number.isNaN(curve.mean[i])) continue;
+      const top = Y(curve.high[i]);
+      ctx.roundRect((i + 0.5) * pitch - r, top - r, 2 * r, Y(curve.low[i]) - top + 2 * r, r);
+    }
     ctx.fill();
+  });
+  if (box) drawOver(box, view);
+  canvas._view = view;
+}
+/* A state in time: filled while it stands out. */
+function drawWhen(canvas) {
+  const id = canvas.dataset.m, view = wholeView();
+  const box = drawLayer(canvas, viewKey(canvas, view), ({ ctx, w, h }) => {
+    const X = (t) => ((t - view[0]) / (view[1] - view[0])) * w;
+    const on = S.measures[id].on || [];
+    ctx.fillStyle = C["c-neutral"];
+    for (const [a, b] of runsWhere(id, ...view, (value) => on.includes(value))) ctx.fillRect(X(a), 0, Math.max(X(b) - X(a), 2), h);
+  });
+  if (box) drawOver(box, view);
+  canvas._view = view;
+}
+
+/* ---------- the last minute, beside a figure ---------- */
+const RECENT_S = 60;
+const RECENT_SPAN = { coolant: 6, battery: 1 }; // the least the scale covers: a tremor stays a tremor
+function drawRecent(canvas) {
+  const id = canvas.dataset.m, t = cursorT(), size = sizes.get(canvas);
+  if (!size) return;
+  drawLayer(canvas, Math.round((t * size.w) / RECENT_S), ({ ctx, w, h }) => {
+    const curve = slicesOf(id, t - RECENT_S, t, Math.round(w)).mean;
+    const known = curve.filter((value) => !Number.isNaN(value));
+    if (!known.length) return;
+    const measure = S.measures[id];
+    let low = Math.min(...known), high = Math.max(...known);
+    if (measure.clip) [low, high] = measure.range;
+    const missing = (RECENT_SPAN[id] || 0) - (high - low);
+    if (missing > 0) { low -= missing / 2; high += missing / 2; }
+    ctx.beginPath();
+    traceLine(ctx, curve, (value) => 2 + (h - 4) * (1 - (clamp(value, low, high) - low) / (high - low || 1)));
+    ctx.strokeStyle = colorOf(id);
+    ctx.lineWidth = 2.4;
+    ctx.lineJoin = ctx.lineCap = "round";
     ctx.stroke();
-  }
+  });
 }
-/* Instant under the pointer, from the geometry of the last drawing. */
+
+/* ---------- trip overview (bottom bar) ---------- */
+function drawOverview(canvas) {
+  const view = [0, Math.max(S.duration, 1)];
+  const id = resolve("speed") ? "speed" : "rpm";
+  const box = drawLayer(canvas, id, ({ ctx, w, h }) => {
+    const top = Math.max(curveScale([id]).high, 1), n = Math.round(w);
+    const heights = slicesOf(id, ...view, n).mean.map((value) => h - (h - 0.5 * REM) * (Math.max(value, 0) / top));
+    ctx.fillStyle = C.track;
+    fillBetween(ctx, heights, new Float64Array(n).fill(h), 1);
+  });
+  if (!box) return;
+  canvas._view = view;
+  const { ctx, w, h } = box;
+  const X = (t) => (t / view[1]) * w;
+  const shown = drag.zoom || (S.follow && S.page === "dash" ? trackView() : S.zoom); // while dragging, the upcoming zoom
+  if (shown) shade(ctx, X(shown[0]), X(shown[1]), h, 0.14);
+  drawOver(box, view, 0.3 * REM);
+}
+
+/* ---------- forces: time spent per cell of acceleration, as seen from the seat ---------- */
+const FORCES_REACH = 0.8; // g at the edge of the disc
+function drawForces(canvas) {
+  const gg = canvas._gg;
+  const full = drawLayer(canvas, "forces", ({ ctx, w, h }) => {
+    const R = Math.min(w, h) / 2 - 2, scale = R / FORCES_REACH, cell = Math.max(gg.step * scale, 1.5);
+    const circle = (r) => { ctx.beginPath(); ctx.arc(w / 2, h / 2, r, 0, 2 * Math.PI); };
+    circle(R);
+    ctx.fillStyle = C.well;
+    ctx.fill();
+    circle(R / 2);
+    ctx.strokeStyle = C.track;
+    ctx.stroke();
+    const most = Math.max(...gg.cells.map((c) => c[2]));
+    ctx.fillStyle = C["c-neutral"];
+    for (const [left, forward, seconds] of gg.cells) {
+      if (Math.hypot(left, forward) * gg.step > FORCES_REACH) continue;
+      ctx.globalAlpha = 0.25 + 0.75 * Math.sqrt(seconds / most);
+      ctx.fillRect(w / 2 - left * gg.step * scale - cell / 2, h / 2 - forward * gg.step * scale - cell / 2, cell, cell);
+    }
+    ctx.globalAlpha = 1;
+    circle(Math.min(gg.p95 * scale, R));
+    ctx.strokeStyle = C.ink;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  });
+  return full;
+}
+
+/* Instant under the pointer, from the view last drawn. */
 function timeAtPointer(canvas, event) {
-  const geo = canvas._geo;
-  const box = canvas.getBoundingClientRect();
-  if (!geo) return null;
-  const f = clamp((event.clientX - box.left - geo.padL) / (geo.w - geo.padL - geo.padR), 0, 1);
-  return geo.v0 + f * (geo.v1 - geo.v0);
+  if (!canvas._view) return null;
+  const box = canvas.getBoundingClientRect(), [v0, v1] = canvas._view;
+  return v0 + clamp((event.clientX - box.left) / box.width, 0, 1) * (v1 - v0);
 }
+
+const DRAW = { lane: drawLane, axis: drawAxis, card: drawCard, when: drawWhen, recent: drawRecent, mini: drawOverview, forces: drawForces };

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import groupby, pairwise
@@ -12,7 +11,6 @@ from typing import NamedTuple
 from .measure_catalog import MEASURE_BY_ID
 from .measures import Measure
 from .series import Column, TripSeries, hold
-from .statistics import ValueBins
 
 
 class PhaseRun(NamedTuple):
@@ -228,26 +226,6 @@ def _known_states(series: TripSeries, switch: str) -> list[tuple[float, float]]:
     return [(t, v) for t, v in zip(*series.samples[switch], strict=True) if v in (SWITCH_OFF, SWITCH_ON)]
 
 
-SPEED_STEP = 5  # km/h per column
-
-
-def speed_profile(column: Column) -> list[float]:
-    """The histogram of a 1 Hz speed column."""
-    return speed_profile_of_bins(ValueBins.of([(v, 1.0) for v in column if v is not None], 1.0))
-
-
-def speed_profile_of_bins(bins: ValueBins) -> list[float]:
-    """The histogram of cells added up over several trips."""
-    profile: list[float] = []
-    for key, seconds in bins.cells.items():
-        if key < 0:
-            continue
-        k = int(key * bins.step // SPEED_STEP)
-        profile.extend([0.0] * (k + 1 - len(profile)))
-        profile[k] += seconds
-    return [round(v, 1) for v in profile]
-
-
 GG_STEP = 0.02  # g per cell
 
 
@@ -275,35 +253,3 @@ class GGCloud:
         radii.sort()
         p95 = radii[min(int(0.95 * len(radii)), len(radii) - 1)]
         return cls(GG_STEP, [[i, j, n] for (i, j), n in sorted(cells.items())], p95)
-
-
-# A card shows one bar per band: past 6, the bars run into one another on a short screen. Speed is drawn apart.
-RPM_EDGES = (0, 800, 1200, 1600, 2000, 2500, 7000)
-SPEED_EDGES = (0, 1, 10, 30, 50, 70, 90, 110, 130, 250)
-PEDAL_EDGES = (0, 1, 10, 20, 30, 50, 101)
-BOOST_BAR_EDGES = (-0.5, 0.05, 0.2, 0.5, 0.8, 1.2, 3)  # up to 0.05: no boost
-HISTOGRAMS = {
-    "rpm": ("Time by engine speed", RPM_EDGES),
-    "speed": ("Time by speed", SPEED_EDGES),
-    "pedal": ("Time by pedal", PEDAL_EDGES),
-    "boost": ("Time by boost pressure", BOOST_BAR_EDGES),
-}
-
-
-def band_seconds(measure_id: str, column: Column) -> list[int]:
-    """Seconds of a 1 Hz column in each band of this measure of HISTOGRAMS."""
-    _, edges = HISTOGRAMS[measure_id]
-    counts = [0] * (len(edges) - 1)
-    for value in column:
-        if value is not None:
-            index = bisect_right(edges, value) - 1
-            if 0 <= index < len(counts):
-                counts[index] += 1
-    return counts
-
-
-def band_labels(measure_id: str) -> list[str]:
-    """The text of each band of this measure of HISTOGRAMS."""
-    _, edges = HISTOGRAMS[measure_id]
-    tops = [min(top, 100) if edges[-1] == 101 else top for top in edges[1:]]
-    return [f"{low:g}–{top:g}" for low, top in zip(edges, tops, strict=False)]

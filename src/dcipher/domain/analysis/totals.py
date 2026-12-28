@@ -9,13 +9,11 @@ from dataclasses import dataclass
 from ..trips import TripDescription
 from .driving import (
     HEAT_MEASURES,
-    HISTOGRAMS,
     Cells,
     HeatMap,
     fine_cells,
     heat_map_of_cells,
     heat_measure,
-    speed_profile_of_bins,
 )
 from .measure_catalog import MEASURE_BY_ID, MEASURES
 from .measures import Measure
@@ -103,10 +101,9 @@ class MeasureTotal:
 
 @dataclass(frozen=True)
 class TripTotals:
-    """Indicators, time per band, engine map and moments of each measure of one trip."""
+    """Indicators, engine map and moments of each measure of one trip."""
 
     kpis: TripIndicators
-    bands: dict[str, list[int]]
     coolant_start: float | None
     heat_y: str | None  # quantity on the vertical axis of the engine map
     heat: Cells
@@ -116,10 +113,9 @@ class TripTotals:
     def of(cls, span: Span) -> TripTotals:
         """The summary of a whole trip."""
         measure = heat_measure(span.series)
-        cells = {} if measure is None else fine_cells(measure, span.band_columns["rpm"], span.map_column(measure))
+        cells = {} if measure is None else fine_cells(measure, *span.map_columns(measure))
         return cls(
             kpis=span.indicators(),
-            bands=span.band_counts(),
             coolant_start=span.series.first(MEASURE_BY_ID["coolant"]),
             heat_y=measure.id if measure else None,
             heat=cells,
@@ -141,8 +137,6 @@ class AllTrips:
         self.sums = dict.fromkeys(SUMMED_KPIS, 0.0)
         self.fuel_km = 0.0
         self.fuel_sources: dict[str, int] = {}
-        self.bands = {ident: [0] * (len(edges) - 1) for ident, (_, edges) in HISTOGRAMS.items()}
-        self.band_trips = dict.fromkeys(HISTOGRAMS, 0)
         self._fuel_l = self._eco_s = self._eco_on = 0.0
         self._heat: dict[str, Cells] = {ident: {} for ident in HEAT_MEASURES}
         self._heat_trips = dict.fromkeys(HEAT_MEASURES, 0)
@@ -152,9 +146,6 @@ class AllTrips:
         """Adds one trip."""
         self.trips.append((trip, totals))
         self._add_indicators(totals.kpis)
-        for ident, counts in totals.bands.items():
-            self.bands[ident] = [a + b for a, b in zip(self.bands[ident], counts, strict=True)]
-            self.band_trips[ident] += any(counts)
         if totals.heat_y is not None and totals.heat:
             self._heat_trips[totals.heat_y] += 1
             cells = self._heat[totals.heat_y]
@@ -202,7 +193,3 @@ class AllTrips:
     def measures(self) -> list[MeasureTotal]:
         """The measures met, in the order of the catalogue."""
         return [self._measures[measure.id] for measure in MEASURES if measure.id in self._measures]
-
-    def speed_profile(self) -> list[float]:
-        """The continuous speed histogram."""
-        return speed_profile_of_bins(self._measures["speed"].bins) if "speed" in self._measures else []

@@ -1,4 +1,4 @@
-/* Diagnostics (link icon): the link with the car, and all raw signals with their original units, sortable and filtered. */
+/* Diagnostics: the link with the car, and all raw signals with their original units, sortable and filtered. */
 "use strict";
 
 /* Signals table: sorted by a clicked column, filtered by the search field; both kept from one trip to the next. */
@@ -35,14 +35,14 @@ function sortSignals(signals, key, dir) {
   });
 }
 function signalRow(s) {
-  return el("tr", {}, el("td", {}, s.label, statusTag(s)), el("td", { class: "left muted", text: s.unit || "" }), el("td", { class: "left muted", text: s.source || "" }),
+  return el("tr", {}, el("td", {}, s.label, statusTag(s)), el("td", { class: "left sub", text: s.unit || "" }), el("td", { class: "left sub", text: s.source || "" }),
     el("td", { text: num(s.samples, 0) }), el("td", { text: s.rate === null ? "–" : `${num(s.rate, 2)} /s` }), el("td", { text: num(s.misses, 0) }));
 }
 function signalsCard(signals) {
   const body = el("tbody");
-  const count = el("span", { class: "count num" });
-  const search = el("input", { type: "search", class: "filter", placeholder: "Filter", "aria-label": "Filter signals", value: signalView.query,
-    "data-tip": "Words to find in the name, unit, source or status · Esc: clear" });
+  const count = el("span", { class: "sub" });
+  const search = el("input", { type: "search", placeholder: "Filter", "aria-label": "Filter signals", value: signalView.query,
+    "data-tip": "Words to find in the name, unit, source or status" });
   const heads = SIGNAL_COLUMNS.map((column, i) => {
     const mark = el("span", { class: "sortmark", "aria-hidden": "true" });
     const button = el("button", { type: "button", onclick: () => sortBy(column) }, column.head, mark);
@@ -50,12 +50,12 @@ function signalsCard(signals) {
   });
   function paint() {
     const rows = sortSignals(filterSignals(signals, signalView.query), signalView.key, signalView.dir);
-    body.replaceChildren(...(rows.length ? rows.map(signalRow) : [el("tr", {}, el("td", { colspan: SIGNAL_COLUMNS.length, class: "left muted", text: "No signal matches" }))]));
+    body.replaceChildren(...(rows.length ? rows.map(signalRow) : [el("tr", {}, el("td", { colspan: SIGNAL_COLUMNS.length, class: "left sub", text: "No signal matches" }))]));
     count.textContent = rows.length === signals.length ? num(signals.length, 0) : `${num(rows.length, 0)} of ${num(signals.length, 0)}`;
     for (const { column, mark, th } of heads) {
       const on = column.key === signalView.key;
       th.setAttribute("aria-sort", on ? (signalView.dir > 0 ? "ascending" : "descending") : "none");
-      mark.textContent = on ? (signalView.dir > 0 ? "▲" : "▼") : "";
+      mark.textContent = on ? (signalView.dir > 0 ? "↑" : "↓") : "";
     }
   }
   /* First click: names A to Z, figures largest first; the next one reverses. */
@@ -72,12 +72,12 @@ function signalsCard(signals) {
     paint();
   });
   paint();
-  return el("section", { class: "card panel" }, el("h4", {}, "Raw signals and achieved rate", count, search),
-    el("div", { class: "tablewrap" }, el("table", { class: "sortable" }, el("thead", {}, el("tr", {}, ...heads.map((h) => h.th))), body)));
+  return el("section", { class: "card" }, el("div", { class: "tools" }, el("h2", {}, "Signals ", count), search),
+    el("div", { class: "scroll" }, el("table", {}, el("thead", {}, el("tr", {}, ...heads.map((h) => h.th))), body)));
 }
 function tableCard(title, heads, rows, leftCols) {
-  return el("section", { class: "card panel" }, el("h4", { text: title }),
-    el("div", { class: "tablewrap" }, el("table", {},
+  return el("section", { class: "card" }, el("div", { class: "tools" }, el("h2", { text: title })),
+    el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, ...heads.map((label, i) => el("th", { text: label, scope: "col", class: leftCols.includes(i) ? "left" : "" })))),
       el("tbody", {}, ...rows))));
 }
@@ -87,29 +87,26 @@ async function renderQuality(view) {
   if (S.page !== "diag" || S.scope === "all" || !S.info || S.info.id !== id) return;
   const info = S.info;
   const c = data.counts;
-  const defs = kpi("board", info.defs_version, "definitions", info.stale_defs ? `Current definitions: ${S.meta.defs_version}` : "Up to date");
-  defs.classList.add("text");
-  const page = el("div", { class: "diag" },
-    el("div", { class: "kpis" },
-      kpi("stat", num(info.samples, 0), "samples", `${num(data.signals.length, 0)} signals`),
-      kpi("link", num(c.miss || 0, 0), "missed", "Requests with no answer from the ECU"),
-      kpi("x", num((c.refused || 0) + (c.negative_response || 0), 0), "refused", "Negative responses"),
-      kpi("warn", num(c.error_frame || 0, 0), "error frames", "Error frames on the bus"),
-      defs));
+  const page = el("div", { class: "diag" }, kpiCard(
+    kpi("Samples", num(info.samples, 0)), kpi("Signals", num(data.signals.length, 0)),
+    kpi("Missed", num(c.miss || 0, 0), "", { tip: "Requests with no answer from the ECU" }),
+    kpi("Refused", num((c.refused || 0) + (c.negative_response || 0), 0), "", { tip: "Negative responses" }),
+    kpi("Error frames", num(c.error_frame || 0, 0), "", { tip: "Error frames on the bus" }),
+    kpi("Definitions", info.defs_version, "", { against: info.stale_defs ? `Current: ${S.meta.defs_version}` : "Up to date" })));
   if (info.stale_defs && info.samples) {
-    page.append(el("div", { class: "card note" }, "Decoded with older definitions. To recompute:",
+    page.append(el("div", { class: "card older" }, "Decoded with older definitions. To recompute:",
       el("pre", { text: info.raw_path ? `logger/.venv/bin/dcipher redecode --overwrite "${info.raw_path}"` : "raw log not found" })));
   }
   if (info.silenced && info.silenced.length) {
     const what = { paused: "paused by the board", dropped: "removed by the board", unsent: "not sent by the board" };
-    page.append(tableCard(`Polling that worked, then went silent (${num(info.silenced.length, 0)})`, ["Signal", "Request", "What", "Silent from", "Until"],
+    page.append(tableCard("Polling that worked, then went silent", ["Signal", "Request", "What", "Silent from", "Until"],
       info.silenced.map((s) => el("tr", {}, el("td", { class: "left", text: s.kind === "unsent" ? "every request" : s.signal || "–" }),
         el("td", { class: "left", text: s.request || "" }), el("td", { class: "left", text: what[s.kind] }),
         el("td", { text: elapsed(s.from) }), el("td", { text: s.to === null ? "end of trip" : elapsed(s.to) }))),
       [0, 1, 2]));
   }
   page.append(signalsCard(data.signals));
-  page.append(tableCard(`Events (latest ${num(data.events.length, 0)})`, ["Time", "Type", "Detail"],
+  page.append(tableCard("Events", ["Time", "Type", "Detail"],
     data.events.map((event) => el("tr", {}, el("td", { text: elapsed(event.t) }), el("td", { class: "left", text: event.kind }), el("td", { class: "left wrap", text: event.detail || "" }))),
     [1, 2]));
   view.replaceChildren(page);

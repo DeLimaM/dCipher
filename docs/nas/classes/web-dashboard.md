@@ -102,7 +102,6 @@ classDiagram
     direction LR
     class web_dashboard_presenters["dashboard::presenters"] {
         <<module>>
-        +present_bands(measure_id, counts) dict[str, object]
         +present_heat_map(heat_map) dict[str, object]
         +present_stats(stats) dict[str, object]
         +present_row(row, t0) dict[str, object]

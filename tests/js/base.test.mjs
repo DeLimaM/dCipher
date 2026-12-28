@@ -17,19 +17,20 @@ function load() {
 const run = load();
 const S = run("S");
 
-test("num: fixed digits, English separators, dash for missing values, no negative zero", () => {
+test("num: fixed digits, English separators, dash for missing values, minus sign, no negative zero", () => {
   const num = run("num");
   assert.equal(num(1234.567), "1,234.6");
   assert.equal(num(2, 0), "2");
   assert.equal(num(-0.04), "0.0");
+  assert.equal(num(-3, 0), "−3");
   for (const missing of [null, undefined, NaN]) assert.equal(num(missing), "–");
 });
 
 test("elapsed and duration", () => {
   const elapsed = run("elapsed"), duration = run("duration");
   assert.equal(elapsed(3725), "1:02:05");
-  assert.equal(elapsed(65.9), "01:05");
-  assert.equal(elapsed(-5), "00:00");
+  assert.equal(elapsed(65.9), "1:05");
+  assert.equal(elapsed(-5), "0:00");
   assert.equal(duration(59.4), "59 s");
   assert.equal(duration(125), "2 min 05");
   assert.equal(duration(1800), "30 min");
@@ -43,15 +44,15 @@ test("silencedText: the polling that went silent in a trip, in one sentence", ()
   assert.equal(silencedText({}), "");
   assert.equal(silencedText({ silenced: [] }), "");
   const paused = { kind: "paused", request: "01000b", signal: "map_kpa", from: 40, to: 52.5 };
-  assert.equal(silencedText({ silenced: [paused] }), "1 polled signal went silent (map_kpa), from 00:40 to 00:52");
+  assert.equal(silencedText({ silenced: [paused] }), "1 polled signal went silent (map_kpa), from 0:40 to 0:52");
   const dropped = { kind: "dropped", request: "222401", signal: null, from: 35, to: null };
   const again = { ...paused, from: 60, to: 75 }; // the same signal twice: named once
   assert.equal(silencedText({ silenced: [paused, dropped, again] }),
-    "2 polled signals went silent (map_kpa, 222401), from 00:35 to the end of the trip");
+    "2 polled signals went silent (map_kpa, 222401), from 0:35 to the end of the trip");
   const unsent = { kind: "unsent", request: null, signal: null, from: 70, to: 78.5 };
-  assert.equal(silencedText({ silenced: [unsent] }), "the board could not send its requests, from 01:10 to 01:18");
+  assert.equal(silencedText({ silenced: [unsent] }), "the board could not send its requests, from 1:10 to 1:18");
   assert.equal(silencedText({ silenced: [paused, unsent] }),
-    "1 polled signal went silent (map_kpa); the board could not send its requests, from 00:40 to 01:18");
+    "1 polled signal went silent (map_kpa); the board could not send its requests, from 0:40 to 1:18");
 });
 
 test("indexAt: last sample at or before t", () => {
@@ -78,6 +79,16 @@ test("valueAt: a value is held 30 s at most, without limit for frames seen on ch
   assert.equal(valueAt("absent", 5), null);
   S.catalog = { rpm: { source: "can:186" } };
   assert.equal(valueAt("rpm", 50), 900);
+});
+
+test("valueAt, smoothAt: the first value covers the start of the trip, unless the signal comes late", () => {
+  S.data = { rpm: { t: [0.4, 0.5], v: [800, 900] }, fuel: { t: [3], v: [20] } };
+  S.catalog = {};
+  for (const at of [run("valueAt"), run("smoothAt")]) {
+    assert.equal(at("rpm", 0), 800);
+    assert.equal(at("rpm", -1), null);
+    assert.equal(at("fuel", 0), null);
+  }
 });
 
 test("smoothAt: linear between close samples, held across a gap, after the last sample and before the first", () => {
@@ -115,17 +126,6 @@ test("scaledOf: factor, offset, cap and valid states", () => {
   assert.equal(scaledOf(line, 60), 100);
   assert.equal(scaledOf(line, null), null);
   assert.equal(scaledOf({ ...line, valid: [0, 1] }, 2), null);
-});
-
-test("rangeStats: min, median, mean and max over the range, first source present", () => {
-  const rangeStats = run("rangeStats");
-  S.measures = { speed: { sources: [{ s: "absent" }, { s: "spd" }] } };
-  S.data = { spd: { t: [0, 1, 2, 3], v: [10, 30, 20, 40] } };
-  S.catalog = {};
-  S.version += 1;
-  assert.deepEqual({ ...rangeStats("speed", 0, 3) }, { min: 10, max: 40, mean: 25, med: 30, minT: 0, maxT: 3 });
-  assert.equal(rangeStats("speed", 3, 3), null);
-  assert.equal(rangeStats("unknown", 0, 3), null);
 });
 
 test("titleOf and measureStatus: not seen yet is left to Diagnostics, the other statuses stay", () => {
@@ -179,19 +179,6 @@ test("unionRuns: sorted and merged", () => {
   assert.deepEqual(JSON.parse(JSON.stringify(unionRuns([]))), []);
 });
 
-test("skip: raw values out of the physical range are left aside, the first value skips them too", () => {
-  const firstValue = run("firstValue"), valueOf = run("valueOf");
-  S.measures = { coolant: { sources: [{ s: "pid" }, { s: "can", skip: [215] }] } };
-  S.data = { can: { t: [0, 1, 2], v: [215, 50, 215] } };
-  S.catalog = { can: { source: "can:5DA" } };
-  assert.equal(firstValue("coolant"), 50);
-  assert.equal(valueOf("coolant", 1.5), 50);
-  assert.equal(valueOf("coolant", 2.5), null);
-  S.data = { can: { t: [0], v: [215] } };
-  assert.equal(firstValue("coolant"), null);
-  assert.equal(firstValue("unknown"), null);
-});
-
 test("runsWhere: spans where a test on the value holds", () => {
   const runsWhere = run("runsWhere");
   S.measures = { clutch: { sources: [{ s: "sw" }] } };
@@ -200,22 +187,6 @@ test("runsWhere: spans where a test on the value holds", () => {
   S.duration = 10;
   assert.deepEqual(JSON.parse(JSON.stringify(runsWhere("clutch", 0, 10, (v) => v > 50))), [[2, 6]]);
   assert.deepEqual(JSON.parse(JSON.stringify(runsWhere("clutch", 0, 10, (v) => v < 50))), [[0, 2], [6, 10]]);
-});
-
-test("windowSpan: first, last, low and high over the window, the held value included", () => {
-  const windowSpan = run("windowSpan");
-  S.measures = { odo: { sources: [{ s: "odometer" }] } };
-  S.data = { odometer: { t: [0, 10, 20, 30], v: [100, 101, 103, 102] } };
-  S.catalog = { odometer: { source: "can:5D7" } };
-  assert.deepEqual({ ...windowSpan("odo", 15, 30) }, { first: 101, last: 102, low: 101, high: 103 });
-  assert.equal(windowSpan("odo", -10, -5), null);
-  assert.equal(windowSpan("unknown", 0, 30), null);
-});
-
-test("bucketMedians: median per column, at the column centre", () => {
-  const bucketMedians = run("bucketMedians");
-  assert.deepEqual(JSON.parse(JSON.stringify(bucketMedians([0, 1, 2, 7, 8], [5, 1, 3, 4, 6], 6))), [3, 3, 9, 5]);
-  assert.deepEqual(JSON.parse(JSON.stringify(bucketMedians([], [], 6))), []);
 });
 
 test("segmentsOf: spans of constant value, an invalid value ends the span", () => {
@@ -237,4 +208,45 @@ test("factText: each {key} becomes the local hour of times[key], unknown keys st
   const day = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short" }).format(new Date(at * 1000));
   assert.equal(factText({ value: "sent {at:day}, {x:day}", times: { at } }), `sent ${day} ${hour(at)}, {x:day}`);
   assert.equal(factText({ value: "plain {at}" }), "plain {at}");
+});
+
+test("rangeStats: each value weighted by the time it held, first source present", () => {
+  const rangeStats = run("rangeStats");
+  S.measures = { speed: { sources: [{ s: "absent" }, { s: "spd" }] } };
+  S.data = { spd: { t: [0, 1, 2, 6], v: [10, 30, 20, 40] } };
+  S.catalog = {};
+  S.version += 1;
+  assert.deepEqual({ ...rangeStats("speed", 0, 8) }, { min: 10, max: 40, mean: 25, med: 20, minT: 0, maxT: 6 });
+  assert.deepEqual({ ...rangeStats("speed", 1.5, 3) }, { min: 20, max: 30, mean: 70 / 3, med: 20, minT: 2, maxT: 1.5 });
+  assert.equal(rangeStats("speed", 6, 100).mean, 40); // a polled value holds HOLD_CAP, then nothing is known
+  assert.equal(rangeStats("speed", 3, 3), null);
+  assert.equal(rangeStats("unknown", 0, 3), null);
+});
+
+test("skip: raw values out of the physical range are left aside, as if not received", () => {
+  const valueOf = run("valueOf"), rangeStats = run("rangeStats");
+  S.measures = { coolant: { sources: [{ s: "pid" }, { s: "can", skip: [215] }] } };
+  S.data = { can: { t: [0, 1, 2], v: [215, 50, 215] } };
+  S.catalog = { can: { source: "can:5DA" } };
+  S.version += 1;
+  assert.equal(valueOf("coolant", 1.5), 50);
+  assert.equal(valueOf("coolant", 2.5), null);
+  assert.deepEqual({ ...rangeStats("coolant", 0, 5) }, { min: 50, max: 50, mean: 50, med: 50, minT: 1, maxT: 1 });
+});
+
+test("valueOf: no instant consumption with the car almost stopped, whatever the last one", () => {
+  const valueOf = run("valueOf");
+  S.measures = { speed: { sources: [{ s: "spd" }] }, fuel_l100: { sources: [{ s: "l100" }] } };
+  S.data = { spd: { t: [0, 10], v: [50, 3] }, l100: { t: [0], v: [6] } };
+  S.catalog = {};
+  assert.equal(valueOf("fuel_l100", 5), 6);
+  assert.equal(valueOf("fuel_l100", 12), null);
+  S.data.spd = { t: [], v: [] }; // speed unknown: the value stays
+  assert.equal(valueOf("fuel_l100", 12), 6);
+});
+
+test("nameOf, unitOf, tickDigits", () => {
+  S.measures = { fuel: { title: "Instant consumption", short: "Consumption", unit: "L/100 km" }, speed: { title: "Speed", unit: "km/h" } };
+  assert.deepEqual([run("nameOf")("fuel"), run("nameOf")("speed"), run("unitOf")("fuel"), run("unitOf")("speed")], ["Consumption", "Speed", "L/100", "km/h"]);
+  assert.deepEqual([[0, 500], [0, 0.5], [0, 0.25]].map(run("tickDigits")), [0, 1, 2]);
 });

@@ -21,12 +21,9 @@ classDiagram
         +start: float
         +end: float
         +phases: list[str]
-        +band_columns: dict[str, Column]
         +indicators() TripIndicators
-        +band_counts() dict[str, list[int]]
         +heat_map() HeatMap | None
-        +map_column(measure: Measure) Column
-        +speed_profile() list[float]
+        +map_columns(measure) tuple[Column, Column]
         +gg_cloud() GGCloud | None
         +table(statuses) list[MeasureRow]
     }
@@ -100,10 +97,6 @@ classDiagram
         +phase_runs(phases) list[PhaseRun]
         +press_count(series, switch, start, end) int | None
         +pressed_s(series, switch, start, seconds) int | None
-        +speed_profile(column: Column) list[float]
-        +speed_profile_of_bins(bins) list[float]
-        +band_seconds(measure_id, column) list[int]
-        +band_labels(measure_id: str) list[str]
     }
     class PhaseRun {
         +offset_s: int
@@ -125,7 +118,6 @@ classDiagram
     class ValueBins
     domain_analysis_driving ..> PhaseRun : «create»
     domain_analysis_driving ..> HeatMap : «create»
-    domain_analysis_driving ..> ValueBins : «use»
     HeatMap --> "1" Measure : +measure
 ```
 
@@ -144,7 +136,7 @@ classDiagram
         +digits: int
         +group: str
         +short: str | None
-        +form: str | None
+        +counter: bool
         +ref: str | None
         +scale: tuple[float, float] | None
         +clip: bool
@@ -156,7 +148,7 @@ classDiagram
         +state: bool
         +labels: dict[int, str] | None
         +on: tuple[int, ...] | None
-        +of(group, ident, title, kind, unit, digits, signal, factor, form, scale, skip) Measure$
+        +of(group, ident, title, kind, unit, digits, signal, factor, counter, scale, skip) Measure$
         +state_of(ident, title, signal, labels, on) Measure$
         +scaled(source, value) float
         +to_json() dict[str, object]
@@ -262,10 +254,8 @@ classDiagram
         +eco_share() float | None
         +heat_map() tuple[HeatMap, int] | None
         +measures() list[MeasureTotal]
-        +speed_profile() list[float]
     }
     class TripTotals {
-        +bands: dict[str, list[int]]
         +coolant_start: float | None
         +heat_y: str | None
         +heat: Cells

@@ -18,7 +18,7 @@ After a change in the first two, run `firmware/tools/gen_tables.py`: a test fail
 | A measurement of the dashboard | `MEASURES`, `measure_catalog.py` (`domain/analysis/`) | Its type needs a colour: `style.css`, `TYPES` in `plot.js` |
 | Figures of Stats, All trips | `domain/analysis/` | Their JSON: `web/dashboard/presenters.py` |
 | A page of the dashboard | `PAGE_VIEWS`, `view.js` | Button in `index.html`; a new script goes in `SCRIPTS` (`routes.py`) |
-| A drawing | `plot.js`, `cluster.js`, `gauges.js` | |
+| A drawing | `plot.js` (curves), `gauges.js` (bars, ball) | |
 | A route | `web/dashboard/` or `web/reception.py`, then `composition/` | Routes of the board: `test_board_contract.py` |
 | Cutting, dating | `domain/cutting.py`, `domain/dating.py` | [Cutting](nas/cutting.md), [dating](nas/dating.md) |
 | Networks, hotspot, polling off | `config/board.env` on the NAS | Nothing to flash: [settings](nas/board-settings.md) |

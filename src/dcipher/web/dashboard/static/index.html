@@ -6,59 +6,59 @@
 <meta name="color-scheme" content="dark light">
 <title>dCipher</title>
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
-<link rel="preload" href="/b612-700.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/b612-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/figtree.woff2" as="font" type="font/woff2" crossorigin>
 <script src="/theme.js"></script>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header class="topbar" id="topbar">
-  <span class="brand"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke-linecap="round"><path d="M15.3 44.7A18 18 0 1 1 46 32M46 8v44" stroke="currentColor" stroke-width="5"/><path d="M17.5 32h3M28 18.5v3M20.6 22.6l2.1 2.1" stroke="currentColor" stroke-width="2.5"/><path d="M28 32l9.5-10" stroke="var(--logo)" stroke-width="4"/></g><circle cx="28" cy="32" r="3.6" fill="var(--logo)"/></svg><span>d<b>Cipher</b></span></span>
-  <div class="scope" role="group" aria-label="What to show">
-    <button id="scopetrip" type="button" data-scope="trip" aria-pressed="false" data-tip="Recorded trip"></button>
-    <button id="scopeall" type="button" data-scope="all" aria-pressed="false" data-tip="All trips combined"></button>
-  </div>
-  <div class="scope" id="pages" role="group" aria-label="View">
-    <button type="button" data-page="dash" aria-pressed="false" data-tip="Dashboard"></button>
-    <button type="button" data-page="meas" aria-pressed="false" data-tip="All measures of the trip"></button>
-    <button type="button" data-page="stats" aria-pressed="false" data-tip="Trip statistics"></button>
-  </div>
-  <div class="midgrp">
+<nav class="rail" aria-label="Pages">
+  <span class="brand"><svg class="logo" viewBox="0 0 64 64" role="img" aria-label="dCipher"><g fill="none" stroke-linecap="round"><path d="M15.3 44.7A18 18 0 1 1 46 32M46 8v44" stroke="currentColor" stroke-width="5"/><path d="M17.5 32h3M28 18.5v3M20.6 22.6l2.1 2.1" stroke="currentColor" stroke-width="2.5"/><path d="M28 32l9.5-10" stroke="var(--c-fuel)" stroke-width="4"/></g><circle cx="28" cy="32" r="3.6" fill="var(--c-fuel)"/></svg></span>
+  <button type="button" data-page="dash"><span>Dashboard</span></button>
+  <button type="button" data-page="meas"><span>Measures</span></button>
+  <button type="button" data-page="stats"><span>Stats</span></button>
+  <button type="button" data-page="all"><span>All trips</span></button>
+  <span class="push"></span>
+  <button type="button" data-page="diag"><span>Diagnostics</span></button>
+  <button id="board" type="button" hidden aria-haspopup="dialog"><span>Board</span><i id="boarddot" class="board-dot" aria-hidden="true"></i></button>
+  <button id="theme" type="button" data-tip="T key"><span id="themename">Dark</span></button>
+</nav>
+
+<div class="app">
+  <header>
     <div class="tripnav" id="tripnav" hidden>
-      <button id="older" class="iconbtn" type="button" data-tip="Previous trip" aria-label="Previous trip"></button>
-      <button id="picker" class="chip" type="button" data-tip="Choose a trip (/ key)" aria-haspopup="dialog">
-        <span id="pickerlabel">No trip</span><span id="pickerfacts" class="u num"></span><span id="incomplete" hidden></span><span id="silenced" hidden></span>
-      </button>
-      <button id="newer" class="iconbtn" type="button" data-tip="Next trip" aria-label="Next trip"></button>
+      <button id="older" class="round" type="button" aria-label="Previous trip"></button>
+      <button id="picker" class="pick" type="button" data-tip="Choose a trip (/ key)" aria-haspopup="dialog"><h1><span id="pickerlong">No trip</span><span id="pickershort">No trip</span></h1></button>
+      <button id="newer" class="round" type="button" aria-label="Next trip"></button>
+      <span id="pickerfacts" class="tripfacts"></span>
+      <span id="incomplete" class="mark" hidden>Incomplete</span><span id="silenced" class="mark" hidden>Polling gap</span>
     </div>
-    <span class="chip" id="allchip" hidden data-tip="Finished trips only (0.2 km minimum)"><span id="allrange" class="num"></span><span id="allcount" class="u"></span></span>
-  </div>
-  <span class="sp"></span>
-  <button id="board" class="iconbtn" type="button" hidden aria-haspopup="dialog"><span id="boarddot" class="board-dot" aria-hidden="true"></span></button>
-  <button id="link" class="iconbtn" type="button" aria-label="Link to the car: diagnostics" data-tip="Link to the car · diagnostics"></button>
-  <button id="theme" class="iconbtn" type="button" data-tip="Light / dark theme (T key)" aria-label="Change theme"></button>
-</header>
+    <div class="tripnav" id="allnav" hidden><h1>All trips</h1><span id="allrange" class="tripfacts"></span></div>
+    <div class="lamps" id="lamps" hidden></div>
+  </header>
 
-<main id="view" class="main waiting"></main>
+  <main id="view" class="waiting"></main>
 
-<footer class="foot" id="transport" hidden>
-  <button id="play" class="iconbtn" type="button"></button>
-  <span class="time" id="clock"></span>
-  <button id="speed" class="chip num t-s" type="button" data-tip="Playback speed"></button>
-  <canvas id="overview" data-k="mini" data-tip="Click: move · drag: zoom · double-click: whole trip" aria-label="Trip overview"></canvas>
-  <span class="sp" id="footsp"></span>
-  <button id="selchip" class="chip t-s num" type="button" hidden data-tip="Selection: statistics cover it. Click to clear (Esc)."></button>
-</footer>
+  <footer id="transport" hidden>
+    <button id="play" class="main" type="button"></button>
+    <span class="clock"><b id="clock">0:00</b><span id="wall"></span></span>
+    <canvas id="overview" data-k="mini" data-tip="Click: move. Drag: zoom. Double-click: whole trip" aria-label="Trip overview"></canvas>
+    <button id="selchip" class="pill" type="button" hidden data-tip="The figures cover this selection. Click to clear it (Esc)"><span id="seltext"></span></button>
+    <button id="speed" class="pill" type="button" data-tip="Playback speed">×1</button>
+  </footer>
+</div>
 
 <div id="tip" class="tip" hidden></div>
-<dialog id="tripdialog" class="drawer" aria-label="Choose a trip"><div id="tripbody" class="drawer-body"></div></dialog>
+<dialog id="tripdialog" class="side" aria-label="Choose a trip"><div id="tripbody"></div></dialog>
 <dialog id="boarddialog" aria-label="Recording board"><div id="boardbody"></div></dialog>
+<dialog id="lampdialog" aria-label="Warning lights"><div id="lampbody"></div></dialog>
 <script src="/base.js"></script>
 <script src="/plot.js"></script>
-<script src="/cluster.js"></script>
 <script src="/gauges.js"></script>
+<script src="/lamps.js"></script>
 <script src="/dash.js"></script>
+<script src="/measures.js"></script>
 <script src="/stats.js"></script>
+<script src="/alltrips.js"></script>
 <script src="/diagnostics.js"></script>
 <script src="/trips.js"></script>
 <script src="/view.js"></script>

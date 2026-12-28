@@ -18,28 +18,26 @@ ECO_OFF_SCALE = (125, 126, 127)  # codes above the 0-100 scale of the scores
 
 # Signals of Renault's CAN list and other broadcast frames.
 GROUPED: tuple[Measure, ...] = (
-    Measure.of(
-        "Chassis", "steering_angle", "Steering wheel angle (left +)", "neutral", "°", 0, "steering_angle", form="signed"
-    ),
-    Measure.of("Chassis", "steering_rate", "Steering wheel speed", "neutral", "°/s", 0, "steering_rate", form="signed"),
-    Measure.of("Chassis", "yaw_rate", "Yaw rate", "neutral", "°/s", 1, "yaw_rate", form="signed"),
+    Measure.of("Chassis", "steering_angle", "Steering wheel angle (left +)", "neutral", "°", 0, "steering_angle"),
+    Measure.of("Chassis", "steering_rate", "Steering wheel speed", "neutral", "°/s", 0, "steering_rate"),
+    Measure.of("Chassis", "yaw_rate", "Yaw rate", "neutral", "°/s", 1, "yaw_rate"),
     Measure.of("Chassis", "brake_vacuum", "Brake servo vacuum", "pressure", "bar", 2, "brake_vacuum_kpa", factor=0.01),
     Measure.of("Chassis", "wheel_fl", "Wheel front left", "speed", "rpm", 0, "wheel_fl"),
     Measure.of("Chassis", "wheel_fr", "Wheel front right", "speed", "rpm", 0, "wheel_fr"),
     Measure.of("Chassis", "wheel_rl", "Wheel rear left", "speed", "rpm", 0, "wheel_rl"),
     Measure.of("Chassis", "wheel_rr", "Wheel rear right", "speed", "rpm", 0, "wheel_rr"),
-    Measure.of("Engine", "requested_torque", "Requested torque", "power", "Nm", 0, "requested_torque", form="signed"),
+    Measure.of("Engine", "requested_torque", "Requested torque", "power", "Nm", 0, "requested_torque"),
     Measure.of("Engine", "friction_torque", "Engine friction torque", "power", "Nm", 0, "friction_torque"),
     Measure.of(
         "Pedals", "powertrain_setpoint", "Powertrain setpoint", "pedal", "%", 0, "powertrain_setpoint", scale=(0, 100)
     ),
     Measure.of("Engine", "idle_target", "Idle speed target", "rpm", "rpm", 0, "idle_target"),
     Measure.of("Temperatures", "engine_air_temp", "Engine air temperature", "temperature", "°C", 0, "engine_air_temp"),
-    Measure.of("Engine", "ac_pressure", "A/C high pressure", "pressure", "bar", 1, "ac_pressure", form="cloud"),
+    Measure.of("Engine", "ac_pressure", "A/C high pressure", "pressure", "bar", 1, "ac_pressure"),
     Measure.of(
         "Electrical", "alternator_setpoint", "Alternator voltage request", "neutral", "V", 2, "alternator_setpoint"
     ),
-    Measure.of("Electrical", "battery_current", "Battery current", "neutral", "A", 0, "battery_current", form="signed"),
+    Measure.of("Electrical", "battery_current", "Battery current", "neutral", "A", 0, "battery_current"),
     Measure.of("Electrical", "alternator_current", "Alternator current", "neutral", "A", 0, "alternator_current"),
     Measure.of("Electrical", "alternator_load", "Alternator load", "pedal", "%", 0, "alternator_load", scale=(0, 100)),
     Measure.of("Electrical", "battery_soc", "Battery state of charge", "neutral", "%", 0, "battery_soc"),
@@ -52,12 +50,14 @@ GROUPED: tuple[Measure, ...] = (
         "L",
         0,
         "fuel_level_l",
-        form="step",
+        counter=True,
         skip=TANK_INVALID,
     ),
-    Measure.of("Trip computer", "oil_drain", "Distance to oil change", "neutral", "km", 0, "oil_drain_km", form="step"),
-    Measure.of("Trip computer", "trip_km", "Trip distance", "neutral", "km", 1, "trip_km", form="step"),
-    Measure.of("Trip computer", "trip_fuel", "Trip fuel", "fuel", "L", 1, "trip_fuel_l", form="step"),
+    Measure.of(
+        "Trip computer", "oil_drain", "Distance to oil change", "neutral", "km", 0, "oil_drain_km", counter=True
+    ),
+    Measure.of("Trip computer", "trip_km", "Trip distance", "neutral", "km", 1, "trip_km", counter=True),
+    Measure.of("Trip computer", "trip_fuel", "Trip fuel", "fuel", "L", 1, "trip_fuel_l", counter=True),
     Measure.of("Trip computer", "trip_l100", "Trip average consumption", "fuel", "L/100 km", 1, "trip_l100"),
     Measure.of("Trip computer", "trip_avg_speed", "Trip average speed", "speed", "km/h", 1, "trip_avg_speed"),
     Measure.of("Eco coaching", "eco_meter", "Econometer", "neutral", "%", 0, "eco_meter", skip=ECO_OFF_SCALE),
@@ -173,17 +173,7 @@ STATES: tuple[Measure, ...] = (
 # (a byte at 0xFF, out of the physical range).
 # `group`: section of the Measures page (`GROUPS` gives their order).
 # `state`: shown as text, `labels` gives the text of each raw value.
-# `form`: how the curve is drawn, after the nature of the signal (`FORMS`); a plain area when absent. `ref`: the
-# setpoint drawn against the measure in the "ref" form.
-FORMS = frozenset(
-    {
-        "signed",  # around zero, the negative part hatched
-        "ref",  # actual against its setpoint (`ref`), the gap hatched while the actual lags below
-        "switch",  # all or nothing: filled while on, like a bar code
-        "step",  # slow counter: scale fitted to the window, change over the window
-        "cloud",  # noisy: samples as dots, median line
-    }
-)
+# `counter`: moves little and slowly, shown by its change over the trip. `ref`: the setpoint shown with the measure.
 MEASURES: tuple[Measure, ...] = (
     Measure(
         id="speed",
@@ -212,7 +202,6 @@ MEASURES: tuple[Measure, ...] = (
     ),
     Measure(
         id="power",
-        form="signed",
         group="Driving",
         title="Power (estimated)",
         short="Power",
@@ -225,7 +214,7 @@ MEASURES: tuple[Measure, ...] = (
     ),
     Measure(
         id="torque",
-        form="signed",
+        ref="requested_torque",
         group="Driving",
         title="Torque",
         kind="power",
@@ -250,7 +239,7 @@ MEASURES: tuple[Measure, ...] = (
         id="load",
         group="Pedals",
         title="Engine load",
-        short="Load",
+        short="Engine load",
         kind="pedal",
         unit="%",
         digits=0,
@@ -276,7 +265,6 @@ MEASURES: tuple[Measure, ...] = (
     # Floor switch of the pedal: 0 % released, 100 % pressed to the floor, nothing in between.
     Measure(
         id="clutch",
-        form="switch",
         group="Pedals",
         title="Clutch pedal (floor switch)",
         short="Clutch",
@@ -288,7 +276,6 @@ MEASURES: tuple[Measure, ...] = (
     ),
     Measure(
         id="boost",
-        form="ref",
         ref="boost_sp",
         group="Engine",
         title="Boost pressure",
@@ -362,7 +349,6 @@ MEASURES: tuple[Measure, ...] = (
     ),
     Measure(
         id="fuel_l100",
-        form="cloud",
         group="Fuel",
         title="Instant consumption",
         short="Consumption",
@@ -428,7 +414,6 @@ MEASURES: tuple[Measure, ...] = (
     ),
     Measure(
         id="battery",
-        form="ref",
         ref="alternator_setpoint",
         group="Electrical",
         title="Battery voltage",
@@ -445,7 +430,7 @@ MEASURES: tuple[Measure, ...] = (
     ),
     Measure(
         id="odometer",
-        form="step",
+        counter=True,
         group="Trip computer",
         title="Odometer",
         kind="neutral",
@@ -455,7 +440,6 @@ MEASURES: tuple[Measure, ...] = (
     ),
     Measure(
         id="soot",
-        form="step",
         group="Engine",
         title="DPF soot",
         kind="neutral",
@@ -465,10 +449,9 @@ MEASURES: tuple[Measure, ...] = (
     ),
     Measure(
         id="lat_g",
-        form="signed",
         group="Chassis",
         title="Lateral acceleration",
-        short="Lateral",
+        short="Cornering",
         kind="neutral",
         unit="g",
         digits=2,
@@ -478,10 +461,9 @@ MEASURES: tuple[Measure, ...] = (
     ),
     Measure(
         id="long_g",
-        form="signed",
         group="Chassis",
         title="Longitudinal acceleration",
-        short="Longitudinal",
+        short="Accelerating",
         kind="neutral",
         unit="g",
         digits=2,

@@ -6,10 +6,8 @@ from functools import cached_property
 
 from .driving import (
     CUT,
-    HISTOGRAMS,
     GGCloud,
     HeatMap,
-    band_seconds,
     distance_km,
     heat_map,
     heat_measure,
@@ -18,7 +16,6 @@ from .driving import (
     press_count,
     pressed_s,
     running_s,
-    speed_profile,
     stop_count,
     trip_phases,
 )
@@ -83,11 +80,6 @@ class Span:
         injection = (self._signal(name) for name in (RATE_SIGNAL, "fuel_qty_mg", "load"))
         return trip_phases(self._speed, self._rpm, *injection)
 
-    @cached_property
-    def band_columns(self) -> dict[str, Column]:
-        """The measures of HISTOGRAMS, at 1 Hz."""
-        return {ident: self._measure(MEASURE_BY_ID[ident]) for ident in HISTOGRAMS}
-
     def indicators(self) -> TripIndicators:
         """Summary of the span."""
         distance, moving = distance_km(self._speed), moving_s(self._speed)
@@ -118,22 +110,14 @@ class Span:
             reverse_count=press_count(self.series, "reverse_gear", self.start, self.end),
         )
 
-    def band_counts(self) -> dict[str, list[int]]:
-        """Seconds per band of each measure of HISTOGRAMS."""
-        return {ident: band_seconds(ident, column) for ident, column in self.band_columns.items()}
-
     def heat_map(self) -> HeatMap | None:
         """The engine map, None without any of its quantities."""
         measure = heat_measure(self.series)
-        return None if measure is None else heat_map(measure, self.band_columns["rpm"], self.map_column(measure))
+        return None if measure is None else heat_map(measure, *self.map_columns(measure))
 
-    def map_column(self, measure: Measure) -> Column:
-        """The quantity on the vertical axis of an engine map."""
-        return self.band_columns.get(measure.id) or self._measure(measure)
-
-    def speed_profile(self) -> list[float]:
-        """The continuous speed histogram."""
-        return speed_profile(self.band_columns["speed"])
+    def map_columns(self, measure: Measure) -> tuple[Column, Column]:
+        """The two axes of an engine map at 1 Hz: the engine speed and `measure`."""
+        return self._measure(MEASURE_BY_ID["rpm"]), self._measure(measure)
 
     def gg_cloud(self) -> GGCloud | None:
         """The g-g diagram."""

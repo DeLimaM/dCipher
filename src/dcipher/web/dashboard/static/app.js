@@ -6,6 +6,7 @@
 function paintThemeButton() {
   const dark = effectiveTheme() === "dark";
   setIcon($("theme"), dark ? "sun" : "moon");
+  setText($("themename"), dark ? "Light" : "Dark");
 }
 /* Drawing colours are read from the stylesheet: read them again, and redraw everything. */
 function themeChanged() {
@@ -25,28 +26,21 @@ function toggleTheme() {
   themeChanged();
 }
 
-/* ---------- scope and page ---------- */
-function goScope(scope) {
-  if (scope === "all") {
-    if (S.scope === "all") return;
+/* ---------- pages ---------- */
+/* `all`: every trip; the others show the open trip, otherwise the last one. */
+function goPage(page) {
+  hideHoverTip();
+  if (page === "all") {
     S.playing = false;
     S.scope = "all";
     render();
     return;
   }
-  // Trip: the open one, otherwise the last one; a second click opens the picker.
-  if (S.scope === "trip") { openTripPicker(); return; }
   S.scope = "trip";
-  if (S.info) { render(); return; }
+  S.page = page;
   const last = S.sessions.find(isTrip);
-  if (last) openSession(last.id).catch(() => {});
-  else render();
-}
-function goPage(page) {
-  if (S.scope === "all") S.scope = "trip";
-  if (page !== "diag") S.lastPage = page;
-  S.page = page === S.page && page === "diag" ? S.lastPage : page;
-  render();
+  if (S.info || !last) render();
+  else openSession(last.id).catch(() => {});
 }
 
 /* ------------ bottom bar ---------- */
@@ -57,6 +51,7 @@ function setupFooter() {
     writeHash();
   });
   $("play").addEventListener("click", togglePlay);
+  for (const id of ["lampdialog", "boarddialog"]) $(id).addEventListener("click", (event) => { if (event.target === $(id)) $(id).close(); });
   $("selchip").addEventListener("click", clearSelection);
   const overview = $("overview");
   watchSize(overview);
@@ -64,9 +59,7 @@ function setupFooter() {
 }
 
 function setupEvents() {
-  for (const button of document.querySelectorAll("[data-scope]")) button.addEventListener("click", () => goScope(button.dataset.scope));
-  $("pages").addEventListener("click", (event) => { const button = event.target.closest("[data-page]"); if (button) goPage(button.dataset.page); });
-  $("link").addEventListener("click", () => goPage("diag"));
+  for (const button of document.querySelectorAll(".rail [data-page]")) button.addEventListener("click", () => goPage(button.dataset.page));
   $("theme").addEventListener("click", toggleTheme);
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (!storedTheme()) themeChanged(); });
   $("picker").addEventListener("click", () => openTripPicker());
@@ -80,11 +73,10 @@ function setupEvents() {
     target.addEventListener("pointerout", onPointerLeave);
   }
   $("view").addEventListener("click", onViewClick);
-  $("view").addEventListener("keydown", onViewKey);
   addEventListener("keydown", (event) => {
     if (document.querySelector("dialog[open]") || event.ctrlKey || event.metaKey || event.altKey) return;
     if (["SELECT", "INPUT", "TEXTAREA"].includes(event.target.tagName)) return;
-    if (event.key === " " && !event.target.closest("button,[data-pick]")) { event.preventDefault(); togglePlay(); }
+    if (event.key === " " && !event.target.closest("button")) { event.preventDefault(); togglePlay(); }
     else if (event.key === "/") { event.preventDefault(); openTripPicker(); }
     else if (event.key === "ArrowRight") { event.preventDefault(); seek(S.t + (event.shiftKey ? 30 : 5)); }
     else if (event.key === "ArrowLeft") { event.preventDefault(); seek(S.t - (event.shiftKey ? 30 : 5)); }
@@ -102,18 +94,18 @@ function setupEvents() {
 async function start() {
   readColors();
   paintThemeButton();
-  setIcon($("scopetrip"), "trips");
-  setIcon($("scopeall"), "all");
-  for (const [page, name] of [["dash", "speed"], ["meas", "grid"], ["stats", "stat"]]) setIcon(document.querySelector(`[data-page="${page}"]`), name);
+  for (const [page, name] of [["dash", "drive"], ["meas", "grid"], ["stats", "stat"], ["all", "trips"], ["diag", "link"]]) setIcon(document.querySelector(`.rail [data-page="${page}"]`), name);
   setIcon($("older"), "left");
   setIcon($("newer"), "right");
-  setIcon($("link"), "link");
   setIcon($("board"), "board");
+  $("picker").append(icon("chev"));
+  $("selchip").append(icon("x"));
   setupFooter();
   setupEvents();
   loadPicked();
   const hash = readHash();
-  if (hash.page) { S.page = hash.page; if (hash.page !== "diag") S.lastPage = hash.page; }
+  if (hash.page) S.page = hash.page;
+  if (FOLLOWED.some(([seconds]) => seconds === hash.follow)) S.follow = hash.follow;
   if (SPEEDS.includes(hash.v)) S.speed = hash.v;
   await refreshSessions();
   const known = hash.s && S.sessions.find((s) => s.id === hash.s);

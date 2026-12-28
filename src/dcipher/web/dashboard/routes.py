@@ -24,16 +24,18 @@ class InterfaceFiles(Protocol):
 
 
 GZIP_LEVEL = 6  # compressed only once, then served again
-# Embedded fonts (B612; OFL licence: B612.LICENSE): no network in the car.
-FONTS = ("b612-400", "b612-700")
+# Embedded (OFL licence: Figtree.LICENSE), every weight in one file: no network in the car.
+FONT = "figtree"
 SCRIPTS = (
     "theme",
     "base",
     "plot",
-    "cluster",
     "gauges",
+    "lamps",
     "dash",
+    "measures",
     "stats",
+    "alltrips",
     "diagnostics",
     "trips",
     "view",
@@ -46,7 +48,7 @@ STATIC_FILES = {
     **{f"/{name}.js": (f"{name}.js", "text/javascript; charset=utf-8") for name in SCRIPTS},
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/logo.svg": ("logo.svg", "image/svg+xml"),
-    **{f"/{name}.woff2": (f"{name}.woff2", "font/woff2") for name in FONTS},
+    f"/{FONT}.woff2": (f"{FONT}.woff2", "font/woff2"),
 }
 
 

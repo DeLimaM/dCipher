@@ -6,10 +6,12 @@ function seek(t) {
   S.t = clamp(t, 0, S.duration);
   S.dirty = true;
 }
+/* What the playback runs over: the selection, the zoom, or the whole trip. */
+function playSpan() { return S.sel || S.zoom || [0, S.duration]; }
 function togglePlay() {
   if (!S.info || S.scope === "all") return;
-  const start = S.sel ? S.sel[0] : S.zoom ? S.zoom[0] : 0;
-  if (!S.playing && S.t >= (S.sel ? S.sel[1] : S.zoom ? S.zoom[1] : S.duration) - 0.05) S.t = start;
+  const [start, end] = playSpan();
+  if (!S.playing && S.t >= end - 0.05) S.t = start;
   S.playing = !S.playing;
   S.dirty = true;
   paintTransport();
@@ -41,8 +43,16 @@ function openMoment(tripId, t) {
 }
 
 /* Tracks and maps: hover = cursor, drag = selection, click = position. Overview: drag = zoom. */
+/* The tracks follow the playback, `seconds` around it; 0: the whole trip again. */
+function setFollow(seconds) {
+  S.follow = seconds;
+  S.zoom = null;
+  S.dirty = true;
+  paintFollow();
+  writeHash();
+}
 const drag = { canvas: null, x: 0, from: 0, moved: false, zoom: null };
-const DRAGGABLE = new Set(["strip", "card", "mini"]);
+const DRAGGABLE = new Set(["lane", "card", "when", "mini"]);
 function pointerCanvas(event) {
   const canvas = event.target.closest && event.target.closest("canvas[data-k]");
   return canvas && DRAGGABLE.has(canvas.dataset.k) ? canvas : null;
@@ -89,8 +99,9 @@ function onPointerUp(event) {
   if (canvas.dataset.k === "mini") {
     const [a, b] = drag.zoom || [0, 0];
     drag.zoom = null;
-    if (b - a >= 2) { S.zoom = [a, b]; if (S.t < a || S.t > b) S.t = a; }
+    if (b - a >= 2) { S.zoom = [a, b]; S.follow = 0; if (S.t < a || S.t > b) S.t = a; }
     S.dirty = true;
+    paintFollow();
     writeHash();
   } else setSelection(drag.from, t);
 }
@@ -111,18 +122,12 @@ function onViewClick(event) {
   const jump = event.target.closest(".jump[data-t]");
   if (jump && jump.dataset.t !== "") { S.playing = false; seek(Number(jump.dataset.t)); return; }
   const pick = event.target.closest("[data-pick]");
-  if (pick && !event.target.closest("button")) togglePick(pick.dataset.pick);
-}
-function onViewKey(event) {
-  if (event.key !== "Enter" && event.key !== " ") return;
-  const pick = event.target.closest && event.target.closest("[data-pick]");
-  if (!pick || pick !== event.target) return;
-  event.preventDefault();
-  event.stopPropagation();
-  togglePick(pick.dataset.pick);
+  if (pick) togglePick(pick.dataset.pick);
 }
 function resetZoom() {
   S.zoom = null;
+  S.follow = 0;
   S.sel = null;
+  paintFollow();
   afterSelection();
 }

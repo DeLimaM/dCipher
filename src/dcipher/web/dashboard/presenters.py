@@ -3,29 +3,12 @@
 from itertools import chain, pairwise
 
 from ...application.answers import TripData, TripEvents, TripsOverview, TripStats
-from ...domain.analysis.driving import HEAT_RPM_STEP, HISTOGRAMS, HeatMap, band_labels
-from ...domain.analysis.measure_catalog import MEASURE_BY_ID
+from ...domain.analysis.driving import HEAT_RPM_STEP, HeatMap
 from ...domain.analysis.series import Curve
 from ...domain.analysis.span import MeasureRow
 from ...domain.analysis.statistics import Extreme
 from ...domain.analysis.totals import SUMMED_KPIS, AllTrips, MeasureTotal, TripTotals
 from ...domain.trips import SignalRate, TripDescription
-
-
-def present_bands(measure_id: str, counts: list[int]) -> dict[str, object]:
-    """The time spent per band of one measure: label and share of the total, and what is needed to display them."""
-    title, _ = HISTOGRAMS[measure_id]
-    measure = MEASURE_BY_ID[measure_id]
-    total = sum(counts) or 1
-    return {
-        "title": title,
-        "unit": measure.unit,
-        "type": measure.kind,
-        "bands": [
-            {"label": label, "seconds": seconds, "share": seconds / total}
-            for label, seconds in zip(band_labels(measure_id), counts, strict=True)
-        ],
-    }
 
 
 def present_heat_map(heat_map: HeatMap) -> dict[str, object]:
@@ -46,10 +29,8 @@ def present_stats(stats: TripStats) -> dict[str, object]:
     return {
         "kpis": vars(stats.indicators),
         "phases": stats.phases,
-        "speed_hist": stats.speed_profile,
         "gg": None if stats.gg_cloud is None else vars(stats.gg_cloud),
         "table": [present_row(row, stats.t0) for row in stats.table],
-        "histograms": {ident: present_bands(ident, counts) for ident, counts in stats.band_counts.items()},
         "heatmap": None if stats.heat_map is None else present_heat_map(stats.heat_map),
         "from": stats.start - stats.t0,
         "to": stats.end - stats.t0,
@@ -139,13 +120,8 @@ def present_all_trips(overview: TripsOverview) -> dict[str, object]:
     return {
         "totals": _summed(total),
         "trips": [_trip_line(trip, totals) for trip, totals in total.trips],
-        "histograms": {
-            ident: {**present_bands(ident, counts), "trips": total.band_trips[ident]}
-            for ident, counts in total.bands.items()
-        },
         "heatmap": _summed_heat_map(total),
         "table": [_measure_line(measure, overview.statuses) for measure in total.measures()],
-        "speed_hist": total.speed_profile(),
     }
 
 

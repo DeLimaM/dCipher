@@ -28,7 +28,7 @@ sequenceDiagram
 
 Code: [`domain/analysis`](nas/classes/domain-analysis.md#all-trips),
 [`application/answers`](nas/classes/application-answers.md), [`infrastructure/tripcache`](nas/classes/infrastructure-tripcache.md).
-Page: `stats.js` (`renderAll`).
+Page: `alltrips.js` (`renderAll`).
 
 ## What is counted
 
@@ -38,14 +38,14 @@ Page: `stats.js` (`renderAll`).
 | Totals | Distance, odometer (unrecorded trips included), driving, engine running, idle, fuel cut-off |
 | Average consumption | Litres ÷ km of the trips whose fuel is known: counter `66A` (80 mm³ per count), otherwise injected quantity; the number of the latter is shown |
 | Eco mode | Weighted by the time the mode is known |
-| Speed | Cells of 1 km/h grouped by 5 (`speed_profile`) |
-| Bands, engine map | Added up; "5 of 9 trips" when some lack the signal |
+| Distribution | Of the measure chosen in the ranges, from their shape |
+| Engine map | Added up; time per cell |
 | Records | Longest trip and drive, top speed, consumption over 3 km or more (`RECORD_MIN_KM`), coldest start |
-| Week | Weekday × starting hour, disc area = km |
-| Trips | L/100 km against distance: darker = colder start, bigger = longer |
-| Ranges | Min, p05, median, p95, max, mean, deviation, shape, number of trips |
+| Habits | Trips per weekday, then per starting hour |
+| Consumption by distance | One point per trip, distance on a logarithmic scale; blue for a cold start (coolant under 50 °C, `WARM_START_C`), orange for a warm one |
+| Ranges | Lowest, p05, median, p95, highest, average; the tooltip tells how many trips have the signal |
 
-A click on a record, a cell, a disc, a min or a max opens the trip, at that instant if there is one.
+A click on a record, a point, a lowest or a highest value opens the trip, at that instant if there is one.
 
 ## Adding up without rereading
 

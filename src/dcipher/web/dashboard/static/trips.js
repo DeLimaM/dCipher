@@ -4,48 +4,50 @@
 /* ------------ trips ---------- */
 function isTrip(info) { return info.kind === "trip"; }
 function plain(text) { return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase(); }
+/* What the header and the list say of a session, one text per figure. */
+function tripFacts(info) {
+  if (!info.samples) return ["no data"];
+  return [isTrip(info) ? `${num(info.distance_km, 1)} km` : "stationary", duration(info.duration_s)];
+}
 const searchTexts = new Map(); // computed once per trip: search follows typing, even with thousands of trips
 function searchText(info) {
   const key = `${info.id}:${info.samples}:${info.incomplete}`;
   let text = searchTexts.get(key);
   if (text === undefined) {
-    const words = [tripDay(info), startOf(info).toLocaleDateString("en-GB"), tripHour(info), tripFacts(info), ECO_LABEL[info.eco] || "", info.incomplete ? "incomplete" : "", info.kind];
+    const words = [tripDay(info), startOf(info).toLocaleDateString("en-GB"), tripHour(info), ...tripFacts(info), ECO_LABEL[info.eco] || "", info.incomplete ? "incomplete" : "", info.kind];
     text = plain(words.join(" "));
     searchTexts.set(key, text);
   }
   return text;
 }
+const LIST_L100 = 13; // L/100 km at the end of the list's bars
 function tripRow(info, selected, onPick) {
-  const fact = (text, known) => el("span", { class: `fact ${known ? "" : "none"}`, text: known ? text : "–" });
-  const mode = info.incomplete ? el("span", { class: "incomplete", text: "incomplete", "data-tip": INCOMPLETE_TIP }) : (ECO_LABEL[info.eco] || "");
-  const start = info.coolant_start === null || info.coolant_start === undefined ? "" : `coolant ${num(info.coolant_start, 0)} °C`;
+  const marks = [info.incomplete ? el("span", { class: "mark", text: "Incomplete", "data-tip": INCOMPLETE_TIP }) : null];
   const lost = silencedText(info);
-  const silenced = lost ? el("span", { class: "silenced", "data-tip": lost, "aria-label": lost }) : null;
+  if (lost) marks.push(el("span", { class: "mark", text: "Polling gap", "data-tip": lost }));
+  const known = info.l100 !== null && info.l100 !== undefined, facts = tripFacts(info);
+  const start = info.coolant_start === null || info.coolant_start === undefined ? "" : `, coolant ${num(info.coolant_start, 0)} °C at the start`;
   return el("button", {
-    class: `trip ${isTrip(info) ? "" : "dim"}`, type: "button", "aria-current": info.id === selected ? "true" : false, "data-id": info.id,
+    class: `trip${isTrip(info) ? "" : " dim"}`, type: "button", "data-c": "fuel", "aria-current": info.id === selected ? "true" : false, "data-id": info.id,
+    "data-tip": isTrip(info) ? `Up to ${num(info.top_speed, 0)} km/h${ECO_LABEL[info.eco] ? `, ${ECO_LABEL[info.eco].toLowerCase()} mode` : ""}${start}` : null,
     onclick: () => onPick(info.id),
-  }, el("span", { class: "hour", text: tripHour(info) }),
-  fact(`${num(info.distance_km, 1)} km`, info.kind === "trip"), fact(duration(info.duration_s), info.samples),
-  fact(`${num(info.top_speed, 0)} km/h`, info.kind === "trip" && info.top_speed !== null), fact(`${num(info.l100, 1)} L/100`, info.l100 !== null),
-  el("span", { class: "fact" }, mode), el("span", { class: "last" }, silenced, start));
+  }, el("b", { text: tripHour(info) }), el("span", { text: facts[0] }), el("span", { class: "sub", text: facts[1] || "" }),
+  el("span", { class: "bar" }, known ? el("i", { style: `width:${percent(clamp(info.l100 / LIST_L100, 0, 1))}` }) : null),
+  el("b", { text: known ? num(info.l100, 1) : "–" }), marks.some(Boolean) ? el("span", { class: "marks" }, ...marks) : null);
 }
 function dayHead(day, trips) {
   const distance = trips.reduce((total, t) => total + (t.distance_km || 0), 0);
-  const seconds = trips.reduce((total, t) => total + (t.duration_s || 0), 0);
-  const moved = trips.filter(isTrip).length;
-  const facts = moved ? `${moved} trip${moved > 1 ? "s" : ""} · ${num(distance, 1)} km · ${duration(seconds)}` : `${trips.length} stationary session${trips.length > 1 ? "s" : ""}`;
-  return el("div", { class: "day" }, el("b", { text: day }), el("span", { text: facts }));
+  return el("div", { class: "day" }, el("span", { text: day }), el("small", { text: trips.some(isTrip) ? `${num(distance, 1)} km` : "" }));
 }
 /* Holds up with thousands of trips: grouped by day, searchable, and shown in pages. */
-function openTripPicker({ title = "Trips", exclude = null, selected = S.info && S.info.id, onPick = openSession } = {}) {
+function openTripPicker() {
   const dialog = $("tripdialog");
-  const all = S.sessions.filter((s) => s.id !== exclude);
+  const all = S.sessions, selected = S.info && S.info.id;
   const state = { query: "", kind: "trips", shown: TRIPS_PAGE };
   const list = el("div", { class: "triplist" });
-  const search = el("input", { class: "search", type: "search", placeholder: "Search: saturday, 7 november, 19:12, eco…", "aria-label": "Search trips", autocomplete: "off" });
+  const search = el("input", { type: "search", placeholder: "Saturday, 7 November, 19:12, eco", "aria-label": "Search trips", autocomplete: "off" });
   const kinds = el("div", { class: "seg", role: "group", "aria-label": "Which trips to show" });
-  const pick = (id) => { dialog.close(); onPick(id); };
-  const close = el("button", { class: "iconbtn", type: "button", "aria-label": "Close", onclick: () => dialog.close() }, icon("x"));
+  const pick = (id) => { dialog.close(); openSession(id).catch(() => {}); };
   const matching = () => {
     const tokens = plain(state.query).split(/\s+/).filter(Boolean);
     return all.filter((info) => {
@@ -57,10 +59,8 @@ function openTripPicker({ title = "Trips", exclude = null, selected = S.info && 
   };
   const draw = () => {
     const found = matching();
-    kinds.replaceChildren(
-      el("button", { type: "button", class: state.kind === "trips" ? "on" : "", text: `Trips (${all.filter(isTrip).length})`, onclick: () => { state.kind = "trips"; state.shown = TRIPS_PAGE; draw(); } }),
-      el("button", { type: "button", class: state.kind === "all" ? "on" : "", text: `All (${all.length})`, onclick: () => { state.kind = "all"; state.shown = TRIPS_PAGE; draw(); } }),
-    );
+    const kind = (name, label, count) => el("button", { type: "button", "aria-pressed": state.kind === name ? "true" : "false", text: `${label} (${count})`, onclick: () => { state.kind = name; state.shown = TRIPS_PAGE; draw(); } });
+    kinds.replaceChildren(kind("trips", "Trips", all.filter(isTrip).length), kind("all", "All", all.length));
     const nodes = [];
     let day = null;
     const shown = found.slice(0, state.shown);
@@ -75,16 +75,16 @@ function openTripPicker({ title = "Trips", exclude = null, selected = S.info && 
       if (key !== day) { day = key; nodes.push(dayHead(day, heads.get(key))); }
       nodes.push(tripRow(info, selected, pick));
     }
-    if (!found.length) nodes.push(el("div", { class: "empty", text: state.query ? "No matching trips." : "No trips: try “All”." }));
+    if (!found.length) nodes.push(el("div", { class: "empty", text: state.query ? "No matching trips" : "No trips: try All" }));
     if (found.length > state.shown) {
-      nodes.push(el("button", { class: "more", type: "button", text: `Show more (${found.length - state.shown} left)`, onclick: () => { state.shown += TRIPS_PAGE; draw(); } }));
+      nodes.push(el("button", { class: "pill more", type: "button", text: `Show more (${found.length - state.shown} left)`, onclick: () => { state.shown += TRIPS_PAGE; draw(); } }));
     }
     list.replaceChildren(...nodes);
   };
   search.addEventListener("input", () => { state.query = search.value; state.shown = TRIPS_PAGE; draw(); });
   dialog.onkeydown = (event) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const rows = [...list.querySelectorAll(".trip")];
+    const rows = [...list.querySelectorAll("button.trip")];
     if (!rows.length) return;
     event.preventDefault();
     const at = rows.indexOf(document.activeElement);
@@ -94,7 +94,8 @@ function openTripPicker({ title = "Trips", exclude = null, selected = S.info && 
   };
   dialog.onclick = (event) => { if (event.target === dialog) dialog.close(); }; // click outside the panel
   $("tripbody").replaceChildren(
-    el("div", { class: "drawer-head" }, el("div", { class: "drawer-title" }, el("h2", { text: title }), close), search, el("div", {}, kinds)),
+    el("div", { class: "triphead" }, dialogHead("Trips", dialog), el("div", { class: "tools" }, search, kinds),
+      el("div", { class: "trip cols4" }, el("span"), el("span", { text: "Distance" }), el("span", { text: "Time" }), el("span"), el("span", { text: "L/100" }))),
     list,
   );
   draw();
@@ -109,10 +110,15 @@ function neighbours() {
   const started = S.info.started;
   return { older: trips.find((s) => s.started < started) || null, newer: [...trips].reverse().find((s) => s.started > started) || null };
 }
+/* The header: the open trip, in full or shorter on a phone. */
+function paintTitle(info) {
+  setText($("pickerlong"), info ? `${LONG_DAY_FORMAT.format(startOf(info))}, ${tripHour(info)}` : "No trip");
+  setText($("pickershort"), info ? tripName(info) : "No trip");
+  $("pickerfacts").replaceChildren(...(info ? tripFacts(info) : []).map((text) => el("span", { text })));
+}
 function paintTrip() {
   const info = S.info;
-  setText($("pickerlabel"), info ? tripName(info) : "No trip");
-  setText($("pickerfacts"), info ? tripFacts(info) : "");
+  paintTitle(info);
   const { older, newer } = neighbours();
   $("older").disabled = !older;
   $("newer").disabled = !newer;
@@ -170,7 +176,7 @@ async function loadSession(id) {
   const known = S.sessions.find((s) => s.id === id);
   const cached = known && !known.incomplete && S.cache.get(id); // already loaded and complete: immediate reopening
   if (cached) { remember(id, cached); return cached; }
-  if (known) { $("pickerlabel").textContent = tripName(known); $("pickerfacts").textContent = tripFacts(known); }
+  if (known) paintTitle(known);
   $("view").classList.add("waiting");
   const data = await fetchTrip(id);
   if (!data.session.incomplete) remember(id, data);
@@ -197,8 +203,7 @@ async function openSession(id, opts = {}) {
   S.version += 1;
   S.zoom = opts.zoom && opts.zoom[1] <= S.duration + 1 ? opts.zoom : null;
   if (!opts.keepScope) S.scope = "trip";
-  S.t = 0;
-  if (opts.t !== undefined) S.t = clamp(opts.t, 0, S.duration);
+  S.t = clamp(opts.t ?? 0, 0, S.duration);
   if (opts.sel) S.sel = opts.sel;
   paintTrip();
   render();

@@ -15,7 +15,7 @@ classDiagram
         +digits: int
         +group: str
         +short: str | None
-        +form: str | None
+        +counter: bool
         +ref: str | None
         +scale: tuple[float, float] | None
         +clip: bool
@@ -27,7 +27,7 @@ classDiagram
         +state: bool
         +labels: dict[int, str] | None
         +on: tuple[int, ...] | None
-        +of(group, ident, title, kind, unit, digits, signal, factor, form, scale, skip) Measure$
+        +of(group, ident, title, kind, unit, digits, signal, factor, counter, scale, skip) Measure$
         +state_of(ident, title, signal, labels, on) Measure$
         +scaled(source, value) float
         +to_json() dict[str, object]
@@ -48,10 +48,11 @@ classDiagram
 | `sources` | First signal present in the trip wins: a broadcast frame before a polled value |
 | `factor`, `offset` | raw × factor + offset |
 | `valid`, `skip` | Only raw values kept; raw values left out (as if not received) |
-| `smooth` | Interpolated between two samples at most 1 s apart: needles move at the display rate |
+| `smooth` | Interpolated between two samples at most 1 s apart: gauges move at the display rate |
 | `state`, `labels` | Shown as a text, never in the statistics |
 | `cap` | Highest value shown |
-| `scale`, `warn`, `crit`, `low` | Scale of gauges and bars, thresholds |
+| `scale`, `clip`, `warn`, `crit`, `low` | Scale of the ranges, cut at its top or not; thresholds |
+| `counter`, `ref` | Shown by its change over the trip; setpoint shown with the measure |
 
 ## Where the values come from
 
@@ -73,7 +74,8 @@ original).
 
 - Weighted by time: a value counts as long as it stays the last known one (`TripSeries`); a frame until the next
   change, others 30 s at most.
-- Min, median, mean and max of a track are computed in the browser (`rangeStats`, `base.js`).
+- Lowest, median, average and highest of a track are computed in the browser with the same weights (`rangeStats`,
+  `base.js`).
 
 ## Status badges
 
@@ -83,5 +85,5 @@ signal must be placed in one of the two, a test checks it.
 
 ## Colours
 
-One colour per type (`TYPES`, `plot.js`): speed, rpm, power, pedal, pressure, fuel, temperature, neutral. Red is
-reserved for alerts. **No information rests on yellow against green, or white against cyan, alone.**
+One colour per type (`TYPES`, `plot.js`): speed, rpm, power, pedal, pressure, fuel, temperature, neutral. The
+colours of what is wrong (`--bad`, `--warn`) always come with a name or a sign. **No information rests on yellow against green, or white against cyan, alone.**

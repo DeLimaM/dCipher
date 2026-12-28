@@ -81,8 +81,6 @@ classDiagram
         +t0: float
         +start: float
         +end: float
-        +speed_profile: list[float]
-        +band_counts: dict[str, list[int]]
     }
     class TripsOverview {
         +statuses: dict[str, str]

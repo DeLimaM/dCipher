@@ -25,8 +25,6 @@ _.on_message_received
 _.orphans
 # Signals defined but shown only in diagnostics: checked against definitions.yaml by the tests.
 measure_catalog.DIAGNOSTIC_ONLY
-# Curve forms the browser draws: checked against MEASURES and plot.js by the tests.
-measure_catalog.FORMS
 # The board's live decoding in Python: the tests check the C core against it.
 live_reference.LiveReference
 _.shown

@@ -72,7 +72,7 @@ test("card: a header click sorts, a second one reverses, typing filters, Esc cle
   const [search] = card.all("input");
   const heads = card.all("th");
   const body = card.all("tbody")[0];
-  const count = () => card.all("span").find((n) => n.className === "count num").textContent;
+  const count = () => card.all("span").find((n) => n.className === "sub").textContent;
   const first = () => Array.from(body.children, (row) => row.children[0].text());
   assert.equal(count(), "4");
   assert.ok(heads.every((th) => th.attributes["aria-sort"] === "none"));

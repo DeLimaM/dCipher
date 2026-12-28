@@ -49,9 +49,10 @@ Also: statistics grouped by value (`HeldValues`), curves sent as steps (`present
 |---|---|
 | One frame loop, nothing redrawn if nothing moved | `tick`, `view.js` |
 | Page built once, then only values written, and only if they change | `render`, `paintFrame`, `setText` |
-| Background of a track drawn once, off-screen; a frame adds cursor and selection | `canvas._base`, `plot.js`, `gauges.js` |
+| Background of a track drawn once, off-screen; a frame adds cursor and selection | `drawLayer`, `plot.js` |
 | Sizes given by `ResizeObserver`, never read in a frame | |
 | Bottom bar every 200 ms | |
+| Stats shown before the comparison with all trips arrives | `renderTripStats` |
 | Neighbouring trips loaded when idle, last click wins, polling stopped when hidden | `trips.js` |
 | Loading ring after a quarter of a second | `.loading` |
 

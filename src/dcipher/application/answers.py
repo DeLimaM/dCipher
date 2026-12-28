@@ -157,10 +157,8 @@ class TripStats:
     end: float
     indicators: TripIndicators
     phases: list[PhaseRun]
-    speed_profile: list[float]
     gg_cloud: GGCloud | None
     table: list[MeasureRow]
-    band_counts: dict[str, list[int]]
     heat_map: HeatMap | None
 
 
@@ -209,10 +207,8 @@ class TripPages:
             end=end,
             indicators=span.indicators(),
             phases=phase_runs(span.phases),
-            speed_profile=span.speed_profile(),
             gg_cloud=span.gg_cloud(),
             table=span.table(self.statuses()),
-            band_counts=span.band_counts(),
             heat_map=span.heat_map(),
         )
 

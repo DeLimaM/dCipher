@@ -3,6 +3,7 @@
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
 const HOLD_CAP = 30; // s: a value is not extended beyond this, except for on-change frames (can:)
+const FIRST_WAIT = 1; // s: a signal first heard within this delay counts from the start of the trip
 const SMOOTH_GAP = 1; // s: two samples further apart are not interpolated, the first one is held
 const HASH_DELAY = 250;
 const TIP_DELAY = 300; // ms of hover before showing help: simply moving the mouse over does not show it
@@ -12,15 +13,17 @@ const STATUS_LABEL = {
 };
 const ECO_LABEL = { eco: "Eco", normal: "Normal", mixed: "Mixed" };
 const INCOMPLETE_TIP = "Incomplete: the upload of this trip is not finished, or its recording was cut off";
+const WHILE_MOVING = { fuel_l100: 5 }; // km/h under which a measure means nothing, whatever its last value
+const FOLLOWED = [[0, "Whole trip"], [300, "5 min"], [60, "1 min"]]; // s shown by the tracks around the playback
 const PICKED_KEY = "dcipher-picked";
 const MAX_PICKED = 4;
 
 const S = {
   meta: null, measures: {}, sessions: [], info: null, data: {}, catalog: {}, t0: 0, duration: 0, version: 0,
-  scope: "trip", page: "dash", lastPage: "dash",
-  t: 0, hoverT: null, sel: null, zoom: null, playing: false, speed: 1,
+  scope: "trip", page: "dash", chosen: "speed",
+  t: 0, hoverT: null, sel: null, zoom: null, follow: 0, playing: false, speed: 1,
   picked: ["speed", "rpm", "power", "pedal"], cache: new Map(), sessionsKey: "", openCount: 0, hashTimer: null, dirty: true, lastFrame: 0,
-  extents: new Map(), nodes: null, lastTransport: 0,
+  extents: new Map(), nodes: null, lastTransport: 0, overall: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -43,7 +46,7 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
-/* ---------- icons: strokes only, text colour ---------- */
+/* ---------- icons: text colour, strokes, except the few of SOLID, filled ---------- */
 const ICONS = {
   speed: '<path d="M4.5 18a8.5 8.5 0 1 1 15 0"/><path d="M12 14l4.2-5"/><circle cx="12" cy="15" r="1.2"/>',
   rpm: '<circle cx="12" cy="12" r="8.5"/><path d="M12 12l3.4-4"/><path d="M12 3.5v2M3.5 12h2M20.5 12h-2M6 6l1.4 1.4M18 6l-1.4 1.4"/>',
@@ -68,10 +71,7 @@ const ICONS = {
   play: '<path d="M7 4.5l12.5 7.5L7 19.5z"/>',
   pause: '<path d="M8 4.5v15M16 4.5v15"/>',
   link: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
-  leaf: '<path d="M5 19C5 10.5 10 5 20 4c0 10-5 15-14 15z"/><path d="M5 19l8-8"/>',
-  eco: '<text x="12" y="15.6" text-anchor="middle" font-size="9.6" font-weight="700" font-family="B612, sans-serif" fill="currentColor" stroke="none">ECO</text>',
-  flag: '<path d="M5 21V4M5 4h12l-2.2 4L17 12H5"/>',
-  dist: '<path d="M8 3L5 21M16 3l3 18M12 5.5v3M12 11v3M12 16.5v3"/>',
+  eco: '<text x="12" y="15.6" text-anchor="middle" font-size="9.6" font-weight="700" font-family="Figtree, sans-serif" fill="currentColor" stroke="none">ECO</text>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5.5l3.5 2"/>',
   idle: '<circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/>',
   cut: '<path d="M12 2.8c3.4 4.2 5.6 7 5.6 10a5.6 5.6 0 0 1-11.2 0c0-3 2.2-5.8 5.6-10z"/><path d="M3.5 3.5l17 17"/>',
@@ -79,7 +79,6 @@ const ICONS = {
   left: '<path d="M15 5l-7 7 7 7"/>',
   right: '<path d="M9 5l7 7-7 7"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
-  cal: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
   odo: '<path d="M3 17a9 9 0 0 1 18 0"/><path d="M7 14.5h2M11 11.5h2M15 14.5h2"/>',
   clutch: '<path d="M8 3h8l1.5 7h-11z"/><path d="M6 14h12l1 7H5z"/>',
   brake: '<rect x="3" y="8" width="18" height="8" rx="2"/><path d="M7 12h10"/>',
@@ -147,15 +146,29 @@ const MEASURE_ICON = {
   mil: "engine", preheat: "glow", coolant_warning: "coolantw", dpf_warning: "dpf", oil_warning: "oil", lamp_check: "grid",
   airbag: "airbag", abs_fault: "abs", esp_fault: "esp", battery_warning: "battlamp", vehicle_warning: "multi",
 };
+/* 48 × 48, filled, or a stroke of the width that follows. */
+const SOLID = {
+  drive: [["M9.5 37.5A19 19 0 1 1 38.5 37.5", 5], ["M24 27 33.5 17.5", 5], ["M24 22.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0-9z"]],
+  play: [["M15 9.5v29a2.5 2.5 0 0 0 3.8 2.1l23-14.5a2.5 2.5 0 0 0 0-4.2l-23-14.5A2.5 2.5 0 0 0 15 9.5z"]],
+  pause: [["M12.5 8h6a2 2 0 0 1 2 2v28a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM29.5 8h6a2 2 0 0 1 2 2v28a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z"]],
+  left: [["M31 9 16 24l15 15", 6]],
+  right: [["M17 9l15 15-15 15", 6]],
+};
 const iconCache = new Map();
-function icon(name, cls = "") {
-  const key = `${name}|${cls}`;
-  if (!iconCache.has(key)) {
+/* A drawing made of constant text from these files. */
+function drawing(markup) {
+  if (!iconCache.has(markup)) {
     const box = document.createElement("template");
-    box.innerHTML = `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`; // constant text from this file
-    iconCache.set(key, box.content.firstChild);
+    box.innerHTML = markup;
+    iconCache.set(markup, box.content.firstChild);
   }
-  return iconCache.get(key).cloneNode(true);
+  return iconCache.get(markup).cloneNode(true);
+}
+function icon(name) {
+  const solid = SOLID[name];
+  if (!solid) return drawing(`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`);
+  const paths = solid.map(([d, width]) => `<path d="${d}"${width ? ` fill="none" stroke="currentColor" stroke-width="${width}"` : ""}/>`);
+  return drawing(`<svg class="ic solid" viewBox="0 0 48 48" aria-hidden="true">${paths.join("")}</svg>`);
 }
 function setIcon(button, name) {
   if (button.dataset.icon === name) return;
@@ -177,13 +190,13 @@ function num(value, digits = 1) {
   if (value === null || value === undefined || Number.isNaN(value)) return "–";
   if (!numberFormats.has(digits)) numberFormats.set(digits, new Intl.NumberFormat("en-GB", { maximumFractionDigits: digits, minimumFractionDigits: digits }));
   const text = numberFormats.get(digits).format(value);
-  return /^-0(\.0+)?$/.test(text) ? text.slice(1) : text;
+  return /^-0(\.0+)?$/.test(text) ? text.slice(1) : text.replace("-", "−");
 }
 function elapsed(seconds) {
   const total = Math.max(0, Math.floor(seconds));
   const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
   const pad = (n) => String(n).padStart(2, "0");
-  return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 function duration(seconds) {
   if (seconds === null || seconds === undefined) return "–";
@@ -196,6 +209,7 @@ function duration(seconds) {
 function wall(t) { return new Date((S.t0 + t) * 1000).toLocaleTimeString("en-GB"); }
 function startOf(info) { return info.t0 ? new Date(info.t0 * 1000) : new Date(info.started); }
 const HOUR_FORMAT = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+const LONG_DAY_FORMAT = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long" });
 const DAY_FORMAT = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const SHORT_DAY_FORMAT = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short" });
 /* A board fact's text: each {key} of its value replaced by the local hour of times[key] (Unix seconds),
@@ -210,11 +224,7 @@ function factText(fact) {
 }
 function tripHour(info) { return HOUR_FORMAT.format(startOf(info)); }
 function tripDay(info) { return DAY_FORMAT.format(startOf(info)); }
-function tripName(info) { return `${SHORT_DAY_FORMAT.format(startOf(info))} · ${tripHour(info)}`; }
-function tripFacts(info) {
-  if (!info.samples) return "no data";
-  return info.kind === "trip" ? `${num(info.distance_km, 1)} km · ${duration(info.duration_s)}` : `stationary · ${duration(info.duration_s)}`;
-}
+function tripName(info) { return `${SHORT_DAY_FORMAT.format(startOf(info))}, ${tripHour(info)}`; }
 /* The polling that went silent in this trip (info.silenced, one entry per episode), in one sentence; "" if none. */
 function silencedText(info) {
   const lost = (info && info.silenced) || [];
@@ -245,20 +255,22 @@ function measureStatus(name) {
   const status = statusOf(name);
   return status === "unseen" ? "" : status;
 }
+/* The last value received at t. A trip starts before its first frames: the first value of a signal covers that wait. */
 function valueAt(name, t) {
   const series = S.data[name];
   if (!series || !series.t.length) return null;
   const found = indexAt(series.t, t);
-  if (found < 0 || (t - series.t[found] > HOLD_CAP && !isOnChange(name))) return null;
+  if (found < 0) return t >= 0 && series.t[0] <= FIRST_WAIT ? series.v[0] : null;
+  if (t - series.t[found] > HOLD_CAP && !isOnChange(name)) return null;
   return series.v[found];
 }
 /* Like valueAt, but linear between the sample before t and the next one when they are at most SMOOTH_GAP apart: a
-   gauge then moves at the display rate instead of jumping at the sample rate. After the last sample, held. */
+   gauge then moves at the display rate instead of jumping at the sample rate. Held before the first and after the last. */
 function smoothAt(name, t) {
   const held = valueAt(name, t);
   if (held === null) return null;
   const series = S.data[name], found = indexAt(series.t, t), t0 = series.t[found], t1 = series.t[found + 1];
-  if (t1 === undefined || t1 - t0 > SMOOTH_GAP || t1 <= t0) return held;
+  if (found < 0 || t1 === undefined || t1 - t0 > SMOOTH_GAP || t1 <= t0) return held;
   return held + ((series.v[found + 1] - held) * (t - t0)) / (t1 - t0);
 }
 /* The source of this measure in the open session: the first one present. */
@@ -279,19 +291,15 @@ function scaledOf(line, raw) {
    a value between two raw states means nothing. */
 function valueOf(id, t) {
   const line = resolve(id);
-  if (!line) return null;
+  if (!line || isStopped(id, t)) return null;
   const smooth = line.measure.smooth && !line.valid && !line.skip.length;
   return scaledOf(line, (smooth ? smoothAt : valueAt)(line.s, t));
 }
-/* First value of the session in the measure's unit, skipped raw values left aside. */
-function firstValue(id) {
-  const line = resolve(id);
-  if (!line) return null;
-  for (const raw of S.data[line.s].v) {
-    const value = scaledOf(line, raw);
-    if (value !== null) return value;
-  }
-  return null;
+/* A measure of WHILE_MOVING, with the car too slow for it. */
+function isStopped(id, t) {
+  if (!(id in WHILE_MOVING)) return false;
+  const speed = valueOf("speed", t);
+  return speed !== null && speed < WHILE_MOVING[id];
 }
 /* A state stands out (pressed, open, lamp on) when its value is one of the measure's `on` values. */
 function isLit(id, t) {
@@ -321,36 +329,6 @@ function segmentsOf(id, v0, v1) {
 function runsWhere(id, v0, v1, test) {
   return unionRuns([segmentsOf(id, v0, v1).filter((seg) => test(seg[2])).map(([a, b]) => [a, b])]);
 }
-/* First, last, lowest and highest value of a measure over [v0, v1], the value held at v0 included. */
-function windowSpan(id, v0, v1) {
-  const line = resolve(id);
-  if (!line) return null;
-  const { t, v } = S.data[line.s];
-  let span = null;
-  for (let i = Math.max(indexAt(t, v0), 0); i < t.length && t[i] <= v1; i++) {
-    const value = scaledOf(line, v[i]);
-    if (value === null) continue;
-    if (!span) span = { first: value, last: value, low: value, high: value };
-    span.last = value;
-    if (value < span.low) span.low = value;
-    if (value > span.high) span.high = value;
-  }
-  return span;
-}
-/* Median of the points per `width`-wide column, as [x, y, x, y...] at the column centres. Points sorted by x. */
-function bucketMedians(xs, ys, width) {
-  const out = [];
-  let i = 0;
-  while (i < xs.length) {
-    const bucket = Math.floor(xs[i] / width);
-    const values = [];
-    for (; i < xs.length && Math.floor(xs[i] / width) === bucket; i++) values.push(ys[i]);
-    values.sort((a, b) => a - b);
-    const mid = values.length >> 1;
-    out.push((bucket + 0.5) * width, values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2);
-  }
-  return out;
-}
 /* Union of several lists of spans, sorted and merged. */
 function unionRuns(lists) {
   const all = lists.flat().sort((a, b) => a[0] - b[0]);
@@ -370,6 +348,9 @@ function titleOf(id) {
   const status = line && measureStatus(line.s);
   return `${m.title}${m.unit ? ` (${m.unit})` : ""}${status ? ` · ${STATUS_LABEL[status] || status}` : ""}${line ? "" : " · no signal"}`;
 }
+/* Its everyday name, and its unit as the eye reads it. */
+function nameOf(id) { const m = S.measures[id]; return m ? m.short || m.title : id; }
+function unitOf(id) { return ((S.measures[id] || {}).unit || "").replace("L/100 km", "L/100"); }
 function fmt(id, value) { return num(value, (S.measures[id] || {}).digits ?? 1); }
 function stateText(id, value) {
   if (value === null) return "–";
@@ -407,23 +388,14 @@ function niceTicks(low, high, count = 3) {
   for (let v = Math.ceil(low / step - 1e-9) * step; v <= high + step * 1e-6; v += step) ticks.push(Math.abs(v) < step * 1e-9 ? 0 : +v.toPrecision(12));
   return ticks;
 }
-/* Scale of a measure: the catalogue one, widened to the trip values (except `clip`); otherwise that of the values. */
-function scaleOf(id) {
-  const measure = S.measures[id];
-  const line = resolve(id);
-  const extent = line ? extentOf(line) : null;
-  let low, high;
-  if (measure && measure.range) {
-    [low, high] = measure.range;
-    if (extent && !measure.clip) { low = Math.min(low, extent[0]); high = Math.max(high, extent[1]); }
-  } else if (extent) {
-    const pad = Math.max((extent[1] - extent[0]) * 0.1, 10 ** -((measure && measure.digits) || 0) * 5);
-    low = extent[0] - pad; high = extent[1] + pad;
-  } else { low = 0; high = 1; }
-  return { low, high, ticks: niceTicks(low, high, 3) };
+/* Decimals needed to write these ticks. */
+function tickDigits(ticks) {
+  const step = ticks.length > 1 ? ticks[1] - ticks[0] : 1;
+  return [0, 1, 2].find((digits) => Math.abs(step * 10 ** digits - Math.round(step * 10 ** digits)) < 1e-6) ?? 3;
 }
 
-/* Min, median, mean and max of a measure over [a, b], samples as received; kept as long as nothing changes. */
+/* Lowest, median, mean and highest value of a measure over [a, b], each value weighted by the time it held, as the
+   server does for Stats; kept as long as nothing changes. */
 const statsCache = new Map();
 function rangeStats(id, a, b) {
   const line = resolve(id);
@@ -431,33 +403,50 @@ function rangeStats(id, a, b) {
   const key = `${id}|${a}|${b}|${S.version}|${S.info && S.info.id}`;
   if (statsCache.has(key)) return statsCache.get(key);
   const { t, v } = S.data[line.s];
-  let i = indexAt(t, a);
-  if (i < 0) i = 0;
-  else if (t[i] < a && a - t[i] > HOLD_CAP && !isOnChange(line.s)) i += 1;
-  const values = [];
-  let low = Infinity, high = -Infinity, lowT = null, highT = null, sum = 0;
-  for (; i < t.length && t[i] <= b; i++) {
-    const value = scaledOf(line, v[i]);
-    if (value === null) continue;
-    values.push(value);
-    sum += value;
-    if (value < low) { low = value; lowT = Math.max(t[i], a); }
-    if (value > high) { high = value; highT = Math.max(t[i], a); }
+  const cap = isOnChange(line.s) ? Infinity : HOLD_CAP;
+  const held = new Map(); // equal values grouped: a signal takes far fewer values than it has samples
+  let low = Infinity, high = -Infinity, lowT = null, highT = null, total = 0;
+  let value = null, at = 0; // the last known value and its instant
+  const holdUntil = (end) => {
+    if (value === null) return;
+    const time = Math.max(Math.min(end, at + cap) - Math.max(at, a), 0);
+    held.set(value, (held.get(value) || 0) + time);
+    total += time;
+  };
+  for (let i = Math.max(indexAt(t, a), 0); i < t.length && t[i] <= b; i++) {
+    const next = scaledOf(line, v[i]);
+    if (next === null) continue; // as if not received
+    holdUntil(t[i]);
+    value = next;
+    at = t[i];
+    if (value < low) { low = value; lowT = Math.max(at, a); }
+    if (value > high) { high = value; highT = Math.max(at, a); }
   }
+  holdUntil(b);
   let found = null;
-  if (values.length) {
-    values.sort((x, y) => x - y);
-    found = { min: low, max: high, mean: sum / values.length, med: values[values.length >> 1], minT: lowT, maxT: highT };
+  if (total > 0) {
+    let sum = 0, passed = 0, med = null;
+    for (const [value, time] of [...held].sort((x, y) => x[0] - y[0])) {
+      sum += value * time;
+      passed += time;
+      if (med === null && passed >= total / 2) med = value;
+    }
+    found = { min: low, max: high, mean: sum / total, med, minT: lowT, maxT: highT };
   }
   if (statsCache.size > 400) statsCache.clear();
   statsCache.set(key, found);
   return found;
 }
 
+/* The title of a dialog and its close button. */
+function dialogHead(title, dialog) {
+  return el("div", { class: "dh" }, el("h2", { text: title }), el("button", { class: "round", type: "button", "aria-label": "Close", onclick: () => dialog.close() }, icon("x")));
+}
+
 /* ---------- hover help ----------
    Any element carrying data-tip shows that text in #tip, on hover after TIP_DELAY or on keyboard focus: help
-   stays out of the page until it is looked for. */
-const hoverTip = { owner: null, pending: null, timer: 0 };
+   stays out of the page until it is looked for. From one bubble to the next (the bars of a chart), no wait. */
+const hoverTip = { owner: null, pending: null, timer: 0, closed: -Infinity };
 function tipOwner(node) { return node && node.closest ? node.closest("[data-tip]") : null; }
 function showHoverTip(owner) {
   const tip = $("tip");
@@ -466,7 +455,6 @@ function showHoverTip(owner) {
   const host = owner.closest("dialog[open]") || document.body;
   if (tip.parentNode !== host) host.append(tip);
   tip.replaceChildren(owner.dataset.tip);
-  tip.className = "tip text";
   tip.hidden = false;
   hoverTip.owner = owner;
   // Below the element, centred, above if there is no room; never outside the window.
@@ -483,9 +471,9 @@ function hideHoverTip() {
   hoverTip.pending = null;
   if (!hoverTip.owner) return;
   hoverTip.owner = null;
+  hoverTip.closed = performance.now();
   const tip = $("tip");
   tip.hidden = true;
-  tip.className = "tip";
   if (tip.parentNode !== document.body) document.body.append(tip);
 }
 // Pointer events rather than mouse events: a tap on a touch screen also sends mouseover, which would leave a bubble
@@ -496,10 +484,11 @@ document.addEventListener("pointerover", (event) => {
   if (!owner || owner === hoverTip.owner || owner === hoverTip.pending) return;
   hideHoverTip();
   hoverTip.pending = owner;
+  const wait = performance.now() - hoverTip.closed < TIP_DELAY ? 0 : TIP_DELAY;
   hoverTip.timer = setTimeout(() => {
     hoverTip.pending = null;
     if (owner.isConnected) showHoverTip(owner);
-  }, TIP_DELAY);
+  }, wait);
 });
 document.addEventListener("pointerout", (event) => {
   const owner = tipOwner(event.target);

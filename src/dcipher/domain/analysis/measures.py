@@ -36,7 +36,7 @@ class MeasureSource:
 # What the browser reads under another name, or only when it is set.
 OPTIONAL_FIELDS = {
     "short": "short",
-    "form": "form",
+    "counter": "counter",
     "ref": "ref",
     "scale": "range",
     "clip": "clip",
@@ -63,8 +63,7 @@ class Measure:
       stopped); without it, the scale follows the values. `cap`: ceiling applied after the source factor.
     - `smooth`: continuous quantity, interpolated between two close samples on the gauges during playback.
     - `state`: shown as text, `labels` gives the text of each raw value, `on` those that stand out.
-    - `form`: how the curve is drawn, after the nature of the signal (`FORMS`); a plain area when absent. `ref`: the
-      setpoint drawn against the measure in the "ref" form.
+    - `counter`: moves little and slowly, shown by its change over the trip. `ref`: the setpoint shown with the measure.
     - `warn`, `crit`, `low`: values from which the gauge changes colour.
     """
 
@@ -76,7 +75,7 @@ class Measure:
     group: str
     sources: tuple[MeasureSource, ...]
     short: str | None = None
-    form: str | None = None
+    counter: bool = False
     ref: str | None = None
     scale: tuple[float, float] | None = None
     clip: bool = False
@@ -101,13 +100,13 @@ class Measure:
         signal: str,
         *,
         factor: float = 1.0,
-        form: str | None = None,
+        counter: bool = False,
         scale: tuple[float, float] | None = None,
         skip: tuple[int, ...] = (),
     ) -> Measure:
         """A measure given by a single signal; `skip`: its raw values that are not a measurement."""
         source = MeasureSource(signal, factor=factor, skip=skip)
-        return cls(ident, title, kind, unit, digits, group, (source,), form=form, scale=scale)
+        return cls(ident, title, kind, unit, digits, group, (source,), counter=counter, scale=scale)
 
     @classmethod
     def state_of(cls, ident: str, title: str, signal: str, labels: dict[int, str], on: tuple[int, ...]) -> Measure:

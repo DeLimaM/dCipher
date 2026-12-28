@@ -5,26 +5,34 @@
 const BOARD_POLL_MS = 10000;
 let boardSummary = null;
 
+const BOARD_FIRST = ["Last contact", "Next wake-up", "Version"]; // in large at the top
+
+/* "in 6 h (at 07:10)": the value in large, what is in brackets under it. */
+function boardHead(fact) {
+  const [, main, detail] = /^(.*?)(?: \((.*)\))?$/.exec(factText(fact));
+  return el("div", { "data-tip": fact.tip || null }, el("small", { text: fact.label }), el("b", { class: fact.alert ? "alert" : "", text: main }), detail ? el("small", { text: detail }) : null);
+}
 /* One section per group of facts, in the order the server gives them: name, then value, then the tip under them
    (shown as text: a phone has no hover). */
-function boardSections() {
+function boardSections(facts) {
   const sections = new Map();
-  for (const fact of boardSummary.facts) {
-    if (!sections.has(fact.group)) sections.set(fact.group, el("dl", { class: "board-facts" }));
-    sections.get(fact.group).append(
-      el("dt", { text: fact.label }),
-      el("dd", { text: factText(fact), ...(fact.alert ? { class: "alert" } : {}) }),
-      ...(fact.tip ? [el("dd", { class: "board-note", text: fact.tip })] : []));
+  for (const fact of facts) {
+    if (!sections.has(fact.group)) sections.set(fact.group, []);
+    sections.get(fact.group).push(
+      el("div", {}, el("dt", { text: fact.label }), el("dd", { class: fact.alert ? "alert" : "", text: factText(fact) })),
+      ...(fact.tip ? [el("div", { class: "note" }, el("dd", { text: fact.tip }))] : []));
   }
   return el("div", { class: "board-sections" },
-    ...[...sections].map(([group, facts]) => el("section", {}, el("h3", { text: group }), facts)));
+    ...[...sections].map(([group, rows]) => el("section", {}, el("h3", { text: group }), el("dl", { class: "rows" }, ...rows))));
 }
 function renderBoardDialog() {
-  $("boardbody").replaceChildren(
-    el("div", { class: "board-head" }, el("span", { class: `board-dot ${boardSummary.state}` }), el("h2", { text: boardSummary.label })),
-    boardSummary.facts.length ? boardSections() : el("p", { class: "muted", text: "The board has not sent anything yet." }),
-    el("div", { class: "board-actions" }, el("button", { type: "button", text: "Close", onclick: () => $("boarddialog").close() })),
-  );
+  const { facts, label, state } = boardSummary;
+  const first = BOARD_FIRST.map((name) => facts.find((fact) => fact.label === name)).filter(Boolean);
+  const head = dialogHead(label, $("boarddialog"));
+  head.prepend(el("span", { class: `board-dot ${state}` }));
+  $("boardbody").replaceChildren(head, ...(facts.length
+    ? [el("div", { class: "board-first" }, ...first.map(boardHead)), boardSections(facts.filter((fact) => !first.includes(fact)))]
+    : [el("p", { class: "sub", text: "The board has not sent anything yet" })]));
 }
 
 async function refreshBoard() {
@@ -36,7 +44,7 @@ async function refreshBoard() {
   }
   $("boarddot").className = `board-dot ${boardSummary.state}`;
   const button = $("board");
-  button.dataset.tip = `Recording board · ${boardSummary.label}${boardSummary.age ? ` · ${boardSummary.age}` : ""}`;
+  button.dataset.tip = `${boardSummary.label}${boardSummary.age ? `, ${boardSummary.age}` : ""}`;
   button.setAttribute("aria-label", button.dataset.tip);
   button.hidden = false;
   if ($("boarddialog").open) renderBoardDialog();

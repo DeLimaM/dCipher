@@ -10,6 +10,7 @@ class Node {
   setAttribute(key, value) { this.attributes[key] = value; }
   addEventListener() {}
   append(...nodes) { this.children.push(...nodes); }
+  prepend(...nodes) { this.children.unshift(...nodes); }
   replaceChildren(...nodes) { this.children = nodes; }
   cloneNode() { return new Node(this.tag); }
   get content() { return { firstChild: new Node("svg") }; }
@@ -29,26 +30,28 @@ const context = vm.createContext({
 for (const name of ["base.js", "board.js"]) vm.runInContext(readFileSync(new URL(name, web), "utf8"), context, { filename: name });
 const run = (expression) => vm.runInContext(expression, context);
 
-test("renderBoardDialog: one titled section per group, name then value, tip as text under them, alert in red", () => {
+test("renderBoardDialog: the main facts first, then a titled section per group, tip as text, alert marked", () => {
   run("boardSummary = " + JSON.stringify({
     state: "ok", label: "Board: all sent", age: "1 h ago",
     facts: [
       { group: "Link", label: "Last contact", value: "1 h ago" },
       { group: "Link", label: "Next wake-up", value: "{at} (in 6 h 00 min)", times: { at: 0 }, tip: "battery guard" },
+      { group: "Link", label: "Signal", value: "-60 dBm", tip: "at the last contact" },
       { group: "Archive", label: "Write errors", value: "2", alert: true },
     ],
   }));
   run("renderBoardDialog()");
   const body = byId("boardbody");
+  const boxes = body.children[1].children;
+  assert.deepEqual(boxes.map((box) => box.children[0].textContent), ["Last contact", "Next wake-up"]);
+  assert.match(boxes[1].children[1].textContent, /^\d{2}:\d{2}$/);
+  assert.equal(boxes[1].children[2].textContent, "in 6 h 00 min");
   const sections = body.all("section");
   assert.deepEqual(sections.map((s) => s.all("h3")[0].textContent), ["Link", "Archive"]);
   const [link, archive] = sections.map((s) => s.all("dl")[0]);
-  assert.deepEqual(link.children.map((n) => n.tag), ["dt", "dd", "dt", "dd", "dd"]);
-  assert.equal(link.children[0].textContent, "Last contact");
-  assert.match(link.children[3].textContent, /^\d{2}:\d{2} \(in 6 h 00 min\)$/);
-  assert.deepEqual([link.children[4].className, link.children[4].textContent], ["board-note", "battery guard"]);
-  assert.equal(archive.children[1].className, "alert");
-  assert.equal(link.children[1].className, "");
+  assert.deepEqual(link.all("dt").map((n) => n.textContent), ["Signal"]);
+  assert.deepEqual(link.all("dd").map((n) => n.textContent), ["-60 dBm", "at the last contact"]);
+  assert.equal(archive.all("dd")[0].className, "alert");
 });
 
 test("renderBoardDialog: without facts, a sentence instead of the sections", () => {
@@ -56,5 +59,5 @@ test("renderBoardDialog: without facts, a sentence instead of the sections", () 
   run("renderBoardDialog()");
   const body = byId("boardbody");
   assert.equal(body.all("section").length, 0);
-  assert.equal(body.all("p")[0].textContent, "The board has not sent anything yet.");
+  assert.equal(body.all("p")[0].textContent, "The board has not sent anything yet");
 });
