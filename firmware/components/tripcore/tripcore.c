@@ -71,7 +71,9 @@ size_t tc_encode_event(uint8_t *out, uint32_t delay_ms, uint16_t type, const uin
     size_t n = varint(out, delay_ms);
     put16(out + n, (uint16_t)(TC_EVENT_FLAG | (type & 0x7FFFu)));
     out[n + 2] = len;
-    memcpy(out + n + 3, payload, len);
+    if (len > 0) { /* an event without a payload has none to point to */
+        memcpy(out + n + 3, payload, len);
+    }
     return n + 3 + len;
 }
 

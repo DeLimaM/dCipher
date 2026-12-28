@@ -23,9 +23,11 @@ from simrun import (
     simulate,
 )
 from test_sim_boot import WAKE_S, image, later_trip, publish
-from test_sim_usb import BRIDGE_VALUE, bridge_session
+from test_sim_poll import definitions
+from test_sim_stopstart import SINGLE, car
+from test_sim_usb import BRIDGE_VALUE, bridge_session, service_session
 
-MIN_MAIN_SHARE = 66.0
+MIN_MAIN_SHARE = 76.0
 BUILT = {
     "archive.c",
     "auto_config.c",
@@ -101,8 +103,18 @@ def test_share_of_firmware_main_run(sim_trip, tmp_path, monkeypatch):
     simulate(sim_trip, tmp_path / "guard" / "board", talking, guard)
     bridge_session(sim_trip, tmp_path / "bridge", BRIDGE_VALUE)
     bridge_session(sim_trip, tmp_path / "refused", 0x1234)
+    service_session(sim_trip, tmp_path / "service")
+    # Polling and the button (test_sim_poll.py, test_sim_stopstart.py): another list from the NAS, faults of the bus.
+    slower = definitions(tmp_path, ("period: 0.056", "period: 0.2"))
+    asking = ["--poll", "--stop-start", "hears", "--ecu", "18:25:33"]
+    for name, faults in {
+        "lost": ["--tx-lose", "10:10.5", "--bus-errors", "30:35"],
+        "off": ["--tx-refuse", "10:12", "--bus-errors", "30:0"],
+    }.items():
+        with local_nas(tmp_path / name / "nas", "POLL=1\n", slower) as nas:
+            run_net(sim_trip, tmp_path / name / "board", car(SINGLE), nas, options=asking + faults)
     tool = sim_coverage()
     rows = tool.report(counts, ROOT / "firmware" / "main")
     assert len(rows) == len(list((ROOT / "firmware" / "main").glob("*.c")))
     assert {r.name for r in rows if r.built} == BUILT
-    assert tool.share(rows) >= MIN_MAIN_SHARE
+    assert tool.share(rows) >= MIN_MAIN_SHARE, tool.share(rows)

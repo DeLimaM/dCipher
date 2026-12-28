@@ -15,6 +15,7 @@
  *                 [--time-ms UNIX_MS]
  *                 [--version V] [--power-cut AT_S:OFF_S] [--battery AT_S:MV]... [--stall TASK:FROM_S:TO_S] [--tx-log FILE]
  *                 [--end AT_S] [--poll] [--ecu MUTE_FROM_S:MUTE_TO_S:PID] [--tx-refuse FROM_S:TO_S]
+ *                 [--tx-lose FROM_S:TO_S] [--bus-errors FROM_S:TO_S]
  *                 [--stop-start hears|deaf]
  *                 [--head-unit ON_S:OFF_S [--reads FILE] [--screen-log FILE] | --laptop IN_S:OUT_S[:WVALUE] [--serial FILE] [--slcan AT_S:LINE]...]
  *                 [--nas URL --token TOKEN [--net SSID:PASS]... [--wifi SSID:PASS:RSSI:FROM_S:TO_S]...
@@ -40,7 +41,8 @@
  * --poll: with --nas, the board is provisioned to poll the engine computer during captures (POLL=1).
  * --ecu MUTE_FROM_S:MUTE_TO_S:PID: an engine computer answers the board's requests (sim_bus_ecu), but over that
  * window ("0:0": it always answers) and but OBD 01 PID (hex), which it does not support. --tx-refuse FROM_S:TO_S: the
- * CAN driver refuses transmissions over that window. --stop-start: the car's Stop & Start follows the presses of the
+ * CAN driver refuses transmissions over that window. --tx-lose: they lose the arbitration over it. --bus-errors: the
+ * controller is error passive over it, or off the bus for good (TO_S "0"). --stop-start: the car's Stop & Start follows the presses of the
  * replay and of the board, or not the board's (sim_bus_stop_start).
  * --end AT_S: the board sleeps on until then (scheduled wake-ups included), instead of the run ending as soon as
  * nothing outside the board can wake it.
@@ -75,7 +77,7 @@
 
 typedef struct {
     const char *replay, *out, *sd, *flash, *nas, *token, *clock, *state, *version, *power_cut;
-    const char *head_unit, *reads, *screen_log, *laptop, *serial, *stall, *tx_log, *sd_fail, *end, *ecu, *tx_refuse, *stop_start;
+    const char *head_unit, *reads, *screen_log, *laptop, *serial, *stall, *tx_log, *sd_fail, *end, *ecu, *tx_refuse, *tx_lose, *bus_errors, *stop_start;
     const char *slcan[MAX_REPEAT], *battery[MAX_REPEAT];
     size_t nslcan, nbattery;
     uint32_t sd_mb;
@@ -125,6 +127,10 @@ static args_t parse_args(int argc, char **argv)
             a.ecu = v;
         } else if (strcmp(k, "--tx-refuse") == 0) {
             a.tx_refuse = v;
+        } else if (strcmp(k, "--tx-lose") == 0) {
+            a.tx_lose = v;
+        } else if (strcmp(k, "--bus-errors") == 0) {
+            a.bus_errors = v;
         } else if (strcmp(k, "--stop-start") == 0) {
             a.stop_start = v;
         } else if (strcmp(k, "--sd") == 0) {
@@ -205,6 +211,19 @@ static void split_net(const char *v, char *ssid, size_t ssid_size, char *pass, s
 static uint64_t seconds_ms(const char *v)
 {
     return strcmp(v, "-") == 0 ? UINT64_MAX : (uint64_t)(strtod(v, NULL) * 1000.0);
+}
+
+/* The option `name`, a window FROM_S:TO_S, if it was given. */
+static void over_window(const char *name, const char *value, void (*set)(uint64_t from_ms, uint64_t to_ms))
+{
+    char from[24], to[24];
+    if (value == NULL) {
+        return;
+    }
+    if (sscanf(value, "%23[^:]:%23s", from, to) != 2) {
+        sim_fail("%s %s: FROM_S:TO_S expected", name, value);
+    }
+    set(seconds_ms(from), seconds_ms(to));
 }
 
 /* What tools/provision.py writes to the "voiture" namespace, before the first boot. */
@@ -337,13 +356,9 @@ static void world(const args_t *a)
         }
         sim_bus_stop_start(deaf);
     }
-    if (a->tx_refuse != NULL) {
-        char from[24], to[24];
-        if (sscanf(a->tx_refuse, "%23[^:]:%23s", from, to) != 2) {
-            sim_fail("--tx-refuse %s: FROM_S:TO_S expected", a->tx_refuse);
-        }
-        sim_bus_tx_refuse(seconds_ms(from), seconds_ms(to));
-    }
+    over_window("--tx-refuse", a->tx_refuse, sim_bus_tx_refuse);
+    over_window("--tx-lose", a->tx_lose, sim_bus_tx_lose);
+    over_window("--bus-errors", a->bus_errors, sim_bus_errors);
     if (a->power_cut != NULL) {
         char at[24], off[24];
         if (sscanf(a->power_cut, "%23[^:]:%23s", at, off) != 2) {
@@ -443,10 +458,10 @@ static void report(const char *end)
     printf(" usb_key=%d bridge=%d key_packets=%" PRIu32 " key_lost_packets=%" PRIu32 " key_queue_full=%" PRIu32
            " key_frames=%" PRIu32 " key_records=%" PRIu32 " key_in_use=%d mounts=%" PRIu32 " disconnects=%" PRIu32
            " head_unit_reads=%" PRIu32 " vendor_acked=%" PRIu32 " vendor_stalled=%" PRIu32 " serial_in=%" PRIu32
-           " serial_out=%" PRIu32 " transmitted=%zu tx_refused=%zu ecu_answers=%zu first_scan_ms=%" PRIu64 " first_request_ms=%" PRIu64 " woken_by=%s battery_mv=%" PRIu32 "\n",
+           " serial_out=%" PRIu32 " transmitted=%zu tx_refused=%zu tx_lost=%zu ecu_answers=%zu first_scan_ms=%" PRIu64 " first_request_ms=%" PRIu64 " woken_by=%s battery_mv=%" PRIu32 "\n",
            fakes.usb_key, fakes.usb_bridge, link.packets, link.lost_packets, link.queue_full, values.frames,
            values.records, medianav_key_in_use(), usb.mounts, usb.disconnects, usb.head_unit_reads, usb.vendor_acked,
-           usb.vendor_stalled, usb.serial_in, usb.serial_out, bus.transmitted, bus.refused, bus.answered, net.first_scan_ms, net.first_request_ms,
+           usb.vendor_stalled, usb.serial_in, usb.serial_out, bus.transmitted, bus.refused, bus.lost, bus.answered, net.first_scan_ms, net.first_request_ms,
            wake_name(sleep_mode_wake()),
            sim_battery_mv());
     if (last) {

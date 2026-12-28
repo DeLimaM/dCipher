@@ -1,6 +1,6 @@
 """Days of the board drawn at random: one to three drives, and around them networks that come and go, a NAS that stops
 answering, uploads cut, a card that fails, power lost, a head unit on the key, a driver at the Stop & Start button, an
-engine computer that falls silent. Whatever the day:
+engine computer that falls silent, a bus with errors. Whatever the day:
 
 - each frame that the board received reaches the NAS once, in order, at its time, but for what a power cut or a dead
   card takes with it, which is one piece;
@@ -26,6 +26,7 @@ from simrun import BOOT_MS, HOME, ROOT, BusFrame, NetRun, Wifi, archived, delive
 from test_sim_stopstart import (
     AUTO_RESTART,
     AUTO_STOP,
+    BUTTON_EVERY_MS,
     OFF,
     PRESS_TX,
     RUNNING,
@@ -58,7 +59,7 @@ class Day:
 
     number: int
     frames: list[BusFrame] = field(default_factory=list)
-    ignitions: list[tuple[int, int, bool]] = field(default_factory=list)  # from, to (ms), touched by the driver
+    ignitions: list[tuple[int, int, int | None]] = field(default_factory=list)  # from, to, driver's first touch (ms)
     options: list[str] = field(default_factory=list)
     cut: tuple[int, int] | None = None
     around: list[Wifi] = field(default_factory=list)
@@ -95,7 +96,7 @@ class Day:
         came = car(steps, touches, state_after_ms=self.chance.randrange(15, 98), state_every_ms=100)
         self.frames += [replace(one, t_ms=one.t_ms + shift) for one in came]
         self.ignitions.append(
-            (BOOT_MS + shift, self.frames[-1].t_ms, bool(touches) and min(touches) < START_S + SETTLE_S)
+            (BOOT_MS + shift, self.frames[-1].t_ms, BOOT_MS + shift + int(min(touches) * 1000) if touches else None)
         )
 
     def network(self) -> None:
@@ -129,6 +130,16 @@ class Day:
         if self.happens(10):
             start = self.chance.uniform(0, self.end_s)
             self.options += ["--tx-refuse", f"{start:.3f}:{start + self.chance.uniform(0.1, 10):.3f}"]
+        if self.happens(30):  # the arbitration lost for a while, or errors: often as the board presses the button
+            came, *_ = self.chance.choice(self.ignitions)
+            near = came / 1000 + START_S + SETTLE_S
+            start = self.chance.choice([self.chance.uniform(near - 1, near + 1), self.chance.uniform(0, self.end_s)])
+            self.options += ["--tx-lose", f"{start:.3f}:{start + self.chance.choice([0.03, 0.2, 2, 20]):.3f}"]
+            if self.happens(50):
+                start += self.chance.choice([0, 0.01, 0.05, self.chance.uniform(0, 5)])
+                self.options += ["--bus-errors", f"{start:.3f}:{start + self.chance.uniform(0.05, 30):.3f}"]
+        elif self.happens(5):
+            self.options += ["--bus-errors", f"{self.chance.uniform(0, self.end_s):.3f}:0"]
         if self.happens(25):
             self.power_cut = f"{self.chance.uniform(2, self.end_s + 100):.3f}:{self.chance.uniform(1, 40):.3f}"
         elif self.happens(15):
@@ -166,7 +177,9 @@ def check_transmitted(day: Day, sent: list[tuple[int, str]]) -> None:
             assert can_id == "7E0" and (raw[0] >> 4 == 3 or (raw[0] >> 4 == 0 and raw[1] in READ_ONLY)), frame
     for start, end, touched in day.ignitions:
         inside = [ms for ms in presses if start <= ms <= end]
-        assert len(inside) <= (0 if touched else 1), f"presses at {inside}, driver first: {touched}"
+        assert len(inside) <= 1, f"presses at {inside}"
+        # The driver's touch is on the bus at the next frame of the button.
+        assert touched is None or all(ms < touched + BUTTON_EVERY_MS for ms in inside), f"{inside}, driver at {touched}"
         presses = [ms for ms in presses if ms not in inside]
     assert not presses, f"pressed with the car off: {presses}"
 

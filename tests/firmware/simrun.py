@@ -21,11 +21,12 @@ from typing import Any
 
 import pytest
 from simbuild import SIM_BUILD
-from tripdata import BOARD_TOKEN, TripStore, bins, bus_store, ingest_server
+from tripdata import BOARD_TOKEN, TripStore, bins, ingest_server
 
 from dcipher.domain.recording import Trip
 from dcipher.infrastructure.archive import ArchiveStore
 from dcipher.infrastructure.captures.capture_store import SETTLE_SECONDS
+from dcipher.infrastructure.definitions import read_definitions
 from dcipher.infrastructure.tripformat import parse_trip
 from dcipher.web import reception
 from dcipher.web.http import server as http_server
@@ -231,8 +232,11 @@ class LocalNas:
 
 
 @contextlib.contextmanager
-def local_nas(root: Path, board_env: str | None = None) -> Iterator[LocalNas]:
-    """`board_env`: the settings it serves to the board, as in the file of `--board-config`."""
+def local_nas(
+    root: Path, board_env: str | None = None, definitions: Path = ROOT / "definitions.yaml"
+) -> Iterator[LocalNas]:
+    """`board_env`: the settings it serves to the board, as in the file of `--board-config`; `definitions`: where its
+    list of requests comes from."""
     log: list[str] = []
     root.mkdir(parents=True)
     settings = None
@@ -243,7 +247,7 @@ def local_nas(root: Path, board_env: str | None = None) -> Iterator[LocalNas]:
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(reception, "time", clock)
         mp.setattr(http_server, "time", clock)
-        store = bus_store(root)
+        store = TripStore(root / "data", read_definitions(definitions))
         with ingest_server(store, settings, log=log.append) as server:
             yield LocalNas(store, server, log, clock)
 

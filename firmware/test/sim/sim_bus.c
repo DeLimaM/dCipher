@@ -6,7 +6,8 @@
  * aborts the run, unless a log of transmissions was asked for (sim_bus_tx_log), where each one is kept, or an engine
  * computer sits on the bus (sim_bus_ecu): it answers each request to 0x7E0 from 0x7E8, a few milliseconds later, but
  * one PID it does not support, and nothing at all over a window. The driver can also refuse transmissions over a window
- * (sim_bus_tx_refuse), as when no transmission slot frees up.
+ * (sim_bus_tx_refuse), as when no transmission slot frees up; the bus can lose them (sim_bus_tx_lose), the arbitration
+ * won by the car's frames each time; and the controller can see errors enough to change state (sim_bus_errors).
  *
  * With sim_bus_stop_start, the engine computer also holds the Stop & Start state: on at each ignition, toggled by each
  * press it reads. Like the car's, it reads the last 0x4AC received, the car's or the board's, once per cycle, a few
@@ -49,6 +50,12 @@ static struct {
     sim_frame_t answer;
 } g_ecu;
 static uint64_t g_refuse_from_us, g_refuse_to_us;
+static uint64_t g_lose_from_us, g_lose_to_us;
+static struct {
+    uint64_t at_us;
+    twai_error_state_t state;
+} g_errors[2]; /* changes of the controller's state, in time order */
+static size_t g_nerrors, g_errors_pos;
 #define SS_READ_MS 5u /* before 0x41A */
 static struct {
     bool on, deaf;
@@ -208,6 +215,47 @@ void sim_bus_tx_refuse(uint64_t from_ms, uint64_t to_ms)
     g_refuse_to_us = to_ms * 1000u;
 }
 
+void sim_bus_tx_lose(uint64_t from_ms, uint64_t to_ms)
+{
+    g_lose_from_us = from_ms * 1000u;
+    g_lose_to_us = to_ms * 1000u;
+}
+
+static uint64_t errors_next_us(void *ctx)
+{
+    (void)ctx;
+    return g_errors_pos < g_nerrors ? g_errors[g_errors_pos].at_us : UINT64_MAX;
+}
+
+static void errors_fire(void *ctx, uint64_t now_us)
+{
+    while (errors_next_us(ctx) <= now_us) {
+        twai_error_state_t state = g_errors[g_errors_pos++].state;
+        if (!g_node.enabled) {
+            continue; /* a controller that is closed sees nothing */
+        }
+        if (state != TWAI_ERROR_ACTIVE && g_node.cbs.on_error != NULL) {
+            twai_error_event_data_t error = {.err_flags.bit_err = 1};
+            g_node.cbs.on_error(&g_node, &error, g_node.user);
+        }
+        if (g_node.cbs.on_state_change != NULL) {
+            twai_state_change_event_data_t change = {.new_sta = state};
+            g_node.cbs.on_state_change(&g_node, &change, g_node.user);
+        }
+    }
+}
+
+void sim_bus_errors(uint64_t from_ms, uint64_t to_ms)
+{
+    bool ends = to_ms > 0;
+    g_errors[0].at_us = from_ms * 1000u;
+    g_errors[0].state = ends ? TWAI_ERROR_PASSIVE : TWAI_ERROR_BUS_OFF;
+    g_errors[1].at_us = to_ms * 1000u;
+    g_errors[1].state = TWAI_ERROR_ACTIVE;
+    g_nerrors = ends ? 2 : 1;
+    sim_kernel_add_irq(&(sim_irq_t){.next_us = errors_next_us, .fire = errors_fire});
+}
+
 void sim_bus_load(const char *path)
 {
     FILE *fp = fopen(path, "rb");
@@ -349,6 +397,17 @@ esp_err_t twai_node_transmit(twai_node_handle_t node, const twai_frame_t *frame,
     if (sim_now_us() >= g_refuse_from_us && sim_now_us() < g_refuse_to_us) {
         g_stats.refused++;
         return ESP_ERR_TIMEOUT; /* no transmission slot */
+    }
+    if (g_nerrors == 1 && g_errors_pos == 1) {
+        sim_fail("transmission with the controller off the bus");
+    }
+    if (sim_now_us() >= g_lose_from_us && sim_now_us() < g_lose_to_us) {
+        g_stats.lost++;
+        twai_error_event_data_t error = {.err_flags.arb_lost = 1};
+        node->cbs.on_error(node, &error, node->user);
+        twai_tx_done_event_data_t done = {.is_tx_success = false, .done_tx_frame = frame};
+        node->cbs.on_tx_done(node, &done, node->user);
+        return ESP_OK;
     }
     g_stats.transmitted++;
     if (g_tx_log != NULL) {

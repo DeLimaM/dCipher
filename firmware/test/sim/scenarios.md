@@ -24,9 +24,9 @@ sequenceDiagram
 | `test_sim_boot.py` | Sleep with work left, updates confirmed, rolled back or refused, power cut, battery guard |
 | `test_sim_scheduled.py` | Wake-up after 6 h asleep |
 | `test_sim_wakes.py` | Wake-up log, up to the NAS |
-| `test_sim_usb.py` | Head unit reading the key, key overloaded, laptop asking for the bridge |
-| `test_sim_poll.py` | Engine computer silent for a while, request never answered, CAN driver refusing |
-| `test_sim_stopstart.py` | Stop & Start: one press per ignition, when the engine computer reads the button, the driver first, no effect, refused, turned off from the NAS |
+| `test_sim_usb.py` | Head unit reading the key, key overloaded, laptop asking for the bridge, then for the service commands |
+| `test_sim_poll.py` | Engine computer silent for a while, request never answered, CAN driver refusing, arbitration lost, errors on the bus, another list from the NAS |
+| `test_sim_stopstart.py` | Stop & Start: one press per ignition, when the engine computer reads the button, the driver first, no effect, refused, lost on the bus, turned off from the NAS |
 | `test_sim_days.py` | Days drawn at random, with several of these at once: nothing lost, nothing transmitted but the white list and one press per ignition. `DCIPHER_DAYS=400` for more of them, `DCIPHER_DAY=N` for the one that a failure names |
 | `test_sim_coverage.py` | Share of `main/` run, held above a floor |
 | `test_hardware_layer.py` | Only `board*.c` reach the hardware |

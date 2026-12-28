@@ -32,6 +32,9 @@ _Static_assert(SLCAN_BITRATE == 80000000u / (8u * (1u + 16u + 3u)), "CAN_TIMING 
  * arbitration drops the frame. Attempts are therefore counted here
  * (SLCAN_TX_MAX_ATTEMPTS): -1 would repeat forever. */
 #define CAN_TX_SINGLE_SHOT 0
+/* A frame goes again for that long, enough for every attempt. Whoever retries may stop for a while (errors on the bus,
+ * engine stopped): what the frame said then is no longer true, a press of a button least of all. */
+#define TX_RETRY_MS 100u
 
 #define TX_POOL_SIZE 8
 #define TX_SLOT_WAIT_MS 20 /* maximum wait for a free slot */
@@ -46,6 +49,7 @@ static twai_frame_t s_tx_frames[TX_POOL_SIZE];
 static uint8_t s_tx_data[TX_POOL_SIZE][8];
 static uint32_t s_tx_busy;
 static uint8_t s_tx_attempts[TX_POOL_SIZE];
+static uint64_t s_tx_since_ms[TX_POOL_SIZE]; /* first attempt */
 static volatile uint32_t s_tx_retry; /* failures reported by on_tx_done, handled by host_task */
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -247,6 +251,7 @@ static bool node_transmit(const slcan_frame_t *f)
     tx->buffer = s_tx_data[slot];
     tx->buffer_len = f->rtr ? 0 : f->dlc;
     s_tx_attempts[slot] = 1;
+    s_tx_since_ms[slot] = board_now_ms();
     if (twai_node_transmit(s_node, tx, 0) != ESP_OK) {
         portENTER_CRITICAL(&s_lock);
         s_tx_busy &= ~(1u << slot);
@@ -274,7 +279,8 @@ static void tx_retry_pending(void)
             continue;
         }
         pending &= ~bit;
-        if (s_node != NULL && s_state != TWAI_ERROR_BUS_OFF && slcan_tx_retry_allowed(s_tx_attempts[i])) {
+        if (s_node != NULL && s_state != TWAI_ERROR_BUS_OFF && slcan_tx_retry_allowed(s_tx_attempts[i]) &&
+            board_now_ms() - s_tx_since_ms[i] < TX_RETRY_MS) {
             s_tx_attempts[i]++;
             if (twai_node_transmit(s_node, &s_tx_frames[i], 0) == ESP_OK) {
                 continue;

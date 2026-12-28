@@ -2,7 +2,9 @@
 that had answered is never removed for the rest of the trip. The engine computer goes silent for 30 s: the requests
 asked often are paused, asked every 10 s, and each goes back to its period at its first answer. A PID the engine
 computer does not support is still removed. A request the CAN driver refuses is not a silence. A silence of a few
-seconds, on the road or from the start of the trip, pauses and removes nothing.
+seconds, on the road or from the start of the trip, pauses and removes nothing. A list changed on the NAS is
+followed from the next start on, and kept. The bus has its own faults: requests that lose the arbitration, a controller
+that has seen errors.
 
 Times are seconds of world time.
 """
@@ -10,10 +12,12 @@ Times are seconds of world time.
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 
 import pytest
-from simrun import BOOT_MS, ROOT, BusFrame, NetRun, local_nas, run_net
+from simrun import BOOT_MS, HOME, ROOT, BusFrame, NetRun, Wifi, local_nas, run_net
 
+from dcipher.domain.boardtables.poll_plan import PollPlan
 from dcipher.domain.recording import TripEvent
 from dcipher.infrastructure.definitions import read_definitions
 
@@ -130,3 +134,65 @@ def test_a_silence_of_a_few_seconds_pauses_and_removes_nothing(sim_trip, tmp_pat
     assert back <= mute_s[1] + TIMEOUT_S + 0.2
     assert sum(1 for at in boost if back <= at < back + 5) >= 5 * FAST_PER_S
     assert result.device["poll"]["timeouts"] >= 1 and result.device["poll"]["pauses"] == 0
+
+
+def definitions(folder, *changes: tuple[str, str]):
+    """The project's definitions with some text of theirs changed."""
+    text = (ROOT / "definitions.yaml").read_text(encoding="utf-8")
+    for old, new in changes:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    path = folder / "definitions.yaml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_a_list_changed_on_the_nas_is_followed_at_the_next_start_and_kept(sim_trip, tmp_path):
+    """The boost pressure asked every 200 ms instead of 56: the board gets the list once the engine has stopped, follows
+    it at the next start without a restart of its own, and has it again after a sleep, before any network."""
+    slower = definitions(tmp_path, ("period: 0.056", "period: 0.2"))
+    tx = tmp_path / "tx.txt"
+    options = ["--poll", "--tx-log", str(tx), "--ecu", f"0:0:{EVERY_PID}"]
+    starts_s = (0, 200, 1500)
+    trips = [replace(f, t_ms=f.t_ms + at * 1000) for at in starts_s for f in running_engine(20)]
+    with local_nas(tmp_path / "nas", definitions=slower) as nas:
+        around = [Wifi(*HOME, to_s=starts_s[2])]
+        result = run_net(sim_trip, tmp_path / "board", trips, nas, around=around, options=options)
+    lines = tx.read_text().splitlines()
+    assert [boot["captures"] for boot in result.boots] == ["2", "1"]
+    first, same_boot, next_boot = (asked(lines, FAST, at + 5, at + 15) for at in starts_s)
+    assert first >= 10 * FAST_PER_S  # the list of the firmware
+    assert 45 <= same_boot <= 51 and 45 <= next_boot <= 51
+    plan = PollPlan.of(read_definitions(slower))
+    assert result.device["plan"] == {"etag": plan.etag, "source": "nas"}
+
+
+def test_a_request_that_loses_the_arbitration_goes_again_until_it_passes(sim_trip, tmp_path):
+    """The board's requests have the lowest priority of the bus. A tenth of a second of it: the request goes again,
+    and gets its answer. A second: it is given up, which is a silence, not a refusal, and the next ones pass."""
+    for name, lost_s, silences in ("short", (20, 20.05), 0), ("long", (20, 21), 1):
+        options = ["--poll", "--ecu", f"0:0:{EVERY_PID}", "--tx-lose", f"{lost_s[0]}:{lost_s[1]}"]
+        with local_nas(tmp_path / name) as nas:
+            result = run_net(sim_trip, tmp_path / f"board-{name}", running_engine(40), nas, options=options)
+        (boot,) = result.boots
+        poll = result.device["poll"]
+        assert int(boot["tx_lost"]) > 1, name
+        assert (poll["timeouts"], poll["unsent"], poll["pauses"]) == (silences, 0, 0), name
+        assert poll["answers"] == int(boot["ecu_answers"]) == int(boot["transmitted"]), name
+
+
+def test_nothing_is_asked_while_the_controller_sees_errors_and_all_is_still_recorded(sim_trip, tmp_path):
+    """Error passive for a while: silent, then asking again. Off the bus: silent until the next start, and it says so.
+    The car's frames are kept all along."""
+    frames = running_engine(60)
+    for name, errors, asks_again in ("passive", "20:30", True), ("off", "20:0", False):
+        tx = tmp_path / f"{name}.txt"
+        options = ["--poll", "--tx-log", str(tx), "--ecu", f"0:0:{EVERY_PID}", "--bus-errors", errors]
+        with local_nas(tmp_path / name) as nas:
+            result = run_net(sim_trip, tmp_path / f"board-{name}", frames, nas, options=options)
+        lines = tx.read_text().splitlines()
+        assert asked(lines, "22", 10, 20) > 100 and asked(lines, "22", 20.1, 30) == 0, name
+        assert (asked(lines, "22", 31, 41) > 100) == asks_again, name
+        (trip,) = result.trips
+        assert len(of_kind(trip.events, "bus_off")) == result.device["bus_off"] == (0 if asks_again else 1), name
+        assert sum(1 for f in trip.frames if f.can_id == 0x186) == len(frames), name

@@ -7,6 +7,7 @@ from __future__ import annotations
 import bisect
 import importlib.util
 import itertools
+import re
 import struct
 from pathlib import Path
 from types import ModuleType
@@ -230,6 +231,26 @@ def test_the_bridge_asked_by_the_laptop_then_given_back_when_it_leaves(sim_trip,
     assert len(recorded) == int(key["recorded"]) + int(back["recorded"])
     assert set(recorded) <= set(kept(delivered(frames, [key, back])))
     assert not set(recorded) & set(kept(delivered(frames, [bridge])))  # the bridge records nothing
+
+
+def service_session(sim_trip: Path, work: Path) -> list[str]:
+    """What the board answers to the service commands on the bridge, with a capture already in the archive."""
+    (work / "out").mkdir(parents=True)
+    options = ["--out", str(work / "out"), "--laptop", f"20:40:{BRIDGE_VALUE:X}", "--serial", str(work / "serial.txt")]
+    for at, line in enumerate(["XI", "XD", "XV", "XO", "XZ", "XT"], 23):
+        options += ["--slcan", f"{at}:{line}"]
+    simulate(sim_trip, work / "board", fabricated_trip(), options)
+    return [a.decode() for a in (work / "serial.txt").read_bytes().split(b"\r") if a.startswith(b"X")]
+
+
+def test_the_board_answers_what_the_laptop_asks_of_it_on_the_bridge(sim_trip, tmp_path):
+    """docs/protocols/usb-service.md."""
+    said = service_session(sim_trip, tmp_path)
+    firmware, plan, store, waiting, *_ = said[0].removeprefix("XI ").split()
+    assert (firmware, plan, store) == ("sim", read_definitions(ROOT / "definitions.yaml").version, "sd")
+    assert int(waiting) > 0
+    assert said[1].startswith("XD ready 0 64 ") and re.match(r"XV \d+ \w+ last", said[2])
+    assert [line.split()[0] for line in said[3:]] == ["XO", "XE", "XE"]
 
 
 def test_a_wrong_request_is_stalled_and_the_board_goes_on_recording(sim_trip, tmp_path):

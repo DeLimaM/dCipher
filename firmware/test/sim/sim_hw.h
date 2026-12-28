@@ -100,6 +100,7 @@ typedef struct {
     size_t missed;    /* on the bus while the controller was closed */
     size_t transmitted;
     size_t refused;  /* transmissions the driver refused (sim_bus_tx_refuse) */
+    size_t lost;     /* attempts lost on the bus (sim_bus_tx_lose) */
     size_t answered; /* answers of the engine computer handed to the controller (sim_bus_ecu) */
 } sim_bus_stats_t;
 
@@ -124,6 +125,11 @@ void sim_bus_ecu(uint64_t mute_from_ms, uint64_t mute_to_ms, uint8_t unsupported
 void sim_bus_stop_start(bool deaf);
 /* The driver refuses every transmission over [from_ms, to_ms) of world time. */
 void sim_bus_tx_refuse(uint64_t from_ms, uint64_t to_ms);
+/* Every attempt over [from_ms, to_ms) loses the arbitration: the driver takes the frame, then says it did not go. */
+void sim_bus_tx_lose(uint64_t from_ms, uint64_t to_ms);
+/* Errors on the bus: the controller is error passive over [from_ms, to_ms), or off the bus for good from from_ms on
+ * (to_ms 0): a transmission then aborts the run. It goes on receiving. */
+void sim_bus_errors(uint64_t from_ms, uint64_t to_ms);
 /* Replay indices of the frames handed to the controller during this boot, as runs "first-last,first-last". */
 void sim_bus_delivered(char *out, size_t size);
 

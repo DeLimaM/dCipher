@@ -148,6 +148,24 @@ def test_refused_by_the_can_driver_it_does_not_insist(sim_trip, tmp_path):
     assert presses == [] and notes(result) == [UNSENT_NOTE]
 
 
+@pytest.mark.parametrize("errors_s", [0, 9])
+def test_a_press_that_the_bus_loses_goes_again_at_once_or_never(sim_trip, tmp_path, errors_s):
+    """Lost to a frame of the car, it goes again a few milliseconds later; but not once the bus is well again, seconds
+    later, when the driver may have touched the button."""
+    sound = tmp_path / "sound"
+    sound.mkdir()
+    polls = ("--poll", "--ecu", "0:0:33")
+    _, (at,) = drive(sim_trip, sound, car(SINGLE), *polls)
+    lost = ("--tx-lose", f"{(at - 1) / 1000}:{(at + 12) / 1000}")
+    errors = ("--bus-errors", f"{(at + 2) / 1000}:{at / 1000 + errors_s}") if errors_s else ()
+    result, presses = drive(sim_trip, tmp_path, car(SINGLE), *polls, *lost, *errors)
+    assert int(result.counters["tx_lost"]) > 0
+    if errors_s:
+        assert presses == [] and notes(result) == [PRESSED_NOTE, NO_EFFECT_NOTE]
+    else:
+        assert len(presses) == 1 and at + 12 <= presses[0] < at + 25 and notes(result) == [PRESSED_NOTE, OFF_NOTE]
+
+
 def test_a_board_woken_up_on_the_road_does_not_press(sim_trip, tmp_path):
     result, presses = drive(sim_trip, tmp_path, car([(RUNNING, 40.0), (OFF, 3.0)]), "--poll", "--ecu", "0:0:33")
     assert presses == [] and notes(result) == []

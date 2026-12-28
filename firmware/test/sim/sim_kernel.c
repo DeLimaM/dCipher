@@ -18,7 +18,7 @@
 #include "freertos/FreeRTOS.h"
 
 #define MAX_TASKS 16
-#define MAX_IRQS 4
+#define MAX_IRQS 5
 #define NO_DEADLINE UINT64_MAX
 
 typedef enum { T_READY, T_BLOCKED, T_SUSPENDED } task_state_t;
