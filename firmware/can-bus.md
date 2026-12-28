@@ -36,7 +36,7 @@ The rules are generated from `src/dcipher/domain/signals/whitelist.py`, and the 
 
 | Choice | Why |
 |---|---|
-| 16 attempts at most, counted by the firmware | The S3 driver knows only one attempt or endless ones, and `7E0` has the lowest priority on the bus |
+| 16 attempts at most, within 100 ms, counted by the firmware | The S3 driver knows only one attempt or endless ones, and `7E0` has the lowest priority on the bus |
 | TX pin driven high outside normal mode, level set before the output | No dominant pulse on the bus |
 | Before `app_main` (about 100 ms) | The line is not driven: the pull resistors decide |
 
