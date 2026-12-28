@@ -17,7 +17,7 @@
  *                 [--end AT_S] [--poll] [--ecu MUTE_FROM_S:MUTE_TO_S:PID] [--tx-refuse FROM_S:TO_S]
  *                 [--tx-lose FROM_S:TO_S] [--bus-errors FROM_S:TO_S]
  *                 [--stop-start hears|deaf]
- *                 [--head-unit ON_S:OFF_S [--reads FILE] [--screen-log FILE] | --laptop IN_S:OUT_S[:WVALUE] [--serial FILE] [--slcan AT_S:LINE]...]
+ *                 [--head-unit ON_S:OFF_S... [--reads FILE] [--screen-log FILE] | --laptop IN_S:OUT_S[:WVALUE] [--serial FILE] [--slcan AT_S:LINE]...]
  *                 [--nas URL --token TOKEN [--net SSID:PASS]... [--wifi SSID:PASS:RSSI:FROM_S:TO_S]...
  *                  [--nas-down FROM_S:TO_S]... [--scan-fail FROM_S:TO_S]... [--cut NTH:BYTES] [--rate BYTES_PER_S]
  *                  [--clock FILE] [--old-nas] [--spoil-deflate]]
@@ -32,7 +32,7 @@
  * --old-nas: the NAS does not offer compressed archive chunks (sim_http_no_deflate). --spoil-deflate: compressed
  * chunks reach it damaged (sim_http_spoil_deflate).
  *
- * The board's USB (sim_usb.c), one host per run: --head-unit ON_S:OFF_S, the head unit powered over that window, its
+ * The board's USB (sim_usb.c), one host per run: --head-unit ON_S:OFF_S, the head unit powered over that window, repeated in time order, its
  * reads of values.txt kept in --reads FILE, the log its program writes on the key taken from --screen-log FILE; or --laptop IN_S:OUT_S[:WVALUE], the laptop plugged in over that window,
  * asking the key for the bridge (wValue in hex, the right one by default), the lines --slcan AT_S:LINE sent on the
  * bridge and its answers kept in --serial FILE. --stall TASK:FROM_S:TO_S: that task gets no CPU over the window.
@@ -77,9 +77,9 @@
 
 typedef struct {
     const char *replay, *out, *sd, *flash, *nas, *token, *clock, *state, *version, *power_cut;
-    const char *head_unit, *reads, *screen_log, *laptop, *serial, *stall, *tx_log, *sd_fail, *end, *ecu, *tx_refuse, *tx_lose, *bus_errors, *stop_start;
-    const char *slcan[MAX_REPEAT], *battery[MAX_REPEAT];
-    size_t nslcan, nbattery;
+    const char *reads, *screen_log, *laptop, *serial, *stall, *tx_log, *sd_fail, *end, *ecu, *tx_refuse, *tx_lose, *bus_errors, *stop_start;
+    const char *slcan[MAX_REPEAT], *battery[MAX_REPEAT], *head_unit[MAX_REPEAT];
+    size_t nslcan, nbattery, nhead_unit;
     uint32_t sd_mb;
     uint64_t time_ms;
     const char *net[MAX_REPEAT], *wifi[MAX_REPEAT], *down[MAX_REPEAT], *scan_fail[MAX_REPEAT];
@@ -166,7 +166,7 @@ static args_t parse_args(int argc, char **argv)
         } else if (strcmp(k, "--power-cut") == 0) {
             a.power_cut = v;
         } else if (strcmp(k, "--head-unit") == 0) {
-            a.head_unit = v;
+            repeat(a.head_unit, &a.nhead_unit, v);
         } else if (strcmp(k, "--reads") == 0) {
             a.reads = v;
         } else if (strcmp(k, "--screen-log") == 0) {
@@ -297,15 +297,15 @@ static void world(const args_t *a)
     if (a->clock != NULL) {
         sim_nas_clock(a->clock);
     }
-    if (a->head_unit != NULL) {
+    for (size_t i = 0; i < a->nhead_unit; i++) {
         char on[24], off[24];
-        if (sscanf(a->head_unit, "%23[^:]:%23s", on, off) != 2) {
-            sim_fail("--head-unit %s: ON_S:OFF_S expected", a->head_unit);
+        if (sscanf(a->head_unit[i], "%23[^:]:%23s", on, off) != 2) {
+            sim_fail("--head-unit %s: ON_S:OFF_S expected", a->head_unit[i]);
         }
         sim_head_unit(seconds_ms(on), seconds_ms(off), a->reads);
-        if (a->screen_log != NULL) {
-            sim_head_unit_log(a->screen_log);
-        }
+    }
+    if (a->nhead_unit && a->screen_log != NULL) {
+        sim_head_unit_log(a->screen_log);
     }
     if (a->laptop != NULL) {
         char in[24], out[24];

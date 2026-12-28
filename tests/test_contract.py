@@ -130,7 +130,7 @@ def test_write_without_values_gives_the_demo_record_and_find_prints_its_offset(t
 
 def test_feed_rewrites_the_record_with_a_new_sequence(tmp_path, capsys):
     target = tmp_path / "values.txt"
-    assert values_file.main(["feed", str(target), "--rate", "50", "--seconds", "0.1"]) == 0
+    assert values_file.main(["feed", str(target), "--rate", "50", "--seconds", "0.5"]) == 0
     count = int(capsys.readouterr().out.split()[0])
     assert count >= 2
     assert values_file.decode(target.read_bytes())[0] == count

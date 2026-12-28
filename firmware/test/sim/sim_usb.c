@@ -3,7 +3,7 @@
  *
  * Key mode: TinyUSB's device stack (tusb.h) under the MediaNav key, unchanged (components/key/key_usb.c). The callbacks
  * run in tud_task_ext alone, in the key's TinyUSB task, as TinyUSB runs them. One host at a time is on the cable:
- * - the head unit (sim_head_unit): powered on, it enumerates the key, finds values.txt through the FAT as a host does,
+ * - the head unit (sim_head_unit, once for each time it is on): powered on, it enumerates the key, finds values.txt through the FAT as a host does,
  *   then reads it every HEAD_UNIT_READ_MS and appends its log (sim_head_unit_log) a line at a time; powered off, it cuts its port: the bus goes idle and the key sees a suspend;
  * - the laptop (sim_laptop): plugged in, it enumerates the key, then sends the bridge's vendor request (setup stage,
  *   then the status stage's acknowledgement when the key accepts it); unplugged, the key sees the host leave.
@@ -33,6 +33,7 @@
 #define SECTOR 512u
 #define RECORD_BYTES 1024u
 #define MAX_LINES 16
+#define MAX_HEAD 8
 #define NEVER UINT64_MAX
 /* The log written by the program on the head unit: a line at a time, in clusters of its own far from the key's files. */
 #define LOG_EVERY_MS 100u
@@ -56,7 +57,10 @@ typedef struct {
 
 static struct {
     /* the script */
-    uint64_t head_on_us, head_off_us;
+    struct {
+        uint64_t on_us, off_us;
+    } head[MAX_HEAD]; /* when the head unit is powered, in time order */
+    size_t nhead;
     FILE *reads;
     uint64_t laptop_in_us, laptop_out_us;
     uint16_t bridge_value;
@@ -75,8 +79,7 @@ static struct {
     bool laptop_asked;
     bool serial_installed;
     sim_usb_stats_t stats;
-} g = {.head_on_us = NEVER, .head_off_us = NEVER, .laptop_in_us = NEVER, .laptop_out_us = NEVER,
-       .bridge_value = TU_BRIDGE_VALUE};
+} g = {.laptop_in_us = NEVER, .laptop_out_us = NEVER, .bridge_value = TU_BRIDGE_VALUE};
 
 sim_usb_stats_t sim_usb_stats(void)
 {
@@ -88,9 +91,12 @@ void sim_head_unit(uint64_t on_ms, uint64_t off_ms, const char *reads_path)
     if (g.laptop_in_us != NEVER) {
         sim_fail("head unit and laptop on the same cable");
     }
-    g.head_on_us = on_ms * 1000u;
-    g.head_off_us = off_ms == UINT64_MAX ? NEVER : off_ms * 1000u;
-    if (reads_path != NULL) {
+    if (g.nhead == MAX_HEAD || (g.nhead && on_ms * 1000u <= g.head[g.nhead - 1].off_us)) {
+        sim_fail("head unit powered too often, or before it went off");
+    }
+    g.head[g.nhead].on_us = on_ms * 1000u;
+    g.head[g.nhead++].off_us = off_ms == UINT64_MAX ? NEVER : off_ms * 1000u;
+    if (reads_path != NULL && g.reads == NULL) {
         g.reads = fopen(reads_path, "ab");
         if (g.reads == NULL) {
             sim_fail("cannot open %s", reads_path);
@@ -110,7 +116,7 @@ void sim_head_unit_log(const char *path)
 
 void sim_laptop(uint64_t in_ms, uint64_t out_ms, uint16_t bridge_value, const char *serial_path)
 {
-    if (g.head_on_us != NEVER) {
+    if (g.nhead) {
         sim_fail("head unit and laptop on the same cable");
     }
     g.laptop_in_us = in_ms * 1000u;
@@ -142,7 +148,12 @@ static bool between(uint64_t from_us, uint64_t to_us)
 
 static bool head_unit_on(void)
 {
-    return between(g.head_on_us, g.head_off_us);
+    for (size_t i = 0; i < g.nhead; i++) {
+        if (between(g.head[i].on_us, g.head[i].off_us)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool laptop_in(void)
@@ -335,7 +346,7 @@ static void host_events(void)
 {
     bool head = head_unit_on(), laptop = laptop_in();
     bool host_powered = head || laptop;
-    bool host_plugged = laptop || sim_now_us() >= g.head_on_us; /* off, the head unit's cable stays in */
+    bool host_plugged = laptop || (g.nhead && sim_now_us() >= g.head[0].on_us); /* off, the head unit's cable stays in */
     if (!g.connected) {
         return;
     }
@@ -343,6 +354,9 @@ static void host_events(void)
         g.mounted = g.suspended = false;
         g.head_unit_found = false;
         tud_umount_cb();
+    }
+    if (g.suspended && head) { /* it starts again, and enumerates the key as at its first start */
+        g.mounted = g.head_unit_found = false;
     }
     if (!g.mounted && host_powered) {
         g.mounted = true;
@@ -387,8 +401,12 @@ static void host_events(void)
 static uint64_t next_host_event(void)
 {
     uint64_t now = sim_now_us(), next = NEVER;
-    const uint64_t edges[] = {g.head_on_us, g.head_off_us, g.laptop_in_us, g.laptop_out_us};
-    for (size_t i = 0; i < sizeof(edges) / sizeof(edges[0]); i++) {
+    uint64_t edges[2 * MAX_HEAD + 2] = {g.laptop_in_us, g.laptop_out_us};
+    for (size_t i = 0; i < g.nhead; i++) {
+        edges[2 * i + 2] = g.head[i].on_us;
+        edges[2 * i + 3] = g.head[i].off_us;
+    }
+    for (size_t i = 0; i < 2 * g.nhead + 2; i++) {
         if (edges[i] > now && edges[i] < next) {
             next = edges[i];
         }

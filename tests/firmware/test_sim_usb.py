@@ -143,12 +143,14 @@ def test_a_record_holds_frames_a_few_hundredths_of_a_second_old(sim_trip, tmp_pa
     assert len(said) == 199 and max(said) <= 50 and sum(said) / len(said) < 45
 
 
-def screen_run(sim_trip: Path, tmp_path: Path, log: bytes, head_unit: str) -> list:
+def screen_run(sim_trip: Path, tmp_path: Path, log: bytes, *head_unit: str) -> list:
     """The captures of the fabricated trip (40 s, 15 s of silence, 25 s), the screen writing `log` on the key."""
     (tmp_path / "screen.log").write_bytes(log)
     out = tmp_path / "out"
     out.mkdir()
-    options = ["--out", str(out), "--head-unit", head_unit, "--screen-log", str(tmp_path / "screen.log")]
+    options = ["--out", str(out), "--screen-log", str(tmp_path / "screen.log")]
+    for window in head_unit:
+        options += ["--head-unit", window]
     simulate(sim_trip, tmp_path / "board", fabricated_trip(), options)
     return stored_captures(out, tmp_path / "nas")[0]
 
@@ -163,6 +165,16 @@ def test_the_log_of_the_screen_and_its_use_of_the_key_are_in_the_capture(sim_tri
     assert all(50 <= b - a <= 150 for a, b in itertools.pairwise(written))  # each one dated as it was written
     assert [n.text for n in notes if n.by_board] == [KEY_USES[code] for code in (1, 5, 3, 6)]
     assert not list(screen_journal(captures[1].events))
+
+
+def test_the_head_unit_goes_off_and_on_again_during_a_capture(sim_trip, tmp_path):
+    """The driver stops and starts again at once: the key is enumerated again, and read as before."""
+    log = "".join(f"{i * 100} line {i}\r\n" for i in range(280)).encode()
+    captures = screen_run(sim_trip, tmp_path, log, "0.5:12", "18:36")
+    notes = list(screen_journal(captures[0].events))
+    uses = [KEY_USES[code] for code in (1, 5, 3, 6)]
+    assert [n.text for n in notes if n.by_board] == uses + uses
+    assert len([n for n in notes if not n.by_board]) == 280
 
 
 def test_what_the_screen_writes_while_nothing_is_recorded_waits_for_the_next_capture(sim_trip, tmp_path):

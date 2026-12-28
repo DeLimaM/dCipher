@@ -1,0 +1,40 @@
+{
+  "steps": [
+    "event: screen_log",
+    "event: time_anchor",
+    "phase: idle > sending",
+    "phase: idle > updating",
+    "phase: scheduled > updating",
+    "phase: sending > idle",
+    "phase: sending > scheduled",
+    "phase: start > idle",
+    "phase: start > scheduled",
+    "phase: start > sending",
+    "screen: 01 > 05",
+    "screen: 03 > 06",
+    "screen: 05 > 03",
+    "screen: 06 > 01",
+    "screen: start > 01",
+    "stop_start: 01 > 02",
+    "stop_start: 01 > 03",
+    "stop_start: 02 > 01",
+    "stop_start: start > 01",
+    "wake: sleep_bus, bus, network no_network, captures, bus_silent",
+    "wake: sleep_bus, bus, network none, captures, awake",
+    "wake: sleep_bus, bus, network ok, captures, bus_silent",
+    "wake: sleep_scheduled, scheduled, network no_network, nothing, scheduled_done",
+    "wake: sleep_scheduled, scheduled, network none, nothing, awake",
+    "wake: sleep_scheduled, scheduled, network ok, nothing, awake",
+    "wake: sleep_scheduled, scheduled, network ok, nothing, bus_silent",
+    "wake: sleep_scheduled, scheduled, network ok, nothing, scheduled_done",
+    "wake: sleep_scheduled, scheduled, network wifi_failed, nothing, scheduled_done",
+    "wake: sw, none, network ok, nothing, bus_silent",
+    "wake: update, none, network none, nothing, awake",
+    "wake: update, none, network ok, captures, bus_silent",
+    "wake: update, none, network ok, nothing, bus_silent"
+  ],
+  "explained": {
+    "wake: sw, none, network ok, nothing, bus_silent": "a restart of auto-48, which did not say yet why it restarted",
+    "wake: sleep_scheduled, scheduled, network ok, nothing, awake": "an image published in the minutes that follow the first pass of the wake-up: a run is not reached in the middle of a boot"
+  }
+}

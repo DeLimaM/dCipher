@@ -3,10 +3,11 @@ PY := .venv/bin/python
 RUFF := .venv/bin/ruff
 # A process per processor, each taking tests from the others once it has none left.
 PARALLEL := -n auto --dist worksteal
+SIM_STEPS = $(shell $(MAKE) -s --no-print-directory -C firmware/test/sim build-dir)/steps
 
-.PHONY: check check-fast lint test test-reference test-firmware test-js deploy deploy-rollback flash
+.PHONY: check check-fast lint test likeness test-reference test-firmware test-js deploy deploy-rollback flash
 
-check: lint test test-reference test-firmware test-js
+check: lint test likeness test-reference test-firmware test-js
 
 # Short loop while coding: no coverage, no real trip, stops at the first failure.
 check-fast: lint
@@ -19,7 +20,12 @@ lint:
 	$(PY) -m mypy
 
 test:
+	rm -f $(SIM_STEPS)/*.json
 	$(PY) -m pytest -q $(PARALLEL) -m "not reference"
+
+# The steps of the board in the car against those of the runs that the tests have just made: none is left out.
+likeness: test
+	$(PY) firmware/tools/likeness.py hold tests/firmware/car.json $(SIM_STEPS)
 
 # Real trips through the NAS code: without coverage, which makes them four times longer.
 test-reference:
@@ -27,7 +33,7 @@ test-reference:
 
 test-firmware:
 	$(MAKE) -s -j$(shell nproc) -C firmware/test/host
-	$(MAKE) -s -C firmware/test/sim test
+	$(MAKE) -s --no-print-directory -C firmware/test/sim test
 
 test-js:
 	if [ -d tests/js ]; then node --test tests/js/; fi

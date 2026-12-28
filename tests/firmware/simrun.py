@@ -13,6 +13,7 @@ import struct
 import subprocess
 import sys
 import time
+import uuid
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +34,7 @@ from dcipher.web.http import server as http_server
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = SIM_BUILD
+STEPS = BUILD / "steps"
 REAL_TRIPS = Path(
     os.environ.get("DCIPHER_SIM_TRIPS", Path.home() / ".cache" / "voiture-ecu" / "wican-key-reference" / "trips")
 )
@@ -147,7 +149,9 @@ def stored_captures(out: Path, nas: Path) -> tuple[list[Trip], list[bytes]]:
         chunks.append(chunk.read_bytes())
         result = store.receive(card, int(first), chunks[-1])
         assert result.gaps == 0 and result.duplicate == 0
-    return [parse_trip(p.read_bytes()) for p in sorted(nas.glob("*/*.bin"))], chunks
+    trips = [parse_trip(p.read_bytes()) for p in sorted(nas.glob("*/*.bin"))]
+    keep_steps({step for trip in trips for step in firmware_tool("likeness").told_by_events(trip.events)})
+    return trips, chunks
 
 
 def kept(frames: list[BusFrame]) -> list[tuple[int, int, bytes]]:
@@ -190,8 +194,8 @@ def real_trips() -> list[Path]:
     return sorted(REAL_TRIPS.glob("*.bin")) if REAL_TRIPS.is_dir() else []
 
 
-def sim_coverage() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("sim_coverage", ROOT / "firmware" / "tools" / "sim_coverage.py")
+def firmware_tool(name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, ROOT / "firmware" / "tools" / f"{name}.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module  # its dataclasses look their module up
@@ -250,6 +254,13 @@ def local_nas(
         store = TripStore(root / "data", read_definitions(definitions))
         with ingest_server(store, settings, log=log.append) as server:
             yield LocalNas(store, server, log, clock)
+    keep_steps(firmware_tool("likeness").steps(root / "data"))
+
+
+def keep_steps(steps: set[str]) -> None:
+    """Leaves what the board went through where `likeness.py hold` looks for it."""
+    STEPS.mkdir(parents=True, exist_ok=True)
+    (STEPS / f"{uuid.uuid4().hex}.json").write_text(json.dumps(sorted(steps)))
 
 
 @dataclass

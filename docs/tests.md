@@ -4,7 +4,7 @@
 flowchart LR
     subgraph CHECK["make check"]
         direction LR
-        LINT["ruff, vulture,<br/>mypy"] --> PY["Python<br/>98 % at least"] --> REF["Real trips<br/>if copied here"] --> FW["Firmware:<br/>plain C"] --> JS["JavaScript<br/>in Node"]
+        LINT["ruff, vulture,<br/>mypy"] --> PY["Python<br/>98 % at least"] --> LIKE["Likeness:<br/>the steps<br/>of the car"] --> REF["Real trips<br/>if copied here"] --> FW["Firmware:<br/>plain C"] --> JS["JavaScript<br/>in Node"]
     end
     CHECK --> DEPLOY["make deploy"]
 ```
@@ -17,6 +17,11 @@ flowchart LR
 The Python tests run side by side, a process per processor (`PARALLEL` in the Makefile; `make test PARALLEL=` runs them
 one after the other). A test therefore keeps to its own folder and its own ports, and shares only the simulated firmware,
 built once.
+
+A simulated board proves nothing of what it never lives. `make likeness` reads what each simulated run leaves in steps (how
+a wake-up began and ended, a phase after another, an event of a recording after another), and fails when one of those that the board has
+made in the car, kept in `tests/firmware/car.json`, comes in none of the runs. A step that cannot be played is there with
+its reason. `firmware/tools/likeness.py learn` adds the steps of new recordings.
 
 | Tests | Prove |
 |---|---|

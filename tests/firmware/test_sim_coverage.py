@@ -16,10 +16,10 @@ from simrun import (
     BusFrame,
     Wifi,
     fabricated_trip,
+    firmware_tool,
     local_nas,
     run_net,
     run_trip,
-    sim_coverage,
     simulate,
 )
 from test_sim_boot import WAKE_S, image, later_trip, publish
@@ -113,7 +113,7 @@ def test_share_of_firmware_main_run(sim_trip, tmp_path, monkeypatch):
     }.items():
         with local_nas(tmp_path / name / "nas", "POLL=1\n", slower) as nas:
             run_net(sim_trip, tmp_path / name / "board", car(SINGLE), nas, options=asking + faults)
-    tool = sim_coverage()
+    tool = firmware_tool("sim_coverage")
     rows = tool.report(counts, ROOT / "firmware" / "main")
     assert len(rows) == len(list((ROOT / "firmware" / "main").glob("*.c")))
     assert {r.name for r in rows if r.built} == BUILT

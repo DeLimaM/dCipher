@@ -10,11 +10,12 @@ from __future__ import annotations
 import json
 
 from simrun import HOME, Wifi, local_nas, run_net
-from test_sim_boot import later_trip
+from test_sim_boot import image, later_trip, publish
 from test_sim_scheduled import END_S, FRAMES, SCHEDULED_S, SILENCE_MAX_S, run_end
 
 from dcipher.infrastructure.board.journals import WakeJournal
 
+SLEEP_DELAY_S = 300  # TS_SLEEP_DELAY_MS
 AWAY_FROM_S = END_S + SILENCE_MAX_S  # the car parked away from home after the first trip
 SECOND_S = AWAY_FROM_S + SCHEDULED_S + 3600  # a trip away, after one scheduled wake-up without network
 BACK_S = SECOND_S + 3600  # a trip back home
@@ -80,6 +81,55 @@ def test_scheduled_wake_held_back_by_the_battery_is_reported(sim_trip, tmp_path)
     woken = lines[1]
     assert woken["woke"] == "scheduled" and woken["held"] and woken["min_mv"] == 12100 and woken["wake_mv"] == 12600
     assert woken["naps"] > SCHEDULED_S // 2  # asleep past the 6 h mark
+
+
+def test_a_network_that_refuses_the_board_ends_the_scheduled_wake(sim_trip, tmp_path):
+    """Its password was changed while the car was parked, then put back."""
+    back = AWAY_FROM_S + SCHEDULED_S + 3600
+    around = [Wifi(*HOME, to_s=AWAY_FROM_S), Wifi(HOME[0], "changed", from_s=AWAY_FROM_S, to_s=back)]
+    with local_nas(tmp_path / "nas") as nas:
+        run_net(
+            sim_trip,
+            tmp_path / "board",
+            [*FRAMES, *later_trip(back + 60)],
+            nas,
+            around=[*around, Wifi(*HOME, from_s=back)],
+            options=run_end(back + 1800),
+        )
+        scheduled = wakes(nas)[1]
+    assert scheduled["woke"] == "scheduled" and scheduled["slept"] == "scheduled_done"
+    assert scheduled["net"] == "wifi_failed" and scheduled["captures"] == 0
+
+
+def test_a_scheduled_wake_with_too_much_to_send_ends_with_the_silent_bus(sim_trip, tmp_path):
+    """The network is slow: the board is still sending when the bus has been silent for long enough."""
+    back = AWAY_FROM_S + SCHEDULED_S + 3600
+    with local_nas(tmp_path / "nas") as nas:
+        result = run_net(
+            sim_trip,
+            tmp_path / "board",
+            [*FRAMES, *later_trip(back)],
+            nas,
+            around=[Wifi(*HOME, from_s=AWAY_FROM_S)],
+            per_boot=lambda n: ["--rate", "300"] if n == 1 else [],
+            options=run_end(back + 1800),
+        )
+        scheduled = wakes(nas)[1]
+    assert scheduled["woke"] == "scheduled" and scheduled["net"] == "ok" and scheduled["slept"] == "bus_silent"
+    assert scheduled["awake_ms"] >= 1000 * SLEEP_DELAY_S and result.counters["unsent"] == "0"
+
+
+def test_the_car_used_right_after_an_update(sim_trip, tmp_path):
+    """The board restarts on its new image, and records the next trip before it has slept."""
+    second, third = END_S + 200, AWAY_FROM_S + 3600
+    with local_nas(tmp_path / "nas") as nas:
+        publish(nas, image("sim-2"))
+        frames = [*FRAMES, *later_trip(second), *later_trip(third)]
+        result = run_net(sim_trip, tmp_path / "board", frames, nas, options=run_end(third + 1800))
+        updated = wakes(nas)[1]
+    assert int(result.boots[1]["world_ms"]) < 1000 * second
+    assert (updated["reset"], updated["woke"], updated["net"]) == ("update", "none", "ok")
+    assert updated["captures"] == 1 and updated["slept"] == "bus_silent" and result.counters["unsent"] == "0"
 
 
 RING = 24  # TW_RING
