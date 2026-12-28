@@ -28,7 +28,7 @@ beside the tracks stay those of the whole trip.
 
 | Block | Content |
 |---|---|
-| Speed, ball of the accelerations | Last 3 s behind the ball, ±0.6 g (`BALL_G`), as seen from the seat |
+| Speed, ball of the accelerations | Last 3 s behind the ball, ±0.6 g (`BALL_G`), as seen from the seat; the mean of half a second on both sides (`BALL_STEADY`), without what shakes the car. The tracks show the samples |
 | Bars (`BAR_SCALE`) | Engine speed, power, torque and boost with their setpoint, pedals, engine load: fixed scales, from zero |
 | Coolant, battery, consumption | The last minute beside the figure (`drawRecent`); a sign beyond a threshold of the catalogue. No consumption under 5 km/h (`WHILE_MOVING`) |
 | Fuel and trip computer | The car's own figures since its last reset; the range is computed (fuel over average); 50 L tank |

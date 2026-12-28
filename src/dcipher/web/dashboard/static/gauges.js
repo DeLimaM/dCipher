@@ -68,8 +68,24 @@ function ball() {
   node.append(drawing('<svg viewBox="-50 -50 100 100" aria-hidden="true"><circle class="disc" r="50"/><circle class="ring" r="25"/><path class="trail"/><circle class="me" r="7"/></svg>'));
   return node;
 }
+/* A measure around t, without what shakes the car: the road and the wheels move the sensor as much as gentle driving
+   does. The mean of BALL_STEADY seconds on both sides, less and less of those further away: no delay, as the trip is
+   already recorded. */
+const BALL_STEADY = 0.5, BALL_STEP = 0.05;
+function steadyAt(id, t) {
+  if (valueOf(id, t) === null) return null;
+  const reach = Math.round(BALL_STEADY / BALL_STEP);
+  let sum = 0, total = 0;
+  for (let i = 1 - reach; i < reach; i++) {
+    const value = valueOf(id, Math.max(0, t + i * BALL_STEP)), weight = 1 + Math.cos((Math.PI * i) / reach);
+    if (value === null) continue;
+    sum += weight * value;
+    total += weight;
+  }
+  return sum / total;
+}
 function ballAt(t) {
-  const lat = valueOf("lat_g", t), long = valueOf("long_g", t);
+  const lat = steadyAt("lat_g", t), long = steadyAt("long_g", t);
   if (lat === null || long === null) return null;
   const x = (-lat / BALL_G) * 50, y = (-long / BALL_G) * 50, far = Math.hypot(x, y);
   const k = far > BALL_REACH ? BALL_REACH / far : 1;
