@@ -117,7 +117,7 @@ def test_ctrl_c_arrete_l_enregistrement_et_ferme_le_pont(banc, tmp_path):
         bin_dir,
         "logger",
         journal_chemin,
-        f'case "$1" in record) touch "{tmp_path}/en_cours"; sleep 30;; esac',
+        f'case "$1" in record) : > "{tmp_path}/en_cours"; exec sleep 30;; esac',
     )
     env = {
         **os.environ,
@@ -126,8 +126,9 @@ def test_ctrl_c_arrete_l_enregistrement_et_ferme_le_pont(banc, tmp_path):
         "RECORD_LOGGER": str(bin_dir / "logger"),
         "RECORD_TTY_SYS": str(tty_sys),
     }
+    # A shell has what it starts in the background ignore Ctrl-C, tests included.
     processus = subprocess.Popen(
-        [BASH, str(SCRIPT)],
+        ["env", "--default-signal=INT", BASH, str(SCRIPT)],
         env=env,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
