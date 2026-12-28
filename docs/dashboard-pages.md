@@ -57,7 +57,7 @@ border and "●"; value without a label = "–".
 |---|---|
 | Trip in time (`Span.phases`) | Moving, idling, injection cut (hatched, first), engine off; length written from 30 s of idling |
 | Speed | Columns of 5 km/h (`SPEED_STEP`), the first one in grey; mean while moving dashed |
-| Time per band | rpm, pedal, boost; empty first and last bands hidden |
+| Time per band | rpm, pedal, boost, 6 bars at most so that they never run into one another; empty first and last bands hidden |
 | Ranges | p05 to p95 box, median, min, max, shape of the distribution (`SHAPE_SLICES`, height as a square root) |
 | g-g diagram | Time per 0.02 g cell; dashed circle: 95 % of the time |
 | Driver actions | Stops of 5 s at least (`STOP_MIN_S`), longest idling, km between stops, clutch, reverse gear; "–" without the frame |

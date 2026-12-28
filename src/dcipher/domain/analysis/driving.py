@@ -277,10 +277,11 @@ class GGCloud:
         return cls(GG_STEP, [[i, j, n] for (i, j), n in sorted(cells.items())], p95)
 
 
-RPM_EDGES = (0, 800, 1200, 1600, 2000, 2500, 3000, 4000, 7000)
+# A card shows one bar per band: past 6, the bars run into one another on a short screen. Speed is drawn apart.
+RPM_EDGES = (0, 800, 1200, 1600, 2000, 2500, 7000)
 SPEED_EDGES = (0, 1, 10, 30, 50, 70, 90, 110, 130, 250)
-PEDAL_EDGES = (0, 1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 101)
-BOOST_BAR_EDGES = (-0.5, 0.05, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.5, 3)  # up to 0.05: no boost
+PEDAL_EDGES = (0, 1, 10, 20, 30, 50, 101)
+BOOST_BAR_EDGES = (-0.5, 0.05, 0.2, 0.5, 0.8, 1.2, 3)  # up to 0.05: no boost
 HISTOGRAMS = {
     "rpm": ("Time by engine speed", RPM_EDGES),
     "speed": ("Time by speed", SPEED_EDGES),

@@ -334,12 +334,17 @@ def test_total_du_compteur_gere_le_modulo_et_la_remise_a_zero():
     assert counter_total([100.0, 0.0, 2.0]) == 2.0
 
 
+@pytest.mark.parametrize("measure", ["rpm", "pedal", "boost"])
+def test_une_carte_de_bandes_tient_six_barres(measure):
+    assert len(driving.band_labels(measure)) <= 6
+
+
 def test_bandes(monkeypatch):
     monkeypatch.setitem(driving.HISTOGRAMS, "rpm", ("Time by engine speed", (0, 800, 1200)))
     resultat = present_bands("rpm", band_seconds("rpm", [0.0, 500.0, 900.0, 900.0, None, 99999.0]))["bands"]
     assert [b["seconds"] for b in resultat] == [2, 2]
     assert resultat[0]["share"] == 0.5 and resultat[0]["label"] == "0–800"
-    assert present_bands("pedal", band_seconds("pedal", [95.0]))["bands"][-1]["label"] == "90–100"
+    assert present_bands("pedal", band_seconds("pedal", [95.0]))["bands"][-1]["label"] == "50–100"
     assert present_bands("pedal", band_seconds("pedal", []))["bands"][0]["share"] == 0
 
 
@@ -1236,7 +1241,7 @@ def test_api_statistiques_entiere_et_portion(serveur):
     assert sum(b["seconds"] for b in entiere["histograms"]["speed"]["bands"]) == 60
     assert entiere["heatmap"]["y_label"] == "Torque (Nm)"
     assert sum(b["seconds"] for b in entiere["histograms"]["boost"]["bands"]) == 60
-    assert entiere["histograms"]["boost"]["bands"][3]["label"] == "0.4–0.6"
+    assert entiere["histograms"]["boost"]["bands"][3]["label"] == "0.5–0.8"
     assert entiere["phases"][0] == [0, 10, "idle"] and sum(r[1] for r in entiere["phases"]) == 60
     assert entiere["speed_hist"] == [10.0, 0, 0, 0, 0, 0, 0, 50.0] and entiere["gg"] is None
     assert sum(lignes["rpm"]["shape"]) == pytest.approx(lignes["rpm"]["covered_s"])
