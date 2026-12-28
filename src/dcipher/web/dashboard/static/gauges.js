@@ -59,12 +59,12 @@ function figure(key, more) {
     el("canvas", { "data-k": "recent", "data-m": key, "aria-hidden": "true" }));
 }
 
-/* The accelerations as seen from the seat: braking throws the ball down, a left turn to the left. The last three
-   seconds trail behind; it stays inside the disc beyond BALL_G. */
-const BALL_G = 0.6, BALL_REACH = 43, TRAIL_S = 3;
+/* Where the weight goes, against the acceleration: braking throws the ball up, forwards, a left turn to the right. The
+   last three seconds trail behind; it stays inside the disc beyond BALL_G. */
+const BALL_G = 1, BALL_REACH = 43, TRAIL_S = 3;
 function ball() {
   const node = el("button", { ...pickAttrs("g", "ball"), "data-ball": "1", "aria-label": "Accelerations",
-    "data-tip": `Accelerations, last ${TRAIL_S} seconds. Inner ring: ${BALL_G / 2} g, edge: ${BALL_G} g. Click: add or remove their track` });
+    "data-tip": `Where the weight goes, last ${TRAIL_S} seconds: up when braking, right in a left turn. Inner ring: ${BALL_G / 2} g, edge: ${BALL_G} g. Click: add or remove their track` });
   node.append(drawing('<svg viewBox="-50 -50 100 100" aria-hidden="true"><circle class="disc" r="50"/><circle class="ring" r="25"/><path class="trail"/><circle class="me" r="7"/></svg>'));
   return node;
 }
@@ -87,7 +87,7 @@ function steadyAt(id, t) {
 function ballAt(t) {
   const lat = steadyAt("lat_g", t), long = steadyAt("long_g", t);
   if (lat === null || long === null) return null;
-  const x = (-lat / BALL_G) * 50, y = (-long / BALL_G) * 50, far = Math.hypot(x, y);
+  const x = (lat / BALL_G) * 50, y = (long / BALL_G) * 50, far = Math.hypot(x, y);
   const k = far > BALL_REACH ? BALL_REACH / far : 1;
   return [x * k, y * k];
 }

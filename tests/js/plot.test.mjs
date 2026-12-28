@@ -74,3 +74,11 @@ test("tracks follow the playback inside the trip, the figures cover the zoom or 
   S.sel = [12, 14];
   assert.deepEqual([...statsRange()], [12, 14]);
 });
+
+test("forces: drawn where the weight went, braking at the top and left turns on the right, up to 1 g", () => {
+  const cells = [], none = () => {};
+  const ctx = { beginPath: none, arc: none, fill: none, stroke: none, fillRect: (x, y, w, h) => cells.push([x + w / 2, y + h / 2].map(Math.round)) };
+  context.drawLayer = (canvas, key, draw) => draw({ ctx, w: 204, h: 204 });
+  run("drawForces")({ _gg: { step: 0.02, p95: 0.3, cells: [[25, 0, 9], [0, -25, 4], [0, 60, 1]] } }); // left, forward, seconds
+  assert.deepEqual(cells, [[152, 102], [102, 52]]);
+});

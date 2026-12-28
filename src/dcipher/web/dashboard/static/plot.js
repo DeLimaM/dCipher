@@ -377,8 +377,8 @@ function drawOverview(canvas) {
   drawOver(box, view, 0.3 * REM);
 }
 
-/* ---------- forces: time spent per cell of acceleration, as seen from the seat ---------- */
-const FORCES_REACH = 0.8; // g at the edge of the disc
+/* ---------- forces: time spent per cell of acceleration, drawn where the weight went, as the ball ---------- */
+const FORCES_REACH = 1; // g at the edge of the disc, as the ball
 function drawForces(canvas) {
   const gg = canvas._gg;
   const full = drawLayer(canvas, "forces", ({ ctx, w, h }) => {
@@ -395,7 +395,7 @@ function drawForces(canvas) {
     for (const [left, forward, seconds] of gg.cells) {
       if (Math.hypot(left, forward) * gg.step > FORCES_REACH) continue;
       ctx.globalAlpha = 0.25 + 0.75 * Math.sqrt(seconds / most);
-      ctx.fillRect(w / 2 - left * gg.step * scale - cell / 2, h / 2 - forward * gg.step * scale - cell / 2, cell, cell);
+      ctx.fillRect(w / 2 + left * gg.step * scale - cell / 2, h / 2 + forward * gg.step * scale - cell / 2, cell, cell);
     }
     ctx.globalAlpha = 1;
     circle(Math.min(gg.p95 * scale, R));

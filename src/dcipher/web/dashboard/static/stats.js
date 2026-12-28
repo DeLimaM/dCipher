@@ -138,7 +138,7 @@ function forcesCard(gg, table) {
   const side = table.find((r) => r.id === "lat_g"), ahead = table.find((r) => r.id === "long_g");
   if (!gg || !side || !ahead) return emptyCard("Forces");
   const canvas = el("canvas", { "data-k": "forces", role: "img", "aria-label": "Forces on the car",
-    "data-tip": `Time spent, forward at the top. 95 % of it inside ${num(gg.p95, 2)} g, the dark circle` });
+    "data-tip": `Time spent, by where the weight went: braking at the top, left turns on the right. 95 % of it inside ${num(gg.p95, 2)} g, the dark circle` });
   canvas._gg = gg;
   const most = (name, g) => el("div", {}, el("span", { text: name }), el("b", { text: `${num(Math.max(g, 0), 2)} g` }));
   return el("section", { class: "card" }, el("h2", { text: "Forces" }), canvas,

@@ -28,7 +28,7 @@ beside the tracks stay those of the whole trip.
 
 | Block | Content |
 |---|---|
-| Speed, ball of the accelerations | Last 3 s behind the ball, ±0.6 g (`BALL_G`), as seen from the seat; the mean of half a second on both sides (`BALL_STEADY`), without what shakes the car. The tracks show the samples |
+| Speed, ball of the accelerations | Last 3 s behind the ball, ±1 g (`BALL_G`), where the weight goes: up when braking, right in a left turn; the mean of half a second on both sides (`BALL_STEADY`), without what shakes the car. The tracks show the samples |
 | Bars (`BAR_SCALE`) | Engine speed, power, torque and boost with their setpoint, pedals, engine load: fixed scales, from zero |
 | Coolant, battery, consumption | The last minute beside the figure (`drawRecent`); a sign beyond a threshold of the catalogue. No consumption under 5 km/h (`WHILE_MOVING`) |
 | Fuel and trip computer | The car's own figures since its last reset; the range is computed (fuel over average); 50 L tank |
@@ -66,7 +66,7 @@ Pointer over a card: every value of the page at that instant.
 | Distribution | Of the measure chosen in the ranges, 24 slices (`SHAPE_SLICES`) from lowest to highest; paler out of p05 to p95 |
 | Ranges (`RANGE_ROWS`) | p05 to p95, median, lowest, average, highest; a click on a row chooses it |
 | Engine map | Time per cell, the longer the stronger |
-| Forces | Time per 0.02 g cell; circle: 95 % of the time |
+| Forces | Time per 0.02 g cell, the same way round as the ball; circle: 95 % of the time |
 | Driving | Stops of 5 s at least (`STOP_MIN_S`), longest one, km between stops, clutch, reverse gear; "–" without the frame |
 
 A selection limits everything to itself.
