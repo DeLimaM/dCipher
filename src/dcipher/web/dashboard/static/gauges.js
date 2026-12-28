@@ -70,14 +70,14 @@ function ball() {
 }
 /* A measure around t, without what shakes the car: the road and the wheels move the sensor as much as gentle driving
    does. The mean of BALL_STEADY seconds on both sides, less and less of those further away: no delay, as the trip is
-   already recorded. */
+   already recorded. The statistics count the same (`TripSeries.counted`). */
 const BALL_STEADY = 0.5, BALL_STEP = 0.05;
 function steadyAt(id, t) {
   if (valueOf(id, t) === null) return null;
   const reach = Math.round(BALL_STEADY / BALL_STEP);
   let sum = 0, total = 0;
   for (let i = 1 - reach; i < reach; i++) {
-    const value = valueOf(id, Math.max(0, t + i * BALL_STEP)), weight = 1 + Math.cos((Math.PI * i) / reach);
+    const value = valueOf(id, Math.max(0, t + i * BALL_STEP)), weight = reach - Math.abs(i);
     if (value === null) continue;
     sum += weight * value;
     total += weight;

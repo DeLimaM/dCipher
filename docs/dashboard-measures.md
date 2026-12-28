@@ -21,6 +21,7 @@ classDiagram
         +clip: bool
         +cap: float | None
         +smooth: bool
+        +steady: bool
         +warn: float | None
         +crit: float | None
         +low: float | None
@@ -49,6 +50,7 @@ classDiagram
 | `factor`, `offset` | raw × factor + offset |
 | `valid`, `skip` | Only raw values kept; raw values left out (as if not received) |
 | `smooth` | Interpolated between two samples at most 1 s apart: gauges move at the display rate |
+| `steady` | Accelerations: counted in the statistics as the ball shows them, the mean of half a second on both sides (`counted`): a pothole is no record |
 | `state`, `labels` | Shown as a text, never in the statistics |
 | `cap` | Highest value shown |
 | `scale`, `clip`, `warn`, `crit`, `low` | Scale of the ranges, cut at its top or not; thresholds |
@@ -75,7 +77,7 @@ original).
 - Weighted by time: a value counts as long as it stays the last known one (`TripSeries`); a frame until the next
   change, others 30 s at most.
 - Lowest, median, average and highest of a track are computed in the browser with the same weights (`rangeStats`,
-  `base.js`).
+  `base.js`), from the samples as recorded, those of the accelerations too.
 
 ## Status badges
 

@@ -130,7 +130,7 @@ class Span:
             source = self.series.source_of(measure)
             if source is None or measure.state:
                 continue
-            curve, cap = self.series.of_source(source), self.series.cap(source.signal)
+            curve, cap = self.series.counted(measure, source), self.series.cap(source.signal)
             stats = ValueStats.over(*curve, self.start, self.end, cap)
             if stats is not None:
                 status = statuses.get(source.signal, "")

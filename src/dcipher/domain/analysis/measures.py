@@ -62,6 +62,7 @@ class Measure:
     - `scale`: scale of the curves, widened to the trip values unless `clip` (instantaneous consumption: spikes when
       stopped); without it, the scale follows the values. `cap`: ceiling applied after the source factor.
     - `smooth`: continuous quantity, interpolated between two close samples on the gauges during playback.
+    - `steady`: counted in the statistics without what shakes the car (`TripSeries.counted`): a pothole is no record.
     - `state`: shown as text, `labels` gives the text of each raw value, `on` those that stand out.
     - `counter`: moves little and slowly, shown by its change over the trip. `ref`: the setpoint shown with the measure.
     - `warn`, `crit`, `low`: values from which the gauge changes colour.
@@ -81,6 +82,7 @@ class Measure:
     clip: bool = False
     cap: float | None = None
     smooth: bool = False
+    steady: bool = False
     warn: float | None = None
     crit: float | None = None
     low: float | None = None

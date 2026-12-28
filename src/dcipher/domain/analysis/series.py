@@ -3,6 +3,8 @@
 import math
 from array import array
 from collections.abc import Iterable, Sequence
+from itertools import accumulate
+from operator import sub
 
 from ..trips import RecordedSignal
 from .measures import Measure, MeasureSource
@@ -11,6 +13,9 @@ from .statistics import HOLD_CAP_SECONDS
 Curve = tuple[Sequence[float], Sequence[float]]  # times and values
 Samples = dict[str, Curve]  # by signal
 Column = list[float | None]  # one value per second
+
+STEADY_STEP = 0.05  # s, the period of the accelerations in a trip
+STEADY_REACH = 10  # steps on each side that weigh in a steady value, less and less: half a second, as the ball
 
 
 class TripSeries:
@@ -24,6 +29,7 @@ class TripSeries:
         self.samples = samples
         self.on_change = on_change
         self._filtered: dict[MeasureSource, Curve] = {}
+        self._steady: dict[MeasureSource, Curve] = {}
 
     def __len__(self) -> int:
         return sum(len(ts) for ts, _ in self.samples.values())
@@ -40,6 +46,17 @@ class TripSeries:
         found = self._filtered.get(source)
         if found is None:
             found = self._filtered[source] = _without_invalid(curve, source)
+        return found
+
+    def counted(self, measure: Measure, source: MeasureSource) -> Curve:
+        """What the statistics of a measure are made of: the samples of its source, without what shakes the car for a
+        `steady` one."""
+        curve = self.of_source(source)
+        if not measure.steady:
+            return curve
+        found = self._steady.get(source)
+        if found is None:
+            found = self._steady[source] = _steady(curve)
         return found
 
     def source_of(self, measure: Measure) -> MeasureSource | None:
@@ -62,7 +79,7 @@ class TripSeries:
         source = self.source_of(measure)
         if source is None:
             return [None] * seconds
-        column = hold(*self.of_source(source), start, seconds, cap=self.cap(source.signal))
+        column = hold(*self.counted(measure, source), start, seconds, cap=self.cap(source.signal))
         return [None if value is None else measure.scaled(source, value) for value in column]
 
 
@@ -94,6 +111,23 @@ def hold(
             i += 1
         out.append(vs[i - 1] if i and t - ts[i - 1] <= cap else None)
     return out
+
+
+def _steady(curve: Curve) -> Curve:
+    """The mean around each instant, each neighbour weighing less the further it is: two sliding means in a row. The
+    first and the last value are held outside the trip."""
+    ts, vs = curve
+    if not ts:
+        return curve
+    count = int((ts[-1] - ts[0]) / STEADY_STEP + 1e-6) + 1
+    held = [value for value in hold(ts, vs, ts[0], count, step=STEADY_STEP, cap=math.inf) if value is not None]
+    padding = STEADY_REACH - 1
+    values = [held[0]] * padding + held + [held[-1]] * padding
+    for _ in range(2):
+        sums = list(accumulate(values, initial=0.0))
+        values = [total / STEADY_REACH for total in map(sub, sums[STEADY_REACH:], sums)]
+    # Rounded: far fewer values than samples, which the statistics group.
+    return array("d", (ts[0] + k * STEADY_STEP for k in range(count))), array("d", (round(v, 3) for v in values))
 
 
 def _without_invalid(curve: Curve, source: MeasureSource) -> Curve:

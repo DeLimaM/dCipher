@@ -32,6 +32,7 @@ classDiagram
         +on_change: frozenset[str]
         +cap(signal: str) float
         +of_source(source: MeasureSource) Curve
+        +counted(measure, source) Curve
         +source_of(measure) MeasureSource | None
         +first(measure: Measure) float | None
         +signal_column(name, start, seconds) Column
@@ -142,6 +143,7 @@ classDiagram
         +clip: bool
         +cap: float | None
         +smooth: bool
+        +steady: bool
         +warn: float | None
         +crit: float | None
         +low: float | None

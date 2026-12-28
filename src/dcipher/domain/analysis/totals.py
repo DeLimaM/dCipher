@@ -40,7 +40,7 @@ class MeasureMoments:
         """The moments of one line of the table of a whole trip."""
         series, measure = span.series, row.measure
         source = next(source for source in measure.sources if source.signal == row.signal)
-        ts, vs = series.of_source(source)
+        ts, vs = series.counted(measure, source)
         low, high = min(vs), max(vs)  # whole trip: the extremes cover the whole series
         held, _ = HeldValues.within(ts, vs, span.start, span.end, series.cap(row.signal))
         scaled = ((measure.scaled(source, value), seconds) for value, seconds in held.pairs)

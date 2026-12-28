@@ -41,7 +41,7 @@ from dcipher.domain.analysis.measures import MeasureSource
 from dcipher.domain.analysis.series import TripSeries, broadcast_among, hold
 from dcipher.domain.analysis.span import Span
 from dcipher.domain.analysis.statistics import HOLD_CAP_SECONDS, HeldValues, ValueBins
-from dcipher.domain.analysis.totals import TripTotals
+from dcipher.domain.analysis.totals import MeasureMoments, TripTotals
 from dcipher.domain.signals.decoder import Event, Sample
 from dcipher.domain.trips import RecordedSignal
 from dcipher.infrastructure.definitions import read_definitions
@@ -1726,6 +1726,28 @@ def test_forme_d_une_plage():
     """Time per slice between the min and the max; a constant measure fills the first slice."""
     assert HeldValues([(0.0, 2.0), (5.0, 1.0), (10.0, 3.0)]).shape(0.0, 10.0, slices=4) == [2.0, 0.0, 1.0, 3.0]
     assert HeldValues([(7.0, 1.5)]).shape(7.0, 7.0, slices=3) == [1.5, 0.0, 0.0]
+
+
+def test_accelerations_comptees_sans_les_secousses():
+    """A pothole of one sample in a bend is no record, for a trip as for all; the samples stay as recorded."""
+    t = [T0 + i * 0.05 for i in range(400)]
+    lat = [0.0] * 100 + [0.4] * 100 + [1.17] + [0.4] * 99 + [0.0] * 100
+    series = TripSeries({"lat_g": (t, lat), "rpm_can": (t, lat)}, frozenset({"lat_g", "rpm_can"}))
+    span = Span(series, T0, t[-1])
+    rows = {row.measure.id: row for row in span.table({})}
+    assert rows["rpm"].stats.max == 1.17
+    assert 0.4 < rows["lat_g"].stats.max < 0.5 and rows["lat_g"].stats.min == 0.0
+    assert rows["lat_g"].stats.max_ts == pytest.approx(t[200], abs=0.051)
+    moments = MeasureMoments.of(span, rows["lat_g"])
+    assert (moments.min, moments.max) == (rows["lat_g"].stats.min, rows["lat_g"].stats.max)
+    assert max(series.samples["lat_g"][1]) == 1.17
+    lateral = MEASURE_BY_ID["lat_g"]
+    ts, vs = series.counted(lateral, lateral.sources[0])
+    assert len(ts) == 400 and vs[0] == 0.0 and vs[150] == pytest.approx(0.4) and vs[100] == pytest.approx(0.22)
+    empty = TripSeries({"lat_g": ([], [])})
+    assert empty.counted(lateral, lateral.sources[0]) == ([], [])
+    alone = TripSeries({"lat_g": ([T0], [0.3])})
+    assert list(alone.counted(lateral, lateral.sources[0])[1]) == [0.3]
 
 
 def test_nuage_g_g():
