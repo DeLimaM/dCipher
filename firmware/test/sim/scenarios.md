@@ -27,6 +27,7 @@ sequenceDiagram
 | `test_sim_usb.py` | Head unit reading the key, key overloaded, laptop asking for the bridge |
 | `test_sim_poll.py` | Engine computer silent for a while, request never answered, CAN driver refusing |
 | `test_sim_stopstart.py` | Stop & Start: one press per ignition, when the engine computer reads the button, the driver first, no effect, refused, turned off from the NAS |
+| `test_sim_days.py` | Days drawn at random, with several of these at once: nothing lost, nothing transmitted but the white list and one press per ignition. `DCIPHER_DAYS=400` for more of them, `DCIPHER_DAY=N` for the one that a failure names |
 | `test_sim_coverage.py` | Share of `main/` run, held above a floor |
 | `test_hardware_layer.py` | Only `board*.c` reach the hardware |
 | `test_keydisk.py`, `test_keylive.py` | The [key](../../components/key/README.md) alone, not simulated: its disk, its decoding |
