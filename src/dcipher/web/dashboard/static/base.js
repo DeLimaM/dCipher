@@ -279,12 +279,13 @@ function resolve(id) {
   if (!measure) return null;
   const source = measure.sources.find((x) => hasSignal(x.s));
   if (!source) return null;
-  return { measure, s: source.s, k: source.k ?? 1, b: source.b || 0, valid: source.valid || null, skip: source.skip || [] };
+  return { measure, s: source.s, k: source.k ?? 1, b: source.b || 0, valid: source.valid || null, skip: source.skip || [], rest: source.rest };
 }
-/* Raw value in the measure's unit; null outside `valid` (switch unavailable or invalid) or in `skip`. */
+/* Raw value in the measure's unit; null outside `valid` (switch unavailable or invalid) or in `skip`; up to `rest`, the
+   sensor is at rest and reads 0. */
 function scaledOf(line, raw) {
   if (raw === null || raw === undefined || (line.valid && !line.valid.includes(raw)) || (line.skip || []).includes(raw)) return null;
-  const value = raw * line.k + line.b;
+  const value = (raw <= line.rest ? 0 : raw) * line.k + line.b;
   return line.measure.cap !== undefined && value > line.measure.cap ? line.measure.cap : value;
 }
 /* Value of a measure at t; interpolated for a `smooth` measure, unless its source filters raw values (`valid`, `skip`):

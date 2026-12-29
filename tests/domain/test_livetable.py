@@ -212,6 +212,8 @@ def test_the_dashboard_table_is_the_catalogue(replay, tmp_path, defs):
 
 def test_every_dashboard_key_has_a_source_on_the_board(defs):
     assert [o.key for o in dashboard_outputs(defs)] == list(KEYS)
+    # The board does not know `rest`: a measure that needs it would differ there from the dashboard.
+    assert all(source.rest is None for ident in KEYS.values() for source in MEASURE_BY_ID[ident].sources)
 
 
 def test_a_key_comes_back_with_its_request(defs, monkeypatch):

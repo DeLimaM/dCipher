@@ -11,13 +11,15 @@ class MeasureSource:
 
     `valid`: the only raw values kept (two-bit switches: 0 and 3 mean "unavailable" and "invalid"), the others are
     skipped as if not received. `skip`: raw values skipped the same way (a byte at 0xFF, out of the physical range).
+    `rest`: raw values up to this one read as 0, for a sensor whose last step flickers at rest.
     """
 
     signal: str
     factor: float = 1.0
     offset: float = 0.0
     valid: tuple[int, ...] | None = None
-    skip: tuple[int, ...] = ()
+    skip: tuple[float, ...] = ()
+    rest: float | None = None
 
     def to_json(self) -> dict[str, object]:
         """The form the browser reads: what differs from a plain signal."""
@@ -30,6 +32,8 @@ class MeasureSource:
             form["valid"] = self.valid
         if self.skip:
             form["skip"] = self.skip
+        if self.rest is not None:
+            form["rest"] = self.rest
         return form
 
 
@@ -102,12 +106,13 @@ class Measure:
         signal: str,
         *,
         factor: float = 1.0,
+        offset: float = 0.0,
         counter: bool = False,
         scale: tuple[float, float] | None = None,
-        skip: tuple[int, ...] = (),
+        skip: tuple[float, ...] = (),
     ) -> Measure:
         """A measure given by a single signal; `skip`: its raw values that are not a measurement."""
-        source = MeasureSource(signal, factor=factor, skip=skip)
+        source = MeasureSource(signal, factor=factor, offset=offset, skip=skip)
         return cls(ident, title, kind, unit, digits, group, (source,), counter=counter, scale=scale)
 
     @classmethod

@@ -28,7 +28,7 @@ classDiagram
         +state: bool
         +labels: dict[int, str] | None
         +on: tuple[int, ...] | None
-        +of(group, ident, title, kind, unit, digits, signal, factor, counter, scale, skip) Measure$
+        +of(group, ident, title, kind, unit, digits, signal, factor, offset, counter, scale, skip) Measure$
         +state_of(ident, title, signal, labels, on) Measure$
         +scaled(source, value) float
         +to_json() dict[str, object]
@@ -38,7 +38,8 @@ classDiagram
         +factor: float
         +offset: float
         +valid: tuple[int, ...] | None
-        +skip: tuple[int, ...]
+        +skip: tuple[float, ...]
+        +rest: float | None
         +to_json() dict[str, object]
     }
     Measure --> "*" MeasureSource : +sources
@@ -49,6 +50,7 @@ classDiagram
 | `sources` | First signal present in the trip wins: a broadcast frame before a polled value |
 | `factor`, `offset` | raw × factor + offset |
 | `valid`, `skip` | Only raw values kept; raw values left out (as if not received) |
+| `rest` | Raw values up to this one read as 0: the brake pressure flickers between its two lowest steps with the foot off |
 | `smooth` | Interpolated between two samples at most 1 s apart: gauges move at the display rate |
 | `steady` | Accelerations: counted in the statistics as the ball shows them, the mean of half a second on both sides (`counted`): a pothole is no record |
 | `state`, `labels` | Shown as a text, never in the statistics |
@@ -66,7 +68,8 @@ classDiagram
 | Fuel flow, instant consumption | Fuel counter `66A` over 2 s (`CounterFlow`), none below 5 km/h; polled quantities without it |
 | Injected quantity | ECU reading, otherwise the counter over the mean engine speed (rpm / 30 injections a second, 0.83 kg/L), none below 300 rpm |
 | Power (`power_kw`) | Torque × rpm / 9549: an **ECU estimate**, in metric horsepower (66 kW = 90) |
-| Brake | Raw pressure ÷ 2, capped at 100 %: provisional scale |
+| Brake | Raw pressure ÷ 2, capped at 100 %: provisional scale; 0 % up to 0.5 bar |
+| Yaw rate | `12E`, moved by what the sensor reads with the car stopped, −0.2238 °/s |
 | Rail pressure, air flow, intake temperature | Only trips that polled them |
 
 Trips recorded before a derived signal existed: `redecode --overwrite` (replaces the `.redecode.sqlite`, never the

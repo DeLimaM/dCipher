@@ -42,7 +42,7 @@ from dcipher.domain.analysis.series import TripSeries, broadcast_among, hold
 from dcipher.domain.analysis.span import Span
 from dcipher.domain.analysis.statistics import HOLD_CAP_SECONDS, HeldValues, ValueBins
 from dcipher.domain.analysis.totals import MeasureMoments, TripTotals
-from dcipher.domain.signals.decoder import Event, Sample
+from dcipher.domain.signals.decoder import Decoder, Event, Sample
 from dcipher.domain.trips import RecordedSignal
 from dcipher.infrastructure.definitions import read_definitions
 from dcipher.infrastructure.sessions import describing, trip_repository
@@ -862,7 +862,7 @@ def test_accelerations_et_frein_presentes():
     frein = measures.MEASURE_BY_ID["brake"]
     # Assumed scale: the raw value divided by two, capped at 100 %.
     assert frein["type"] == "pedal" and frein["unit"] == "%" and frein["cap"] == 100
-    assert frein["sources"] == [{"s": "brake_pressure", "k": 0.5}] and "assumed" in frein["title"]
+    assert frein["sources"] == [{"s": "brake_pressure", "k": 0.5, "rest": 1}] and "assumed" in frein["title"]
     mesure = MEASURE_BY_ID["brake"]
     assert mesure.scaled(mesure.sources[0], 80.0) == 40.0
     assert mesure.scaled(mesure.sources[0], 254.0) == 100
@@ -964,6 +964,40 @@ def test_frein_plafonne_dans_les_statistiques():
     lignes = table(TripSeries(series), T0, T0 + 20)
     assert lignes["brake"]["min"] == 30.0 and lignes["brake"]["max"] == 100
     assert lignes["brake"]["median"] == 100 and lignes["brake"]["mean"] == 100
+
+
+def test_frein_a_zero_pied_leve():
+    """Raw 0 and 1 alternate with the foot off: 0 %, in the statistics too; 2 is a pressure."""
+    source = MEASURE_BY_ID["brake"].sources[0]
+    series = {"brake_pressure": ([T0, T0 + 1, T0 + 2, T0 + 3], [0.0, 1.0, 0.0, 1.0])}
+    assert columns(TripSeries(series).of_source(source)) == ([T0, T0 + 1, T0 + 2, T0 + 3], [0.0] * 4)
+    row = table(TripSeries(series, frozenset({"brake_pressure"})), T0, T0 + 10)["brake"]
+    assert (row["min"], row["max"], row["mean"]) == (0.0, 0.0, 0.0)
+    pressed = {"brake_pressure": ([T0, T0 + 5], [1.0, 2.0])}
+    row = table(TripSeries(pressed, frozenset({"brake_pressure"})), T0, T0 + 10)["brake"]
+    assert (row["min"], row["max"], row["mean"]) == (0.0, 1.0, 0.5)
+    # Nothing to change: the series is the same object.
+    clean = {"brake_pressure": ([T0, T0 + 1], [0.0, 60.0])}
+    assert TripSeries(clean).of_source(source) is clean["brake_pressure"]
+
+
+def test_valeurs_invalides_de_la_clim_et_de_la_vitesse_moyenne_ecartees(defs):
+    """All the bits set: what the definitions make of those frames is skipped, in the statistics as on the page."""
+    frames = {"ac_pressure": (0x1F6, "00B041FF00FFFFFE"), "trip_avg_speed": (0x646, "000000000000FFF0")}
+    for ident, (can_id, data) in frames.items():
+        samples, _ = Decoder(defs).decode_broadcast(T0, can_id, bytes.fromhex(data))
+        invalid = next(sample.value for sample in samples if sample.signal == ident)
+        series = TripSeries({ident: ([T0, T0 + 1, T0 + 5], [4.5, invalid, 5.0])}, frozenset({ident}))
+        row = table(series, T0, T0 + 10)[ident]
+        assert (row["min"], row["max"]) == (4.5, 5.0), ident
+
+
+def test_lacet_nul_a_l_arret(defs):
+    """12E as the car sends it when stopped."""
+    samples, _ = Decoder(defs).decode_broadcast(T0, 0x12E, bytes.fromhex("C180027FE0FFFF00"))
+    yaw = next(sample.value for sample in samples if sample.signal == "yaw_rate")
+    measure = MEASURE_BY_ID["yaw_rate"]
+    assert measure.scaled(measure.sources[0], yaw) == pytest.approx(0.0, abs=1e-9)
 
 
 def test_22bd_n_est_plus_interroge(defs):

@@ -150,7 +150,7 @@ classDiagram
         +state: bool
         +labels: dict[int, str] | None
         +on: tuple[int, ...] | None
-        +of(group, ident, title, kind, unit, digits, signal, factor, counter, scale, skip) Measure$
+        +of(group, ident, title, kind, unit, digits, signal, factor, offset, counter, scale, skip) Measure$
         +state_of(ident, title, signal, labels, on) Measure$
         +scaled(source, value) float
         +to_json() dict[str, object]
@@ -160,7 +160,8 @@ classDiagram
         +factor: float
         +offset: float
         +valid: tuple[int, ...] | None
-        +skip: tuple[int, ...]
+        +skip: tuple[float, ...]
+        +rest: float | None
         +to_json() dict[str, object]
     }
     class MeasureRow {

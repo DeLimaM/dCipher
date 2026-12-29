@@ -128,6 +128,17 @@ test("scaledOf: factor, offset, cap and valid states", () => {
   assert.equal(scaledOf({ ...line, valid: [0, 1] }, 2), null);
 });
 
+test("rest: raw values up to it read as 0, on the gauge as in the extremes", () => {
+  const valueOf = run("valueOf"), rangeStats = run("rangeStats");
+  S.measures = { brake: { sources: [{ s: "press", k: 0.5, rest: 1 }] } };
+  S.data = { press: { t: [0, 1, 2, 3], v: [0, 1, 2, 1] } };
+  S.catalog = { press: { source: "can:352" } };
+  S.version += 1;
+  assert.deepEqual([0.5, 1.5, 2.5, 3.5].map((t) => valueOf("brake", t)), [0, 0, 1, 0]);
+  const stats = rangeStats("brake", 0, 1.9);
+  assert.deepEqual([stats.min, stats.max, stats.mean], [0, 0, 0]);
+});
+
 test("titleOf and measureStatus: not seen yet is left to Diagnostics, the other statuses stay", () => {
   const titleOf = run("titleOf"), measureStatus = run("measureStatus");
   S.measures = {

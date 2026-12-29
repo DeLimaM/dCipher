@@ -39,13 +39,13 @@ class TripSeries:
         return math.inf if signal in self.on_change else HOLD_CAP_SECONDS
 
     def of_source(self, source: MeasureSource) -> Curve:
-        """Samples of a source, without the raw values outside `valid` or in `skip`."""
+        """Samples of a source, without the raw values outside `valid` or in `skip`, those up to `rest` at 0."""
         curve = self.samples.get(source.signal, ([], []))
-        if source.valid is None and not source.skip:
+        if source.valid is None and not source.skip and source.rest is None:
             return curve
         found = self._filtered.get(source)
         if found is None:
-            found = self._filtered[source] = _without_invalid(curve, source)
+            found = self._filtered[source] = _cleaned(curve, source)
         return found
 
     def counted(self, measure: Measure, source: MeasureSource) -> Curve:
@@ -130,15 +130,20 @@ def _steady(curve: Curve) -> Curve:
     return array("d", (ts[0] + k * STEADY_STEP for k in range(count))), array("d", (round(v, 3) for v in values))
 
 
-def _without_invalid(curve: Curve, source: MeasureSource) -> Curve:
+def _cleaned(curve: Curve, source: MeasureSource) -> Curve:
     ts, vs = curve
     values = set(vs)
-    wanted = {v for v in values if (source.valid is None or v in source.valid) and v not in source.skip}
-    if len(wanted) == len(values):
+    rest = -math.inf if source.rest is None else source.rest
+    wanted = {
+        v: 0.0 if v <= rest else v
+        for v in values
+        if (source.valid is None or v in source.valid) and v not in source.skip
+    }
+    if len(wanted) == len(values) and all(raw == kept for raw, kept in wanted.items()):
         return curve
     kept_ts, kept_vs = empty_curve()
     for t, v in zip(ts, vs, strict=True):
         if v in wanted:
             kept_ts.append(t)
-            kept_vs.append(v)
+            kept_vs.append(wanted[v])
     return kept_ts, kept_vs

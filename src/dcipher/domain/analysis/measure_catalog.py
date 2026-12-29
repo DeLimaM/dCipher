@@ -15,12 +15,16 @@ COMPUTED_SIGNALS = (
 SWITCH_VALUES = (1, 2)  # Renault two-bit switch: 1 = no, 2 = yes
 TANK_INVALID = (127,)  # seven bits all set
 ECO_OFF_SCALE = (125, 126, 127)  # codes above the 0-100 scale of the scores
+AC_PRESSURE_INVALID = (51.1,)  # bar, nine bits all set
+AVERAGE_SPEED_INVALID = (409.5,)  # km/h, twelve bits all set: just after a reset of the trip computer
+# What the yaw sensor reads with the car stopped is two steps of 0.1119 °/s under the middle of its scale.
+YAW_AT_REST = -0.2238
 
 # Signals of Renault's CAN list and other broadcast frames.
 GROUPED: tuple[Measure, ...] = (
     Measure.of("Chassis", "steering_angle", "Steering wheel angle (left +)", "neutral", "°", 0, "steering_angle"),
     Measure.of("Chassis", "steering_rate", "Steering wheel speed", "neutral", "°/s", 0, "steering_rate"),
-    Measure.of("Chassis", "yaw_rate", "Yaw rate", "neutral", "°/s", 1, "yaw_rate"),
+    Measure.of("Chassis", "yaw_rate", "Yaw rate", "neutral", "°/s", 1, "yaw_rate", offset=-YAW_AT_REST),
     Measure.of("Chassis", "brake_vacuum", "Brake servo vacuum", "pressure", "bar", 2, "brake_vacuum_kpa", factor=0.01),
     Measure.of("Chassis", "wheel_fl", "Wheel front left", "speed", "rpm", 0, "wheel_fl"),
     Measure.of("Chassis", "wheel_fr", "Wheel front right", "speed", "rpm", 0, "wheel_fr"),
@@ -33,7 +37,9 @@ GROUPED: tuple[Measure, ...] = (
     ),
     Measure.of("Engine", "idle_target", "Idle speed target", "rpm", "rpm", 0, "idle_target"),
     Measure.of("Temperatures", "engine_air_temp", "Engine air temperature", "temperature", "°C", 0, "engine_air_temp"),
-    Measure.of("Engine", "ac_pressure", "A/C high pressure", "pressure", "bar", 1, "ac_pressure"),
+    Measure.of(
+        "Engine", "ac_pressure", "A/C high pressure", "pressure", "bar", 1, "ac_pressure", skip=AC_PRESSURE_INVALID
+    ),
     Measure.of(
         "Electrical", "alternator_setpoint", "Alternator voltage request", "neutral", "V", 2, "alternator_setpoint"
     ),
@@ -59,7 +65,16 @@ GROUPED: tuple[Measure, ...] = (
     Measure.of("Trip computer", "trip_km", "Trip distance", "neutral", "km", 1, "trip_km", counter=True),
     Measure.of("Trip computer", "trip_fuel", "Trip fuel", "fuel", "L", 1, "trip_fuel_l", counter=True),
     Measure.of("Trip computer", "trip_l100", "Trip average consumption", "fuel", "L/100 km", 1, "trip_l100"),
-    Measure.of("Trip computer", "trip_avg_speed", "Trip average speed", "speed", "km/h", 1, "trip_avg_speed"),
+    Measure.of(
+        "Trip computer",
+        "trip_avg_speed",
+        "Trip average speed",
+        "speed",
+        "km/h",
+        1,
+        "trip_avg_speed",
+        skip=AVERAGE_SPEED_INVALID,
+    ),
     Measure.of("Eco coaching", "eco_meter", "Econometer", "neutral", "%", 0, "eco_meter", skip=ECO_OFF_SCALE),
     Measure.of(
         "Eco coaching", "eco_accel", "Eco score: acceleration", "neutral", "%", 0, "eco_accel", skip=ECO_OFF_SCALE
@@ -170,7 +185,7 @@ STATES: tuple[Measure, ...] = (
 # `smooth`: continuous quantity, interpolated between two close samples on the gauges during playback.
 # Source: `k` factor, then `b` offset; `valid`: the only raw values kept (two-bit switches: 0 and 3 mean
 # "unavailable" and "invalid"), the others are skipped as if not received; `skip`: raw values skipped the same way
-# (a byte at 0xFF, out of the physical range).
+# (a byte at 0xFF, out of the physical range); `rest`: raw values up to this one read as 0.
 # `group`: section of the Measures page (`GROUPS` gives their order).
 # `state`: shown as text, `labels` gives the text of each raw value.
 # `counter`: moves little and slowly, shown by its change over the trip. `ref`: the setpoint shown with the measure.
@@ -249,7 +264,8 @@ MEASURES: tuple[Measure, ...] = (
             MeasureSource("load"),
         ),
     ),
-    # Raw brake pressure brought to % by ÷ 2, capped at 100; the title flags the provisional scale.
+    # Raw brake pressure brought to % by ÷ 2, capped at 100; the title flags the provisional scale. With the foot off,
+    # the pressure falls between the steps 0 and 1.
     Measure(
         id="brake",
         group="Pedals",
@@ -260,7 +276,7 @@ MEASURES: tuple[Measure, ...] = (
         digits=0,
         scale=(0, 100),
         cap=100,
-        sources=(MeasureSource("brake_pressure", factor=0.5),),
+        sources=(MeasureSource("brake_pressure", factor=0.5, rest=1),),
     ),
     # Floor switch of the pedal: 0 % released, 100 % pressed to the floor, nothing in between.
     Measure(
