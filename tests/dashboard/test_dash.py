@@ -571,10 +571,11 @@ def test_centiles_par_cases_additionnables():
     cases = ValueBins.of([(10.0, 10.0), (20.0, 30.0), (21.0, 10.0)], 1.0)
     assert cases.cells == {10: 10.0, 20: 30.0, 21: 10.0}
     assert ValueBins.of([(0.3, 1.0)], 0.1).cells == {3: 1.0}  # no cell lost to rounding
-    assert cases.quantile(0.1, 10.0, 21.0) == 10.5
-    assert cases.quantile(0.5, 10.0, 21.0) == 20.5
-    assert cases.quantile(0.95, 10.0, 21.0) == 21.0  # middle of the cell bounded by the true maximum
-    assert cases.quantile(0.0, 10.2, 21.0) == 10.5
+    assert cases.quantile(0.1, 10.0, 21.0) == 10.0
+    assert cases.quantile(0.5, 10.0, 21.0) == 20.0
+    assert cases.quantile(0.95, 10.0, 20.8) == 20.8  # middle of the cell bounded by the true maximum
+    assert cases.quantile(0.0, 10.2, 21.0) == 10.2
+    assert ValueBins.of([(0.0, 9.0), (3.0, 1.0)], 1.0).quantile(0.5, 0.0, 3.0) == 0.0  # at rest, not half a cell
     assert ValueBins(1.0).quantile(0.5, 0.0, 1.0) is None
     assert ValueBins(1.0, {1: 1.0}).quantile(1.5, 0.0, 9.0) == 9.0  # beyond the total: the maximum
     cases.add(ValueBins(1.0, {20: 5.0, 30: 1.0}))
@@ -1512,7 +1513,7 @@ def test_centiles_du_cumul():
     regime = lignes["rpm"]
     # A: 800 to 1,390 rpm, one second each; B: 2,000 rpm for 120 s. 25 rpm cells.
     assert regime["median"] == 2000.0 and regime["p95"] == 2000.0
-    assert regime["p05"] == 887.5  # 9th second of A: 880 rpm, middle of its cell
+    assert regime["p05"] == 875.0  # 9th second of A: 880 rpm, middle of its cell
     assert lignes["speed"]["p05"] <= lignes["speed"]["median"] <= lignes["speed"]["p95"]
 
 

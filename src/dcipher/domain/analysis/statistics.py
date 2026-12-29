@@ -159,7 +159,10 @@ PERCENTILE_STEP = {
 
 
 class ValueBins:
-    """Time spent per cell of width `step`: the histogram of a measure that adds up from trip to trip."""
+    """Time spent per cell of width `step`: the histogram of a measure that adds up from trip to trip.
+
+    A cell is centred on a multiple of `step`: a measure that only takes such values, 0 first, is given back as it is.
+    """
 
     def __init__(self, step: float, cells: dict[int, float] | None = None) -> None:
         self.step = step
@@ -170,7 +173,7 @@ class ValueBins:
         """The cells of values and how long each one held."""
         bins = cls(step)
         for value, duration in pairs:
-            bins._count(math.floor(value / step + 1e-9), duration)
+            bins._count(math.floor(value / step + 0.5 + 1e-9), duration)
         return bins
 
     def add(self, other: ValueBins) -> None:
@@ -188,12 +191,12 @@ class ValueBins:
         for key in sorted(self.cells):
             accumulated += self.cells[key]
             if accumulated >= target:
-                return min(max((key + 0.5) * self.step, low), high)
+                return min(max(key * self.step, low), high)
         return high
 
     def shape(self, low: float, high: float) -> list[float]:
         """Shape of the distribution between `low` and `high`, each cell taken at its middle."""
-        return HeldValues([((key + 0.5) * self.step, d) for key, d in self.cells.items()]).shape(low, high)
+        return HeldValues([(key * self.step, d) for key, d in self.cells.items()]).shape(low, high)
 
     def _count(self, key: int, seconds: float) -> None:
         self.cells[key] = self.cells.get(key, 0.0) + seconds
