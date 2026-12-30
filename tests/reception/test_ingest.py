@@ -547,7 +547,7 @@ def test_commande_ingest(monkeypatch, tmp_path, capsys, jetons):
     assert cli.main([*args, "--board-config", str(tmp_path / "board.env")]) == 0
     assert "trip reception" in capsys.readouterr().out
     acces = vus["access"]
-    assert acces.client_allowed("192.168.1.20") and acces.client_allowed("100.99.89.56")
+    assert acces.client_allowed("192.168.1.20") and acces.client_allowed("100.64.0.10")
     assert not acces.client_allowed("10.0.0.1")
     assert acces.scopes(f"Bearer {BOARD_TOKEN}") == {"board"} and not acces.scopes(f"Bearer {OTHER_TOKEN}")
     assert vus["config"].path == tmp_path / "board.env" and vus["root"] == racine

@@ -1,5 +1,5 @@
 /*
- * Replays frames through the live decoding core, for tests/core/test_livetable.py, which feeds the same frames to the
+ * Replays frames through the live decoding core, for tests/domain/test_livetable.py, which feeds the same frames to the
  * NAS decoder. Usage: livecore_replay <table file> < commands. Commands, one per line:
  *   f <ts as a hex float> <CAN id hex> <data hex>   one frame: prints "<name> <value as a hex float>" per signal
  *                                                   decoded, in order, then "."

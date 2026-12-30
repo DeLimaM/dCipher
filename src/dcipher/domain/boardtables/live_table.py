@@ -1,4 +1,4 @@
-"""The board's live decoding table, drawn from definitions.yaml (format in firmware/components/livecore/livecore.h).
+"""The board's live decoding table, drawn from definitions.yaml (format in livecore.h).
 
 The table lets the board decode the bus for the MediaNav dashboard with the NAS decoder's meaning (`Decoder`): it
 holds the signals needed and their formulas in postfix form, and the values shown with their sources. A source works

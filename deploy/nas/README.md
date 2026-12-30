@@ -41,5 +41,4 @@ sequenceDiagram
 
 | Variable | Effect |
 |---|---|
-| `DCIPHER_SSH`, `DCIPHER_NAS_IP` | Another ssh host, another address for the checks |
-| `DCIPHER_PUBLIC_URL` | Dashboard behind the reverse proxy; empty: not checked |
+| `DCIPHER_SSH` | Another ssh host |

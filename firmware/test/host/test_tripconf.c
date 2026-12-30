@@ -121,7 +121,7 @@ static void test_refused(void)
     CHECK(!parse("dcipher-config 1\n" ETAG "poll 9\nend 0\n", &kept) && kept.net_count == 3);
 }
 
-/* Text produced by src/dcipher/core/boardconfig.py (board_config), pinned on the NAS side by
+/* Text produced by src/dcipher/infrastructure/board/settings.py (board_config), pinned on the NAS side by
  * test_meme_texte_que_le_test_de_la_carte: the NAS and the board read the same format. */
 static void test_nas_text(void)
 {
@@ -130,14 +130,14 @@ static void test_nas_text(void)
                               "wifi 486f6d65 70617373776f726431\n"
                               "wifi 426f7820646520436166c3a9 7061737320776f72642032\n"
                               "hotspot 6950686f6e65206465204d 686f7473706f742d70617373\n"
-                              "tailnet 687474703a2f2f3130302e39392e38392e35363a3330313331 74736b65792d617574682d616263\n"
+                              "tailnet 687474703a2f2f3130302e36342e302e31303a3330313331 74736b65792d617574682d616263\n"
                               "poll 1\n"
                               "end 2\n";
     tcfg_t c;
     CHECK(parse(NAS, &c));
     CHECK(c.net_count == 2 && strcmp(c.net[1].ssid, "Box de Caf\xc3\xa9") == 0 && strcmp(c.net[1].pass, "pass word 2") == 0);
     CHECK(c.has_hotspot && strcmp(c.hotspot.ssid, "iPhone de M") == 0);
-    CHECK(strcmp(c.ts_url, "http://100.99.89.56:30131") == 0 && strcmp(c.ts_key, "tskey-auth-abc") == 0);
+    CHECK(strcmp(c.ts_url, "http://100.64.0.10:30131") == 0 && strcmp(c.ts_key, "tskey-auth-abc") == 0);
     CHECK(c.poll == TCFG_ON && strcmp(c.etag, "4857ea1a65bf018b") == 0);
 }
 

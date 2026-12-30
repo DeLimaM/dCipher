@@ -12,8 +12,8 @@
  *
  * Without a microSD, the same ring lives in the internal flash (ta_flash_dev).
  *
- * Content of a capture: the trip format (tripcore.h, src/dcipher/core/tripfile.py), unfiltered. NAS side:
- * src/dcipher/core/archive.py. Both must change together.
+ * Content of a capture: the trip format (tripcore.h, src/dcipher/infrastructure/tripformat.py), unfiltered. NAS side:
+ * src/dcipher/infrastructure/archive.py. Both must change together.
  */
 #pragma once
 

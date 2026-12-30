@@ -8,7 +8,7 @@ Secrets are read from the NAS at each run, /mnt/apps/dCipher/keys/board.env, and
     WIFI_PASS_1=...
     INGEST_TOKEN=...            (the same as /mnt/apps/dCipher/config/ingest-token)
     TS_AUTHKEY=tskey-auth-...   (the board reaches the NAS through Tailscale only)
-    TS_URL=http://100.99.89.56:30131   (the NAS on the tailnet)
+    TS_URL=http://100.64.0.10:30131   (the NAS on the tailnet)
     HOTSPOT_SSID=...            (phone hotspot: with Tailscale, as the NAS settings have them)
     HOTSPOT_PASS=...
     POLL=0                      (0: listen-only; 1: polls the ECU with the engine running)

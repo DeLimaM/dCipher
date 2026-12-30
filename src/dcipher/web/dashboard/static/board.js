@@ -1,5 +1,5 @@
 /* Recording board status. Present on the NAS only: elsewhere, /api/board answers 404 and the button stays hidden.
-   The summary comes from the server (board_presenter.py): nothing is decided here. */
+   The summary comes from the server (board_page.py): nothing is decided here. */
 "use strict";
 
 const BOARD_POLL_MS = 10000;

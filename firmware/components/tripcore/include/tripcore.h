@@ -4,7 +4,7 @@
  * - start and end of captures (bus talking or silent); engine running, for polling only;
  * - read-only polling (OBD 01, UDS 22), one request at a time, from the list supplied by the NAS.
  *
- * Capture format: read by src/dcipher/core/tripfile.py. Poll list: written by src/dcipher/core/pollplan.py. Each pair
+ * Capture format: read by src/dcipher/infrastructure/tripformat.py. Poll list: written by src/dcipher/domain/boardtables/poll_plan.py. Each pair
  * must change together.
  */
 #pragma once
@@ -28,9 +28,9 @@ typedef struct {
 #define TC_MODE_POLL 1u
 #define TC_EVENT_FLAG 0x8000u
 
-/* TC_EV_TIME_ANCHOR: real time at this point of the capture, uint64 in ms since 1970, little-endian (tripfile.py).
+/* TC_EV_TIME_ANCHOR: real time at this point of the capture, uint64 in ms since 1970, little-endian (tripformat.py).
  * TC_EV_ARCHIVE_GAP: at the head of a capture chunk that follows another one cut for lack of a buffer (tcarchive.h);
- * uint32, records lost in between. The board does not write 4 (tripfile.py still reads it).
+ * uint32, records lost in between. The board does not write 4 (tripformat.py still reads it).
  * Polling events (tc_poll_note_event): service, then identifier on two bytes, most significant first;
  * TC_EV_POLL_RESUMED and TC_EV_POLL_SENT_AGAIN add a uint16, little-endian: requests left without an answer while the
  * request was silent, requests the CAN driver refused in a row.

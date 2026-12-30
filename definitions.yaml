@@ -114,12 +114,12 @@ broadcast:
   - {name: brake_pressure, label: Brake pressure, can_id: 0x352, bytes: 4, formula: "D", unit: raw, min_period: 0.035}
   # Brake light switch, 1 pedal pressed. Bit 4 of the same byte is its inverted contact.
   - {name: brake_switch, label: Brake pedal switch, can_id: 0x350, bytes: 6, formula: "(F>>6) & 1", unit: "1=pressed", min_period: 0.1}
-  # Minutes that keep counting with the ignition off: used to date the board's trips (ingest.py).
+  # Minutes that keep counting with the ignition off: used to date the board's trips (domain/dating.py).
   - {name: vehicle_minutes, label: Vehicle minute counter, can_id: 0x350, bytes: 4, formula: "(B<<16)|(C<<8)|D", unit: min, min_period: 30}
   # From here on: positions, scales and state codes from Renault's CAN-V message list for the T4 env A architecture
   # (DDT database, file canv_t4enva09), field name in the trailing comment. Units list the state codes.
   # The list is the reference: no status once the car fills the field. `unseen`: never seen taking two valid values,
-  # the badge goes as soon as a session shows it (viewer/sessions.py). `unverified`: label or value range in doubt.
+  # the badge goes as soon as a trip shows it. `unverified`: label or value range in doubt.
   - {name: steering_angle, label: Steering wheel angle, can_id: 0x0C6, bytes: 2, formula: "(((A<<8)|B)-32767)*0.1", unit: "°", min_period: 0.045}  # SteeringWheelAngle, positive to the left
   - {name: steering_rate, label: Steering wheel speed, can_id: 0x0C6, bytes: 4, formula: "(((C<<8)|D)-32767)*0.1", unit: "°/s", min_period: 0.045}  # SteeringWheelRotationSpeed
   - {name: brake_vacuum_kpa, label: Brake servo vacuum, can_id: 0x090, bytes: 5, formula: "(E>>4)*5", unit: kPa, min_period: 0.1}  # MastervacPressure

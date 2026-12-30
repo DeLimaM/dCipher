@@ -111,7 +111,7 @@ def test_refus_journalise_sans_le_jeton(serve):
 
 def test_filtre_par_adresse_source():
     access = Access(networks=parse_networks(["100.64.0.0/10", "127.0.0.1"]))
-    assert access.client_allowed("100.99.89.56") and access.client_allowed("127.0.0.1")
+    assert access.client_allowed("100.64.0.10") and access.client_allowed("127.0.0.1")
     assert access.client_allowed("::ffff:100.64.0.1")  # IPv4 seen through an IPv6 socket
     assert not access.client_allowed("192.168.1.20") and not access.client_allowed("::1")
     assert not access.client_allowed("not an address")

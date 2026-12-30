@@ -21,15 +21,15 @@ WIFI_SSID=Home
 WIFI_PASS=password1
 WIFI_SSID_1=Box de M
 WIFI_PASS_1=pass word 2
-INGEST_URL=http://192.168.1.161:30131
+INGEST_URL=http://192.168.1.10:30131
 INGEST_TOKEN=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-SYNC_URL=http://100.99.89.56:30131
+SYNC_URL=http://100.64.0.10:30131
 SYNC_TOKEN=llllllllllllllllllllllllllllllllllllllll
 BENCH=0
 HOTSPOT_SSID=iPhone de M
 HOTSPOT_PASS=hotspot-pass
 TS_AUTHKEY=tskey-auth-abc
-TS_URL=http://100.99.89.56:30131
+TS_URL=http://100.64.0.10:30131
 POLL=1
 """
 
@@ -45,7 +45,7 @@ def test_texte_complet_au_format_de_la_carte():
     assert texte[2] == f"wifi {b'Home'.hex()} {b'password1'.hex()}"
     assert texte[3] == f"wifi {b'Box de M'.hex()} {b'pass word 2'.hex()}"  # spaces kept, hex has none
     assert texte[4] == f"hotspot {b'iPhone de M'.hex()} {b'hotspot-pass'.hex()}"
-    assert texte[5] == f"tailnet {b'http://100.99.89.56:30131'.hex()} {b'tskey-auth-abc'.hex()}"
+    assert texte[5] == f"tailnet {b'http://100.64.0.10:30131'.hex()} {b'tskey-auth-abc'.hex()}"
     assert texte[6:] == ["poll 1", "end 2"]
     # Provisioning-only keys never go to the board.
     assert b"192.168".hex() not in config.text and b"xxxx".hex() not in config.text
@@ -74,7 +74,7 @@ def test_meme_texte_que_le_test_de_la_carte():
         parse_board_env(
             "WIFI_SSID=Home\nWIFI_PASS=password1\nWIFI_SSID_1=Box de Café\nWIFI_PASS_1=pass word 2\n"
             "HOTSPOT_SSID=iPhone de M\nHOTSPOT_PASS=hotspot-pass\nTS_AUTHKEY=tskey-auth-abc\n"
-            "TS_URL=http://100.99.89.56:30131\nPOLL=1\n"
+            "TS_URL=http://100.64.0.10:30131\nPOLL=1\n"
         ),
         SECRET,
     )
@@ -85,7 +85,7 @@ def test_meme_texte_que_le_test_de_la_carte():
         "wifi 486f6d65 70617373776f726431",
         "wifi 426f7820646520436166c3a9 7061737320776f72642032",
         "hotspot 6950686f6e65206465204d 686f7473706f742d70617373",
-        "tailnet 687474703a2f2f3130302e39392e38392e35363a3330313331 74736b65792d617574682d616263",
+        "tailnet 687474703a2f2f3130302e36342e302e31303a3330313331 74736b65792d617574682d616263",
         "poll 1",
         "end 2",
     ]

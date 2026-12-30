@@ -54,7 +54,7 @@ def parse_header(body: bytes | bytearray) -> Trip:
         raise TripFormatError("file shorter than its header")
     magic, version, mode, _, boot_id, session, start_uptime_ms, firmware = HEADER.unpack_from(body)
     if magic != MAGIC:
-        raise TripFormatError("signature absente")
+        raise TripFormatError("signature missing")
     if version != VERSION:
         raise TripFormatError(f"version {version} unknown")
     name = firmware.split(b"\0", 1)[0].decode("ascii", "replace")

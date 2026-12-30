@@ -22,7 +22,7 @@ typedef struct {
     char token[80];
     auto_network_t hotspot; /* phone hotspot: joined like net[] (tcfg_link_list) */
     char ts_key[128];       /* Tailscale auth key */
-    char ts_url[96];        /* the NAS on the tailnet, e.g. http://100.99.89.56:30131 */
+    char ts_url[96];        /* the NAS on the tailnet, e.g. http://100.64.0.10:30131 */
     bool poll;      /* false (default): listen-only, nothing is transmitted on the bus */
     bool stopstart; /* Stop & Start turned off once per ignition cycle (stopstart.h); never without poll */
     char config_etag[TCFG_ETAG_SIZE]; /* NAS settings applied at this boot, empty if none */

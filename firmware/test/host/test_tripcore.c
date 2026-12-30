@@ -110,7 +110,7 @@ static void test_engine_gate(void)
 static void test_time_anchor(void)
 {
     uint8_t out[TC_RECORD_MAX];
-    /* Same reading as tripfile.py: 8 little-endian bytes after delay, event word and length. */
+    /* Same reading as tripformat.py: 8 little-endian bytes after delay, event word and length. */
     CHECK(tc_encode_time_anchor(out, 1, 0x0102030405060708ull) == 12);
     CHECK(out[0] == 1 && out[1] == 5 && out[2] == 0x80 && out[3] == 8);
     CHECK(out[4] == 0x08 && out[11] == 0x01);

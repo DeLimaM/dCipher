@@ -119,7 +119,7 @@ def test_mode09_03_and_others(defs):
     _, events = dec.decode(0, bytes.fromhex("43020123C155"))
     assert (events[0].kind, events[0].detail) == ("dtc", "P0123,U0155")
     _, events = dec.decode(0, bytes.fromhex("4300"))
-    assert events[0].detail == "aucun"
+    assert events[0].detail == "none"
     _, events = dec.decode(0, bytes.fromhex("5902FF"))
     assert kinds(events) == ["uds_dtc"]
     _, events = dec.decode(0, bytes.fromhex("7F2231"))

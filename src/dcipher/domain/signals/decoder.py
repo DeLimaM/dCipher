@@ -174,7 +174,7 @@ def _mode09(ts: float, payload: bytes, events: list[Event]) -> None:
 def _mode03(ts: float, payload: bytes, events: list[Event]) -> None:
     count = payload[1] if len(payload) >= 2 else 0
     codes = [fault_code(payload[i], payload[i + 1]) for i in range(2, min(len(payload) - 1, 2 + 2 * count), 2)]
-    events.append(Event(ts, "dtc", ",".join(codes) if codes else "aucun"))
+    events.append(Event(ts, "dtc", ",".join(codes) if codes else "none"))
 
 
 def fault_code(high: int, low: int) -> str:

@@ -35,7 +35,7 @@ static void relay_save(uint16_t region)
     board_settings_set_u16(RELAY_NAMESPACE, RELAY_KEY, region);
 }
 
-/* http://100.99.89.56:30131 → address and port, in host order. */
+/* http://100.64.0.10:30131 → address and port, in host order. */
 static bool parse_url(const char *url, uint32_t *ip, uint16_t *port)
 {
     char host[16];

@@ -370,7 +370,7 @@ static bool settings_restart_due(void)
 
 /* --------------------------------------------------------------------------------------------- status ---- */
 
-/* `progress`: JSON fields of the upload in progress (see boardstatus.py), empty otherwise. Network task only. */
+/* `progress`: JSON fields of the upload in progress (see domain/board/status.py), empty otherwise. Network task only. */
 static void post_status(const char *progress)
 {
     /* In PSRAM: only this task touches them, never with the flash cache off. */

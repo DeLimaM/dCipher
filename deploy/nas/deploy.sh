@@ -4,29 +4,34 @@
 #   the running app (app.redeploy otherwise), health check of both services (the build they report must be the one
 #   just copied, also through the reverse proxy). On failure, the previous code and compose are put back.
 # Usage: deploy/nas/deploy.sh [--skip-checks]   |   deploy/nas/deploy.sh --rollback
-# Environment: DCIPHER_SSH (ssh host, default nas), DCIPHER_NAS_IP (address for the health checks),
-#   DCIPHER_PUBLIC_URL (dashboard behind the reverse proxy; empty: not checked).
+# Environment: DCIPHER_SSH (ssh host, default nas).
+# Addresses: config/network.env on the NAS (NAS_TAILNET_IP, NAS_LAN_IP, LAN, PROXY_NETWORK, DASHBOARD_NAME). An empty
+# DASHBOARD_NAME: no reverse proxy to check.
 set -euo pipefail
 
 ssh_host="${DCIPHER_SSH:-nas}"
-nas_ip="${DCIPHER_NAS_IP:-100.99.89.56}"
-public_url="${DCIPHER_PUBLIC_URL-https://dcipher.mdelima.fr}"
 root=/mnt/apps/dCipher
 repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 
 remote() { ssh -o BatchMode=yes "$ssh_host" "$@"; }
 
+network="$(remote "cat $root/config/network.env")"
+setting() { sed -n "s/^$1=//p" <<<"$network"; }
+nas_ip="$(setting NAS_TAILNET_IP)"
+dashboard="$(setting DASHBOARD_NAME)"
+
 # Owner 568, then the app restarted on the code in src: app.update with src's compose.yaml if it differs from the
 # running one (the update recreates the containers), app.redeploy otherwise.
 own_and_redeploy() {
     remote "midclt call -j filesystem.chown '{\"path\": \"$root/src\", \"uid\": 568, \"gid\": 568, \"options\": {\"recursive\": true}}' >/dev/null 2>&1"
-    remote "python3 - $root/src/deploy/nas/compose.yaml" <<'PY'
-import json, subprocess, sys, yaml
+    remote "python3 - $root/src/deploy/nas/compose.yaml $root/config/network.env" <<'PY'
+import json, string, subprocess, sys, yaml
 
 def midclt(*args):
     return subprocess.run(["midclt", "call", *args], check=True, capture_output=True, text=True).stdout
 
-text = open(sys.argv[1], encoding="utf-8").read()
+settings = dict(line.strip().split("=", 1) for line in open(sys.argv[2], encoding="utf-8") if "=" in line)
+text = string.Template(open(sys.argv[1], encoding="utf-8").read()).substitute(settings)
 if yaml.safe_load(text) == json.loads(midclt("app.config", "dcipher")):
     midclt("-j", "app.redeploy", "dcipher")
 else:
@@ -43,11 +48,11 @@ build_of() {
 
 # Build reported by the dashboard behind the reverse proxy; `$1` itself when not checked.
 public_build_of() {
-    if [[ -z "$public_url" ]]; then
+    if [[ -z "$dashboard" ]]; then
         echo "$1"
         return
     fi
-    curl -fsS --max-time 3 "$public_url/api/health" 2>/dev/null |
+    curl -fsS --max-time 3 "https://$dashboard/api/health" 2>/dev/null |
         python3 -c 'import json, sys; print(json.load(sys.stdin).get("build", ""))' 2>/dev/null || true
 }
 

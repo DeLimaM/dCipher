@@ -33,9 +33,9 @@ FORMAT_OUT = HERE.parent / "components" / "key" / "core" / "format_cases.h"
 CONTRACT_OUT = ROOT / "contract" / "values.json"
 FORMAT_DIGITS = 4  # outputs show 0 to 2 decimals: a margin
 
-# Sources as the headers cite them: the text of a header is part of the firmware, which only changes with an image.
-CITED_WHITELIST = "src/dcipher/core/whitelist.py"
-CITED_LIVE_SOURCES = "definitions.yaml and viewer/measures.py"
+# Sources as the headers cite them.
+CITED_WHITELIST = "src/dcipher/domain/signals/whitelist.py"
+CITED_LIVE_SOURCES = "definitions.yaml and domain/analysis/measure_catalog.py"
 
 # Services tried by the corpus besides the allowed ones: every known forbidden one plus a few others.
 OTHER_SERVICES = (0x00, 0x02, 0x05, 0x06, 0x07, 0x08, 0x0A, 0x23, 0x28, 0x3D, 0x85, 0xFF)

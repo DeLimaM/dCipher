@@ -1,5 +1,6 @@
 # TrueNAS Custom App "dcipher" (app.create, custom_compose_config). Data: dataset apps/dCipher.
-# Host network, like radarr/sonarr: each service listens on one address only, without port forwarding.
+# Host network: no port forwarding. The names in braces are the addresses of this network, which deploy.sh fills in
+# from config/network.env on the NAS.
 services:
   dash:
     image: dcipher:2026-11-08.1
@@ -22,14 +23,14 @@ services:
       XDG_CACHE_HOME: /tmp
       PYTHONPATH: /src/src  # the code comes from the dataset, the image only brings Python
     # Listens on all interfaces, not on each address: startup does not depend on Tailscale. Clients accepted:
-    # the tailnet, the LAN, the NAS itself and the reverse proxy's docker network (nginx-proxy-manager).
+    # the tailnet, the LAN, the NAS itself and the reverse proxy's docker network.
     # The --allowed-host filter refuses any other name in the Host header.
     command: ["python", "-m", "dcipher.cli", "dash", "--defs", "/src/definitions.yaml", "--out", "/data/sessions",
               "--host", "0.0.0.0", "--port", "30130",
-              "--allowed-host", "100.99.89.56", "--allowed-host", "192.168.1.161",
-              "--allowed-host", "dcipher.mdelima.fr",
-              "--allow-from", "100.64.0.0/10", "--allow-from", "192.168.1.0/24",
-              "--allow-from", "127.0.0.1", "--allow-from", "172.16.6.0/24",
+              "--allowed-host", "${NAS_TAILNET_IP}", "--allowed-host", "${NAS_LAN_IP}",
+              "--allowed-host", "${DASHBOARD_NAME}",
+              "--allow-from", "100.64.0.0/10", "--allow-from", "${LAN}",
+              "--allow-from", "127.0.0.1", "--allow-from", "${PROXY_NETWORK}",
               "--board-status", "/data/status/device.json"]
     volumes:
       - /mnt/apps/dCipher/data/sessions:/data/sessions:ro

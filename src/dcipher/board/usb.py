@@ -1,6 +1,6 @@
 """The board plugged in over USB: its status and that of its archive, without going through its Wi-Fi.
 
-Talks to the service commands of `firmware/main/board_service.c`, CAN channel closed: nothing goes on the bus. The
+Talks to the service commands of `firmware/main/usb_service.c`, CAN channel closed: nothing goes on the bus. The
 whole-bus archive (`firmware/main/archive.c`) only goes to the NAS over the network. `XI`: version, poll list and
 archive; `XD`: the WiCAN's microSD; `XT erase`: destructive capacity check of the microSD.
 """

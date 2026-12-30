@@ -10,7 +10,7 @@ flowchart LR
 
 | Service | Clients (`--allow-from`) | Names (`--allowed-host`) | Token |
 |---|---|---|---|
-| `dash` | Tailnet, LAN, NAS, network of the reverse proxy | Those of `compose.yaml` | No |
+| `dash` | Tailnet, LAN, NAS, network of the reverse proxy | Those of `config/network.env` | No |
 | `ingest` | Tailnet, NAS; never the LAN | - | The board's |
 
 Both listen on every interface, on the host's network: they start even if Tailscale is down. No name in `*.ts.net`.
@@ -18,7 +18,7 @@ Both listen on every interface, on the host's network: they start even if Tailsc
 ## 403 through the reverse proxy
 
 `dash: client … refused` in the log: Docker gave the proxy another network. Find it on the NAS while the page loads, then
-change `--allow-from` in `compose.yaml`:
+change `PROXY_NETWORK` in `config/network.env`:
 
 ```sh
 ss -tn '( sport = :30130 )'

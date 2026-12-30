@@ -19,6 +19,16 @@ Only the image needs sudo.
 - `config/ingest-token`, 32 characters at least, the same as `INGEST_TOKEN` of `keys/board.env`:
   `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`
 - `config/board.env`, optional: [settings of the board](../../docs/nas/board-settings.md). Read again when it changes.
+- `config/network.env`, the addresses that `compose.yaml` and `deploy.sh` leave out of the repository:
+
+  | Setting | Example |
+  |---|---|
+  | `NAS_TAILNET_IP` | `100.64.0.10` |
+  | `NAS_LAN_IP` | `192.168.1.10` |
+  | `LAN` | `192.168.1.0/24` |
+  | `PROXY_NETWORK` | `172.16.0.0/24`, docker network of the reverse proxy |
+  | `DASHBOARD_NAME` | `dcipher.example.org`, empty without a reverse proxy |
+
 - Then `midclt call -j filesystem.chown` to 568, recursive. **Again after every copy by hand.**
 
 ## 3. Sources and image
@@ -37,7 +47,7 @@ ssh -t nas sudo docker build -f /mnt/apps/dCipher/src/deploy/nas/Dockerfile -t d
 ## 4. App
 
 `midclt call app.create`: `custom_app: true`, `app_name: dcipher` in lowercase, content of `compose.yaml` in
-`custom_compose_config_string`.
+`custom_compose_config_string`, its `${...}` replaced by the settings of `network.env`.
 
 ## 5. Checks
 

@@ -38,19 +38,3 @@ Dotted arrows: «use». Only the `board*.c` files touch the hardware; `tests/fir
 | What may go out on the bus | [`can-bus.md`](can-bus.md) |
 | Sleep, LED | [`sleep.md`](sleep.md), [`led.md`](led.md) |
 | Running it without a board | [`test/sim/README.md`](test/sim/README.md) |
-
-## USB lines never glued together
-
-Why the USB receive FIFO is read directly: [`bridge.md`](bridge.md#no-command-lost).
-
-## Bit timing
-
-Set by hand in `main/board_can.c`: [`can-bus.md`](can-bus.md#bit-timing).
-
-## Standalone recording
-
-The default at every boot: [`standalone.md`](standalone.md).
-
-## Rollback test image
-
-[`updates.md`](updates.md#rollback-test-image).

@@ -467,7 +467,7 @@ static void test_stream_loss(void)
     CHECK(!s.broken && s.session == 0);
 }
 
-/* Same sector as tests/server/test_archive.py (test_meme_format_que_le_firmware): both sides read these bytes. */
+/* Same sector as tests/reception/test_archive.py (test_meme_format_que_le_firmware): both sides read these bytes. */
 static void test_reference_sector(void)
 {
     card_t c = card_new(10);

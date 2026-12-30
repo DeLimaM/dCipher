@@ -1,5 +1,5 @@
 /* Host tests of the live decoding core: table text and its bounds, frames, formulas, shown values, packet. The
- * meaning against the NAS decoder is tested from Python (tests/core/test_livetable.py, through livecore_replay.c). */
+ * meaning against the NAS decoder is tested from Python (tests/domain/test_livetable.py, through livecore_replay.c). */
 #include "livecore.h"
 #include "live_table.h"
 

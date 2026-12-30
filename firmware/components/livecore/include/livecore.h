@@ -3,18 +3,18 @@
  * dashboard, and the packet that carries them.
  *
  * No decoding rule is held here: everything comes from a table drawn from definitions.yaml
- * (src/dcipher/core/livetable.py), so that a new formula never needs a flash. The meaning is the NAS decoder's (src/dcipher/core/decoder.py, fed by core/frames.py), kept value for value:
+ * (src/dcipher/domain/boardtables/live_table.py), so that a new formula never needs a flash. The meaning is the NAS decoder's (src/dcipher/domain/signals/decoder.py), kept value for value:
  *   - single-frame answers from 0x7E8-0x7EF, services 0x41 and 0x62, several identifiers per answer;
  *   - broadcast frames: a value is kept only when it changes, and not before `min_period` since the last change;
  *   - derived signals recomputed, in table order, when one of their triggers was just decoded and all their inputs
  *     have a value;
  *   - formulas evaluated with Python's types: integers stay integers until a division or a float constant, `//` and
  *     `%` round towards minus infinity, bit operations refuse a float;
- *   - one counter flow at most (livetable.py, `LiveFlow`): a counter's steps over a sliding window made into a rate,
+ *   - one counter flow at most (entries.py, `Flow`): a counter's steps over a sliding window made into a rate,
  *     and that rate over the mean speed of the same span; with no change for `gap` seconds the rate drops to 0 on the
  *     next frame. A quantity per distance with no value (too slow, no speed) is NaN: its source then gives way.
  * Multi-frame answers are not reassembled: none of the polled signals needs one.
- * A shown value follows the NAS catalogue (viewer/measures.py): each source keeps its last raw value that passes its
+ * A shown value follows the NAS catalogue (domain/analysis/measure_catalog.py): each source keeps its last raw value that passes its
  * filter (`valid`: the only raw values kept, `skip`: raw values dropped, as if not received); the first source that
  * has one gives the value, times its factor, plus its offset, then capped.
  *
@@ -59,7 +59,7 @@
 #define LIVE_VERSION_SIZE 24u
 #define LIVE_VALUE_CHARS 11u /* VALUE_CHARS of the dashboard's values file */
 #define LIVE_PACKET_MAX 1470u /* ESP_NOW_MAX_DATA_LEN_V2 */
-#define LIVE_FLOW_RING 64u  /* counter steps and speed samples a flow keeps (FLOW_RING of livetable.py) */
+#define LIVE_FLOW_RING 64u  /* counter steps and speed samples a flow keeps (FLOW_RING of entries.py) */
 #define LIVE_NO_SIGNAL 0xFFFFu
 
 typedef enum { LIVE_SIG, LIVE_BC, LIVE_DER, LIVE_RATE, LIVE_PER } live_kind_t;

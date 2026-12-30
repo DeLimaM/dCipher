@@ -75,13 +75,8 @@ def _send(handler: BaseHTTPRequestHandler, status: HTTPStatus, headers: dict[str
     handler.send_response(status)
     for key, value in headers.items():
         handler.send_header(key, value)
-    if handler.request_version == "HTTP/0.9":  # no headers at all: http.server keeps none
-        handler.wfile.write(payload)
-        return
-    # Headers and body in a single write: written apart, the body waits for the client to acknowledge the headers,
-    # up to its delayed-ack timer. `_headers_buffer`: filled by send_header, written by flush_headers.
-    handler._headers_buffer.append(b"\r\n" + payload)  # type: ignore[attr-defined]
-    handler.flush_headers()
+    handler.end_headers()
+    handler.wfile.write(payload)
 
 
 IDLE_TIMEOUT_S = 120.0  # an idle keep-alive connection is closed: one thread per connection
@@ -98,8 +93,7 @@ class ServiceHandler(BaseHTTPRequestHandler):
 
     protocol_version = "HTTP/1.1"
     timeout = IDLE_TIMEOUT_S
-    # TCP_NODELAY: a response is written in one piece (`write_response`); Nagle would only hold back its last segment
-    # until the client acknowledges the others.
+    # TCP_NODELAY: Nagle would hold back the body, written after the headers, until the client acknowledges them.
     disable_nagle_algorithm = True
 
     def __init__(
