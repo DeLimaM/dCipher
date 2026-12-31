@@ -105,6 +105,11 @@ def test_requests_that_answered_then_went_silent(described):
     assert described(boost).silenced == []
 
 
+def test_a_request_that_answered_once_is_told(described):
+    (silence,) = described([(1.0, "boost_mbar", 1500.0)], [(31.0, "signal_dropped", "222401")]).silenced
+    assert (silence.signal, silence.start) == ("boost_mbar", 30.0)
+
+
 def test_the_poller_of_the_laptop_names_the_signal(described):
     boost = [(float(t), "boost_mbar", 1500.0) for t in range(0, 30)]
     (silence,) = described(boost, [(31.0, "signal_dropped", "boost_mbar")]).silenced
