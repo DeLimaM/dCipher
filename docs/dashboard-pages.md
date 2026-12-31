@@ -73,10 +73,9 @@ A selection limits everything to itself.
 
 ## Diagnostics
 
-- Samples, misses, refusals, error frames, version of the definitions (and the `redecode` command if it changed), raw
+- Samples, misses, refusals, error frames, version of the definitions, raw
   signals in their original unit, events.
 - **"⚠ polling" mark** (`silenced`): a request that answered was paused or dropped by the board, or the board could
   not send for 5 s or more. Episodes are listed in a table.
 - Signals table: a click on a header sorts, the filter keeps the rows that hold every word; both carry over from one
   trip to the next.
-- Misses and refusals come from the original session, not from a `.redecode.sqlite`.

@@ -2,7 +2,7 @@
 
 from itertools import chain, pairwise
 
-from ...application.answers import TripData, TripEvents, TripsOverview, TripStats
+from ...application.answers import TripData, TripEvents, TripStats
 from ...domain.analysis.driving import HEAT_RPM_STEP, HeatMap
 from ...domain.analysis.series import Curve
 from ...domain.analysis.span import MeasureRow
@@ -57,7 +57,6 @@ def present_row(row: MeasureRow, t0: float) -> dict[str, object]:
         "unit": measure.unit,
         "type": measure.kind,
         "digits": measure.digits,
-        "status": row.status,
         "min_t": round(stats.min_ts - t0, 3),
         "max_t": round(stats.max_ts - t0, 3),
     }
@@ -114,14 +113,13 @@ def _recording(events: TripEvents, rate: SignalRate) -> dict[str, object]:
     return {**named, "samples": rate.samples, "rate": rate.rate, "misses": misses}
 
 
-def present_all_trips(overview: TripsOverview) -> dict[str, object]:
+def present_all_trips(total: AllTrips) -> dict[str, object]:
     """The All trips page: the totals, one line per trip and one line per measure."""
-    total = overview.total
     return {
         "totals": _summed(total),
         "trips": [_trip_line(trip, totals) for trip, totals in total.trips],
         "heatmap": _summed_heat_map(total),
-        "table": [_measure_line(measure, overview.statuses) for measure in total.measures()],
+        "table": [_measure_line(measure) for measure in total.measures()],
     }
 
 
@@ -163,7 +161,7 @@ def _summed_heat_map(total: AllTrips) -> dict[str, object] | None:
     return {**present_heat_map(heat_map), "trips": trips}
 
 
-def _measure_line(total: MeasureTotal, statuses: dict[str, str]) -> dict[str, object]:
+def _measure_line(total: MeasureTotal) -> dict[str, object]:
     measure, low, high = total.measure, total.low, total.high
     return {
         "id": measure.id,
@@ -171,7 +169,6 @@ def _measure_line(total: MeasureTotal, statuses: dict[str, str]) -> dict[str, ob
         "unit": measure.unit,
         "type": measure.kind,
         "digits": measure.digits,
-        "status": total.status(statuses),
         "trips": total.trips,
         "covered_s": round(total.covered_s, 1),
         "mean": total.mean(),

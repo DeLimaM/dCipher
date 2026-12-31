@@ -1,7 +1,7 @@
 # Signal definitions: the only source of interpretation.
-# Changing a formula → increment "version". Each session records the
-# version and the SHA-256 of this file; `dcipher redecode` applies a
-# corrected version to an older raw capture.
+# Changing a formula → increment "version". The trips already recorded
+# are then decoded again, by themselves on the NAS, by `dcipher build`
+# on the laptop.
 #
 # Formula variables: A, B, C… = data bytes (SAE J1979 convention).
 # Signal: obd_pid (mode 01) OR uds_did (service 0x22), bytes, formula, unit,

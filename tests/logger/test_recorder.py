@@ -1,53 +1,39 @@
-import sqlite3
+"""What goes over the bus, written to a log."""
 
 import can
-from conftest import segment
+import pytest
 
-from dcipher.infrastructure.sessions.recording import RawFrame, RawLog, SessionDb
+from dcipher.domain.signals.decoder import Event
+from dcipher.infrastructure.candump import LogReader
 from dcipher.logger.recorder import Recorder
 
 
-def test_recorder_end_to_end(tmp_path, defs):
-    raw = RawLog(tmp_path / "s.log")
-    db = SessionDb(tmp_path / "s.sqlite", defs, iface="vcan0", mode="poll", raw_file="s.log", tool_version="t")
-    rec = Recorder(defs, raw, db, "vcan0")
-    msgs = [can.Message(timestamp=1.0, arbitration_id=0x7E0, is_extended_id=False, data=segment(b"\x01\x0c")[0])]
-    msgs += [
-        can.Message(timestamp=1.01, arbitration_id=0x7E8, is_extended_id=False, data=f)
-        for f in segment(b"\x41\x10\x03\x20")
-    ]
-    vin = bytes([0x49, 0x02, 0x01]) + b"VF1SDRA0123456789"
-    msgs += [can.Message(timestamp=1.1, arbitration_id=0x7E8, is_extended_id=False, data=f) for f in segment(vin)]
-    msgs.append(can.Message(timestamp=1.2, arbitration_id=0x18DAF110, is_extended_id=True, data=b"\x01"))
-    msgs.append(can.Message(timestamp=1.3, arbitration_id=0x7E8, is_extended_id=False, is_remote_frame=True))
-    msgs.append(can.Message(timestamp=1.4, arbitration_id=0x20000080, is_error_frame=True))
-    for m in msgs:
-        rec.on_message_received(m)
-    rec.add_events([])
-    raw.close()
-    db.close()
-    assert rec.frames == len(msgs) - 1 and rec.error_frames == 1
-    assert raw.count == rec.frames
-    con = sqlite3.connect(tmp_path / "s.sqlite")
-    assert con.execute("SELECT ts, signal, value FROM sample").fetchall() == [(1.01, "maf", 8.0)]
-    assert con.execute("SELECT vin FROM session").fetchone() == ("VF1SDRA0123456789",)
-    kinds = [k for (k,) in con.execute("SELECT kind FROM event")]
-    assert kinds == ["vin", "error_frame"]
+def message(ts, can_id, data=b"", **flags):
+    return can.Message(timestamp=ts, arbitration_id=can_id, data=data, **{"is_extended_id": False, **flags})
 
 
-def test_mode_eco_enregistre_et_dans_la_table_signal(tmp_path, defs):
-    db = SessionDb(tmp_path / "s.sqlite", defs, iface="vcan0", mode="poll", raw_file=None, tool_version="t")
-    rec = Recorder(defs, None, db, "vcan0")
-    for ts, fin in ((1.0, "41"), (1.1, "41"), (2.0, "42"), (3.0, "41")):
-        rec.handle(
-            RawFrame(ts=ts, iface="vcan0", can_id=0x5DE, ext=False, rtr=False, data=bytes.fromhex("00" * 7 + fin))
-        )
-    db.close()
-    con = sqlite3.connect(tmp_path / "s.sqlite")
-    assert con.execute("SELECT ts, value FROM sample WHERE signal='eco_mode' ORDER BY ts").fetchall() == [
-        (1.0, 1.0),
-        (2.0, 2.0),
-        (3.0, 1.0),
+def test_frames_and_events_go_to_the_log_as_they_come(tmp_path, capsys):
+    recorder = Recorder(tmp_path / "trip.log", "vcan0")
+    recorder.on_message_received(message(1.0, 0x7E0, bytes.fromhex("02010C")))
+    recorder.on_message_received(message(1.1, 0x18DAF110, b"\x01", is_extended_id=True))
+    recorder.on_message_received(message(1.2, 0x7E8, is_remote_frame=True))
+    recorder.on_message_received(message(1.3, 0x20000080, is_error_frame=True))
+    recorder.add_event(Event(1.4, "miss", "boost_mbar"))
+    recorder.flush()
+    assert recorder.path.read_text().splitlines() == [
+        "(1.000000) vcan0 7E0#02010C",
+        "(1.100000) vcan0 18DAF110#01",
+        "(1.200000) vcan0 7E8#R",
+        "# (1.300000) error_frame 20000080",
+        "# (1.400000) miss boost_mbar",
     ]
-    assert con.execute("SELECT source FROM signal WHERE name='eco_mode'").fetchone()[0].startswith("can:5DE:")
-    con.close()
+    recorder.close()
+    recorder.print_counts()
+    assert capsys.readouterr().out == "frames: 3  error frames: 1\n"
+    assert [ts for ts, _ in LogReader(recorder.path)] == [1.0, 1.3, 1.4]
+
+
+def test_a_recording_is_never_written_over(tmp_path):
+    (tmp_path / "trip.log").write_text("kept")
+    with pytest.raises(FileExistsError):
+        Recorder(tmp_path / "trip.log", "vcan0")

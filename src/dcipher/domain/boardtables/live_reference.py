@@ -69,7 +69,7 @@ class LiveFlow:
 
 
 class LiveReference:
-    """The board's decoding done by the NAS's own code: frames as `FrameRecorder.handle` feeds them."""
+    """The board's decoding done by the NAS's own code: frames as `decode_trip` feeds them."""
 
     def __init__(self, defs: Definitions, outputs: Sequence[Output], flow: Flow | None = None) -> None:
         self.decoder = Decoder(defs)

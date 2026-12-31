@@ -6,11 +6,11 @@ from http import HTTPStatus
 from typing import Protocol
 
 from ... import build_id
-from ...application.answers import STATS, TripRepository
+from ...application.trips import TripLibrary
 from ...domain.analysis.measure_catalog import MEASURES
 from ..http.cache import ResponseCache
 from ..http.messages import HttpError, Request, Response, Route
-from .answers import TripAnswers
+from .answers import STATS, TripAnswers
 
 
 class InterfaceFiles(Protocol):
@@ -73,7 +73,7 @@ def get_health(request: Request) -> Response:
 class TripRoutes:
     """The requests about the recorded trips."""
 
-    def __init__(self, trips: TripRepository, answers: TripAnswers, defs_version: str | None) -> None:
+    def __init__(self, trips: TripLibrary, answers: TripAnswers, defs_version: str) -> None:
         self._trips = trips
         self._answers = answers
         self._defs_version = defs_version
@@ -96,8 +96,8 @@ class TripRoutes:
         return Response.revalidated_json(request, value)
 
     def get_all_trips(self, _: Request) -> Response:
-        """`GET /api/overall`: the sum of the finished trips."""
-        return self._answers.of_all(self._trips.all().finished())
+        """`GET /api/overall`: the sum of the trips."""
+        return self._answers.of_all(self._trips.all().driven())
 
     def get_trip(self, request: Request) -> Response:
         """`GET /api/session/<trip>/(data|stats|events)`: the whole trip, or its statistics between `from` and `to`

@@ -45,15 +45,17 @@ cut by a power loss reads up to the last whole record.
 | 13 | `screen` | u8, what the head unit does with the key: 1 mounted, 2 unmounted, 3 suspended, 4 resumed, 5 the program reads the values, 6 it stopped |
 
 The log is taken from the key as the program writes it; while nothing is recorded, it waits there for the next capture.
-12 stays in the file: the session database does not hold it. `dcipher screenlog FILE.bin` prints 12 and 13 as text.
+12 stays in the recording: the `.trip` file does not hold it. `dcipher screenlog FILE.bin` prints 12 and 13 as text.
 
 A request is its service (u8), then its identifier on two bytes, most significant first. What they mean:
 [`firmware/polling.md`](../../firmware/polling.md). An unknown type reads as `event_<type>`.
 
 ## candump
 
-The `.log` file, one frame per line, replayed by `canplayer`: time, interface, identifier, `#`, data.
+The `.log` file, one frame per line, replayed by `canplayer`: time, interface, identifier, `#`, data. An event is a line
+of comment, which the CAN tools skip: time, type, content.
 
 ```
 (1762608148.123456) can0 7E8#04410C1AF8AAAAAA
+# (1762608149.000000) miss 01_0C
 ```

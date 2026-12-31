@@ -14,6 +14,7 @@ from simrun import (
     REAL_TRIPS,
     UNIX_AT_BOOT,
     BusFrame,
+    Capture,
     archived,
     fabricated_trip,
     kept,
@@ -21,8 +22,6 @@ from simrun import (
     real_trips,
     run_trip,
 )
-
-from dcipher.infrastructure.tripformat import parse_trip
 
 
 def test_fabricated_trip_reaches_the_nas_frame_for_frame(sim_trip, tmp_path):
@@ -41,9 +40,10 @@ def test_fabricated_trip_reaches_the_nas_frame_for_frame(sim_trip, tmp_path):
     assert c["transceiver"] == "0" and c["wifi_stops"] == "2"
     assert len(run.trips) == 2
     assert archived(run.trips) == kept(frames)
-    assert all(t.mode == "listen" and t.firmware == "sim" and not t.truncated for t in run.trips)
+    assert all(t.header.mode == "listen" and t.header.firmware == "sim" and not t.truncated for t in run.trips)
     # The time the NAS gave, one anchor per capture: each start dated to the millisecond.
-    assert [t.anchored_start for t in run.trips] == [(UNIX_AT_BOOT + t.start_uptime_ms) / 1000 for t in run.trips]
+    starts = [next(event.anchored_start for event in t.events) for t in run.trips]
+    assert starts == [(UNIX_AT_BOOT + t.header.start_uptime_ms) / 1000 for t in run.trips]
     assert all([e.kind for e in t.events] == ["time_anchor"] for t in run.trips)
 
 
@@ -66,7 +66,7 @@ def test_without_microsd_the_internal_flash_records(sim_trip, tmp_path):
 def test_real_capture_reaches_the_nas_frame_for_frame(sim_trip, tmp_path, trip_file):
     if trip_file is None:
         pytest.skip(f"no real capture in {REAL_TRIPS}")
-    source = parse_trip(trip_file.read_bytes())
+    source = Capture.read(trip_file)
     frames = [BusFrame(BOOT_MS + f.ms, f.can_id, f.data) for f in source.frames]
     run = run_trip(sim_trip, tmp_path / "real", frames)
     assert run.counters["rx_dropped"] == "0" and run.counters["archive_lost"] == "0"

@@ -1,6 +1,6 @@
-"""A recording of the board: its frames, its events, what it says about the time."""
+"""A recording of the board: its header, its frames, its events, what they say about the time."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import NamedTuple
 
 
@@ -67,30 +67,12 @@ class TripEvent:
         return (unix_ms - self.ms) / 1000
 
 
-@dataclass
-class Trip:
-    """A recording of the board: what its header says, its frames and its events."""
+@dataclass(frozen=True)
+class RecordingHeader:
+    """What a recording of the board says before its records."""
 
     mode: str
     boot_id: int
     session: int
     start_uptime_ms: int
     firmware: str
-    frames: list[TripFrame] = field(default_factory=list)
-    events: list[TripEvent] = field(default_factory=list)
-    truncated: bool = False
-
-    @property
-    def duration_s(self) -> float:
-        """Time between the start and the last frame."""
-        return self.frames[-1].ms / 1000 if self.frames else 0.0
-
-    @property
-    def clock_reading(self) -> ClockReading | None:
-        """First reading of the vehicle's minute counter."""
-        return next((reading for frame in self.frames if (reading := frame.clock_reading) is not None), None)
-
-    @property
-    def anchored_start(self) -> float | None:
-        """Real start time (s), from the first valid anchor written by the board."""
-        return next((start for event in self.events if (start := event.anchored_start) is not None), None)

@@ -82,6 +82,8 @@ if [ "$result" -ne 0 ]; then
 fi
 close_bridge
 echo
+"$logger" build
+echo
 echo "Done. The trip is in ~/.local/share/voiture-ecu/sessions/: open it with \`dcipher dash\`."
 pause "Enter to close. "
 exit "$result"

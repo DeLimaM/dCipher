@@ -25,7 +25,7 @@ classDiagram
         +heat_map() HeatMap | None
         +map_columns(measure) tuple[Column, Column]
         +gg_cloud() GGCloud | None
-        +table(statuses) list[MeasureRow]
+        +table() list[MeasureRow]
     }
     class TripSeries {
         +samples: Samples
@@ -166,7 +166,6 @@ classDiagram
     }
     class MeasureRow {
         +signal: str
-        +status: str
     }
     class ValueStats
     Measure --> "*" MeasureSource : +sources
@@ -228,7 +227,7 @@ classDiagram
     direction LR
     class domain_analysis_fuel["analysis::fuel"] {
         <<module>>
-        +counter_total(values: list[float]) float
+        +counter_total(values) float
         +counter_series(rows) Samples
     }
     class CounterFlow {
@@ -280,7 +279,6 @@ classDiagram
         +add(trip_id, t0, moments)
         +mean() float | None
         +stddev() float | None
-        +status(statuses: Mapping[str, str]) str
     }
     class Extreme {
         +value: float

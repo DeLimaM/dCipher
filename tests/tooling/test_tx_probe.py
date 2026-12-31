@@ -10,137 +10,137 @@ import pytest
 
 from dcipher.domain.signals.whitelist import ForbiddenRequest
 
-CHEMIN = Path(__file__).resolve().parents[2] / "bench" / "tx_probe.py"
-spec = importlib.util.spec_from_file_location("tx_probe", CHEMIN)
+STATUS_PATH = Path(__file__).resolve().parents[2] / "bench" / "tx_probe.py"
+spec = importlib.util.spec_from_file_location("tx_probe", STATUS_PATH)
 probe_mod = importlib.util.module_from_spec(spec)
 sys.modules["tx_probe"] = probe_mod
 spec.loader.exec_module(probe_mod)
 
 
-class PontSimule:
+class SimulatedBridge:
     """Answers slcan commands according to the given scenario."""
 
-    def __init__(self, *, flags=0, responses=None, refuse_ouverture=False, refuse_emission=False, muet_f=False):
+    def __init__(self, *, flags=0, responses=None, refuse_opening=False, refuse_sending=False, muet_f=False):
         self.flags = flags
         self.responses = responses or {}
-        self.refuse_ouverture = refuse_ouverture
-        self.refuse_emission = refuse_emission
+        self.refuse_opening = refuse_opening
+        self.refuse_sending = refuse_sending
         self.muet_f = muet_f
-        self.ecrit = []
-        self.sortie = b""
+        self.written = []
+        self.output = b""
 
     def write(self, data):
-        for ligne in data.split(b"\r"):
-            if ligne:
-                self.ecrit.append(ligne)
-                self._traiter(ligne)
+        for line in data.split(b"\r"):
+            if line:
+                self.written.append(line)
+                self._handle(line)
 
-    def _traiter(self, ligne):
-        if ligne == b"O" and self.refuse_ouverture:
-            self.sortie += b"\a"
-        elif ligne == b"F":
+    def _handle(self, line):
+        if line == b"O" and self.refuse_opening:
+            self.output += b"\a"
+        elif line == b"F":
             if not self.muet_f:
-                self.sortie += b"F%02X\r" % self.flags
-        elif ligne.startswith(b"t"):
-            if self.refuse_emission:
-                self.sortie += b"\a"
+                self.output += b"F%02X\r" % self.flags
+        elif line.startswith(b"t"):
+            if self.refuse_sending:
+                self.output += b"\a"
             else:
-                self.sortie += b"z\r" + self.responses.get(ligne[1:4], b"")
+                self.output += b"z\r" + self.responses.get(line[1:4], b"")
         else:
-            self.sortie += b"\r"
+            self.output += b"\r"
 
-    def read(self, _taille):
-        sortie, self.sortie = self.sortie, b""
-        return sortie
-
-
-def lancer(pont):
-    return probe_mod.probe(pont, response_wait=0.005, command_wait=0.005)
+    def read(self, _size):
+        output, self.output = self.output, b""
+        return output
 
 
-def test_trame_requete_format_et_bourrage():
+def run(bridge):
+    return probe_mod.probe(bridge, response_wait=0.005, command_wait=0.005)
+
+
+def test_the_request_frame_its_format_and_padding():
     assert probe_mod.request_frame(0x7DF, bytes([0x01, 0x00])) == b"t7DF80201005555555555\r"
 
 
-def test_trame_requete_refuse_service_interdit():
+def test_a_forbidden_service_is_refused():
     with pytest.raises(ForbiddenRequest):
         probe_mod.request_frame(0x7E0, bytes([0x04]))
 
 
-def test_trame_requete_refuse_identifiant_interdit():
+def test_a_forbidden_identifier_is_refused():
     with pytest.raises(ForbiddenRequest):
         probe_mod.request_frame(0x123, bytes([0x01, 0x00]))
 
 
-def test_seules_requetes_prevues_emises():
-    pont = PontSimule()
-    lancer(pont)
-    emises = [ligne for ligne in pont.ecrit if ligne.startswith(b"t")]
-    assert emises == [b"t7DF80201005555555555", b"t7E080201005555555555"]
-    assert pont.ecrit[:3] == [b"C", b"S6", b"O"]
+def test_only_the_planned_requests_are_sent():
+    bridge = SimulatedBridge()
+    run(bridge)
+    sent = [line for line in bridge.written if line.startswith(b"t")]
+    assert sent == [b"t7DF80201005555555555", b"t7E080201005555555555"]
+    assert bridge.written[:3] == [b"C", b"S6", b"O"]
 
 
-def test_reponse_detectee():
-    pont = PontSimule(responses={b"7DF": b"t7E87064100BE3EB811\r"})
-    premier, second = lancer(pont)
-    assert premier.responses == [(0x7E8, "064100BE3EB811")]
-    assert "response received" in probe_mod.verdict(premier)
+def test_an_answer_is_detected():
+    bridge = SimulatedBridge(responses={b"7DF": b"t7E87064100BE3EB811\r"})
+    first, second = run(bridge)
+    assert first.responses == [(0x7E8, "064100BE3EB811")]
+    assert "response received" in probe_mod.verdict(first)
     assert second.responses == []
 
 
-def test_trames_diffusees_comptees_sans_etre_des_reponses():
-    pont = PontSimule(responses={b"7DF": b"t12E8CA80077FE0FFFF00\r"})
-    premier, _ = lancer(pont)
-    assert premier.responses == []
-    assert premier.frames_seen == 1
+def test_broadcast_frames_are_counted_and_are_no_answers():
+    bridge = SimulatedBridge(responses={b"7DF": b"t12E8CA80077FE0FFFF00\r"})
+    first, _ = run(bridge)
+    assert first.responses == []
+    assert first.frames_seen == 1
 
 
-def test_emission_sans_erreur_et_sans_reponse():
-    results = lancer(PontSimule())
+def test_sent_without_error_and_without_answer():
+    results = run(SimulatedBridge())
     assert all("nothing answers" in probe_mod.verdict(r) for r in results)
 
 
 @pytest.mark.parametrize("flags", [probe_mod.FLAG_BUS_ERROR, probe_mod.FLAG_PASSIVE, probe_mod.FLAG_WARNING])
-def test_erreur_de_bus_signalee(flags):
-    results = lancer(PontSimule(flags=flags))
+def test_a_bus_error_is_reported(flags):
+    results = run(SimulatedBridge(flags=flags))
     assert all("not confirmed" in probe_mod.verdict(r) for r in results)
 
 
-def test_reponse_prime_sur_les_indicateurs():
-    pont = PontSimule(flags=0xC0, responses={b"7E0": b"t7E88064100883BA017AA\r"})
-    _, second = lancer(pont)
+def test_an_answer_wins_over_the_indicators():
+    bridge = SimulatedBridge(flags=0xC0, responses={b"7E0": b"t7E88064100883BA017AA\r"})
+    _, second = run(bridge)
     assert second.flags == 0xC0
     assert "response received" in probe_mod.verdict(second)
 
 
-def test_arbitrage_perdu_n_est_pas_une_erreur():
-    results = lancer(PontSimule(flags=0x40))
+def test_a_lost_arbitration_is_no_error():
+    results = run(SimulatedBridge(flags=0x40))
     assert all("nothing answers" in probe_mod.verdict(r) for r in results)
 
 
-def test_debordement_usb_non_confondu_avec_un_echec_d_emission():
-    results = lancer(PontSimule(flags=probe_mod.FLAG_OVERRUN))
+def test_a_usb_overflow_is_not_taken_for_a_failed_sending():
+    results = run(SimulatedBridge(flags=probe_mod.FLAG_OVERRUN))
     assert all("nothing answers" in probe_mod.verdict(r) for r in results)
 
 
-def test_refus_du_pont():
-    results = lancer(PontSimule(refuse_emission=True))
+def test_the_bridge_refuses():
+    results = run(SimulatedBridge(refuse_sending=True))
     assert all(not r.accepted and "refused" in probe_mod.verdict(r) for r in results)
 
 
-def test_etat_illisible():
-    results = lancer(PontSimule(muet_f=True))
+def test_an_unreadable_state():
+    results = run(SimulatedBridge(muet_f=True))
     assert all(r.flags is None and "unreadable" in probe_mod.verdict(r) for r in results)
 
 
-def test_ouverture_refusee_n_emet_rien():
-    pont = PontSimule(refuse_ouverture=True)
+def test_a_refused_opening_sends_nothing():
+    bridge = SimulatedBridge(refuse_opening=True)
     with pytest.raises(RuntimeError):
-        lancer(pont)
-    assert not [ligne for ligne in pont.ecrit if ligne.startswith(b"t")]
+        run(bridge)
+    assert not [line for line in bridge.written if line.startswith(b"t")]
 
 
-def test_ligne_coupee_entre_deux_lectures():
+def test_a_line_cut_between_two_reads():
     reading = probe_mod.Reading()
     reading.absorb(b"t7E8")
     reading.absorb(b"20641\rz\r")
@@ -148,18 +148,18 @@ def test_ligne_coupee_entre_deux_lectures():
     assert reading.accepted == 1
 
 
-def test_afficher(capsys):
+def test_the_verdict_is_printed(capsys):
     probe_mod.show(
         [
             probe_mod.Result(0x7DF, True, 0, [(0x7E8, "0641")], 3),
             probe_mod.Result(0x7E0, False, None, [], 0),
         ]
     )
-    sortie = capsys.readouterr().out
-    assert "0x7DF" in sortie and "response 0x7E8" in sortie and "unreadable" in sortie
+    output = capsys.readouterr().out
+    assert "0x7DF" in output and "response 0x7E8" in output and "unreadable" in output
 
 
-def test_can0_monte(tmp_path):
+def test_can0_is_up(tmp_path):
     assert not probe_mod.can0_up(tmp_path)
     (tmp_path / "can0").mkdir()
     assert probe_mod.can0_up(tmp_path)

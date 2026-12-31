@@ -22,13 +22,13 @@ from typing import Any
 
 import pytest
 from simbuild import SIM_BUILD
-from tripdata import BOARD_TOKEN, TripStore, bins, ingest_server
+from tripdata import BOARD_TOKEN, TripStore, ingest_server
 
-from dcipher.domain.recording import Trip
+from dcipher.domain.dating import Arrival
+from dcipher.domain.recording import RecordingHeader, TripEvent, TripFrame
 from dcipher.infrastructure.archive import ArchiveStore
-from dcipher.infrastructure.captures.capture_store import SETTLE_SECONDS
 from dcipher.infrastructure.definitions import read_definitions
-from dcipher.infrastructure.tripformat import parse_trip
+from dcipher.infrastructure.tripformat import TripReader
 from dcipher.web import reception
 from dcipher.web.http import server as http_server
 
@@ -60,12 +60,33 @@ class BusFrame:
 
 
 @dataclass
+class Capture:
+    """What a recording of the board holds."""
+
+    header: RecordingHeader
+    frames: list[TripFrame]
+    events: list[TripEvent]
+    truncated: bool
+
+    @classmethod
+    def read(cls, path: Path) -> Capture:
+        reader = TripReader(path)
+        records = list(reader)
+        return cls(
+            reader.header,
+            [record for record in records if isinstance(record, TripFrame)],
+            [record for record in records if isinstance(record, TripEvent)],
+            reader.truncated,
+        )
+
+
+@dataclass
 class Run:
     """One run of sim_trip: its counters and the captures the NAS rebuilt from the archive."""
 
     counters: dict[str, str]  # of the last boot
     status: str  # the archive's part of the board status, as the NAS receives it
-    trips: list[Trip]
+    trips: list[Capture]
     chunks: list[bytes]
 
 
@@ -139,7 +160,7 @@ def run_trip(sim: Path, work: Path, frames: list[BusFrame], *, sd: bool = True, 
     return Run(counters_of(lines[0]), lines[1], trips, chunks)
 
 
-def stored_captures(out: Path, nas: Path) -> tuple[list[Trip], list[bytes]]:
+def stored_captures(out: Path, nas: Path) -> tuple[list[Capture], list[bytes]]:
     """The chunks a run without network read back (`out`) handed to the NAS's archive store in `nas`: its captures,
     each as the board recorded it, and the chunks."""
     store = ArchiveStore(nas)
@@ -147,9 +168,9 @@ def stored_captures(out: Path, nas: Path) -> tuple[list[Trip], list[bytes]]:
     for chunk in sorted(out.glob("*.bin")):
         card, first = chunk.stem.split("-")
         chunks.append(chunk.read_bytes())
-        result = store.receive(card, int(first), chunks[-1])
+        result = store.receive(card, int(first), chunks[-1], Arrival(0, 0, NAS_AT_BOOT))
         assert result.gaps == 0 and result.duplicate == 0
-    trips = [parse_trip(p.read_bytes()) for p in sorted(nas.glob("*/*.bin"))]
+    trips = [Capture.read(path) for path in sorted(nas.glob("*/*.bin"))]
     keep_steps({step for trip in trips for step in firmware_tool("likeness").told_by_events(trip.events)})
     return trips, chunks
 
@@ -159,12 +180,16 @@ def kept(frames: list[BusFrame]) -> list[tuple[int, int, bytes]]:
     return [(f.t_ms, f.can_id, f.data) for f in frames if not f.flags]
 
 
-def archived(trips: list[Trip], boots: list[dict[str, str]] | None = None) -> list[tuple[int, int, bytes]]:
+def archived(trips: list[Capture], boots: list[dict[str, str]] | None = None) -> list[tuple[int, int, bytes]]:
     """The frames of the trips, at their world time: a trip's times count from the boot that recorded it (its boot_id,
     found in `boots`; without them, a single boot at world time 0)."""
     at = {int(b["boot_id"]): int(b["world_ms"]) for b in boots or []}
-    ordered = sorted(trips, key=lambda t: at.get(t.boot_id, 0) + t.start_uptime_ms)
-    return [(at.get(t.boot_id, 0) + t.start_uptime_ms + f.ms, f.can_id, f.data) for t in ordered for f in t.frames]
+    ordered = sorted(trips, key=lambda t: at.get(t.header.boot_id, 0) + t.header.start_uptime_ms)
+    return [
+        (at.get(t.header.boot_id, 0) + t.header.start_uptime_ms + f.ms, f.can_id, f.data)
+        for t in ordered
+        for f in t.frames
+    ]
 
 
 def fabricated_trip(lengths_ms: tuple[int, int] = (40_000, 25_000)) -> list[BusFrame]:
@@ -227,7 +252,6 @@ class LocalNas:
 
     store: TripStore
     server: Any
-    log: list[str]
     clock: BoardClock
 
     @property
@@ -241,7 +265,6 @@ def local_nas(
 ) -> Iterator[LocalNas]:
     """`board_env`: the settings it serves to the board, as in the file of `--board-config`; `definitions`: where its
     list of requests comes from."""
-    log: list[str] = []
     root.mkdir(parents=True)
     settings = None
     if board_env is not None:
@@ -252,8 +275,8 @@ def local_nas(
         mp.setattr(reception, "time", clock)
         mp.setattr(http_server, "time", clock)
         store = TripStore(root / "data", read_definitions(definitions))
-        with ingest_server(store, settings, log=log.append) as server:
-            yield LocalNas(store, server, log, clock)
+        with ingest_server(store, settings) as server:
+            yield LocalNas(store, server, clock)
     keep_steps(firmware_tool("likeness").steps(root / "data"))
 
 
@@ -270,7 +293,7 @@ class NetRun:
     counters: dict[str, str]  # of the last boot
     boots: list[dict[str, str]]
     archive: dict[str, Any]  # the archive's part of the board status at the end of the run
-    trips: list[Trip]  # published by the NAS once the captures went silent
+    trips: list[Capture]  # those the NAS made
     trip_files: list[bytes]
     device: dict[str, Any] | None  # last board status received
 
@@ -321,11 +344,11 @@ def run_net(
     if rate is not None:
         options += ["--rate", str(rate)]
     lines = simulate(sim, work, frames, options, per_boot=per_boot, max_boots=max_boots)
-    nas.server.cutting.settle(nas.clock.time() + SETTLE_SECONDS + 1)  # the captures went silent: published
-    nas.server.cutting.join()
-    files = [p.read_bytes() for p in bins(nas.store)]
+    nas.store.make_trips()
+    files = nas.store.recordings()
     device_file = nas.store.status / "device.json"
     device = json.loads(device_file.read_text(encoding="utf-8")) if device_file.exists() else None
     archive = json.loads("{" + lines[-1].removeprefix("status=") + "}")["archive"]
     boots = boots_of(lines)
-    return NetRun(boots[-1], boots, archive, [parse_trip(f) for f in files], files, device)
+    trips = [Capture.read(path) for path in files]
+    return NetRun(boots[-1], boots, archive, trips, [path.read_bytes() for path in files], device)

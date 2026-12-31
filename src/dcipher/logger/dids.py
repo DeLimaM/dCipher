@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import time
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -178,7 +178,7 @@ def report(scan: DidScan, known: dict[str, int] | None = None) -> str:
 
 @dataclass(frozen=True)
 class Candidate:
-    """A database file compared with the calculator: identifiers in common and on one side only."""
+    """A database file compared with the engine computer: identifiers in common and on one side only."""
 
     name: str
     exact: bool
@@ -250,7 +250,10 @@ def compare_report(scan: DidScan, candidates: list[Candidate], top: int = 12) ->
             f"{flag}{c.name}\n       common {c.common}, ECU only {len(c.only_ecu)}, file only {len(c.only_file)}"
         )
     best = candidates[0]
-    show = lambda dids: " ".join(f"{d:04X}" for d in dids[:40]) or "none"  # noqa: E731
-    lines.append(f"Closest, ECU only: {show(best.only_ecu)}")
-    lines.append(f"Closest, file only: {show(best.only_file)}")
+    lines.append(f"Closest, ECU only: {_listed(best.only_ecu)}")
+    lines.append(f"Closest, file only: {_listed(best.only_file)}")
     return "\n".join(lines)
+
+
+def _listed(dids: Sequence[int]) -> str:
+    return " ".join(f"{did:04X}" for did in dids[:40]) or "none"

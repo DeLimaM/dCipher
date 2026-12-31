@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from dcipher.domain.recording import TripEvent
-from dcipher.infrastructure.tripformat import TripFormatError, parse_trip
+from dcipher.infrastructure.tripformat import TripFormatError, TripReader
 
 SEQUENCES = ("stop_start", "screen")  # events whose content is a state: what counts is the one it follows
 
@@ -60,7 +60,7 @@ def steps(data: Path) -> set[str]:
     found = set(told_by_status(data / "status"))
     for path in data.glob("archive/**/*.bin"):
         with contextlib.suppress(TripFormatError):
-            found.update(told_by_events(parse_trip(path.read_bytes()).events))
+            found.update(told_by_events(record for record in TripReader(path) if isinstance(record, TripEvent)))
     return found
 
 

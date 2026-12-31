@@ -16,11 +16,11 @@ flowchart TB
     A3 --> A4["dcipher dash"]
 ```
 
-Same decoding code, same files at the end. Only the board's path reaches the NAS.
+Same decoding code, same `.trip` file at the end. Only the board's path reaches the NAS.
 
 | | Board alone | Laptop |
 |---|---|---|
 | Frames kept | All, about 45 MB/h | All, about 205 MB/h |
 | Polls the engine computer | Not by default ([polling](../../firmware/polling.md)) | Yes, unless `--listen-only` |
-| Cut and decoded | On the NAS, as data arrives ([reception](../reception.md)) | While recording ([recording](../recording.md)) |
+| Cut and decoded | On the NAS, once sent ([reception](../reception.md)) | Once recorded ([recording](../recording.md)) |
 | Memory freed | Once the NAS returned the hash | - |

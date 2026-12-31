@@ -11,8 +11,7 @@ from pathlib import Path
 
 import pytest
 from test_nas_use_cases import Board, Nas
-
-from dcipher.infrastructure.tripformat import parse_trip
+from tripdata import frames_of
 
 REFERENCE_TRIPS = Path(
     os.environ.get("DCIPHER_REFERENCE_TRIPS", Path.home() / ".cache" / "voiture-ecu" / "reference-trips")
@@ -40,7 +39,7 @@ def figures(nas):
     kept = ("distance_km", "top_speed", "l100", "eco", "coolant_start", "kind", "samples", "events", "duration_s")
     return rounded(
         {
-            "trip": {key: trip[key] for key in kept} | {"silenced": trip["silenced"], "incomplete": trip["incomplete"]},
+            "trip": {key: trip[key] for key in kept} | {"silenced": trip["silenced"]},
             "kpis": stats["kpis"],
             "measures": {row["id"]: [row["min"], row["mean"], row["max"]] for row in stats["table"]},
             "points": {name: len(series["t"]) for name, series in sorted(data["signals"].items())},
@@ -67,15 +66,13 @@ def test_real_trip_gives_the_expected_figures(tmp_path, name):
     source = REFERENCE_TRIPS / f"{name}.bin"
     if not source.exists():
         pytest.skip(f"no {source}: tools/fetch_reference.sh")
-    body = source.read_bytes()
     nas = Nas(tmp_path / "data")
     try:
         board = Board(nas)
-        board.record(body)
+        board.record(source.read_bytes())
         board.send()
-        nas.settle()
         (published,) = nas.sessions.glob("*.bin")
-        assert parse_trip(published.read_bytes()).frames == parse_trip(body).frames
+        assert frames_of(published) == frames_of(source)
         found = figures(nas)
     finally:
         nas.stop()

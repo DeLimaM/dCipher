@@ -6,35 +6,34 @@ sequenceDiagram
     actor Browser
     participant C as :TripRoutes
     participant A as :TripAnswers
-    participant R as :TripRenderer
-    participant S as :TripPages
-    participant T as :TotalsStore
+    participant F as :TripFolder
+    participant T as application/trips.py
 
     Browser->>C: GET /api/overall
-    Note over C,A: an answer kept for these trips is sent at once
     C->>A: of_all(trips)
-    A->>R: of_all(trips)
-    R->>S: all_trips(trips)
-    loop each finished trip
-        S->>T: find(trip)
-        T-->>S: TripTotals, or None
-        opt first time this version is seen
-            S->>T: save(trip, totals)
+    A->>F: overview(trips)
+    F-->>A: RenderedAnswer, or None
+    opt a trip changed since it was kept
+        A->>T: overview_of(trips, library)
+        loop each trip
+            T->>F: totals(trip)
+            F-->>T: TripTotals
         end
+        T-->>A: AllTrips
     end
-    S-->>R: TripsOverview
     C-->>Browser: JSON
 ```
 
-Code: [`domain/analysis`](nas/classes/domain-analysis.md#all-trips),
-[`application/answers`](nas/classes/application-answers.md), [`infrastructure/tripcache`](nas/classes/infrastructure-tripcache.md).
+The reception keeps this page ready after each trip made. Code:
+[`domain/analysis`](nas/classes/domain-analysis.md#all-trips), [`application/trips`](nas/classes/application-trips.md),
+[`infrastructure/library`](nas/classes/infrastructure-library.md).
 Page: `alltrips.js` (`renderAll`).
 
 ## What is counted
 
 | Block | Rule |
 |---|---|
-| Trips | Finished, 0.2 km at least; the others are counted in the header only |
+| Trips | 0.2 km at least; the others are counted in the header only |
 | Totals | Distance, odometer (unrecorded trips included), driving, engine running, idle, fuel cut-off |
 | Average consumption | Litres ÷ km of the trips whose fuel is known: counter `66A` (80 mm³ per count), otherwise injected quantity; the number of the latter is shown |
 | Eco mode | Weighted by the time the mode is known |
@@ -54,6 +53,5 @@ A click on a record, a point, a lowest or a highest value opens the trip, at tha
 | Percentiles | Each trip keeps its time per bin (`ValueBins`, `PERCENTILE_STEP`); bins add up, precision half a bin |
 | Engine map | Fine bins (5 Nm, 2 %, 0.05 bar) grouped in whole packs, 16 rows at most; axis: the quantity most trips have, torque first |
 | Extreme instants | Rounded to the millisecond, like the curves |
-| Memory | Samples read here do not push the last trips opened out of memory (`series_once`) |
 
 What is kept on disk, and when it goes stale: [`performance.md`](performance.md#what-is-kept).

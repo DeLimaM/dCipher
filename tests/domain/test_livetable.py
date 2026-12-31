@@ -6,6 +6,7 @@ import random
 import re
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -553,6 +554,14 @@ def test_live_flow_is_the_dashboard_flow_once_the_window_is_full():
     nas_l100 = {round(t + 1.0, 2): v for name, t, v in nas_points if name == L100_SIGNAL}
     full = [(ts, v) for ts, (name, v) in live_points if name == L100_SIGNAL and full_from.get(ts)]
     assert len(full) > 500 and all(nas_l100[round(ts, 2)] == v for ts, v in full)
+
+
+def test_a_window_that_just_fills_the_ring_is_accepted():
+    speed = parse_definitions(BASE + FLOW_DEFS.replace("min_period: 0.035", "min_period: 0.03125"))
+    output = [Output("l100", 1, (Source("per"),))]
+    LiveTable.of(speed, output, replace(FLOW, window=(FLOW_RING - 1) * 0.03125))
+    with pytest.raises(LiveTableError, match="samples"):
+        LiveTable.of(speed, output, replace(FLOW, window=FLOW_RING * 0.03125))
 
 
 def test_flow_text_and_limits(defs):

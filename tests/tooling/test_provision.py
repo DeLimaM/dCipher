@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-CHEMIN = Path(__file__).resolve().parents[2] / "firmware" / "tools" / "provision.py"
-spec = importlib.util.spec_from_file_location("provision", CHEMIN)
+STATUS_PATH = Path(__file__).resolve().parents[2] / "firmware" / "tools" / "provision.py"
+spec = importlib.util.spec_from_file_location("provision", STATUS_PATH)
 provision = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(provision)
 
@@ -21,24 +21,24 @@ BASE = {
 }
 
 
-def test_reseau_unique_garde_les_cles_d_origine():
+def test_a_single_network_keeps_the_original_keys():
     provision.check(BASE)
-    lignes = {r[0]: r[3] for r in provision.nvs_rows(BASE)}
-    assert lignes["ssid"] == "maison" and lignes["pass"] == "motdepasse"
-    assert "ssid1" not in lignes and lignes["poll"] == "0" and "bench" not in lignes and "url" not in lignes
-    assert (lignes["ts_key"], lignes["ts_url"]) == ("tskey-auth-x", "http://100.1.2.3:30131")
+    lines = {r[0]: r[3] for r in provision.nvs_rows(BASE)}
+    assert lines["ssid"] == "maison" and lines["pass"] == "motdepasse"
+    assert "ssid1" not in lines and lines["poll"] == "0" and "bench" not in lines and "url" not in lines
+    assert (lines["ts_key"], lines["ts_url"]) == ("tskey-auth-x", "http://100.1.2.3:30131")
 
 
-def test_reseaux_supplementaires():
-    valeurs = {**BASE, "WIFI_SSID_1": "b", "WIFI_PASS_1": "pb", "WIFI_SSID_3": "d", "WIFI_PASS_3": "pd"}
-    provision.check(valeurs)
-    lignes = {r[0]: r[3] for r in provision.nvs_rows(valeurs)}
-    assert (lignes["ssid1"], lignes["pass1"], lignes["ssid3"], lignes["pass3"]) == ("b", "pb", "d", "pd")
-    assert "ssid2" not in lignes
+def test_more_networks():
+    values = {**BASE, "WIFI_SSID_1": "b", "WIFI_PASS_1": "pb", "WIFI_SSID_3": "d", "WIFI_PASS_3": "pd"}
+    provision.check(values)
+    lines = {r[0]: r[3] for r in provision.nvs_rows(values)}
+    assert (lines["ssid1"], lines["pass1"], lines["ssid3"], lines["pass3"]) == ("b", "pb", "d", "pd")
+    assert "ssid2" not in lines
 
 
 @pytest.mark.parametrize(
-    ("ajout", "message"),
+    ("added", "message"),
     [
         ({"WIFI_SSID_1": "b"}, "go together"),
         ({"WIFI_PASS_2": "p"}, "go together"),
@@ -54,24 +54,24 @@ def test_reseaux_supplementaires():
         ({"WIFI_PASS": "p" * 65}, "too long"),
     ],
 )
-def test_reglages_refuses(ajout, message):
+def test_wrong_settings_are_refused(added, message):
     with pytest.raises(SystemExit, match=message):
-        provision.check({**BASE, **ajout})
+        provision.check({**BASE, **added})
 
 
-def test_droits_du_fichier(tmp_path):
-    chemin = tmp_path / "board.env"
-    chemin.write_text("# note\nA=1\nsans egal\n B = 2 \n")
-    chemin.chmod(0o644)
+def test_the_rights_of_the_file(tmp_path):
+    path = tmp_path / "board.env"
+    path.write_text("# note\nA=1\nsans egal\n B = 2 \n")
+    path.chmod(0o644)
     with pytest.raises(SystemExit, match="chmod 600"):
-        provision.read_env(chemin)
-    chemin.chmod(0o600)
-    assert provision.read_env(chemin) == {"A": "1", "B": "2"}
+        provision.read_env(path)
+    path.chmod(0o600)
+    assert provision.read_env(path) == {"A": "1", "B": "2"}
 
 
-def test_partage_et_tailscale_ecrivent_leurs_quatre_cles():
-    lignes = {r[0]: r[3] for r in provision.nvs_rows(BASE)}
-    assert (lignes["hs_ssid"], lignes["hs_pass"], lignes["ts_key"], lignes["ts_url"]) == (
+def test_the_hotspot_and_tailscale_write_their_four_keys():
+    lines = {r[0]: r[3] for r in provision.nvs_rows(BASE)}
+    assert (lines["hs_ssid"], lines["hs_pass"], lines["ts_key"], lines["ts_url"]) == (
         "iPhone",
         "secret12",
         "tskey-auth-x",
@@ -80,7 +80,7 @@ def test_partage_et_tailscale_ecrivent_leurs_quatre_cles():
 
 
 @pytest.mark.parametrize(
-    ("ajout", "message"),
+    ("added", "message"),
     [
         ({"HOTSPOT_SSID": ""}, "missing"),
         ({"HOTSPOT_PASS": ""}, "missing"),
@@ -88,9 +88,9 @@ def test_partage_et_tailscale_ecrivent_leurs_quatre_cles():
         ({"HOTSPOT_PASS": "p" * 65}, "too long"),
     ],
 )
-def test_partage_mal_regle_refuse(ajout, message):
+def test_a_hotspot_badly_set_is_refused(added, message):
     with pytest.raises(SystemExit, match=message):
-        provision.check({**BASE, **ajout})
+        provision.check({**BASE, **added})
 
 
 class _Run:

@@ -24,7 +24,30 @@ DOC_LINK = re.compile(r"\]\((?!https?:)([^)#\s]*)(?:#([^)\s]+))?\)")
 SOURCE_FILE = re.compile(
     r"(?<![\w/.*~$-])((?:[\w.-]+/)*[\w.-]+\.(?:c|h|py|js|mjs|sh|md|yaml|css|html|csv|patch|def))(?![\w/*])"
 )
-OF_OTHER_PROJECTS = {"hw_config.h"}  # the factory firmware of the WiCAN
+OF_OTHER_PROJECTS = {
+    *("hw_config.h", "elm327.c", "elm327.h", "led.c"),  # the factory firmware of the WiCAN
+    *(
+        "esp_ota_ops.c",
+        "esp_twai.c",
+        "twai_hal_v1.c",
+        "usb_serial_jtag.c",
+        "bootloader_utility.c",
+        "miniz.h",
+    ),  # ESP-IDF
+    *("nvs_partition_gen.py", "idf.py", "export.sh", "can_node.c"),
+    *("microlink.c", "microlink.h", "ml_coord.c", "wireguardif.c"),  # its Tailscale client
+    *("devio.c", "usbdevice_fs.h"),  # Linux
+    "udsoncan/common/dids.py",
+}
+COMMENT = {
+    ".c": (C_COMMENT := re.compile(r"/\*.*?\*/|(?<!:)//[^\n]*", re.S)),
+    ".h": C_COMMENT,
+    ".js": C_COMMENT,
+    ".css": C_COMMENT,
+    ".py": re.compile(r'""".*?"""|(?:^|(?<=\s))#[^\n]*', re.S | re.M),
+    ".sh": (HASH_COMMENT := re.compile(r"(?:^|(?<=\s))#[^\n]*", re.M)),
+    ".yaml": HASH_COMMENT,
+}
 
 PARTICIPANT = re.compile(r"^(?:participant|actor) (\w+)(?: as (.+))?$")
 PARTICIPANT_LINE = re.compile(r"participant .+")
@@ -115,42 +138,42 @@ def sequence_faults(diagram):
     return faults
 
 
-def test_les_schemas_generes_sont_a_jour():
+def test_the_generated_diagrams_are_up_to_date():
     perimes = [
         str(page.relative_to(ROOT)) for page in PAGES if uml.redrawn(text := page.read_text("utf-8"), CODE) != text
     ]
     assert not perimes, f"python tools/uml.py: {perimes}"
 
 
-def test_aucun_schema_de_classes_n_est_ecrit_a_la_main():
-    fautes = [str(page) for page, text in blocks() if "classDiagram" in text and not text.startswith("%% uml classes")]
-    assert not fautes, fautes
+def test_no_class_diagram_is_written_by_hand():
+    faults = [str(page) for page, text in blocks() if "classDiagram" in text and not text.startswith("%% uml classes")]
+    assert not faults, faults
 
 
-def test_chaque_classe_chaque_module_et_chaque_paquet_ont_leur_schema():
-    detaillees = set()
+def test_every_class_module_and_package_has_its_diagram():
+    detailed = set()
     # The view of the layers is enough for the assembly, which imports them all, and for what imports nothing.
-    paquets = {"composition", *(name for name, imported in CODE.imports.items() if not imported)}
+    packets = {"composition", *(name for name, imported in CODE.imports.items() if not imported)}
     for _, text in blocks():
         if match := uml.SPEC.match(text.splitlines()[0]):
             kind, _, asked = match.groups()
             if kind == "classes":
-                detaillees |= set(CODE.expand(asked.partition("|")[0]))
+                detailed |= set(CODE.expand(asked.partition("|")[0]))
             elif kind == "packages":
-                paquets.add(asked)
-    assert set(CODE.classes) <= detaillees, set(CODE.classes) - detaillees
-    assert set(CODE.imports) <= paquets, set(CODE.imports) - paquets
+                packets.add(asked)
+    assert set(CODE.classes) <= detailed, set(CODE.classes) - detailed
+    assert set(CODE.imports) <= packets, set(CODE.imports) - packets
 
 
-def test_les_sequences_disent_vrai():
+def test_the_sequence_diagrams_tell_the_truth():
     sequences = class_sequences()
     assert sequences
-    fautes = {
+    faults = {
         f"{page} {PARTICIPANT_LINE.search(text)[0]}": found
         for page, text in sequences
         if (found := sequence_faults(text))
     }
-    assert not fautes, fautes
+    assert not faults, faults
 
 
 def anchors_of(page):
@@ -159,14 +182,14 @@ def anchors_of(page):
     return {re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-") for title in titles}
 
 
-def test_les_liens_entre_pages_menent_quelque_part():
-    fautes = []
+def test_the_links_between_pages_lead_somewhere():
+    faults = []
     for page in EVERY_PAGE:
         for path, anchor in DOC_LINK.findall(page.read_text(encoding="utf-8")):
             target = (page.parent / path).resolve() if path else page
             if not target.exists() or (anchor and anchor not in anchors_of(target)):
-                fautes.append(f"{page.relative_to(ROOT)} → {path}#{anchor}")
-    assert not fautes, fautes
+                faults.append(f"{page.relative_to(ROOT)} → {path}#{anchor}")
+    assert not faults, faults
 
 
 def files_of_the_repository():
@@ -181,22 +204,36 @@ def files_of_the_repository():
 
 def missing_files(text, files):
     """Source files a text names, by their name or the end of their path, that the repository does not hold."""
-    names = {name.removeprefix("./").replace("../", "") for name in SOURCE_FILE.findall(text)} - OF_OTHER_PROJECTS
-    return sorted(name for name in names if not any(path.endswith(f"/{name}") for path in files))
+    names = {name.removeprefix("./").replace("../", "") for name in SOURCE_FILE.findall(text)}
+    here = {name for name in names if not {name, Path(name).name} & OF_OTHER_PROJECTS}
+    return sorted(name for name in here if not any(path.endswith(f"/{name}") for path in files))
 
 
-def test_les_fichiers_cites_existent():
+def test_the_files_named_in_the_docs_exist():
     files = files_of_the_repository()
-    fautes = {
+    faults = {
         str(page.relative_to(ROOT)): found
         for page in EVERY_PAGE
         if (found := missing_files(page.read_text(encoding="utf-8"), files))
     }
-    assert not fautes, fautes
+    assert not faults, faults
+
+
+def test_the_files_named_in_the_comments_exist():
+    files = files_of_the_repository()
+    faults = {}
+    for path in files:
+        source = ROOT / path[1:]
+        if source.suffix not in COMMENT or "managed_components" in path:
+            continue
+        comments = "\n".join(COMMENT[source.suffix].findall(source.read_text(encoding="utf-8", errors="replace")))
+        if found := missing_files(comments, files):
+            faults[path] = found
+    assert not faults, faults
 
 
 @pytest.mark.parametrize(
-    ("texte", "manquants"),
+    ("text", "missing_names"),
     [
         ("`domain/dating.py`, `dating.py`", []),
         ("`core/dating.py`", ["core/dating.py"]),
@@ -205,40 +242,43 @@ def test_les_fichiers_cites_existent():
         ("`board*.c`, `values.txt`, `hw_config.h`", []),
     ],
 )
-def test_le_controle_des_fichiers_cites_voit_un_absent(texte, manquants):
-    assert missing_files(texte, {"/src/dcipher/domain/dating.py", "/docs/nas/dating.md", "/main.c"}) == manquants
+def test_the_check_of_named_files_sees_a_missing_one(text, missing_names):
+    assert missing_files(text, {"/src/dcipher/domain/dating.py", "/docs/nas/dating.md", "/main.c"}) == missing_names
 
 
 @pytest.mark.parametrize(
-    ("message", "faute"),
+    ("message", "fault"),
     [
-        ("C->>A: receive(card, first, body)", []),
-        ("C->>A: receive(card)", ["ArchiveStore.receive(card): ['card', 'first', 'body'] in the code"]),
+        ("C->>A: captures(card, since)", []),
+        ("C->>A: captures(card)", ["ArchiveStore.captures(card): ['card', 'since'] in the code"]),
         ("C->>A: vanished()", ["ArchiveStore has no vanished"]),
-        ("K->>D: date_trip(trip, arrival, calibration)", []),
+        ("K->>D: date_capture(capture, arrival, calibration)", []),
         (
-            "K->>D: date_trip(trip)",
-            ["domain/dating.py.date_trip(trip): ['trip', 'arrival', 'calibration'] in the code"],
+            "K->>D: date_capture(capture)",
+            ["domain/dating.py.date_capture(capture): ['capture', 'arrival', 'calibration'] in the code"],
         ),
-        ("P->>D: date_trip(trip, arrival, calibration)", ["TripCutter: no date_trip(trip, arrival, calibration)"]),
+        (
+            "P->>D: date_capture(capture, arrival, calibration)",
+            ["TripCutter: no date_capture(capture, arrival, calibration)"],
+        ),
         ("participant V as domain/vanished.py", ["unknown: domain/vanished.py"]),
         ("C->>A: keeps the sectors", ["not an operation: keeps the sectors"]),
-        ("C->>A: «create»", ["CutArchive does not create ArchiveStore"]),
+        ("C->>A: «create»", ["ArchiveToTrips does not create ArchiveStore"]),
         ("B->>A: PUT /api/archive", []),
         ("B->>A: hello", ["not a request: hello"]),
         ("A-->>C: ArchiveResult", []),
-        ("X->>A: receive(card, first, body)", ["unknown object: X->>A: receive(card, first, body)"]),
-        ("C=>A: receive(card)", ["not understood: C=>A: receive(card)"]),
+        ("X->>A: captures(card, since)", ["unknown object: X->>A: captures(card, since)"]),
+        ("C=>A: captures(card)", ["not understood: C=>A: captures(card)"]),
         ("participant V as :Vanished", ["unknown: Vanished"]),
     ],
 )
-def test_le_controle_des_sequences_voit_une_erreur(message, faute):
-    objets = "actor B as Board\nparticipant C as :CutArchive\nparticipant A as :ArchiveStore\n"
-    objets += "participant K as :ReceptionStorage\nparticipant P as :TripCutter\nparticipant D as domain/dating.py"
-    assert sequence_faults(f"sequenceDiagram\n{objets}\n{message}\n") == faute
+def test_the_check_of_sequences_sees_a_mistake(message, fault):
+    objects = "actor B as Board\nparticipant C as :ArchiveToTrips\nparticipant A as :ArchiveStore\n"
+    objects += "participant K as :ArchiveCutter\nparticipant P as :TripCutter\nparticipant D as domain/dating.py"
+    assert sequence_faults(f"sequenceDiagram\n{objects}\n{message}\n") == fault
 
 
-def test_le_generateur_refuse_ce_qu_il_ne_connait_pas():
+def test_the_generator_refuses_what_it_does_not_know():
     for spec in ("%% uml objects: web", "%% uml classes: Vanished", "%% uml packages: vanished"):
         with pytest.raises((ValueError, KeyError)):
             CODE.draw(spec)

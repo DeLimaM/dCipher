@@ -19,6 +19,7 @@ sequenceDiagram
     U->>S: Ctrl-C once parked
     R-->>S: end
     S->>P: down
+    S->>S: dcipher build
 ```
 
 The board shows the MediaNav key first: `firmware/tools/usb_bridge.py` asks it for the
@@ -30,20 +31,21 @@ The board shows the MediaNav key first: `firmware/tools/usb_bridge.py` asks it f
 flowchart LR
     POLL["«thread» Poller<br/>one request at a time"] --> WL["whitelist.py"] --> ISO["ISO-TP socket<br/>of the kernel"]
     ISO --> BUS(("can0"))
-    BUS --> LIS["«thread» listener<br/>FrameRecorder"]
+    BUS --> LIS["«thread» listener<br/>Recorder"]
     LIS --> LOG[(".log")]
-    LIS --> DB[(".sqlite")]
-    COMMIT["«thread» commit<br/>every second"] --> DB
+    POLL -->|"misses, refusals"| LOG
+    LOG -->|"dcipher build"| TRIP[(".trip")]
 ```
 
-The poller decodes nothing: values come from **listening to the bus**. The same path serves recording, listen-only,
-`redecode` and the board's trips ([decoding](nas/decoding.md)).
+While driving, the frames are only written down: values come from **reading the log** once it is over, along the same
+path as the trips of the board ([decoding](nas/decoding.md)). `record.sh` ends with `dcipher build`; a recording cut
+short is read up to its last whole line.
 
 | File in `src/dcipher/logger/` | Role |
 |---|---|
 | `transport.py` | `IsoTpClient.request`, the only transmit path |
 | `poller.py` | Identification, then the loop; counts misses |
-| `recorder.py` | Plugs the listener into python-can |
+| `recorder.py` | Writes to the log what python-can receives |
 | `dids.py` | Inventory of identifiers |
 | `sim.py` | Simulated engine computer, on `vcan` only |
 

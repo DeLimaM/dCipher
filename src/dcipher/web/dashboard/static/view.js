@@ -73,7 +73,7 @@ function paintTop() {
   if (all) paintAllTitle();
 }
 function paintAllTitle() {
-  const trips = S.sessions.filter((s) => isTrip(s) && !s.incomplete);
+  const trips = S.sessions.filter(isTrip);
   const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long" });
   setText($("allrange"), trips.length ? `${day.format(startOf(trips[trips.length - 1]))} to ${day.format(startOf(trips[0]))}` : "");
 }

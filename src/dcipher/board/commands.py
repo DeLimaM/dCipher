@@ -81,7 +81,7 @@ def cmd_board(args: argparse.Namespace) -> int:
         raise CliError(str(exc)) from exc
 
 
-def add_commands(sub: argparse._SubParsersAction) -> None:
+def add_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Adds the board command to the command line."""
     u = sub.add_parser("board", help="the board over USB: its status and its bus archive (no path to the bus)")
     u.add_argument(

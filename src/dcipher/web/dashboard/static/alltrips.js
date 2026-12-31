@@ -74,12 +74,8 @@ function consumptionCard(trips, average) {
 
 /* What the total leaves aside, for the tooltip of the number of trips. */
 function leftOut() {
-  const incomplete = S.sessions.filter((s) => isTrip(s) && s.incomplete).length;
   const stationary = S.sessions.filter((s) => !isTrip(s)).length;
-  const left = [];
-  if (incomplete) left.push(`${incomplete} incomplete`);
-  if (stationary) left.push(`${stationary} stationary or empty`);
-  return left.length ? `Finished trips. Not counted: ${left.join(", ")}` : "Finished trips";
+  return stationary ? `Finished trips. Not counted: ${stationary} stationary or empty` : "Finished trips";
 }
 /* How many trips fell back on the injected quantity, none said when all come from the counter. */
 function injectionNote(sources) {

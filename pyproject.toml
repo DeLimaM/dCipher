@@ -63,8 +63,7 @@ min_confidence = 60
 [tool.mypy]
 files = ["src/dcipher"]
 python_version = "3.12"
-warn_unused_ignores = true
-warn_redundant_casts = true
+strict = true
 cache_dir = "$HOME/.cache/voiture-ecu/mypy"
 # python-can and pyserial ship without complete type information.
 ignore_missing_imports = true

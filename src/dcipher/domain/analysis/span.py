@@ -1,6 +1,5 @@
 """A trip between two instants."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
 
@@ -57,11 +56,10 @@ MIN_DISTANCE_FOR_L100_KM = 0.2
 
 @dataclass(frozen=True)
 class MeasureRow:
-    """The statistics of a measure, in its unit, the signal that gave it and the status of that signal."""
+    """The statistics of a measure, in its unit, and the signal that gave it."""
 
     measure: Measure
     signal: str
-    status: str
     stats: ValueStats
 
 
@@ -123,8 +121,8 @@ class Span:
         """The g-g diagram."""
         return GGCloud.of(self._measure(MEASURE_BY_ID["lat_g"]), self._measure(MEASURE_BY_ID["long_g"]))
 
-    def table(self, statuses: Mapping[str, str]) -> list[MeasureRow]:
-        """Statistics of each measure; `statuses` of the signals that have one."""
+    def table(self) -> list[MeasureRow]:
+        """Statistics of each measure."""
         rows = []
         for measure in MEASURES:
             source = self.series.source_of(measure)
@@ -133,8 +131,7 @@ class Span:
             curve, cap = self.series.counted(measure, source), self.series.cap(source.signal)
             stats = ValueStats.over(*curve, self.start, self.end, cap)
             if stats is not None:
-                status = statuses.get(source.signal, "")
-                rows.append(MeasureRow(measure, source.signal, status, stats.scaled(measure, source)))
+                rows.append(MeasureRow(measure, source.signal, stats.scaled(measure, source)))
         return rows
 
     @cached_property

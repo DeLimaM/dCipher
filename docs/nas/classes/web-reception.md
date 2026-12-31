@@ -7,12 +7,14 @@ Routes of `dcipher ingest`: [`reception-api.md`](../../protocols/reception-api.m
 flowchart TB
     application_board["«package»<br/><b>application::board</b>"]
     application_reception["«package»<br/><b>application::reception</b>"]
+    application_trips["«package»<br/><b>application::trips</b>"]
     domain_board["«package»<br/><b>domain::board</b>"]
     domain_dating["«package»<br/><b>domain::dating</b>"]
     web_http["«package»<br/><b>web::http</b>"]
     web_reception["«package»<br/><b>web::reception</b>"]
     web_reception -. «import» .-> application_board
     web_reception -. «import» .-> application_reception
+    web_reception -. «import» .-> application_trips
     web_reception -. «import» .-> domain_board
     web_reception -. «import» .-> domain_dating
     web_reception -. «import» .-> web_http
@@ -21,16 +23,16 @@ flowchart TB
 ## The board sends and fetches
 
 ```mermaid
-%% uml classes LR: web/reception.py BoardTable | ArchiveRepository CuttingQueue ClockRepository BoardConfigRepository FirmwareRepository PollPlan LiveTable
+%% uml classes LR: web/reception.py BoardTable | ArchiveRepository TripWorkshop ClockRepository BoardConfigRepository FirmwareRepository PollPlan LiveTable
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction LR
     class web_reception["reception"] {
         <<module>>
-        +put_archive(archive, cutting, log, request) Response
+        +put_archive(archive, workshop, request) Response
         +get_board_config(settings, request) Response
         +get_table(table, error, request) Response
-        +post_status(save, request) Response
+        +post_status(save, workshop, request) Response
         +get_firmware_manifest(firmware, request) Response
         +get_firmware_image(firmware, _) Response
         +get_health(clock, _) Response
@@ -44,10 +46,10 @@ classDiagram
     class ArchiveRepository["application::reception::ArchiveRepository"] {
         <<interface>>
     }
-    class CuttingQueue["application::reception::CuttingQueue"] {
+    class TripWorkshop["application::reception::TripWorkshop"] {
         <<interface>>
     }
-    class ClockRepository["application::reception::ClockRepository"] {
+    class ClockRepository["application::trips::ClockRepository"] {
         <<interface>>
     }
     class BoardConfigRepository["application::board::BoardConfigRepository"] {
@@ -61,27 +63,8 @@ classDiagram
     BoardTable <|.. PollPlan
     BoardTable <|.. LiveTable
     web_reception ..> ArchiveRepository : «use»
-    web_reception ..> CuttingQueue : «use»
+    web_reception ..> TripWorkshop : «use»
     web_reception ..> ClockRepository : «use»
     web_reception ..> BoardConfigRepository : «use»
     web_reception ..> FirmwareRepository : «use»
-```
-
-## The server
-
-```mermaid
-%% uml classes LR: IngestServer | HttpService CuttingQueue
-%%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
-classDiagram
-    direction LR
-    class IngestServer {
-        +service_actions()
-        +server_close()
-    }
-    class HttpService["web::http::HttpService"]
-    class CuttingQueue["application::reception::CuttingQueue"] {
-        <<interface>>
-    }
-    HttpService <|-- IngestServer
-    IngestServer --> "1" CuttingQueue : +cutting
 ```

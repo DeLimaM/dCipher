@@ -11,20 +11,18 @@ function tripFacts(info) {
 }
 const searchTexts = new Map(); // computed once per trip: search follows typing, even with thousands of trips
 function searchText(info) {
-  const key = `${info.id}:${info.samples}:${info.incomplete}`;
-  let text = searchTexts.get(key);
+  let text = searchTexts.get(info.revision);
   if (text === undefined) {
-    const words = [tripDay(info), startOf(info).toLocaleDateString("en-GB"), tripHour(info), ...tripFacts(info), ECO_LABEL[info.eco] || "", info.incomplete ? "incomplete" : "", info.kind];
+    const words = [tripDay(info), startOf(info).toLocaleDateString("en-GB"), tripHour(info), ...tripFacts(info), ECO_LABEL[info.eco] || "", info.kind];
     text = plain(words.join(" "));
-    searchTexts.set(key, text);
+    searchTexts.set(info.revision, text);
   }
   return text;
 }
 const LIST_L100 = 13; // L/100 km at the end of the list's bars
 function tripRow(info, selected, onPick) {
-  const marks = [info.incomplete ? el("span", { class: "mark", text: "Incomplete", "data-tip": INCOMPLETE_TIP }) : null];
   const lost = silencedText(info);
-  if (lost) marks.push(el("span", { class: "mark", text: "Polling gap", "data-tip": lost }));
+  const mark = lost ? el("span", { class: "mark", text: "Polling gap", "data-tip": lost }) : null;
   const known = info.l100 !== null && info.l100 !== undefined, facts = tripFacts(info);
   const start = info.coolant_start === null || info.coolant_start === undefined ? "" : `, coolant ${num(info.coolant_start, 0)} °C at the start`;
   return el("button", {
@@ -33,7 +31,7 @@ function tripRow(info, selected, onPick) {
     onclick: () => onPick(info.id),
   }, el("b", { text: tripHour(info) }), el("span", { text: facts[0] }), el("span", { class: "sub", text: facts[1] || "" }),
   el("span", { class: "bar" }, known ? el("i", { style: `width:${percent(clamp(info.l100 / LIST_L100, 0, 1))}` }) : null),
-  el("b", { text: known ? num(info.l100, 1) : "–" }), marks.some(Boolean) ? el("span", { class: "marks" }, ...marks) : null);
+  el("b", { text: known ? num(info.l100, 1) : "–" }), mark ? el("span", { class: "marks" }, mark) : null);
 }
 function dayHead(day, trips) {
   const distance = trips.reduce((total, t) => total + (t.distance_km || 0), 0);
@@ -122,7 +120,6 @@ function paintTrip() {
   const { older, newer } = neighbours();
   $("older").disabled = !older;
   $("newer").disabled = !newer;
-  setHidden($("incomplete"), !(info && info.incomplete));
   const lost = silencedText(info);
   setHidden($("silenced"), !lost);
   $("silenced").dataset.tip = lost;
@@ -133,13 +130,11 @@ async function refreshSessions() {
   S.meta = meta;
   S.measures = Object.fromEntries(meta.measures.map((m) => [m.id, m]));
   S.sessions = meta.sessions;
-  // A trip being received changes with each chunk: its version is not part of the key, otherwise the cache would be
-  // emptied every 3 s. It is read again when opened again (never kept in the cache).
-  const key = S.sessions.map((s) => `${s.id}:${s.incomplete ? "incomplete" : s.stamp}`).join();
+  const key = S.sessions.map((s) => s.revision).join();
   if (key !== S.sessionsKey) {
     const known = !!S.sessionsKey;
     S.sessionsKey = key;
-    S.cache.clear(); // a trip may have been recomputed
+    S.cache.clear(); // a trip may have been made again
     paintTrip();
     if (known && S.scope === "all") render(); // one trip more or less in the total
   }
@@ -168,18 +163,18 @@ function prefetchNeighbours() {
   const idle = window.requestIdleCallback || ((callback) => setTimeout(callback, 200));
   const { older, newer } = neighbours();
   for (const info of [older, newer]) {
-    if (!info || info.incomplete || S.cache.has(info.id)) continue;
+    if (!info || S.cache.has(info.id)) continue;
     idle(() => fetchTrip(info.id).then((data) => { if (!S.cache.has(info.id)) remember(info.id, data); }).catch(() => {}));
   }
 }
 async function loadSession(id) {
   const known = S.sessions.find((s) => s.id === id);
-  const cached = known && !known.incomplete && S.cache.get(id); // already loaded and complete: immediate reopening
+  const cached = known && S.cache.get(id); // already loaded: immediate reopening
   if (cached) { remember(id, cached); return cached; }
   if (known) paintTitle(known);
   $("view").classList.add("waiting");
   const data = await fetchTrip(id);
-  if (!data.session.incomplete) remember(id, data);
+  remember(id, data);
   return data;
 }
 async function openSession(id, opts = {}) {

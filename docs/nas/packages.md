@@ -15,24 +15,29 @@ flowchart TB
         infrastructure_archive["«package»<br/><b>archive</b>"]
         infrastructure_background["«package»<br/><b>background</b>"]
         infrastructure_board["«package»<br/><b>board</b>"]
-        infrastructure_captures["«package»<br/><b>captures</b>"]
+        infrastructure_candump["«package»<br/><b>candump</b>"]
         infrastructure_definitions["«package»<br/><b>definitions</b>"]
         infrastructure_files["«package»<br/><b>files</b>"]
-        infrastructure_sessions["«package»<br/><b>sessions</b>"]
-        infrastructure_tripcache["«package»<br/><b>tripcache</b>"]
+        infrastructure_ledger["«package»<br/><b>ledger</b>"]
+        infrastructure_library["«package»<br/><b>library</b>"]
+        infrastructure_tripfile["«package»<br/><b>tripfile</b>"]
         infrastructure_tripformat["«package»<br/><b>tripformat</b>"]
-        infrastructure_archive ~~~ infrastructure_captures
+        infrastructure_archive ~~~ infrastructure_candump
         infrastructure_background ~~~ infrastructure_definitions
         infrastructure_board ~~~ infrastructure_files
-        infrastructure_captures ~~~ infrastructure_sessions
-        infrastructure_definitions ~~~ infrastructure_tripcache
-        infrastructure_files ~~~ infrastructure_tripformat
+        infrastructure_candump ~~~ infrastructure_ledger
+        infrastructure_definitions ~~~ infrastructure_library
+        infrastructure_files ~~~ infrastructure_tripfile
+        infrastructure_ledger ~~~ infrastructure_tripformat
     end
     subgraph application["«package» application"]
         direction TB
         application_answers["«package»<br/><b>answers</b>"]
         application_board["«package»<br/><b>board</b>"]
         application_reception["«package»<br/><b>reception</b>"]
+        application_trips["«package»<br/><b>trips</b>"]
+        application_answers ~~~ application_reception
+        application_board ~~~ application_trips
     end
     subgraph domain["«package» domain"]
         direction TB
@@ -41,15 +46,19 @@ flowchart TB
         domain_boardtables["«package»<br/><b>boardtables</b>"]
         domain_cutting["«package»<br/><b>cutting</b>"]
         domain_dating["«package»<br/><b>dating</b>"]
+        domain_decoding["«package»<br/><b>decoding</b>"]
+        domain_describing["«package»<br/><b>describing</b>"]
         domain_recording["«package»<br/><b>recording</b>"]
         domain_screen_journal["«package»<br/><b>screen_journal</b>"]
         domain_signals["«package»<br/><b>signals</b>"]
         domain_trips["«package»<br/><b>trips</b>"]
         domain_analysis ~~~ domain_cutting
         domain_board ~~~ domain_dating
-        domain_boardtables ~~~ domain_recording
-        domain_cutting ~~~ domain_screen_journal
-        domain_dating ~~~ domain_signals
+        domain_boardtables ~~~ domain_decoding
+        domain_cutting ~~~ domain_describing
+        domain_dating ~~~ domain_recording
+        domain_decoding ~~~ domain_screen_journal
+        domain_describing ~~~ domain_signals
         domain_recording ~~~ domain_trips
     end
     composition -. «import» .-> web
@@ -67,9 +76,9 @@ flowchart TB
 |---|---|---|
 | `composition` | Builds the objects, wires them, reads the command line | [contents](classes/composition.md) |
 | `web` | Reads the request, calls `application`, writes the answer | [http](classes/web-http.md) · [reception](classes/web-reception.md) · [dashboard](classes/web-dashboard.md) |
-| `infrastructure` | Files, SQLite, threads | [archive](classes/infrastructure-archive.md) · [captures](classes/infrastructure-captures.md) · [tripformat](classes/infrastructure-tripformat.md) · [sessions](classes/infrastructure-sessions.md) · [tripcache](classes/infrastructure-tripcache.md) · [board](classes/infrastructure-board.md) · [definitions](classes/infrastructure-definitions.md) · [files](classes/infrastructure-files.md) · [background](classes/infrastructure-background.md) |
-| `application` | What the NAS does, and the interfaces it needs from the outside | [reception](classes/application-reception.md) · [answers](classes/application-answers.md) · [board](classes/application-board.md) |
-| `domain` | Rules, without file nor network | [recording, cutting, trips](classes/domain-trips.md) · [dating](classes/domain-dating.md) · [signals](classes/domain-signals.md) · [analysis](classes/domain-analysis.md) · [board](classes/domain-board.md) · [boardtables](classes/domain-boardtables.md) · [screen_journal](classes/domain-screen-journal.md) |
+| `infrastructure` | Files, SQLite, threads | [archive](classes/infrastructure-archive.md) · [ledger](classes/infrastructure-ledger.md) · [library](classes/infrastructure-library.md) · [tripformat](classes/infrastructure-tripformat.md) · [candump](classes/infrastructure-candump.md) · [tripfile](classes/infrastructure-tripfile.md) · [board](classes/infrastructure-board.md) · [definitions](classes/infrastructure-definitions.md) · [files](classes/infrastructure-files.md) · [background](classes/infrastructure-background.md) |
+| `application` | What the NAS does, and the interfaces it needs from the outside | [reception](classes/application-reception.md) · [trips](classes/application-trips.md) · [answers](classes/application-answers.md) · [board](classes/application-board.md) |
+| `domain` | Rules, without file nor network | [recording, cutting, trips](classes/domain-trips.md) · [dating](classes/domain-dating.md) · [decoding](classes/domain-decoding.md) · [describing](classes/domain-describing.md) · [signals](classes/domain-signals.md) · [analysis](classes/domain-analysis.md) · [board](classes/domain-board.md) · [boardtables](classes/domain-boardtables.md) · [screen_journal](classes/domain-screen-journal.md) |
 
 A package is a folder of a layer, or a module directly in it.
 
@@ -109,19 +118,22 @@ flowchart LR
         infrastructure_archive["«package»<br/><b>archive</b>"]
         infrastructure_background["«package»<br/><b>background</b>"]
         infrastructure_board["«package»<br/><b>board</b>"]
-        infrastructure_captures["«package»<br/><b>captures</b>"]
+        infrastructure_candump["«package»<br/><b>candump</b>"]
         infrastructure_definitions["«package»<br/><b>definitions</b>"]
         infrastructure_files["«package»<br/><b>files</b>"]
-        infrastructure_sessions["«package»<br/><b>sessions</b>"]
-        infrastructure_tripcache["«package»<br/><b>tripcache</b>"]
+        infrastructure_ledger["«package»<br/><b>ledger</b>"]
+        infrastructure_library["«package»<br/><b>library</b>"]
+        infrastructure_tripfile["«package»<br/><b>tripfile</b>"]
         infrastructure_tripformat["«package»<br/><b>tripformat</b>"]
     end
     infrastructure_archive -. «import» .-> infrastructure_files
+    infrastructure_archive -. «import» .-> infrastructure_tripformat
     infrastructure_board -. «import» .-> infrastructure_files
-    infrastructure_captures -. «import» .-> infrastructure_sessions
-    infrastructure_captures -. «import» .-> infrastructure_tripformat
-    infrastructure_sessions -. «import» .-> infrastructure_tripcache
-    infrastructure_sessions -. «import» .-> infrastructure_tripformat
+    infrastructure_ledger -. «import» .-> infrastructure_files
+    infrastructure_library -. «import» .-> infrastructure_candump
+    infrastructure_library -. «import» .-> infrastructure_files
+    infrastructure_library -. «import» .-> infrastructure_tripfile
+    infrastructure_library -. «import» .-> infrastructure_tripformat
 ```
 
 ## `application`
@@ -133,7 +145,9 @@ flowchart LR
         application_answers["«package»<br/><b>answers</b>"]
         application_board["«package»<br/><b>board</b>"]
         application_reception["«package»<br/><b>reception</b>"]
+        application_trips["«package»<br/><b>trips</b>"]
     end
+    application_trips -. «import» .-> application_answers
 ```
 
 ## `domain`
@@ -147,6 +161,8 @@ flowchart LR
         domain_boardtables["«package»<br/><b>boardtables</b>"]
         domain_cutting["«package»<br/><b>cutting</b>"]
         domain_dating["«package»<br/><b>dating</b>"]
+        domain_decoding["«package»<br/><b>decoding</b>"]
+        domain_describing["«package»<br/><b>describing</b>"]
         domain_recording["«package»<br/><b>recording</b>"]
         domain_screen_journal["«package»<br/><b>screen_journal</b>"]
         domain_signals["«package»<br/><b>signals</b>"]
@@ -155,6 +171,18 @@ flowchart LR
     domain_analysis -. «import» .-> domain_trips
     domain_boardtables -. «import» .-> domain_analysis
     domain_boardtables -. «import» .-> domain_signals
+    domain_cutting -. «import» .-> domain_dating
+    domain_cutting -. «import» .-> domain_recording
     domain_dating -. «import» .-> domain_recording
+    domain_decoding -. «import» .-> domain_analysis
+    domain_decoding -. «import» .-> domain_dating
+    domain_decoding -. «import» .-> domain_recording
+    domain_decoding -. «import» .-> domain_signals
+    domain_decoding -. «import» .-> domain_trips
+    domain_describing -. «import» .-> domain_analysis
+    domain_describing -. «import» .-> domain_decoding
+    domain_describing -. «import» .-> domain_recording
+    domain_describing -. «import» .-> domain_signals
+    domain_describing -. «import» .-> domain_trips
     domain_screen_journal -. «import» .-> domain_recording
 ```

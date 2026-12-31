@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Repeatable performance measurements: redecode of a raw trip, then dashboard endpoints cold and warm.
-# Usage: tools/bench.sh <sessions folder> <trip id>   (the folder is only read; redecode writes to a temp folder)
+# Repeatable performance measurements: making a trip from its recording, then dashboard endpoints cold and warm.
+# Usage: tools/bench.sh <sessions folder> <trip id>   (the folder is only read; the trip is made in a temp folder)
 set -euo pipefail
 sessions="$1"
 trip="$2"
@@ -9,8 +9,8 @@ dcipher="$repo/.venv/bin/dcipher"
 tmp="$(mktemp -d)"
 port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 
-/usr/bin/time -f "redecode: %e s, %M KB max RSS" "$dcipher" redecode --defs "$repo/definitions.yaml" \
-    --out "$tmp/r.sqlite" "$sessions/$trip.log" >/dev/null
+cp "$sessions/$trip".{bin,log} "$tmp/" 2>/dev/null || true # one or the other
+/usr/bin/time -f "making: %e s, %M KB max RSS" "$dcipher" build --defs "$repo/definitions.yaml" --out "$tmp" >/dev/null
 
 "$dcipher" dash --defs "$repo/definitions.yaml" --out "$sessions" --port "$port" >/dev/null 2>&1 &
 server=$!

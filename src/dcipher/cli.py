@@ -1,4 +1,4 @@
-"""dCipher: recording, identification, inventory, simulator, re-decoding, dashboard."""
+"""dCipher: recording, identification, inventory, simulator, trips, dashboard."""
 
 from __future__ import annotations
 

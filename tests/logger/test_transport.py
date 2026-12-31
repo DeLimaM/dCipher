@@ -101,7 +101,7 @@ def test_iface_kind_real_loopback():
     assert iface_kind("lo") == "unknown"  # real call to ip: no CAN type
 
 
-class SocketAvecErreurs:
+class FailingSocket:
     """Real socket whose send/recv first raise the given errors (kernel sk_err)."""
 
     def __init__(self, sock, *, send=(), recv=()):
@@ -126,9 +126,9 @@ class SocketAvecErreurs:
         self._sock.close()
 
 
-def test_erreur_d_un_echange_precedent_n_empeche_pas_la_requete(pair):
+def test_the_error_of_an_earlier_exchange_does_not_prevent_the_request(pair):
     client_side, ecu_side = pair
-    client = IsoTpClient(SocketAvecErreurs(client_side, recv=[errno.ETIMEDOUT]), 0x7E0)
+    client = IsoTpClient(FailingSocket(client_side, recv=[errno.ETIMEDOUT]), 0x7E0)
     ecu_side.send(b"\x41\x0d\x10")  # makes the socket readable: the error comes out during the flush
 
     def ecu():
@@ -143,14 +143,14 @@ def test_erreur_d_un_echange_precedent_n_empeche_pas_la_requete(pair):
 
 
 @pytest.mark.parametrize("code", [errno.ETIMEDOUT, errno.ECOMM, errno.EILSEQ, errno.EBADMSG])
-def test_erreur_a_l_envoi_est_une_reponse_perdue(pair, code):
-    client = IsoTpClient(SocketAvecErreurs(pair[0], send=[code]), 0x7E0)
+def test_an_error_while_sending_is_a_lost_answer(pair, code):
+    client = IsoTpClient(FailingSocket(pair[0], send=[code]), 0x7E0)
     assert client.request(b"\x01\x0c", 0.05) is None
 
 
-def test_erreur_pendant_l_attente_est_une_reponse_perdue(pair):
+def test_an_error_while_waiting_is_a_lost_answer(pair):
     client_side, ecu_side = pair
-    sock = SocketAvecErreurs(client_side)
+    sock = FailingSocket(client_side)
     client = IsoTpClient(sock, 0x7E0)
 
     def ecu():
@@ -164,15 +164,15 @@ def test_erreur_pendant_l_attente_est_une_reponse_perdue(pair):
     t.join()
 
 
-def test_autre_erreur_systeme_remonte(pair):
-    client = IsoTpClient(SocketAvecErreurs(pair[0], send=[errno.ENETDOWN]), 0x7E0)
+def test_another_system_error_is_raised(pair):
+    client = IsoTpClient(FailingSocket(pair[0], send=[errno.ENETDOWN]), 0x7E0)
     with pytest.raises(OSError):
         client.request(b"\x01\x0c", 0.05)
 
 
-def test_autre_erreur_au_vidage_remonte(pair):
+def test_another_error_while_draining_is_raised(pair):
     client_side, ecu_side = pair
-    client = IsoTpClient(SocketAvecErreurs(client_side, recv=[errno.ENETDOWN]), 0x7E0)
+    client = IsoTpClient(FailingSocket(client_side, recv=[errno.ENETDOWN]), 0x7E0)
     ecu_side.send(b"\x41\x0d\x10")
     with pytest.raises(OSError):
         client.request(b"\x01\x0c", 0.05)

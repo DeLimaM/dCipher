@@ -5,19 +5,21 @@ The board has no set clock. Each source is tried in order; the first that can te
 ```mermaid
 %%{init: {"sequence": {"actorMargin": 15, "width": 100}}}%%
 sequenceDiagram
-    participant S as :CaptureStore
-    participant R as :ReceptionStorage
-    participant C as :ClockCalibrationFile
+    participant R as :ArchiveToTrips
+    participant K as :ClockCalibrationFile
+    participant U as :ArchiveCutter
     participant D as domain/dating.py
 
-    Note over S,R: a new capture calls the function given by the storage
-    R->>C: read()
-    C-->>R: ClockCalibration
-    R->>D: date_trip(trip, arrival, calibration)
-    D-->>R: TripTime
-    R-->>S: TripTime
-    S->>D: chain(when, boot_id, previous_boot, previous_end)
-    D-->>S: TripTime, moved if it follows the previous capture
+    R->>K: read()
+    K-->>R: ClockCalibration
+    R->>U: «create»
+    R->>U: cut(captures, resume)
+    loop each capture
+        U->>D: date_capture(capture, arrival, calibration)
+        D-->>U: TripTime
+        U->>D: chain(when, boot_id, previous_boot, previous_end)
+        D-->>U: TripTime, moved if it follows the previous capture
+    end
 ```
 
 | Order | Source | When it can tell | Time given |
@@ -34,12 +36,11 @@ Code: [`domain/dating`](classes/domain-dating.md).
 
 | When | What happens |
 |---|---|
-| Chunk received | NAS time taken at the start of the request: a slow upload does not shift `same_boot` |
+| First sectors of a capture received | NAS time at the start of the request kept beside the capture: neither a slow upload nor a later run shifts `same_boot` |
+| Time anchor received after the start of the capture | The whole capture is dated on it, and its trip made again |
 | Trip dated by `anchor` or `same_boot` | Vehicle counter calibrated again (`status/clock.json`): it drifts |
 | Older trip sent again | Calibration kept, unless it is off by more than a day (counter reset) |
-| Trip published | Each capture dated again on an anchor that came later, if within 90 s; a `chained` one follows the previous one's shift |
-| Two captures overlap after that | The second is pushed right after the first |
-| Cutting state (`data/bus/`) | Keeps the first date: a replay lands on the same trip |
+| Capture of the resume point | Keeps its date, whatever the calibration has become, unless its anchor came since |
 
 Time from the vehicle counter (frame `350`) = offset + minutes × 60; a built-in offset serves until the first
 calibration.

@@ -8,9 +8,8 @@ const SIGNAL_COLUMNS = [
 ];
 const signalView = { query: "", key: "", dir: 1 };
 
-function rowStatus(signal) { return statusOf(signal.name) || signal.status || ""; }
 function statusTag(signal) {
-  const status = rowStatus(signal);
+  const status = statusOf(signal.name);
   return status ? el("span", { class: "tag", text: STATUS_LABEL[status] || status }) : null;
 }
 /* Every word of the query must appear in the label, name, unit, source or status. */
@@ -18,7 +17,7 @@ function filterSignals(signals, query) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return signals;
   return signals.filter((s) => {
-    const status = rowStatus(s);
+    const status = statusOf(s.name);
     const text = [s.label, s.name, s.unit, s.source, status, STATUS_LABEL[status]].filter(Boolean).join(" ").toLowerCase();
     return words.every((word) => text.includes(word));
   });
@@ -92,11 +91,7 @@ async function renderQuality(view) {
     kpi("Missed", num(c.miss || 0, 0), "", { tip: "Requests with no answer from the ECU" }),
     kpi("Refused", num((c.refused || 0) + (c.negative_response || 0), 0), "", { tip: "Negative responses" }),
     kpi("Error frames", num(c.error_frame || 0, 0), "", { tip: "Error frames on the bus" }),
-    kpi("Definitions", info.defs_version, "", { against: info.stale_defs ? `Current: ${S.meta.defs_version}` : "Up to date" })));
-  if (info.stale_defs && info.samples) {
-    page.append(el("div", { class: "card older" }, "Decoded with older definitions. To recompute:",
-      el("pre", { text: info.raw_path ? `logger/.venv/bin/dcipher redecode --overwrite "${info.raw_path}"` : "raw log not found" })));
-  }
+    kpi("Definitions", info.defs_version, "", { against: info.defs_version === S.meta.defs_version ? "Up to date" : `Current: ${S.meta.defs_version}` })));
   if (info.silenced && info.silenced.length) {
     const what = { paused: "paused by the board", dropped: "removed by the board", unsent: "not sent by the board" };
     page.append(tableCard("Polling that worked, then went silent", ["Signal", "Request", "What", "Silent from", "Until"],

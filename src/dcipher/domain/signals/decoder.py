@@ -1,8 +1,7 @@
 """Decoding of diagnostic answers into samples and events.
 
 OBD/UDS answers describe themselves (service + PID/identifier):
-no need to pair request and answer. The same decoder is used live and
-to redecode a raw capture.
+no need to pair request and answer.
 """
 
 import math
@@ -24,7 +23,7 @@ class Sample:
 
 @dataclass(frozen=True)
 class Event:
-    """Something other than a value: fault codes, identification, negative or unknown answers, formula errors."""
+    """Something other than a value: fault codes, identification, negative answers, formula errors."""
 
     ts: float
     kind: str
@@ -66,7 +65,10 @@ class Decoder:
         return samples, events
 
     def decode(self, ts: float, payload: bytes) -> tuple[list[Sample], list[Event]]:
-        """Samples and events of one diagnostic answer (`payload`, service byte first)."""
+        """Samples and events of one diagnostic answer (`payload`, service byte first).
+
+        An identifier that the definitions do not have, or no longer have, gives nothing.
+        """
         samples: list[Sample] = []
         events: list[Event] = []
         if not payload:
@@ -127,8 +129,6 @@ class Decoder:
             else:
                 used = self._apply(ts, OBD_CURRENT_DATA, pid, data, samples=samples, events=events)
             if used is None:
-                if self.defs.signal_for(OBD_CURRENT_DATA, pid) is None:
-                    events.append(Event(ts, "unknown_pid", f"{pid:02X}: {data.hex()}"))
                 return
             pos += 1 + used
 
@@ -139,11 +139,9 @@ class Decoder:
             data = payload[pos + 2 :]
             used = self._apply(ts, UDS_READ_DID, did, data, samples=samples, events=events)
             if used is None:
-                if self.defs.signal_for(UDS_READ_DID, did) is None:
-                    if did in UDS_ID_RANGE:  # identification: a single identifier per answer
-                        events.append(Event(ts, "uds_id", f"{did:04X}={readable(data)}"))
-                    else:
-                        events.append(Event(ts, "unknown_did", f"{did:04X}: {data.hex()}"))
+                if did in UDS_ID_RANGE and self.defs.signal_for(UDS_READ_DID, did) is None:
+                    # Identification: a single identifier per answer.
+                    events.append(Event(ts, "uds_id", f"{did:04X}={readable(data)}"))
                 return
             pos += 2 + used
 

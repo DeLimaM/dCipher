@@ -19,7 +19,7 @@ flowchart LR
 
 | | `ingest` | `dash` |
 |---|---|---|
-| Role | Receives the bus, publishes trips, prepares answers | Shows them |
+| Role | Receives the bus, makes the trips and their pages | Shows them |
 | Reached by | The board, through its tunnel | LAN, Tailscale (ACL), reverse proxy |
 | Authentication | Token | None: addresses and names are filtered |
 | Disk | Writes to `data/` | Read-only |

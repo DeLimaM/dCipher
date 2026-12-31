@@ -14,14 +14,11 @@ sdkconfig.old
 managed_components/
 
 # Data and secrets: never in the repository
-*.sqlite
-*.sqlite-wal
-*.sqlite-shm
+*.trip
 *.env
 board-nvs.bin
 data/
 sessions/
-!src/dcipher/infrastructure/sessions/
 
 # Written by the deployment
 BUILD

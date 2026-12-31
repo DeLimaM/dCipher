@@ -6,7 +6,7 @@ flowchart LR
     CLI --> CC["«module»<br/>composition/commands.py"]
     CLI --> BC["«module»<br/>board/commands.py"]
     LC --> L["record, identify, sim,<br/>dids, dids-compare"]
-    CC --> C["ingest, dash, redecode,<br/>screenlog"]
+    CC --> C["ingest, dash, build,<br/>candump, screenlog"]
     BC --> B["board status, sd, sd-check"]
 ```
 
@@ -18,7 +18,8 @@ flowchart LR
 | `dids` | Inventory of the identifiers the engine computer advertises |
 | `dids-compare` | Compares it with a database, without extracting it |
 | `dash` | [Dashboard](dashboard.md) at `http://127.0.0.1:8765/` |
-| `redecode` | Decodes a `.log` again with the present definitions |
+| `build` | Makes the trip files that are missing, or out of date with the code or the definitions |
+| `candump` | Prints a trip of the board (`.bin`) in the [text format](protocols/trip-format.md#candump) the CAN tools read |
 | `screenlog` | What the program on the head unit wrote in its log during a trip (`.bin`), and how the head unit used the key |
 | `ingest` | [Reception](reception.md) on the NAS |
 | `board` | Board on the laptop's USB, below |
@@ -33,10 +34,12 @@ flowchart LR
 bench/vcan.sh                                      # virtual interface vcan0
 .venv/bin/dcipher sim --iface vcan0                # terminal 1
 .venv/bin/dcipher record --iface vcan0 --duration 60   # terminal 2
+.venv/bin/dcipher build
 .venv/bin/dcipher dash
 ```
 
-Replaying a capture: `record --listen-only --iface vcan0`, then `canplayer -I <session>.log vcan0=can0`.
+Replaying a capture: `record --listen-only --iface vcan0`, then `canplayer -I <trip>.log vcan0=can0`. A trip of the board first
+becomes a `.log` with `dcipher candump <trip>.bin > <trip>.log`.
 
 ## Board plugged in over USB (`dcipher board`)
 

@@ -1,30 +1,32 @@
 # From the bus to a measurement
 
-The same code decodes the laptop's recordings, the board's trips and `redecode`.
+The same code decodes the recordings of the board and those of the laptop.
 
 ```mermaid
 %%{init: {"sequence": {"actorMargin": 15, "width": 100}}}%%
 sequenceDiagram
-    participant T as infrastructure/sessions/decoding.py
-    participant F as :FrameRecorder
-    participant R as :RawLog
+    participant M as :TripMaker
+    participant T as domain/decoding.py
     participant I as :PassiveIsoTp
     participant D as :Decoder
-    participant B as :SessionDb
+    participant S as domain/describing.py
+    participant F as :TripFolder
 
+    M->>T: decode_trip(records, origin, defs)
     loop each frame of the trip
-        T->>F: handle(frame)
-        F->>R: write(frame)
-        F->>I: feed(can_id, data)
+        T->>I: feed(can_id, data)
         opt diagnostic answer complete
-            F->>D: decode(ts, payload)
-            D-->>F: samples, events
-            F->>B: add(samples, events)
+            T->>D: decode(ts, payload)
+            D-->>T: samples, events
         end
-        F->>D: decode_broadcast(ts, can_id, data)
-        D-->>F: samples, events
-        F->>B: add(samples, events)
+        T->>D: decode_broadcast(ts, can_id, data)
+        D-->>T: samples, events
     end
+    T-->>M: DecodedTrip
+    M->>S: describe(trip_id, trip, defs, revision)
+    S-->>M: TripDescription
+    Note over M: answers of the pages, totals
+    M->>F: save(trip)
 ```
 
 | Frame | Read as | Gives |
@@ -35,7 +37,7 @@ sequenceDiagram
 | service `43` | Mode 03: faults | event |
 | service `7F` | Refusal | event |
 | id listed under `broadcast` | Broadcast value, at `min_period` or on every change | sample |
-| other | Nothing: kept in the raw log only | |
+| other | Nothing: kept in the recording only | |
 
 Formulas come from `definitions.yaml` and are evaluated on their syntax tree, without `eval`. A sample can trigger a
 **derived** signal (boost, L/100 km, power).
@@ -46,5 +48,5 @@ A `Measure` (`domain/analysis/measure_catalog.py`) holds its `MeasureSource`s in
 trip is used. Battery: frame `4AC`, otherwise PID `42`, otherwise no tile. List:
 [`dashboard-measures.md`](../dashboard-measures.md).
 
-Code: [`domain/signals`](classes/domain-signals.md), [`domain/analysis`](classes/domain-analysis.md),
-[`infrastructure/sessions`](classes/infrastructure-sessions.md).
+Code: [`domain/signals`](classes/domain-signals.md), [`domain/decoding`](classes/domain-decoding.md),
+[`domain/describing`](classes/domain-describing.md), [`domain/analysis`](classes/domain-analysis.md).

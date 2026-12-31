@@ -6,17 +6,16 @@ Life of an answer, from the slowest place to the fastest:
 stateDiagram-v2
     direction LR
     state "To compute" as Missing
-    state "On disk" as Disk
+    state "In the trip file" as Disk
     state "In memory" as Memory
     state "In the browser" as Browser
-    [*] --> Missing: trip ends
-    Missing --> Disk: reception, every minute
-    Missing --> Memory: request
+    [*] --> Disk: trip made
     Disk --> Memory: request
     Memory --> Browser: response
     Browser --> Browser: 304 [same ETag]
-    Memory --> Missing: file, statuses changed
-    Disk --> Missing: stale
+    Disk --> Missing: code or definitions changed
+    Missing --> Disk: made again
+    Missing --> Memory: request
 ```
 
 What it goes through: [`nas/open-a-trip.md`](nas/open-a-trip.md).
@@ -25,23 +24,15 @@ What it goes through: [`nas/open-a-trip.md`](nas/open-a-trip.md).
 
 | Where | What | Stale when |
 |---|---|---|
-| Memory (`ResponseCache`) | Compressed responses, incomplete trips included | Trip file, statuses |
-| Memory (`SeriesCache`) | Samples of the last 4 trips, 2.5 million at most: compact arrays (`empty_curve`), 40 MB | Trip file |
-| `<sessions>/.cache/` `*.data.bin`, `*.stats.bin`, `*.events.bin` | Answers of every complete trip, All trips | Trip file, code (`code_fingerprint`), definitions, statuses |
-| `*.series.bin` | Samples as numbers, from 300,000 samples | Trip file, code |
-| JSON files | Trip descriptions, totals of each trip | Trip file, code |
+| Memory (`ResponseCache`) | Compressed responses, 128 MB at most | Revision of the trip |
+| Memory (`TripAnswers`) | Samples of the last 2 trips whose part was asked | Revision of the trip |
+| `<id>.trip` | Samples, description, totals, the three answers | Code (`TRIP_CODE`), definitions |
+| `all-trips.gz` | The All trips page | A trip added, removed or changed; code, definitions |
 
-An incomplete trip is never kept on disk. When something goes stale, the dashboard computes on demand until the
-reception has prepared it again, newest trips first.
-
-| Effect | Computed | Kept |
-|---|---|---|
-| List of 47 trips | ~550 ms | ~10 ms |
-| All trips | ~5 s | 2 ms |
-| One more trip | its own totals, then ~100 ms for 50 trips | |
+When something goes stale, the dashboard computes on demand until the reception has made it again, newest trips first.
+On the laptop, `dcipher build` does it.
 
 Also: statistics grouped by value (`HeldValues`), curves sent as steps (`present_curve`, half the size).
-`TripList.find` walks the list, ~1 ms for 60 trips: to revisit with thousands.
 
 ## In the browser
 
@@ -59,7 +50,7 @@ Also: statistics grouped by value (`HeldValues`), curves sent as steps (`present
 ## Measuring
 
 `tools/display_times.py`: every page in Chrome, Firefox and WebKit, on the screens the dashboard is made for.
-`tools/bench.sh`: redecoding and endpoints.
+`tools/bench.sh`: making a trip, and endpoints.
 
 Further: headless Chrome over CDP (`--remote-debugging-port`): `Performance.getMetrics`, `devtools.timeline`,
 `Emulation.setCPUThrottlingRate` for a phone, `Input.dispatchMouseEvent` for real mouse events. `--disable-gpu` makes

@@ -2,11 +2,14 @@
 
 import hashlib
 import hmac
+import logging
 import re
 from pathlib import Path
 
 from ...domain.board.served import BoardConfig
 from ..files import WatchedFile
+
+log = logging.getLogger("ingest")
 
 
 class BoardConfigError(ValueError):
@@ -169,4 +172,4 @@ class BoardConfigFile:
 
 
 def _log_refusal(error: str) -> None:
-    print(f"ingest: board settings refused, the board keeps its own: {error}", flush=True)
+    log.warning("board settings refused, the board keeps its own: %s", error)

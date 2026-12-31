@@ -6,7 +6,7 @@ set -euo pipefail
 sessions="$1"
 out="$2"
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-trip="${3:-$(ls "$sessions" | sed -n 's/\.sqlite$//p' | grep -v redecode | sort | tail -1)}"
+trip="${3:-$(ls "$sessions" | sed -n 's/\.trip$//p' | sort | tail -1)}"
 port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 mkdir -p "$out"
 "$repo/.venv/bin/dcipher" dash --defs "$repo/definitions.yaml" --out "$sessions" --port "$port" >/dev/null 2>&1 &

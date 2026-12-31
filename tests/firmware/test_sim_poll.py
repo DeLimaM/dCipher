@@ -66,7 +66,7 @@ def test_a_request_that_answered_is_paused_then_resumes_and_an_unsupported_one_i
         result = run_net(sim_trip, tmp_path / "board", running_engine(), nas, options=options)
     (boot,) = result.boots
     (trip,) = result.trips
-    start_s = trip.start_uptime_ms / 1000
+    start_s = trip.header.start_uptime_ms / 1000
     lines = tx.read_text().splitlines()
 
     # never answered: removed at its fifth silence, and it alone
@@ -128,7 +128,7 @@ def test_a_silence_of_a_few_seconds_pauses_and_removes_nothing(sim_trip, tmp_pat
         result: NetRun = run_net(sim_trip, tmp_path / "board", running_engine(45), nas, options=options)
     (trip,) = result.trips
     assert not [e for e in trip.events if e.kind == "signal_dropped" or e.kind.startswith("poll_")]
-    start_s = trip.start_uptime_ms / 1000
+    start_s = trip.header.start_uptime_ms / 1000
     boost = [start_s + f.ms / 1000 for f in trip.frames if f.can_id == ANSWER_ID and f.data[1:4].hex() == "622401"]
     back = next(at for at in boost if at >= mute_s[1])
     assert back <= mute_s[1] + TIMEOUT_S + 0.2

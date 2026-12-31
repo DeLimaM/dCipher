@@ -49,7 +49,7 @@ class WakeRecord:
     @property
     def is_complete(self) -> bool:
         """True once the boot is over."""
-        return self.content.get("slept") != AWAKE
+        return bool(self.content.get("slept") != AWAKE)
 
     def replaces(self, kept: WakeRecord) -> bool:
         """True if this record says more than the one `kept` for the same boot."""

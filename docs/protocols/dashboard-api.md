@@ -17,11 +17,11 @@ sequenceDiagram
 | Route | Answer |
 |---|---|
 | `/api/health` | Alive, build |
-| `/api/sessions` | Trips (`incomplete`: no end yet), signals and measurements |
+| `/api/sessions` | Trips, signals and measurements |
 | `/api/session/id/data` | Every sample |
 | `/api/session/id/stats?from=&to=` | Figures, phases, distributions, engine map, accelerations |
 | `/api/session/id/events` | Events, rates achieved |
-| `/api/overall` | Every complete trip added up ([All trips](../all-trips.md)) |
+| `/api/overall` | Every trip added up ([All trips](../all-trips.md)) |
 | `/api/board` | [State of the board](../board-status.md), NAS only |
 
 How an answer is made: [`nas/open-a-trip.md`](../nas/open-a-trip.md). Cache and 304:

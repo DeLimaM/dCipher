@@ -34,7 +34,7 @@ sequenceDiagram
 
 | Response | Compression | Kept in memory |
 |---|---|---|
-| Interface files, finished or incomplete trips, All trips | gzip level 6 | yes, 128 MB at most |
+| Interface files, trips, All trips | gzip level 6 | yes, 128 MB at most |
 | Trip list, board status | gzip level 1 | no, computed again |
 
 Refusals are logged, a token never. Code: [`web/http`](classes/web-http.md).

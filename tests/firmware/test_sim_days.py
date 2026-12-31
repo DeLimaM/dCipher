@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from simrun import BOOT_MS, HOME, ROOT, BusFrame, NetRun, Wifi, archived, delivered, kept, local_nas, run_net
+from simrun import BOOT_MS, HOME, ROOT, BusFrame, Capture, NetRun, Wifi, archived, delivered, kept, local_nas, run_net
 from test_sim_stopstart import (
     AUTO_RESTART,
     AUTO_STOP,
@@ -35,8 +35,6 @@ from test_sim_stopstart import (
     START_S,
     car,
 )
-
-from dcipher.infrastructure.tripformat import parse_trip
 
 DAYS = int(os.environ.get("DCIPHER_DAYS", "48"))
 PARTS = 8  # for as many processes
@@ -198,7 +196,7 @@ def check_kept(day: Day, work: Path, result: NetRun) -> None:
     """The captures as the NAS got them, against what the board received."""
     last = result.counters
     assert last["end"] == "asleep" and last["rx_dropped"] == "0", last
-    captures = [parse_trip(path.read_bytes()) for path in sorted((work / "nas/data/archive").glob("*/*.bin"))]
+    captures = [Capture.read(path) for path in sorted((work / "nas/data/archive").glob("*/*.bin"))]
     got = heard(archived(captures, result.boots))
     expected = heard(kept(delivered(day.frames, result.boots)))
     if last["unsent"] != "0":  # the network was not there long enough after the last silence

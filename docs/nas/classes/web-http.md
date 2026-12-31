@@ -11,8 +11,7 @@ classDiagram
     direction TB
     class HttpService
     class ServiceHandler {
-        -log: Callable[[str], None] | None
-        +serving(name, routes, access, log) Callable[..., ServiceHandler]$
+        +serving(name, routes, access) Callable[..., ServiceHandler]$
         +log_message()
     }
     class Router {

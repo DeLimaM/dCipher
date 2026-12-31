@@ -82,7 +82,7 @@ classDiagram
 ## Decoding
 
 ```mermaid
-%% uml classes LR: Decoder Sample Event Identification PassiveIsoTp PartialMessage domain/signals/decoder.py domain/signals/identification.py | Definitions FrameRecorder
+%% uml classes LR: Decoder Sample Event Identification PassiveIsoTp PartialMessage domain/signals/decoder.py domain/signals/identification.py | Definitions domain/decoding.py
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction LR
@@ -131,7 +131,9 @@ classDiagram
         +readable(data: bytes) str
     }
     class Definitions
-    class FrameRecorder["infrastructure::sessions::FrameRecorder"]
+    class domain_decoding["decoding"] {
+        <<module>>
+    }
     Decoder ..> Sample : «create»
     Decoder ..> Event : «create»
     Decoder ..> domain_signals_decoder : «use»
@@ -140,8 +142,10 @@ classDiagram
     PassiveIsoTp --> "*" PartialMessage : -pending
     domain_signals_decoder ..> Event : «create»
     domain_signals_decoder ..> domain_signals_identification : «use»
-    FrameRecorder *--> "1" Decoder : +decoder
-    FrameRecorder *--> "1" PassiveIsoTp : +isotp
+    domain_decoding ..> Decoder : «create»
+    domain_decoding ..> Sample : «use»
+    domain_decoding ..> Event : «create»
+    domain_decoding ..> PassiveIsoTp : «create»
 ```
 
 ## Read-only barrier

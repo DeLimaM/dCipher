@@ -191,35 +191,35 @@ def test_identify_without_uds():
     assert not any(p[0] == 0x22 for p in client.sent)
 
 
-class ClientScripte:
+class ScriptedClient:
     """Answers according to the requested service; counts requests per payload."""
 
-    def __init__(self, clock, reponses):
+    def __init__(self, clock, answers):
         self.clock = clock
-        self.reponses = reponses
+        self.answers = answers
         self.sent = []
 
     def request(self, payload, timeout):
         self.sent.append(payload)
         self.clock.t += 0.01
-        return self.reponses(payload)
+        return self.answers(payload)
 
 
-def lancer(reponses, duree=20.0):
+def run(answers, duration=20.0):
     clock = FakeClock()
     events = []
-    client = ClientScripte(clock, reponses)
+    client = ScriptedClient(clock, answers)
     poller = make(client, clock, events)
     poller.supported = {0x0C, 0x05, 0x0A}
-    stats = poller.run(FakeStop(clock), duree)
+    stats = poller.run(FakeStop(clock), duration)
     return client, stats, events
 
 
-def test_identifiant_hors_plage_abandonne_apres_trois_refus():
-    def reponses(payload):
+def test_an_identifier_out_of_range_is_dropped_after_three_refusals():
+    def answers(payload):
         return bytes([0x7F, 0x22, 0x31]) if payload[0] == 0x22 else bytes([0x41, payload[1], 0, 0])
 
-    client, stats, events = lancer(reponses)
+    client, stats, events = run(answers)
     assert client.sent.count(bytes([0x22, 0x20, 0x01])) == 3
     inj = stats.per_signal["inj"]
     assert (inj.requests, inj.answers, inj.refused, inj.misses) == (3, 0, 3, 0)
@@ -228,21 +228,21 @@ def test_identifiant_hors_plage_abandonne_apres_trois_refus():
     assert stats.per_signal["rpm"].answers > 0
 
 
-def test_autre_refus_compte_mais_ne_retire_pas_le_signal():
-    client, stats, events = lancer(lambda payload: bytes([0x7F, payload[0], 0x11]))
+def test_another_refusal_counts_without_removing_the_signal():
+    client, stats, events = run(lambda payload: bytes([0x7F, payload[0], 0x11]))
     assert client.sent.count(bytes([0x22, 0x20, 0x01])) > 3
     assert stats.per_signal["inj"].misses == 0
     assert stats.per_signal["inj"].refused == stats.per_signal["inj"].requests
     assert not [e for e in events if e.kind == "signal_dropped"]
 
 
-def test_refus_sans_code_ne_plante_pas():
-    _, stats, events = lancer(lambda payload: bytes([0x7F]), duree=2.0)
+def test_a_refusal_without_a_code_does_not_crash():
+    _, stats, events = run(lambda payload: bytes([0x7F]), duration=2.0)
     assert stats.per_signal["rpm"].refused > 0
     assert "rpm nrc=0x00" in [e.detail for e in events if e.kind == "refused"]
 
 
-def test_tous_les_signaux_abandonnes_termine_la_boucle():
-    client, _, events = lancer(lambda payload: bytes([0x7F, payload[0], 0x31]), duree=1000.0)
+def test_the_loop_ends_when_every_signal_is_dropped():
+    client, _, events = run(lambda payload: bytes([0x7F, payload[0], 0x31]), duration=1000.0)
     assert len(client.sent) == 3 * 4
     assert len([e for e in events if e.kind == "signal_dropped"]) == 4

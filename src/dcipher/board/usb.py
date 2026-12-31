@@ -109,7 +109,7 @@ class Board:
         if not raw.endswith(b"\r"):
             raise BoardError("no answer from the board: recording running, or board not in USB mode (replug it)")
         start = raw.find(b"X")
-        words = raw[max(start, 0) : -1].decode("ascii", "replace").split()
+        words: list[str] = raw[max(start, 0) : -1].decode("ascii", "replace").split()
         if not words:
             raise BoardError("empty answer from the board")
         if words[0] == "XE":

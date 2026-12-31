@@ -94,7 +94,7 @@ def parse_definitions(text: str) -> Definitions:
     version = document.get("version")
     if not isinstance(version, str | int):
         raise DefinitionError("'version' missing")
-    tx_id, rx_id, padding = _calculator(document.get("ecu") or {})
+    tx_id, rx_id, padding = _ecu_link(document.get("ecu") or {})
     signals = tuple(_signal(entry, i) for i, entry in enumerate(document.get("signals") or []))
     by_request = _by_request(signals)
     # Before derived signals: a derived signal can read a broadcast frame.
@@ -133,7 +133,7 @@ def _document(text: str) -> dict[str, Any]:
     return document
 
 
-def _calculator(entry: dict[str, Any]) -> tuple[int, int, int | None]:
+def _ecu_link(entry: dict[str, Any]) -> tuple[int, int, int | None]:
     """Request identifier, answer identifier and padding of the engine computer."""
     fields = EntryFields(entry, "ecu")
     tx_id = fields.integer("tx_id", 0, 0x7FF)

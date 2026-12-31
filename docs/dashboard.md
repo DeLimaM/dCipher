@@ -30,11 +30,10 @@ Measurements, sources, colours: [`dashboard-measures.md`](dashboard-measures.md)
 
 ## Rules
 
-- **Read-only server**: databases opened with `mode=ro`, `127.0.0.1` by default, no path to the bus.
+- **Read-only server**: trip files opened read-only, `127.0.0.1` by default, no path to the bus.
 - No library, no network: curves on canvas, the rest in HTML.
 - **Names, not sentences**: explanations sit in tooltips. What a trip did not record is absent, without a word.
-- A trip still being received, or cut off, carries the **incomplete** mark and is not added to All trips; it is read
-  again only when opened again.
+- Every trip shown is over: a trip appears once the board has sent it, never while it is being driven.
 
 ## Screen
 

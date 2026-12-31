@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from .recording import ClockReading, Trip
+from .recording import ClockReading, RecordingHeader, TripEvent, TripFrame
 
 # Where the start time of a recording comes from, most reliable first.
 ANCHOR = "anchor"
@@ -21,6 +22,15 @@ class TripTime(NamedTuple):
     start: float
     approximate: bool
     source: str
+
+
+class TripOrigin(NamedTuple):
+    """How a trip is dated, and whether its last record was cut."""
+
+    start: float
+    approximate: bool = False
+    source: str = RECEPTION
+    truncated: bool = False
 
 
 MAX_AHEAD_SECONDS = 3600.0  # a start in the future: wrong source, not trusted
@@ -45,6 +55,28 @@ class Arrival:
     def allows(self, start: float) -> bool:
         """Whether a recording that just arrived can have started at `start`."""
         return start <= self.now + MAX_AHEAD_SECONDS
+
+
+@dataclass(frozen=True)
+class CaptureFacts:
+    """What a capture says of its own date."""
+
+    boot_id: int
+    start_uptime_ms: int
+    anchored_start: float | None = None  # real start time, from the first time anchor that can be right
+    clock_reading: ClockReading | None = None
+    duration_s: float = 0.0
+
+    @classmethod
+    def of(cls, header: RecordingHeader, records: Iterable[TripFrame | TripEvent], arrival: Arrival) -> CaptureFacts:
+        """Reads the records up to the time anchor, which makes the rest useless; all of them without any."""
+        reading, last_ms = None, 0
+        for record in records:
+            if isinstance(record, TripFrame):
+                reading, last_ms = reading or record.clock_reading, record.ms
+            elif (start := record.anchored_start) is not None and arrival.allows(start):
+                return cls(header.boot_id, header.start_uptime_ms, start)
+        return cls(header.boot_id, header.start_uptime_ms, None, reading, last_ms / 1000)
 
 
 @dataclass(frozen=True)
@@ -74,14 +106,15 @@ class ClockCalibration:
         return ClockCalibration(offset, reading.minutes)
 
 
-def date_trip(trip: Trip, arrival: Arrival, calibration: ClockCalibration | None) -> TripTime:
-    """Start of `trip`, which just arrived, on the most reliable source that can tell."""
+def date_capture(capture: CaptureFacts, arrival: Arrival, calibration: ClockCalibration) -> TripTime:
+    """Start of a capture, on the most reliable source that can tell."""
+    if capture.anchored_start is not None:
+        return TripTime(capture.anchored_start, False, ANCHOR)
     return (
-        _from_anchor(trip, arrival)
-        or _from_same_boot(trip, arrival)
-        or _from_vehicle_clock(trip, arrival, calibration)
+        _from_same_boot(capture, arrival)
+        or _from_vehicle_clock(capture, arrival, calibration)
         # Last resort, as if the recording had just ended: only the duration is reliable.
-        or TripTime(arrival.now - trip.duration_s, True, RECEPTION)
+        or TripTime(arrival.now - capture.duration_s, True, RECEPTION)
     )
 
 
@@ -98,23 +131,17 @@ def chain(when: TripTime, boot_id: int, previous_boot: int | None, previous_end:
     return when if abs(start - when.start) > CHAIN_TOLERANCE_S else TripTime(start, False, CHAINED)
 
 
-def _from_anchor(trip: Trip, arrival: Arrival) -> TripTime | None:
-    """The time anchor the board wrote in the recording, unless it is in the future."""
-    start = trip.anchored_start
-    return TripTime(start, False, ANCHOR) if start is not None and arrival.allows(start) else None
-
-
-def _from_same_boot(trip: Trip, arrival: Arrival) -> TripTime | None:
+def _from_same_boot(capture: CaptureFacts, arrival: Arrival) -> TripTime | None:
     """The NAS time counted back by the board's uptime, None if the board restarted since."""
-    if arrival.boot_id != trip.boot_id or arrival.uptime_ms < trip.start_uptime_ms:
+    if arrival.boot_id != capture.boot_id or arrival.uptime_ms < capture.start_uptime_ms:
         return None
-    return TripTime(arrival.now - (arrival.uptime_ms - trip.start_uptime_ms) / 1000, False, SAME_BOOT)
+    return TripTime(arrival.now - (arrival.uptime_ms - capture.start_uptime_ms) / 1000, False, SAME_BOOT)
 
 
-def _from_vehicle_clock(trip: Trip, arrival: Arrival, calibration: ClockCalibration | None) -> TripTime | None:
+def _from_vehicle_clock(capture: CaptureFacts, arrival: Arrival, calibration: ClockCalibration) -> TripTime | None:
     """The vehicle's minute counter, None without a reading or if the date is absurd."""
-    if calibration is None or trip.clock_reading is None:
+    if capture.clock_reading is None:
         return None
-    start = calibration.start_of(trip.clock_reading)
+    start = calibration.start_of(capture.clock_reading)
     plausible = start >= arrival.now - MAX_AGE_SECONDS and arrival.allows(start)
     return TripTime(start, False, VEHICLE_CLOCK) if plausible else None

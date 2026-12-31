@@ -27,9 +27,11 @@ _.orphans
 measure_catalog.DIAGNOSTIC_ONLY
 # The board's live decoding in Python: the tests check the C core against it.
 live_reference.LiveReference
+_.frame
 _.shown
 # Fields read all together, by `vars` or by name, to write the JSON of the pages.
 _.short
+_.top_speed
 _.ref
 _.clip
 _.smooth
@@ -46,6 +48,5 @@ _.clutch_presses
 _.clutch_s
 _.reverse_count
 _.raw_path
-_.stale_defs
 # Read all together, to place an answer in the cache.
 _.subject

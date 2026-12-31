@@ -13,9 +13,8 @@ MAX_CACHED_RESPONSE_BYTES = 128_000_000
 class ResponseCache:
     """Responses already computed, the least recently served removed first.
 
-    A finished trip no longer changes: its answer is worth keeping. Keys contain the file version and the statuses, so a
-    recomputed trip (`redecode --overwrite`) or a lifted badge never finds its old
-    response there.
+    A trip rarely changes: its answers are worth keeping. A key identifies the content of what it is about, so that a
+    trip made again never finds its old answers.
     """
 
     def __init__(self, max_bytes: int = MAX_CACHED_RESPONSE_BYTES) -> None:

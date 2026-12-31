@@ -56,7 +56,7 @@ class CounterRate:
         return out
 
 
-def counter_total(values: list[float]) -> float:
+def counter_total(values: Iterable[float]) -> float:
     """Total count over the readings, wraps included, jumps too large left out."""
     steps = ((b - a) % COUNTER_MODULO for a, b in pairwise(values))
     return sum(step for step in steps if step <= COUNTER_MAX_STEP)

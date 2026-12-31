@@ -1,14 +1,16 @@
 import socket
-import sqlite3
 import threading
 
 import can
 import pytest
 from conftest import segment
+from tripdata import SHORT_DRIVE, recording
 
 from dcipher import cli, stop_signal
+from dcipher.domain.recording import TripFrame
+from dcipher.infrastructure.candump import write_log
 from dcipher.infrastructure.definitions import parse_definitions
-from dcipher.infrastructure.sessions.recording import FrameRecorder, RawFrame, RawLog
+from dcipher.infrastructure.tripfile import TripFile
 from dcipher.logger import commands as logger_commands
 from dcipher.logger.poller import PollStats, SignalStats
 from dcipher.logger.sim import SimulatedEcu
@@ -29,42 +31,51 @@ def test_record_refuses_real_bus(monkeypatch, tmp_path, capsys):
     assert list(tmp_path.iterdir()) == []
 
 
-def _raw_session(path, ts0=1730000000.0):
-    ecu = SimulatedEcu()
-    log = RawLog(path)
-    t = ts0
-    for req in [b"\x09\x02", b"\x01\x0c", b"\x01\x0d", b"\x01\x0b", b"\x01\x33", b"\x01\x5e"]:
-        for f in segment(req):
-            log.write(RawFrame(t, "vcan0", 0x7E0, False, False, f))
-        for f in segment(ecu.respond(req, 3.0)):
-            t += 0.001
-            log.write(RawFrame(t, "vcan0", 0x7E8, False, False, f))
-    log.close()
+def trip_of(folder):
+    """The only trip of the folder, once `build` has made it."""
+    assert cli.main(["build", "--out", str(folder)]) == 0
+    (path,) = folder.glob("*.trip")
+    return TripFile(path)
 
 
-def test_redecode(tmp_path, capsys):
-    raw = tmp_path / "s.log"
-    _raw_session(raw)
-    assert cli.main(["redecode", str(raw)]) == 0
-    out = tmp_path / "s.redecode.sqlite"
-    assert "decoded" in capsys.readouterr().out
-    con = sqlite3.connect(out)
-    signals = {s for (s,) in con.execute("SELECT DISTINCT signal FROM sample")}
-    assert {"map_kpa", "baro_kpa", "boost_kpa", "fuel_rate"} <= signals
-    assert not signals & {"rpm", "speed"}  # answered by the simulator, but no longer defined: the bus carries them
-    assert con.execute("SELECT vin, mode, started_utc FROM session").fetchone() == (
-        "SIMULATEUR0000001",
-        "redecode",
-        "2024-10-27T03:33:20.000+00:00",
-    )
-    # a second time: the file already exists → clean error
-    assert cli.main(["redecode", str(raw)]) == 2
+def write_laptop_log(path, start=1730000000.0):
+    ecu, records, ts = SimulatedEcu(), [], start
+    for request in [b"\x09\x02", b"\x01\x0c", b"\x01\x0d", b"\x01\x0b", b"\x01\x33", b"\x01\x5e"]:
+        records += [(ts, TripFrame(0, 0x7E0, data)) for data in segment(request)]
+        for data in segment(ecu.respond(request, 3.0)):
+            ts += 0.001
+            records.append((ts, TripFrame(0, 0x7E8, data)))
+    with path.open("w") as out:
+        write_log(out, records, "vcan0")
 
 
-def test_redecode_empty(tmp_path, capsys):
-    (tmp_path / "vide.log").write_text("rien\n")
-    assert cli.main(["redecode", str(tmp_path / "vide.log")]) == 2
-    assert "no readable frame" in capsys.readouterr().err
+def test_build_makes_the_trips_that_are_missing(tmp_path, capsys):
+    write_laptop_log(tmp_path / "20241027T033320Z.log")
+    trip = trip_of(tmp_path)
+    assert capsys.readouterr().out.startswith("20241027T033320Z: ")
+    assert trip.head().description.started == "2024-10-27T03:33:20.000+00:00"
+    content = trip.content()
+    assert {"map_kpa", "baro_kpa", "boost_kpa", "fuel_rate"} <= set(content.samples)
+    assert not {"rpm", "speed"} & set(content.samples)  # answered by the simulator, no longer defined: the bus has them
+    assert ("vin", "SIMULATEUR0000001") in {(event.kind, event.detail) for event in content.events}
+    assert cli.main(["build", "--out", str(tmp_path)]) == 0
+    assert capsys.readouterr().out == ""  # up to date: nothing to do
+
+
+def test_candump_prints_a_recording_of_the_board(tmp_path, capsys):
+    (tmp_path / "20270115T080000Z.bin").write_bytes(recording(SHORT_DRIVE))
+    assert cli.main(["candump", str(tmp_path / "20270115T080000Z.bin")]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[1] == "(1800000000.000000) can0 354#0FA0" and lines[4] == "# (1800000000.250000) rx_overrun 02000000"
+
+
+@pytest.mark.parametrize(("content", "message"), [(None, "no recording"), (b"x" * 60, "signature missing")])
+def test_candump_refuses_what_is_not_a_recording(tmp_path, capsys, content, message):
+    path = tmp_path / "20270115T080000Z.bin"
+    if content is not None:
+        path.write_bytes(content)
+    assert cli.main(["candump", str(path)]) == 2
+    assert message in capsys.readouterr().err
 
 
 class FakeEcuLink:
@@ -118,12 +129,11 @@ def test_record_with_simulated_ecu(monkeypatch, tmp_path, capsys):
         link.close()
     out = capsys.readouterr().out
     assert "boost_mbar" in out and "rpm " not in out and "missed 0/" in out
-    db = next(tmp_path.glob("*.sqlite"))
-    con = sqlite3.connect(db)
-    assert con.execute("SELECT vin, mode FROM session").fetchone() == ("SIMULATEUR0000001", "poll")
-    assert con.execute("SELECT COUNT(*) FROM sample WHERE signal = 'boost_mbar'").fetchone()[0] >= 2
-    raw = next(tmp_path.glob("*.log"))
-    assert raw.read_text().count("vcan0 7E0#") >= 10
+    log = next(tmp_path.glob("*.log"))
+    assert log.read_text().count("vcan0 7E0#") >= 10
+    trip = trip_of(tmp_path).content()
+    assert ("vin", "SIMULATEUR0000001") in {(event.kind, event.detail) for event in trip.events}
+    assert len(trip.samples["boost_mbar"][0]) >= 2
 
 
 def test_record_listen_only(monkeypatch, tmp_path, capsys):
@@ -132,7 +142,9 @@ def test_record_listen_only(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(logger_commands, "iface_kind", lambda iface: "can")
     monkeypatch.setattr(logger_commands.can, "Bus", lambda **kw: real_bus(interface="virtual", channel=channel))
     monkeypatch.setattr(stop_signal.signal, "signal", lambda *a: None)
-    monkeypatch.setattr(logger_commands, "open_isotp_socket", lambda *a: pytest.fail("aucune émission en écoute seule"))
+    monkeypatch.setattr(
+        logger_commands, "open_isotp_socket", lambda *a: pytest.fail("nothing is sent in listen-only mode")
+    )
     sender = real_bus(interface="virtual", channel=channel)
     timer = threading.Timer(
         0.3, lambda: sender.send(can.Message(arbitration_id=0x123, is_extended_id=False, data=b"\x01"))
@@ -190,21 +202,21 @@ def test_identify_with_simulated_ecu(monkeypatch, tmp_path, capsys):
     assert "F187 VehicleManufacturerSparePartNumber" in out and "SIM-0000000000" in out
     assert "refused NRC 31" in out
     assert "/s  missed" not in out  # no polling loop
-    con = sqlite3.connect(next(tmp_path.glob("*.sqlite")))
-    assert con.execute("SELECT mode, vin FROM session").fetchone() == ("identify", "SIMULATEUR0000001")
-    kinds = {k for (k,) in con.execute("SELECT kind FROM event")}
-    assert {"vin", "calid", "ecu_name", "supported_pids", "uds_id", "uds_scan"} <= kinds
-    assert con.execute("SELECT COUNT(*) FROM sample").fetchone()[0] == 0
+    trip = trip_of(tmp_path).content()
+    assert {"vin", "calid", "ecu_name", "supported_pids", "uds_id", "uds_scan"} <= {event.kind for event in trip.events}
+    assert trip.samples == {}
 
 
 def test_identify_refuses_real_bus(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(logger_commands, "iface_kind", lambda iface: "can")
-    monkeypatch.setattr(logger_commands, "open_isotp_socket", lambda *a: pytest.fail("aucune émission sans l'option"))
+    monkeypatch.setattr(
+        logger_commands, "open_isotp_socket", lambda *a: pytest.fail("nothing is sent without the option")
+    )
     assert cli.main(["identify", "--iface", "can0", "--out", str(tmp_path)]) == 2
     assert "--transmit-on-real-bus" in capsys.readouterr().err
 
 
-def test_resume_affiche_les_refus(capsys):
+def test_the_summary_shows_the_refusals(capsys):
     defs = parse_definitions(
         'version: "1"\necu: {tx_id: 0x7E0, rx_id: 0x7E8}\n'
         "signals:\n  - {name: a, uds_did: 0x2001, bytes: 1, formula: A}\n"
@@ -216,20 +228,11 @@ def test_resume_affiche_les_refus(capsys):
         ended=1.0,
     )
 
-    class Rien:
+    class Nothing:
         def print_counts(self):
             pass
 
-    logger_commands._print_summary(defs, Rien(), stats)
-    sortie = capsys.readouterr().out
-    assert "missed 0/3  refused 3" in sortie
-    assert "missed 0/2\n" in sortie
-
-
-def test_trames_d_erreur_comptees_dans_le_resume(capsys):
-    class Compteurs:
-        frames, samples, events, error_frames = 3, 2, 1, 4
-
-    Compteurs.db = Compteurs
-    FrameRecorder.print_counts(Compteurs())
-    assert capsys.readouterr().out == "frames: 3  samples: 2  events: 1\nerror frames: 4\n"
+    logger_commands._print_summary(defs, Nothing(), stats)
+    output = capsys.readouterr().out
+    assert "missed 0/3  refused 3" in output
+    assert "missed 0/2\n" in output

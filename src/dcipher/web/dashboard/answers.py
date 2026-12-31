@@ -1,15 +1,22 @@
-"""The answers about the trips: in memory, kept on disk, or computed now."""
+"""The answers about the trips: in memory, in the file of the trip, or computed now."""
 
 import gzip
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
+from functools import lru_cache
 
-from ...application.answers import DATA, EVENTS, AnswerCache, AnswerEntry, RenderedAnswer, TripPages
+from ...application.answers import TripData, TripEvents, TripStats, all_series, catalog_of, whole_trip
+from ...application.trips import RenderedAnswer, TripLibrary, overview_of
+from ...domain.analysis.series import TripSeries
+from ...domain.analysis.span import Span
+from ...domain.decoding import DecodedTrip
+from ...domain.signals.definitions import Definitions
 from ...domain.trips import TripDescription, TripList
 from ..http.cache import ResponseCache
 from ..http.messages import JSON_TYPE, Response, content_tag
 from .presenters import present_all_trips, present_data, present_events, present_stats
 
+DATA, STATS, EVENTS = "data", "stats", "events"  # curves, indicators, diagnostics
 GZIP_LEVEL = 6  # compressed once, then served again
 
 
@@ -19,71 +26,62 @@ def render(value: dict[str, object]) -> RenderedAnswer:
     return RenderedAnswer(content_tag(body), gzip.compress(body, GZIP_LEVEL, mtime=0))
 
 
-class TripRenderer:
-    """Computes the answers about the trips, ready to send."""
+def render_trip(trip: TripDescription, decoded: DecodedTrip, defs: Definitions) -> dict[str, RenderedAnswer]:
+    """The answers about a whole trip, by kind."""
+    series = all_series(decoded)
+    return {
+        DATA: render(present_data(TripData(trip, series, catalog_of(decoded, defs)))),
+        STATS: render(present_stats(TripStats.of(trip, whole_trip(trip, series)))),
+        EVENTS: render(present_events(TripEvents.of(decoded, defs))),
+    }
 
-    def __init__(self, pages: TripPages) -> None:
-        self._pages = pages
 
-    def of_trip(self, trip: TripDescription, kind: str) -> RenderedAnswer:
-        """The answer `kind` about the whole trip."""
-        if kind == DATA:
-            return render(present_data(self._pages.data(trip)))
-        if kind == EVENTS:
-            return render(present_events(self._pages.events(trip)))
-        return self.of_window(trip, trip.start, trip.end)
+def render_overview(trips: TripList, library: TripLibrary) -> RenderedAnswer:
+    """The All trips page."""
+    return render(present_all_trips(overview_of(trips, library)))
 
-    def of_window(self, trip: TripDescription, start: float, end: float) -> RenderedAnswer:
-        """The statistics of the trip between two instants."""
-        return render(present_stats(self._pages.stats(trip, start, end)))
 
-    def of_all(self, trips: TripList) -> RenderedAnswer:
-        """The summary of `trips`."""
-        return render(present_all_trips(self._pages.all_trips(trips)))
+SERIES_IN_MEMORY = 2  # trips whose statistics are asked over one part, then another
 
 
 class TripAnswers:
-    """Gives each answer from memory, else from the disk if it was computed ahead, else computes it."""
+    """Gives each answer from memory, else from the file of the trip, else computes it."""
 
-    def __init__(self, pages: TripPages, renderer: TripRenderer, stored: AnswerCache, memory: ResponseCache) -> None:
-        self._pages = pages
-        self._renderer = renderer
-        self._stored = stored
+    def __init__(self, library: TripLibrary, defs: Definitions, memory: ResponseCache) -> None:
+        self._library = library
+        self._defs = defs
         self._memory = memory
+        self._series = lru_cache(SERIES_IN_MEMORY)(self._read_series)
 
     def of_trip(self, trip: TripDescription, kind: str) -> Response:
         """The answer `kind` about the whole trip."""
 
         def answer() -> RenderedAnswer:
-            return self._stored.read(self._pages.context().of_trip(trip, kind)) or self._renderer.of_trip(trip, kind)
+            kept = self._library.answer(trip, kind)
+            return kept or render_trip(trip, self._library.content(trip.id), self._defs)[kind]
 
-        return self._remembered([trip], (kind,), answer)
+        return self._remembered((kind, trip.revision), answer)
 
     def of_window(self, trip: TripDescription, start: float, end: float) -> Response:
         """The statistics of a part of the trip."""
-        return self._remembered([trip], ("window", start, end), lambda: self._renderer.of_window(trip, start, end))
-
-    def of_all(self, trips: TripList) -> Response:
-        """The summary of `trips`, kept for the next start of the service."""
 
         def answer() -> RenderedAnswer:
-            entry: AnswerEntry = self._pages.context().of_all(trips)
-            if (stored := self._stored.read(entry)) is not None:
-                return stored
-            computed = self._renderer.of_all(trips)
-            self._stored.save(entry, computed)
-            return computed
+            return render(present_stats(TripStats.of(trip, Span(self._series(trip.id, trip.revision), start, end))))
 
-        return self._remembered(trips, ("overall",), answer)
+        return self._remembered(("window", trip.revision, start, end), answer)
 
-    def _remembered(
-        self, trips: Iterable[TripDescription], question: tuple[object, ...], answer: Callable[[], RenderedAnswer]
-    ) -> Response:
-        """The response to `question` for one version of its trips and one state of the statuses."""
-        # A status can depend on the other trips (`unseen` lifted): part of the key too.
-        statuses = tuple(sorted(self._pages.statuses().items()))
-        key = (question, tuple(trip.version for trip in trips), statuses)
+    def of_all(self, trips: TripList) -> Response:
+        """The summary of `trips`."""
 
+        def answer() -> RenderedAnswer:
+            return self._library.overview(trips) or render_overview(trips, self._library)
+
+        return self._remembered(("overall", *(trip.revision for trip in trips)), answer)
+
+    def _read_series(self, trip_id: str, _revision: str) -> TripSeries:
+        return all_series(self._library.content(trip_id))
+
+    def _remembered(self, key: tuple[object, ...], answer: Callable[[], RenderedAnswer]) -> Response:
         def respond() -> Response:
             etag, compressed = answer()
             return Response(content_type=JSON_TYPE, etag=etag, gz=compressed)

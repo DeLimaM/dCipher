@@ -72,8 +72,8 @@ classDiagram
 | Yaw rate | `12E`, moved by what the sensor reads with the car stopped, −0.2238 °/s |
 | Rail pressure, air flow, intake temperature | Only trips that polled them |
 
-Trips recorded before a derived signal existed: `redecode --overwrite` (replaces the `.redecode.sqlite`, never the
-original).
+A signal added to the definitions appears in the trips already recorded too: their files are
+[made again](nas/open-a-trip.md#after-a-change-of-code-or-definitions).
 
 ## Statistics
 

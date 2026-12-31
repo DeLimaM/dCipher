@@ -33,7 +33,7 @@ signals:
 """
 
 
-def test_liste_des_definitions_du_projet():
+def test_the_polling_list_of_the_project_definitions():
     defs = read_definitions(ROOT / "definitions.yaml")
     plan = PollPlan.of(defs)
     assert [r["name"] for r in plan.to_json()["requests"]] == [s.name for s in defs.signals if s.poll]
@@ -46,7 +46,7 @@ def test_liste_des_definitions_du_projet():
     assert re.fullmatch(r"[0-9a-f]{16}", plan.to_json()["etag"])
 
 
-def test_charge_des_definitions_du_projet_sous_le_plafond_de_la_carte():
+def test_the_load_of_the_project_definitions_stays_under_the_limit_of_the_board():
     """Requests per second asked by the project's list: below what min_interval lets the board send, so every
     request keeps its period; boost takes what the other requests leave."""
     plan = PollPlan.of(read_definitions(ROOT / "definitions.yaml"))
@@ -65,7 +65,7 @@ def test_charge_des_definitions_du_projet_sous_le_plafond_de_la_carte():
         ("uds_did: 0x2401", 5, False),
     ],
 )
-def test_reponse_en_une_seule_trame(ident, nbytes, served):
+def test_the_answer_fits_in_one_frame(ident, nbytes, served):
     defs = parse_definitions(BASE + f"signals:\n  - {{name: x, {ident}, bytes: {nbytes}, formula: A, period: 1}}\n")
     if served:
         assert PollPlan.of(defs).to_json()["requests"][0]["name"] == "x"
@@ -74,7 +74,7 @@ def test_reponse_en_une_seule_trame(ident, nbytes, served):
             PollPlan.of(defs)
 
 
-def test_requetes_et_periodes():
+def test_requests_and_periods():
     plan = PollPlan.of(parse_definitions(BASE + SIGNALS))
     assert plan.to_json()["requests"] == [
         {"name": "rpm", "service": 0x01, "ident": 0x0C, "period_ms": 500},
@@ -82,14 +82,14 @@ def test_requetes_et_periodes():
     ]
 
 
-def test_signal_non_interroge_hors_de_la_liste():
+def test_a_signal_that_is_not_polled_is_left_out_of_the_list():
     """`poll: false`: still decoded (older trips carry its answers), never requested, nor counted against POLL_MAX."""
     defs = parse_definitions(BASE + SIGNALS.replace("period: 1}", "period: 1, poll: false}"))
     assert [r["name"] for r in PollPlan.of(defs).to_json()["requests"]] == ["rpm"]
     assert defs.signal_for(0x22, 0x2401) is not None
 
 
-def test_etag_suit_le_contenu_pas_les_commentaires():
+def test_the_etag_follows_the_content_and_not_the_comments():
     plan = PollPlan.of(parse_definitions(BASE + SIGNALS))
     assert (
         PollPlan.of(parse_definitions("# autre commentaire\n" + BASE + SIGNALS)).to_json()["etag"]
@@ -101,7 +101,7 @@ def test_etag_suit_le_contenu_pas_les_commentaires():
     )
 
 
-def test_bornes_identiques_au_firmware():
+def test_the_limits_are_those_of_the_firmware():
     header = TRIPCORE_H.read_text(encoding="utf-8")
 
     def define(name):
@@ -114,54 +114,54 @@ def test_bornes_identiques_au_firmware():
     assert re.search(r"uint16_t period_ms;", header) and PERIOD_MAX_MS == 0xFFFF
 
 
-def _avec(defs, **changes):
+def _with(defs, **changes):
     return dataclasses.replace(defs, **changes)
 
 
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (lambda d: _avec(d, tx_id=0x7E8), "outside diagnostics"),
-        (lambda d: _avec(d, rx_id=0x7E0), "rx_id 0x7E0"),
-        (lambda d: _avec(d, rx_id=0x7F0), "rx_id 0x7F0"),
-        (lambda d: _avec(d, timeout=0.0001), "timeout 0 ms"),
-        (lambda d: _avec(d, engine=None), "poll.engine missing"),
-        (lambda d: _avec(d, version="2026 11"), "one word"),
-        (lambda d: _avec(d, version="x" * 24), "one word"),
-        (lambda d: _avec(d, version='a"b'), "one word"),
-        (lambda d: _avec(d, min_interval=0.01), "min_interval"),
-        (lambda d: _avec(d, timeout=70.0), "timeout"),
-        (lambda d: _avec(d, signals=d.signals * 25), "requests"),
-        (lambda d: _avec(d, signals=(dataclasses.replace(d.signals[0], period=0.02),)), "period 20 ms"),
-        (lambda d: _avec(d, signals=(dataclasses.replace(d.signals[0], period=70.0),)), "period 70000 ms"),
-        (lambda d: _avec(d, signals=(dataclasses.replace(d.signals[0], service=0x2E),)), "not polled"),
+        (lambda d: _with(d, tx_id=0x7E8), "outside diagnostics"),
+        (lambda d: _with(d, rx_id=0x7E0), "rx_id 0x7E0"),
+        (lambda d: _with(d, rx_id=0x7F0), "rx_id 0x7F0"),
+        (lambda d: _with(d, timeout=0.0001), "timeout 0 ms"),
+        (lambda d: _with(d, engine=None), "poll.engine missing"),
+        (lambda d: _with(d, version="2026 11"), "one word"),
+        (lambda d: _with(d, version="x" * 24), "one word"),
+        (lambda d: _with(d, version='a"b'), "one word"),
+        (lambda d: _with(d, min_interval=0.01), "min_interval"),
+        (lambda d: _with(d, timeout=70.0), "timeout"),
+        (lambda d: _with(d, signals=d.signals * 25), "requests"),
+        (lambda d: _with(d, signals=(dataclasses.replace(d.signals[0], period=0.02),)), "period 20 ms"),
+        (lambda d: _with(d, signals=(dataclasses.replace(d.signals[0], period=70.0),)), "period 70000 ms"),
+        (lambda d: _with(d, signals=(dataclasses.replace(d.signals[0], service=0x2E),)), "not polled"),
     ],
 )
-def test_liste_refusee(change, message):
+def test_a_wrong_list_is_refused(change, message):
     with pytest.raises(PollPlanError, match=message):
         PollPlan.of(change(parse_definitions(BASE + SIGNALS)))
 
 
-def test_requete_refusee_par_la_liste_blanche(monkeypatch):
-    def refus(payload):
+def test_a_request_outside_the_whitelist_is_refused(monkeypatch):
+    def refusal(payload):
         raise ForbiddenRequest(f"service 0x{payload[0]:02X} refused")
 
-    monkeypatch.setattr(poll_plan, "check_request", refus)
+    monkeypatch.setattr(poll_plan, "check_request", refusal)
     with pytest.raises(PollPlanError, match="rpm: service 0x01 refused"):
         PollPlan.of(parse_definitions(BASE + SIGNALS))
 
 
-def _sans_moteur(text):
+def _without_engine(text):
     return text.replace("poll: {engine: {can_id: 0x186, first_byte: 0, bytes: 2, min_raw: 2400}}\n", "")
 
 
-def test_trop_long_pour_la_carte(monkeypatch):
+def test_too_long_for_the_board(monkeypatch):
     monkeypatch.setattr(poll_plan, "PLAN_MAX_TEXT", 100)
     with pytest.raises(PollPlanError, match="over 100 bytes"):
         PollPlan.of(parse_definitions(BASE + SIGNALS))
 
 
-def test_forme_texte_lue_par_la_carte():
+def test_the_text_form_read_by_the_board():
     plan = PollPlan.of(parse_definitions(BASE + SIGNALS))
     assert plan.to_text() == (
         "dcipher-poll 1\n"
@@ -174,13 +174,13 @@ def test_forme_texte_lue_par_la_carte():
         "req 22 2401 1000\n"
         "end 2\n"
     )
-    sans_bourrage = PollPlan.of(parse_definitions(BASE.replace(", padding: 0x55", "") + SIGNALS))
-    assert "\necu 7E0 7E8 -\n" in sans_bourrage.to_text()
+    unpadded = PollPlan.of(parse_definitions(BASE.replace(", padding: 0x55", "") + SIGNALS))
+    assert "\necu 7E0 7E8 -\n" in unpadded.to_text()
 
 
-def test_condition_moteur():
+def test_the_engine_condition():
     defs = parse_definitions(
-        _sans_moteur(BASE) + "poll: {engine: {can_id: 0x186, first_byte: 6, bytes: 2, min_raw: 65535}}"
+        _without_engine(BASE) + "poll: {engine: {can_id: 0x186, first_byte: 6, bytes: 2, min_raw: 65535}}"
     )
     assert defs.engine == EngineGate(0x186, 6, 2, 65535)
     assert PollPlan.of(defs).to_json()["engine"] == {"can_id": 0x186, "first_byte": 6, "bytes": 2, "min_raw": 65535}
@@ -198,6 +198,6 @@ def test_condition_moteur():
         ("{can_id: 0x186, first_byte: 0, bytes: 5, min_raw: 1}", "bytes"),
     ],
 )
-def test_condition_moteur_refusee(engine, message):
+def test_a_wrong_engine_condition_is_refused(engine, message):
     with pytest.raises(DefinitionError, match=message):
-        parse_definitions(_sans_moteur(BASE) + f"poll: {{engine: {engine}}}")
+        parse_definitions(_without_engine(BASE) + f"poll: {{engine: {engine}}}")

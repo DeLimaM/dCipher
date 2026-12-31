@@ -95,12 +95,12 @@ def test_invalid(body, message):
         parse_definitions(body)
 
 
-def test_balises_python_refusees():
+def test_python_tags_are_refused():
     with pytest.raises(DefinitionError, match="invalid YAML"):
         parse_definitions("!!python/object/apply:os.getcwd []")
 
 
-def test_definitions_reelles_lisent_le_maximum_de_pression_collecteur():
+def test_the_real_definitions_read_the_maximum_manifold_pressure():
     """0x4F byte D × 10 kPa: the scale of PID 0x0B."""
     defs = read_definitions(Path(__file__).resolve().parents[2] / "definitions.yaml")
     signal = next(s for s in defs.signals if s.name == "map_max_kpa")
@@ -109,21 +109,21 @@ def test_definitions_reelles_lisent_le_maximum_de_pression_collecteur():
     assert signal.formula(byte_variables(bytes([0, 0, 0, 255]))) == 2550
 
 
-REELLES = Path(__file__).resolve().parents[2] / "definitions.yaml"
+DEFINITIONS = Path(__file__).resolve().parents[2] / "definitions.yaml"
 
 
-def test_echelle_reelle_de_la_pression_collecteur():
-    signal = next(s for s in read_definitions(REELLES).signals if s.name == "map_kpa")
+def test_the_real_scale_of_the_manifold_pressure():
+    signal = next(s for s in read_definitions(DEFINITIONS).signals if s.name == "map_kpa")
     assert signal.formula(byte_variables(bytes([0x0A]))) == 100
     assert signal.formula(byte_variables(bytes([0x10]))) == 160
 
 
-@pytest.mark.parametrize(("trame", "attendu"), [("0000000000000041", 1), ("0000000000000042", 2)])
-def test_mode_eco_lu_comme_sur_la_voiture(trame, attendu):
-    defs = read_definitions(REELLES)
+@pytest.mark.parametrize(("raw_frame", "expected"), [("0000000000000041", 1), ("0000000000000042", 2)])
+def test_eco_mode_is_read_as_in_the_car(raw_frame, expected):
+    defs = read_definitions(DEFINITIONS)
     eco = defs.broadcast_for(0x5DE)[0]
     assert eco.name == "eco_mode"
-    assert eco.formula(byte_variables(bytes.fromhex(trame))) == attendu
+    assert eco.formula(byte_variables(bytes.fromhex(raw_frame))) == expected
 
 
 BROADCAST_BASE = """
@@ -135,7 +135,7 @@ signals:
 
 
 @pytest.mark.parametrize(
-    ("ligne", "message"),
+    ("line", "message"),
     [
         ("{name: 1x, can_id: 0x100, bytes: 1, formula: A}", "name"),
         ("{name: b, can_id: 0x800, bytes: 1, formula: A}", "can_id"),
@@ -144,12 +144,12 @@ signals:
         ("{name: a, can_id: 0x100, bytes: 1, formula: A}", "duplicate"),
     ],
 )
-def test_trames_diffusees_invalides(ligne, message):
+def test_invalid_broadcast_frames(line, message):
     with pytest.raises(DefinitionError, match=message):
-        parse_definitions(f"{BROADCAST_BASE}broadcast:\n  - {ligne}\n")
+        parse_definitions(f"{BROADCAST_BASE}broadcast:\n  - {line}\n")
 
 
-def test_plusieurs_valeurs_par_trame_et_identifiant_inconnu():
+def test_several_values_per_frame_and_an_unknown_identifier():
     defs = parse_definitions(
         f"{BROADCAST_BASE}broadcast:\n"
         "  - {name: b, can_id: 0x100, bytes: 1, formula: A}\n"
@@ -159,7 +159,7 @@ def test_plusieurs_valeurs_par_trame_et_identifiant_inconnu():
     assert defs.broadcast_for(0x101) == ()
 
 
-def test_derive_peut_lire_une_trame_diffusee():
+def test_a_derived_signal_can_read_a_broadcast_frame():
     defs = parse_definitions(
         f"{BROADCAST_BASE}derived:\n  - {{name: d, formula: b * 2}}\n"
         "broadcast:\n  - {name: b, can_id: 0x100, bytes: 1, formula: A}\n"
@@ -167,7 +167,7 @@ def test_derive_peut_lire_une_trame_diffusee():
     assert defs.derived[0].formula({"b": 3.0}) == 6.0
 
 
-def test_nom_partage_entre_derive_et_trame_diffusee_refuse():
+def test_a_name_shared_by_a_derived_signal_and_a_broadcast_frame_is_refused():
     with pytest.raises(DefinitionError, match="duplicate"):
         parse_definitions(
             f"{BROADCAST_BASE}derived:\n  - {{name: b, formula: a}}\n"
@@ -176,7 +176,7 @@ def test_nom_partage_entre_derive_et_trame_diffusee_refuse():
 
 
 # 350 with the engine running, no indicator, every door, the tailgate and the bonnet closed, unlocked.
-PORTE_FERMEE_MOTEUR = {
+DOOR_CLOSED_ENGINE = {
     "vehicle_state": 7.0,
     "blinker_command": 0.0,
     "driver_door": 1.0,
@@ -188,7 +188,7 @@ PORTE_FERMEE_MOTEUR = {
     "locked_outside": 0.0,
 }
 # 55D states that stayed off on every trip.
-CONFORT_ETEINT = {
+COMFORT_OFF = {
     "driver_door_locked": 0.0,
     "high_beam": 0.0,
     "rear_defrost": 0.0,
@@ -199,7 +199,7 @@ CONFORT_ETEINT = {
 
 
 @pytest.mark.parametrize(
-    ("can_id", "trame", "attendu"),
+    ("can_id", "raw_frame", "expected"),
     [
         (  # dashboard display
             0x646,
@@ -237,20 +237,20 @@ CONFORT_ETEINT = {
         (0x12E, "B67F9B6A60FFFF00", {"lat_g": -101 * 0.00444, "long_g": -17 * 0.00474, "yaw_rate": -346 * 0.1119}),
         (0x12E, "8A80088100FFFF00", {"lat_g": 8 * 0.00444, "long_g": -61 * 0.00474, "yaw_rate": 16 * 0.1119}),
         (0x352, "5D00003D", {"brake_pressure": 61.0}),
-        (0x350, "C753AE5014989485", {"brake_switch": 0.0, "vehicle_minutes": 5_484_112.0, **PORTE_FERMEE_MOTEUR}),
-        (0x350, "C753AE5314C89485", {"brake_switch": 1.0, "vehicle_minutes": 5_484_115.0, **PORTE_FERMEE_MOTEUR}),
+        (0x350, "C753AE5014989485", {"brake_switch": 0.0, "vehicle_minutes": 5_484_112.0, **DOOR_CLOSED_ENGINE}),
+        (0x350, "C753AE5314C89485", {"brake_switch": 1.0, "vehicle_minutes": 5_484_115.0, **DOOR_CLOSED_ENGINE}),
     ],
 )
-def test_trames_diffusees_comparees_a_la_voiture(can_id, trame, attendu):
-    defs = read_definitions(REELLES)
-    data = bytes.fromhex(trame)
-    lu = {b.name: b.formula(byte_variables(data[: b.nbytes])) for b in defs.broadcast_for(can_id)}
-    assert lu == pytest.approx(attendu)
+def test_broadcast_frames_compared_with_the_car(can_id, raw_frame, expected):
+    defs = read_definitions(DEFINITIONS)
+    data = bytes.fromhex(raw_frame)
+    read_back = {b.name: b.formula(byte_variables(data[: b.nbytes])) for b in defs.broadcast_for(can_id)}
+    assert read_back == pytest.approx(expected)
 
 
 # Frames recorded on the car, expected values from an independent decoder of Renault's CAN-V list.
 @pytest.mark.parametrize(
-    ("can_id", "trame", "attendu"),
+    ("can_id", "raw_frame", "expected"),
     [
         (
             0x0C6,
@@ -289,7 +289,7 @@ def test_trames_diffusees_comparees_a_la_voiture(can_id, trame, attendu):
                 "clutch_full": 2.0,
                 "clutch_touch": 2.0,
                 "low_beam": 0.0,
-                **CONFORT_ETEINT,
+                **COMFORT_OFF,
             },
         ),
         (
@@ -301,7 +301,7 @@ def test_trames_diffusees_comparees_a_la_voiture(can_id, trame, attendu):
                 "clutch_full": 1.0,
                 "clutch_touch": 1.0,
                 "low_beam": 1.0,
-                **CONFORT_ETEINT,
+                **COMFORT_OFF,
             },
         ),
         (0x5DA, "327700007D340C00", {"coolant_can": 10.0, "idle_target": 952.0, "oil_drain_km": 13324.0}),
@@ -334,25 +334,25 @@ def test_trames_diffusees_comparees_a_la_voiture(can_id, trame, attendu):
         ),
     ],
 )
-def test_trames_de_la_table_renault(can_id, trame, attendu):
-    defs = read_definitions(REELLES)
-    data = bytes.fromhex(trame)
-    lu = {b.name: b.formula(byte_variables(data[: b.nbytes])) for b in defs.broadcast_for(can_id)}
-    assert lu == pytest.approx(attendu)
+def test_the_frames_of_the_renault_table(can_id, raw_frame, expected):
+    defs = read_definitions(DEFINITIONS)
+    data = bytes.fromhex(raw_frame)
+    read_back = {b.name: b.formula(byte_variables(data[: b.nbytes])) for b in defs.broadcast_for(can_id)}
+    assert read_back == pytest.approx(expected)
 
 
-def test_statuts_des_signaux_de_la_table_renault():
-    defs = read_definitions(REELLES)
-    statuts = defs.statuses()
-    nouveaux = [b for b in defs.broadcast if b.name in RENAULT_LIST]
-    assert len(nouveaux) == len(RENAULT_LIST) == 62
-    assert {b.name for b in nouveaux if b.name not in statuts} == RENAULT_TRUSTED
-    assert {b.name for b in nouveaux if statuts.get(b.name) == "unseen"} == RENAULT_UNSEEN
-    assert {b.name for b in nouveaux if statuts.get(b.name) == "unverified"} == RENAULT_DOUBTFUL
+def test_the_statuses_of_the_signals_of_the_renault_table():
+    defs = read_definitions(DEFINITIONS)
+    statuses = defs.statuses()
+    new_names = [b for b in defs.broadcast if b.name in RENAULT_LIST]
+    assert len(new_names) == len(RENAULT_LIST) == 62
+    assert {b.name for b in new_names if b.name not in statuses} == RENAULT_TRUSTED
+    assert {b.name for b in new_names if statuses.get(b.name) == "unseen"} == RENAULT_UNSEEN
+    assert {b.name for b in new_names if statuses.get(b.name) == "unverified"} == RENAULT_DOUBTFUL
     assert len(RENAULT_TRUSTED) + len(RENAULT_UNSEEN) + len(RENAULT_DOUBTFUL) == 62
     # A field past the frame length seen on the car would never decode (only a "truncated" event).
-    longueurs = {0x090: 5, 0x186: 7, 0x18A: 6, 0x1B0: 4, 0x41D: 3, 0x4AC: 5, 0x653: 4, 0x65C: 3}
-    assert all(b.nbytes <= longueurs.get(b.can_id, 8) for b in nouveaux)
+    lengths = {0x090: 5, 0x186: 7, 0x18A: 6, 0x1B0: 4, 0x41D: 3, 0x4AC: 5, 0x653: 4, 0x65C: 3}
+    assert all(b.nbytes <= lengths.get(b.can_id, 8) for b in new_names)
 
 
 # Trusted: the car fills the field with values that fit the list.
@@ -494,8 +494,8 @@ RENAULT_LIST = frozenset(
 )
 
 
-def test_min_period_de_broadcast():
-    assert read_definitions(REELLES).broadcast_for(0x354)[0].min_period == 0.035
+def test_min_period_of_a_broadcast_signal():
+    assert read_definitions(DEFINITIONS).broadcast_for(0x354)[0].min_period == 0.035
     with pytest.raises(DefinitionError, match="min_period"):
         parse_definitions(
             f"{BROADCAST_BASE}broadcast:\n  - {{name: b, can_id: 0x100, bytes: 1, formula: A, min_period: -1}}\n"
@@ -503,7 +503,7 @@ def test_min_period_de_broadcast():
 
 
 @pytest.mark.parametrize(
-    ("did", "nom", "octets", "attendu"),
+    ("did", "name", "byte_values", "expected"),
     [
         (0x2806, "fuel_qty_mg", "02BC", 7.0),
         (0x2401, "boost_mbar", "03F2", 1010.0),
@@ -513,26 +513,26 @@ def test_min_period_de_broadcast():
         (0x2481, "regen_ok", "07", 7.0),
     ],
 )
-def test_identifiants_ddt(did, nom, octets, attendu):
-    signal = read_definitions(REELLES).signal_for(UDS_READ_DID, did)
-    assert signal.name == nom
-    assert signal.formula(byte_variables(bytes.fromhex(octets))) == pytest.approx(attendu)
+def test_the_ddt_identifiers(did, name, byte_values, expected):
+    signal = read_definitions(DEFINITIONS).signal_for(UDS_READ_DID, did)
+    assert signal.name == name
+    assert signal.formula(byte_variables(bytes.fromhex(byte_values))) == pytest.approx(expected)
 
 
-def test_puissance_calculee_depuis_le_couple_et_le_regime():
-    derive = {d.name: d for d in read_definitions(REELLES).derived}
-    assert derive["power_kw"].unit == "kW"
+def test_power_computed_from_torque_and_engine_speed():
+    derived = {d.name: d for d in read_definitions(DEFINITIONS).derived}
+    assert derived["power_kw"].unit == "kW"
     # 220 Nm at 1750 rpm: rated maximum torque of the K9K 90 hp, 40 kW; negative under engine braking.
-    assert derive["power_kw"].formula({"torque_can": 220.0, "rpm_can": 1750.0}) == pytest.approx(40.32, abs=0.01)
-    assert derive["power_kw"].formula({"torque_can": -20.0, "rpm_can": 2000.0}) == pytest.approx(-4.19, abs=0.01)
+    assert derived["power_kw"].formula({"torque_can": 220.0, "rpm_can": 1750.0}) == pytest.approx(40.32, abs=0.01)
+    assert derived["power_kw"].formula({"torque_can": -20.0, "rpm_can": 2000.0}) == pytest.approx(-4.19, abs=0.01)
 
 
-def test_consommation_calculee_depuis_la_quantite_injectee():
-    derive = {d.name: d for d in read_definitions(REELLES).derived}
-    valeurs = {"fuel_qty_mg": 7.0, "rpm_can": 800.0, "speed_can": 50.0}
-    assert derive["fuel_inj_lh"].formula(valeurs) == pytest.approx(0.8096, abs=1e-3)
-    assert derive["fuel_inj_l100"].formula(valeurs) == pytest.approx(1.619, abs=1e-3)
-    assert derive["fuel_inj_lh"].triggers == {"fuel_qty_mg"} and derive["power_kw"].triggers == {
+def test_consumption_computed_from_the_injected_quantity():
+    derived = {d.name: d for d in read_definitions(DEFINITIONS).derived}
+    values = {"fuel_qty_mg": 7.0, "rpm_can": 800.0, "speed_can": 50.0}
+    assert derived["fuel_inj_lh"].formula(values) == pytest.approx(0.8096, abs=1e-3)
+    assert derived["fuel_inj_l100"].formula(values) == pytest.approx(1.619, abs=1e-3)
+    assert derived["fuel_inj_lh"].triggers == {"fuel_qty_mg"} and derived["power_kw"].triggers == {
         "torque_can",
         "rpm_can",
     }
@@ -574,35 +574,44 @@ LOAD_READINGS = [
 ]
 
 
-def test_charge_calculee_contre_les_lectures_du_calculateur():
-    defs = read_definitions(REELLES)
-    charge = next(d for d in defs.derived if d.name == "load_can")
+def test_the_computed_load_against_the_readings_of_the_engine_computer():
+    defs = read_definitions(DEFINITIONS)
+    load = next(d for d in defs.derived if d.name == "load_can")
     pid = next(s for s in defs.signals if s.name == "load")
-    assert charge.triggers == {"torque_can", "friction_torque"} and not pid.poll
+    assert load.triggers == {"torque_can", "friction_torque"} and not pid.poll
     gaps = []
     for rpm, torque, friction, raw in LOAD_READINGS:
-        value = charge.formula({"rpm_can": rpm, "torque_can": torque, "friction_torque": friction})
+        value = load.formula({"rpm_can": rpm, "torque_can": torque, "friction_torque": friction})
         gaps.append(abs(value - pid.formula(byte_variables(bytes([raw])))))
     # points of load: wider for a moment when the torque changes fast, the frames and the answer not being simultaneous
     assert median(gaps) < 0.5 and max(gaps) < 4
 
 
-def test_charge_calculee_bornee_et_nulle_moteur_coupe():
-    charge = next(d for d in read_definitions(REELLES).derived if d.name == "load_can").formula
-    assert charge({"rpm_can": 0.0, "torque_can": -18.5, "friction_torque": 18.5}) == 0
-    assert charge({"rpm_can": 2000.0, "torque_can": -60.0, "friction_torque": 30.0}) == 0
-    assert charge({"rpm_can": 2000.0, "torque_can": 300.0, "friction_torque": 30.0}) == 100
+def test_the_computed_load_is_bounded_and_zero_with_the_engine_off():
+    load = next(d for d in read_definitions(DEFINITIONS).derived if d.name == "load_can").formula
+    assert load({"rpm_can": 0.0, "torque_can": -18.5, "friction_torque": 18.5}) == 0
+    assert load({"rpm_can": 2000.0, "torque_can": -60.0, "friction_torque": 30.0}) == 0
+    assert load({"rpm_can": 2000.0, "torque_can": 300.0, "friction_torque": 30.0}) == 100
 
 
-def test_cadence_totale_sous_la_limite_du_poller():
-    defs = read_definitions(REELLES)
+def test_the_total_rate_stays_under_the_limit_of_the_poller():
+    defs = read_definitions(DEFINITIONS)
     assert sum(1 / s.period for s in defs.polled) < 1 / defs.min_interval
 
 
-def test_signaux_de_conduite_enregistres_a_vingt_par_seconde():
+def test_driving_signals_are_recorded_twenty_times_a_second():
     """Recorded just under 50 ms apart, 40 ms for the 25 Hz frames (0x352, 0x354)."""
-    periods = {b.name: b.min_period for b in read_definitions(REELLES).broadcast}
+    periods = {b.name: b.min_period for b in read_definitions(DEFINITIONS).broadcast}
     driving = ["rpm_can", "torque_can", "friction_torque", "requested_torque", "pedal_pct", "powertrain_setpoint"]
     driving += ["lat_g", "long_g", "yaw_rate", "steering_angle", "steering_rate", "battery_current", "speed_displayed"]
     assert {periods[name] for name in driving} == {0.045}
     assert periods["brake_pressure"] == periods["speed_can"] == 0.035
+
+
+def test_the_odometer_and_the_minute_counter_read_from_a_real_capture(defs):
+    def decoded(can_id, name, data):
+        signal = next(b for b in defs.broadcast_for(can_id) if b.name == name)
+        return signal.formula(byte_variables(bytes.fromhex(data)))
+
+    assert decoded(0x5D7, "odometer", "00000BA6BE800000") == pytest.approx(122173.20)
+    assert decoded(0x350, "vehicle_minutes", "C753AE5014989485") == 5_484_112

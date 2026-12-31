@@ -50,7 +50,7 @@ def test_mode01_single_and_derived(defs):
     assert dict((s.signal, s.value) for s in samples)["fuel_l100"] == pytest.approx(10.0)
 
 
-def test_derive_recalcule_seulement_a_l_arrivee_de_son_declencheur(defs):
+def test_a_derived_signal_is_computed_only_when_its_trigger_arrives(defs):
     """`trigger`: the calculated flow follows the polled quantity, not each 20 Hz engine speed frame."""
     dec = Decoder(defs)
     rpm = lambda v: (v * 8).to_bytes(2, "big") + bytes(6)  # noqa: E731
@@ -74,7 +74,7 @@ def test_mode01_bitmap_unknown_truncated(defs):
     _, events = dec.decode(0, bytes.fromhex("4100BE1F"))
     assert kinds(events) == ["truncated"]
     _, events = dec.decode(0, bytes.fromhex("41FF01"))
-    assert kinds(events) == ["unknown_pid"]
+    assert events == []  # no longer in the definitions
     _, events = dec.decode(0, bytes.fromhex("41100A"))
     assert kinds(events) == ["truncated"]
 
@@ -92,7 +92,7 @@ signals:
     samples, events = dec.decode(0, bytes.fromhex("62200104B020020F"))
     assert {s.signal: s.value for s in samples} == {"inj": 12.0, "flag": 1.0}
     _, events = dec.decode(0, bytes.fromhex("621234414243"))
-    assert kinds(events) == ["unknown_did"]
+    assert events == []
     _, events = dec.decode(0, bytes.fromhex("62F187") + b"8200000000")
     assert (events[0].kind, events[0].detail) == ("uds_id", "F187=8200000000")
     _, events = dec.decode(0, bytes.fromhex("62F18601"))
@@ -153,7 +153,7 @@ broadcast:
 )
 
 
-def test_trame_diffusee_seulement_au_changement():
+def test_a_broadcast_frame_gives_a_sample_only_on_change():
     dec = Decoder(BROADCAST)
     eco = bytes.fromhex("0000000000000041")
     normal = bytes.fromhex("0000000000000042")
@@ -163,7 +163,7 @@ def test_trame_diffusee_seulement_au_changement():
     assert dec.latest["eco"] == 2.0
 
 
-def test_derive_calcule_depuis_une_trame_diffusee():
+def test_a_derived_signal_computed_from_a_broadcast_frame():
     defs = parse_definitions(
         """
 version: "t"
@@ -175,45 +175,45 @@ derived: [{name: produit, formula: "x * y"}]
 """
     )
     dec = Decoder(defs)
-    premier = dec.decode_broadcast(1.0, 0x100, bytes([3, 4]))[0]
-    assert [(s.signal, s.value) for s in premier] == [("x", 3.0), ("y", 4.0), ("produit", 12.0)]
+    first = dec.decode_broadcast(1.0, 0x100, bytes([3, 4]))[0]
+    assert [(s.signal, s.value) for s in first] == [("x", 3.0), ("y", 4.0), ("produit", 12.0)]
     assert dec.decode_broadcast(1.1, 0x100, bytes([3, 4])) == ([], [])  # nothing new: no derived signal either
     change = dec.decode_broadcast(1.2, 0x100, bytes([5, 4]))[0]
     assert [(s.signal, s.value) for s in change] == [("x", 5.0), ("produit", 20.0)]
 
 
-def test_trame_diffusee_inconnue_ignoree():
+def test_an_unknown_broadcast_frame_is_ignored():
     assert Decoder(BROADCAST).decode_broadcast(1.0, 0x123, b"\x01") == ([], [])
 
 
-def test_trame_diffusee_trop_courte_signalee_une_fois():
+def test_a_broadcast_frame_too_short_is_reported_once():
     dec = Decoder(BROADCAST)
     _, events = dec.decode_broadcast(1.0, 0x5DE, b"\x01")
     assert kinds(events) == ["truncated"]
     assert dec.decode_broadcast(1.1, 0x5DE, b"\x01") == ([], [])
 
 
-def test_broadcast_limite_en_cadence():
+def test_a_broadcast_signal_is_limited_in_rate():
     defs = parse_definitions(
         "version: t\necu: {tx_id: 0x7E0, rx_id: 0x7E8}\n"
         "broadcast:\n  - {name: b, can_id: 0x100, bytes: 1, formula: A, min_period: 0.5}\n"
     )
-    decodeur = Decoder(defs)
-    assert [s.value for s in decodeur.decode_broadcast(0.0, 0x100, b"\x01")[0]] == [1.0]
-    assert decodeur.decode_broadcast(0.2, 0x100, b"\x02")[0] == []  # too early
-    assert [s.value for s in decodeur.decode_broadcast(0.6, 0x100, b"\x03")[0]] == [3.0]
+    decoder = Decoder(defs)
+    assert [s.value for s in decoder.decode_broadcast(0.0, 0x100, b"\x01")[0]] == [1.0]
+    assert decoder.decode_broadcast(0.2, 0x100, b"\x02")[0] == []  # too early
+    assert [s.value for s in decoder.decode_broadcast(0.6, 0x100, b"\x03")[0]] == [3.0]
 
 
 @pytest.mark.parametrize(
     ("can_id", "name", "every", "rate"), [(0x186, "rpm_can", 0.010, 20), (0x354, "speed_can", 0.040, 25)]
 )
-def test_regime_et_vitesse_diffuses_a_20_et_25_hz(defs, can_id, name, every, rate):
+def test_engine_speed_and_speed_are_broadcast_at_20_and_25_hz(defs, can_id, name, every, rate):
     """186 every 10 ms, 354 every 40 ms, with 1 ms of jitter and a value that keeps changing: one second gives the
     gauges about 20 and 25 samples, none skipped by the jitter."""
-    decodeur = Decoder(defs)
+    decoder = Decoder(defs)
     kept = 0
     for i in range(round(1 / every)):
         ts = i * every + (0.001 if i % 2 else -0.001)
         data = (8000 + 8 * i).to_bytes(2, "big") + bytes(6)
-        kept += sum(s.signal == name for s in decodeur.decode_broadcast(ts, can_id, data)[0])
+        kept += sum(s.signal == name for s in decoder.decode_broadcast(ts, can_id, data)[0])
     assert rate - 2 <= kept <= rate

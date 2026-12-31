@@ -1,4 +1,4 @@
-"""The file format of a recording: written, read back, parsed."""
+"""The file format of a recording: written, and read back in blocks."""
 
 import struct
 from collections.abc import Iterator
@@ -6,11 +6,11 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ..domain import recording
-from ..domain.recording import Trip, TripEvent, TripFrame
+from ..domain.recording import RecordingHeader, TripEvent, TripFrame
 
 
 class TripFormatError(ValueError):
-    """The file is not a readable trip."""
+    """The file is not a readable recording."""
 
 
 MAGIC = b"ETRP"
@@ -35,21 +35,8 @@ EVENT_NAMES = {
 }
 
 
-def parse_trip(body: bytes) -> Trip:
-    """The whole recording. A power cut can truncate the last record: what precedes it is kept."""
-    trip = parse_header(body)
-    pos, ms = HEADER.size, 0
-    try:
-        while pos < len(body):
-            pos, ms, record = parse_record(body, pos, ms)
-            (trip.frames if isinstance(record, TripFrame) else trip.events).append(record)  # type: ignore[arg-type]
-    except IndexError:
-        trip.truncated = True
-    return trip
-
-
-def parse_header(body: bytes | bytearray) -> Trip:
-    """The header only: a trip without its records."""
+def parse_header(body: bytes) -> RecordingHeader:
+    """What comes before the records."""
     if len(body) < HEADER.size:
         raise TripFormatError("file shorter than its header")
     magic, version, mode, _, boot_id, session, start_uptime_ms, firmware = HEADER.unpack_from(body)
@@ -58,7 +45,7 @@ def parse_header(body: bytes | bytearray) -> Trip:
     if version != VERSION:
         raise TripFormatError(f"version {version} unknown")
     name = firmware.split(b"\0", 1)[0].decode("ascii", "replace")
-    return Trip(MODES.get(mode, "unknown"), boot_id, session, start_uptime_ms, name)
+    return RecordingHeader(MODES.get(mode, "unknown"), boot_id, session, start_uptime_ms, name)
 
 
 def parse_record(body: bytes, pos: int, ms: int) -> tuple[int, int, TripFrame | TripEvent]:
@@ -97,75 +84,44 @@ def _read_varint(body: bytes, pos: int) -> tuple[int, int]:
             raise TripFormatError("unreadable delay")
 
 
-class TripStream:
-    """The board's format received in chunks: a record straddling two chunks waits for the next one."""
-
-    def __init__(self) -> None:
-        self.trip: Trip | None = None
-        self._pending = bytearray()
-        self._ms = 0
-
-    def feed(self, chunk: bytes) -> list[TripFrame | TripEvent]:
-        """Records completed by `chunk`."""
-        self._pending += chunk
-        if self.trip is None:
-            if len(self._pending) < HEADER.size:
-                return []
-            self.trip = parse_header(self._pending)
-            del self._pending[: HEADER.size]
-        body, pos, records = bytes(self._pending), 0, []
-        try:
-            while pos < len(body):
-                pos, self._ms, record = parse_record(body, pos, self._ms)
-                records.append(record)
-        except IndexError:
-            pass  # the rest arrives with the next chunk
-        del self._pending[:pos]
-        return records
-
-    @property
-    def pending(self) -> int:
-        """Bytes of a record started but not complete yet."""
-        return len(self._pending)
-
-
-READ_BLOCK = 1 << 20  # reading a file in blocks: memory use does not depend on the size of a capture
+READ_BLOCK = 1 << 20  # reading a file in blocks: memory use does not depend on the size of a recording
 
 
 class TripReader:
-    """A file in the board format, read in blocks. `limit`: only its first bytes.
+    """A recording in a file, read in blocks as often as needed.
 
-    `truncated` is, once reading is finished, what `parse_trip` would give on the same content.
+    `truncated` is set once a reading ends inside a record: a power cut, or bytes that are not a record.
     """
 
-    def __init__(self, path: Path, limit: int | None = None) -> None:
+    def __init__(self, path: Path) -> None:
         self.path = path
-        self.limit = limit
-        with path.open("rb") as fh:
-            self.header = parse_header(fh.read(HEADER.size))
+        with path.open("rb") as file:
+            self.header = parse_header(file.read(HEADER.size))
         self.truncated = False
 
     def __iter__(self) -> Iterator[TripFrame | TripEvent]:
-        stream = TripStream()
-        left = self.limit
-        with self.path.open("rb") as fh:
-            while left is None or left > 0:
-                block = fh.read(READ_BLOCK if left is None else min(READ_BLOCK, left))
-                if not block:
-                    break
-                if left is not None:
-                    left -= len(block)
-                yield from stream.feed(block)
-        self.truncated = stream.pending > 0
+        pending, ms = b"", 0
+        with self.path.open("rb") as file:
+            file.seek(HEADER.size)
+            while block := file.read(READ_BLOCK):
+                body, pos = pending + block, 0
+                try:
+                    while pos < len(body):
+                        pos, ms, record = parse_record(body, pos, ms)
+                        yield record
+                except IndexError:
+                    pass  # the rest is in the next block
+                except TripFormatError:
+                    self.truncated = True
+                    return
+                pending = body[pos:]
+        self.truncated = bool(pending)
 
 
 class TripWriter:
-    """The board format written as data comes in, for a trip recomposed by the NAS without keeping it in memory.
+    """A recording written record by record, in time order: a time going back becomes that of the previous one."""
 
-    Records arrive in time order; a time going backwards is brought back to the previous one (zero delay).
-    """
-
-    def __init__(self, out: BinaryIO, header: Trip) -> None:
+    def __init__(self, out: BinaryIO, header: RecordingHeader) -> None:
         mode = next((code for code, name in MODES.items() if name == header.mode), 0)
         firmware = header.firmware.encode("ascii", "replace")
         self._out = out

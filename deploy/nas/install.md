@@ -65,5 +65,5 @@ board.
 
 ## Trips recorded by the laptop
 
-Copied by hand into `data/sessions/`, without the `-wal` and `-shm` files, once these are empty: the dashboard ignores
-them. Then the `chown` of step 2.
+Copied by hand into `data/sessions/`: the `.log` alone. Then the `chown` of step 2; the reception makes the rest within
+a few minutes.

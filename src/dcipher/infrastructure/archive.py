@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import struct
 import threading
@@ -11,8 +12,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-from ..application.reception import CARD_ID, SECTOR_SIZE, ArchiveFormatError, ArchiveResult, WrittenPiece
+from ..application.reception import CARD_ID, SECTOR_SIZE, ArchiveFormatError, ArchiveResult
+from ..domain.dating import Arrival
 from .files import write_atomically
+from .tripformat import TripFormatError, TripReader
+
+log = logging.getLogger("ingest")
 
 
 @dataclass
@@ -90,15 +95,36 @@ def parse_sector(card_id: int, raw: bytes) -> Sector:
     return Sector(seq, session, flags, payload)
 
 
-class ChunkWriter:
-    """Adds the sectors of one chunk to the captures of a card's folder."""
+def arrival_path(capture: Path) -> Path:
+    """Where the arrival of a capture is kept, next to it."""
+    return capture.with_suffix(".arrival.json")
 
-    def __init__(self, folder: Path, state: ArchiveState) -> None:
+
+class StoredCapture(TripReader):
+    """A capture of the archive, with what is needed to date it."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(path)
+        self.name = path.stem
+        self.arrival = _read_arrival(path)
+
+
+def _read_arrival(capture: Path) -> Arrival:
+    try:
+        return Arrival(**json.loads(arrival_path(capture).read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):  # unknown: as a capture that comes without the board's time
+        return Arrival(0, 0, capture.stat().st_mtime)
+
+
+class ChunkWriter:
+    """Adds the sectors of one chunk, which came as `arrival` says, to the captures of a card's folder."""
+
+    def __init__(self, folder: Path, state: ArchiveState, arrival: Arrival) -> None:
         self._folder = folder
         self._state = state
+        self._arrival = arrival
         self._out: BinaryIO | None = None
         self._stored = self._duplicate = self._gaps = 0
-        self._written: list[tuple[str, int, bytearray]] = []
 
     def write(self, sectors: list[Sector]) -> ArchiveResult:
         """Writes `sectors` to the disk and brings the state up to date."""
@@ -111,9 +137,8 @@ class ChunkWriter:
         finally:
             if self._out is not None:
                 self._out.close()
-        pieces = tuple(WrittenPiece(stem, offset, bytes(data)) for stem, offset, data in self._written)
         assert self._state.next is not None  # a chunk holds at least one sector
-        return ArchiveResult(self._state.next, self._stored, self._duplicate, self._gaps, pieces)
+        return ArchiveResult(self._state.next, self._stored, self._duplicate, self._gaps)
 
     def _continue_capture(self) -> None:
         """Opens the capture left open by the previous chunk, at the size the state knows."""
@@ -140,6 +165,7 @@ class ChunkWriter:
         if sector.flags & FLAG_FIRST:
             self._close_capture()
             name = f"{sector.seq:010d}.bin"
+            write_atomically(arrival_path(self._folder / name), json.dumps(asdict(self._arrival)).encode())
             state.open_capture(name, sector.session)
             self._out = (self._folder / name).open("wb")
         elif self._out is None or sector.session != state.session:
@@ -149,13 +175,8 @@ class ChunkWriter:
         self._append(sector.payload)
 
     def _append(self, payload: bytes) -> None:
-        assert self._out is not None and self._state.open is not None
+        assert self._out is not None
         self._out.write(payload)
-        stem = self._state.open.removesuffix(".bin")
-        if self._written and self._written[-1][0] == stem:
-            self._written[-1][2].extend(payload)
-        else:
-            self._written.append((stem, self._state.size, bytearray(payload)))
         self._state.size += len(payload)
         self._stored += 1
 
@@ -178,9 +199,9 @@ STATE = "state.json"
 class ArchiveStore:
     """Archive sectors received from the board, one folder per card.
 
-    Each capture (first sector flagged) becomes a file in the board's trip format, unfiltered:
-    `<number of the first sector>.bin`. A gap in the numbers (sectors overwritten or unreadable on the board) closes
-    the current capture: the continuation, without its start, could not be read.
+    Each capture (first sector flagged) becomes a file in the board's trip format, unfiltered, named after its first
+    sector, with a note next to it of how it arrived. A gap in the numbers (sectors overwritten or unreadable on the
+    board) closes the current capture: the continuation, without its start, could not be read.
 
     Sending a chunk already received again changes nothing: the acknowledgement may have been lost. A cut between
     writing the data and writing the state is repaired on the next chunk (file brought back to the size recorded in the
@@ -189,15 +210,31 @@ class ArchiveStore:
 
     def __init__(self, root: Path) -> None:
         self.root = root
+        root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
 
-    def receive(self, card: str, first: int, body: bytes) -> ArchiveResult:
+    def receive(self, card: str, first: int, body: bytes, arrival: Arrival) -> ArchiveResult:
         """Stores the sectors of `body`, numbered from `first`, for card `card`; nothing is written if one is wrong."""
         sectors = parse_chunk(card, first, body)
         with self._lock:
             folder = self.root / card
             folder.mkdir(parents=True, exist_ok=True)
             state = ArchiveState.read(folder / STATE)
-            result = ChunkWriter(folder, state).write(sectors)
+            result = ChunkWriter(folder, state, arrival).write(sectors)
             state.save(folder / STATE)
             return result
+
+    def cards(self) -> list[str]:
+        """The cards that sent something."""
+        return sorted(folder.name for folder in self.root.iterdir() if CARD_ID.match(folder.name))
+
+    def captures(self, card: str, since: str) -> list[StoredCapture]:
+        """The readable captures of a card, in order, from the one named `since` on."""
+        found = []
+        for path in sorted((self.root / card).glob("*.bin")):
+            if path.stem >= since:
+                try:
+                    found.append(StoredCapture(path))
+                except TripFormatError as error:
+                    log.warning("capture %s left out: %s", path.stem, error)
+        return found

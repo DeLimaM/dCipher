@@ -1,42 +1,41 @@
 # Package `infrastructure/background`
 
-Threads of the reception service.
+The thread of the reception service that makes the trips.
 
 ```mermaid
 %% uml packages TB: infrastructure/background
 flowchart TB
-    application_reception["«package»<br/><b>application::reception</b>"]
-    domain_dating["«package»<br/><b>domain::dating</b>"]
+    application_trips["«package»<br/><b>application::trips</b>"]
     infrastructure_background["«package»<br/><b>infrastructure::background</b>"]
-    infrastructure_background -. «import» .-> application_reception
-    infrastructure_background -. «import» .-> domain_dating
+    infrastructure_background -. «import» .-> application_trips
 ```
 
 ## Contents
 
 ```mermaid
-%% uml classes LR: CuttingThread PreparingThread | CuttingQueue CutArchive
+%% uml classes LR: BackgroundTrips | ArchiveToTrips TripLibrary TripMaker TripWorkshop
 %%{init: {"class": {"hideEmptyMembersBox": true}, "state": {"nodeSpacing": 20, "rankSpacing": 40}}}%%
 classDiagram
     direction LR
-    class CuttingThread {
-        -log: Callable[[str], None]
-        +cut(card, written, arrival)
-        +settle(now: float)
-        +join()
-        +stop()
-    }
-    class PreparingThread {
-        -prepare: Callable[[], object]
-        -log: Callable[[str], None]
+    class BackgroundTrips {
+        -make_overview: Callable[[], None]
+        -clock: Callable[[], float]
         +start()
+        +expect(card: str)
+        +upload_over()
         +stop()
-        +join()
+        +work() bool
     }
-    class CuttingQueue["application::reception::CuttingQueue"] {
+    class ArchiveToTrips["application::trips::ArchiveToTrips"]
+    class TripLibrary["application::trips::TripLibrary"] {
         <<interface>>
     }
-    class CutArchive["application::reception::CutArchive"]
-    CuttingQueue <|.. CuttingThread
-    CuttingThread --> "1" CutArchive : -cutting
+    class TripMaker["application::trips::TripMaker"]
+    class TripWorkshop["application::reception::TripWorkshop"] {
+        <<interface>>
+    }
+    BackgroundTrips --> "1" ArchiveToTrips : -archive
+    BackgroundTrips --> "1" TripLibrary : -library
+    BackgroundTrips --> "1" TripMaker : -maker
+    TripWorkshop <|.. BackgroundTrips
 ```

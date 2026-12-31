@@ -12,7 +12,6 @@ const STATUS_LABEL = {
   unseen: "not seen yet", unverified: "unverified", reduced_scale: "reduced scale", refuted: "refuted",
 };
 const ECO_LABEL = { eco: "Eco", normal: "Normal", mixed: "Mixed" };
-const INCOMPLETE_TIP = "Incomplete: the upload of this trip is not finished, or its recording was cut off";
 const WHILE_MOVING = { fuel_l100: 5 }; // km/h under which a measure means nothing, whatever its last value
 const FOLLOWED = [[0, "Whole trip"], [300, "5 min"], [60, "1 min"]]; // s shown by the tracks around the playback
 const PICKED_KEY = "dcipher-picked";
@@ -249,7 +248,11 @@ function indexAt(xs, t) {
 }
 function hasSignal(name) { return !!(S.data[name] && S.data[name].t.length); }
 function isOnChange(name) { return String((S.catalog[name] || {}).source || "").startsWith("can:"); }
-function statusOf(name) { return (S.catalog[name] || {}).status || ""; }
+/* A signal stays `unseen` until a trip shows it taking two values. */
+function statusOf(name) {
+  const status = (S.catalog[name] || {}).status || "";
+  return status === "unseen" && S.sessions.some((trip) => trip.seen.includes(name)) ? "" : status;
+}
 /* The status a measure shows outside Diagnostics: `unseen` is told on Diagnostics only. */
 function measureStatus(name) {
   const status = statusOf(name);

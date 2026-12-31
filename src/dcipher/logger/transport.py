@@ -13,6 +13,7 @@ import socket
 import struct
 import subprocess
 import time
+from collections.abc import Callable
 from typing import Protocol
 
 from ..domain.signals.whitelist import check_request, check_tx_id
@@ -85,7 +86,7 @@ def _is_reply(request: bytes, data: bytes) -> bool:
 class IsoTpClient:
     """Diagnostic client over ISO-TP: only whitelisted requests are transmitted."""
 
-    def __init__(self, sock: IsoTpSocket, tx_id: int, *, clock=time.monotonic) -> None:
+    def __init__(self, sock: IsoTpSocket, tx_id: int, *, clock: Callable[[], float] = time.monotonic) -> None:
         check_tx_id(tx_id)
         self._sock = sock
         self._clock = clock

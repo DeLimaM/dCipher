@@ -1,100 +1,106 @@
 """The work done beside the requests."""
 
-import queue
+import logging
 import threading
-from collections.abc import Callable, Iterable
+import time
+from collections.abc import Callable
 
-from ..application.reception import CutArchive, WrittenPiece
-from ..domain.dating import Arrival
+from ..application.trips import ArchiveToTrips, TripLibrary, TripMaker
 
+log = logging.getLogger("ingest")
 
-class CuttingThread:
-    """Cuts the stored archive into trips on its own thread, in arrival order, and closes the silent trips there.
-
-    Cutting can decode a whole trip, or rewrite a reopened one, for a minute or more: done in the request, it would hold
-    the board's acknowledgement past its timeout. One thread: chunks of a capture are cut in order, and `settle` sees
-    them in the order they arrived. What is still waiting at a restart is cut again from the archive
-    (`CutArchive.resume`).
-    """
-
-    def __init__(self, cutting: CutArchive, log: Callable[[str], None]) -> None:
-        self._cutting = cutting
-        self._log = log
-        self._queue: queue.Queue[Callable[[], None] | None] = queue.Queue()
-        self._settle_waiting = threading.Event()
-        self._thread = threading.Thread(target=self._run, name="cutting", daemon=True)
-        self._thread.start()
-
-    def cut(self, card: str, written: Iterable[WrittenPiece], arrival: Arrival) -> None:
-        """What the archive just wrote, to cut."""
-        self._queue.put(lambda: self._cutting.execute(card, written, arrival))
-
-    def settle(self, now: float) -> None:
-        """Closes the trips silent at `now`, once the chunks received before are cut."""
-        if self._settle_waiting.is_set():
-            return  # one is already waiting behind the cutting: it covers this one
-        self._settle_waiting.set()
-        self._queue.put(lambda: self._settle(now))
-
-    def join(self) -> None:
-        """Returns once everything queued so far is done."""
-        self._queue.join()
-
-    def stop(self) -> None:
-        """Ends the thread after what is already queued."""
-        self._queue.put(None)
-        self._thread.join()
-
-    def _settle(self, now: float) -> None:
-        self._settle_waiting.clear()
-        self._cutting.settle(now)
-
-    def _run(self) -> None:
-        while (task := self._queue.get()) is not None:
-            try:
-                task()
-            except Exception as exc:  # the thread must survive: otherwise the archive grows without any trip
-                self._log(f"ingest: cannot cut the archive: {exc!r}")
-            finally:
-                self._queue.task_done()
-        self._queue.task_done()
+SILENCE_S = 150.0  # nothing received for this long: the board has left, or lost its power, without saying so
+RETRY_S = 300.0  # before a work that failed is tried again
 
 
-PREPARE_SECONDS = 60.0  # new or changed trips get their dashboard cache within this delay
+class BackgroundTrips:
+    """Makes the trips on its own thread, one work at a time: a long trip takes a minute, the board does not wait.
 
-
-class PreparingThread:
-    """Keeps the dashboard's answers ready on disk: computing a long trip never holds up reception.
-
-    The NAS dashboard reads the sessions folder read-only and cannot fill this cache itself.
+    First the trips of the cards that sent something, once their upload is over; then, one by one, the files that
+    are not current, newest first; last the All trips page. Every work can be interrupted: at the next start, it is
+    done again.
     """
 
     def __init__(
-        self, prepare: Callable[[], object], log: Callable[[str], None], every: float = PREPARE_SECONDS
+        self,
+        cards: list[str],
+        archive: ArchiveToTrips,
+        library: TripLibrary,
+        maker: TripMaker,
+        make_overview: Callable[[], None],
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._prepare = prepare
-        self._every = every
-        self._log = log
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._run, name="prepare", daemon=True)
+        self._archive = archive
+        self._library = library
+        self._maker = maker
+        self._make_overview = make_overview
+        self._clock = clock
+        self._due = dict.fromkeys(cards, 0.0)  # when to cut the archive of each card; at the start, all of them
+        self._failed: dict[str, float] = {}  # trips whose file could not be made, and when to try again
+        self._changed = threading.Condition()
+        self._stopping = False
+        self._thread = threading.Thread(target=self._run, name="trips", daemon=True)
 
     def start(self) -> None:
         """Starts the thread."""
         self._thread.start()
 
-    def stop(self) -> None:
-        """No further pass; the one under way ends with the process."""
-        self._stop.set()
+    def expect(self, card: str) -> None:
+        """More of the archive of this card has arrived: its trips are to be brought up to date."""
+        with self._changed:
+            self._due[card] = self._clock() + SILENCE_S
+            self._changed.notify()
 
-    def join(self) -> None:
-        """Returns once the thread has ended."""
+    def upload_over(self) -> None:
+        """The board has nothing more to send: no need to wait for its silence."""
+        with self._changed:
+            self._due = {card: min(due, self._clock()) for card, due in self._due.items()}
+            self._changed.notify()
+
+    def stop(self) -> None:
+        """Returns once the work under way is done."""
+        with self._changed:
+            self._stopping = True
+            self._changed.notify()
         self._thread.join()
 
+    def work(self) -> bool:
+        """Does one work; False if there is none."""
+        now = self._clock()
+        with self._changed:
+            card = next((card for card, due in self._due.items() if due <= now), None)
+            if card is not None:
+                del self._due[card]
+        if card is not None:
+            if not self._succeeds(f"trips of card {card}", lambda: self._archive.run(card)):
+                with self._changed:
+                    self._due.setdefault(card, now + RETRY_S)
+            return True
+        trip_id = next((name for name in self._library.to_make() if self._failed.get(name, now) <= now), None)
+        if trip_id is None:
+            self._succeeds("All trips page", self._make_overview)
+            return False
+        if self._succeeds(f"trip {trip_id}", lambda: self._maker.make(trip_id, self._library.recording(trip_id))):
+            self._failed.pop(trip_id, None)
+        else:
+            self._failed[trip_id] = now + RETRY_S
+        return True
+
+    def _succeeds(self, name: str, work: Callable[[], object]) -> bool:
+        try:
+            work()
+        except Exception:  # full disk, damaged file: the thread goes on with the rest
+            log.exception("%s not made", name)
+            return False
+        return True
+
     def _run(self) -> None:
-        while True:
-            try:
-                self._prepare()
-            except Exception as exc:
-                self._log(f"ingest: cannot prepare the dashboard cache: {exc}")
-            if self._stop.wait(self._every):
-                return
+        while not self._stopping:
+            if not self.work():
+                self._wait()
+
+    def _wait(self) -> None:
+        with self._changed:
+            if not self._stopping:
+                next_due = min([*self._due.values(), *self._failed.values()], default=self._clock() + SILENCE_S)
+                self._changed.wait(max(next_due - self._clock(), 0.0))

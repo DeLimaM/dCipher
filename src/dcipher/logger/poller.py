@@ -60,7 +60,7 @@ class PollStats:
 
 
 class Poller:
-    """Polls the calculator's signals in turn, each at its own interval."""
+    """Polls the engine computer's signals in turn, each at its own interval."""
 
     def __init__(
         self,
@@ -154,7 +154,7 @@ class Poller:
         return ident
 
     def active_signals(self) -> list[Signal]:
-        """Signals to poll: those the calculator does not support are left out, with an event."""
+        """Signals to poll: those the engine computer does not support are left out, with an event."""
         active = []
         for s in self.defs.polled:
             if s.service == OBD_CURRENT_DATA and self.supported is not None and s.ident not in self.supported:

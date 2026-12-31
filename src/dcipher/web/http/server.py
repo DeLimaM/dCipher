@@ -1,6 +1,7 @@
 """The HTTP server shared by the two services."""
 
 import gzip
+import logging
 import time
 from collections.abc import Callable, Iterable, Sequence
 from http import HTTPStatus
@@ -87,8 +88,8 @@ class ServiceHandler(BaseHTTPRequestHandler):
     """Answers the requests of one connection.
 
     It checks, in this order: the client address (`Access.networks`), the `Host` header (`Access.hosts`, against DNS
-    rebinding), the method, the route, then the token and its scope (`Access.tokens`). `log` receives the refusals,
-    never a token.
+    rebinding), the method, the route, then the token and its scope (`Access.tokens`). Refusals are
+    logged under the name of the service, never a token.
     """
 
     protocol_version = "HTTP/1.1"
@@ -96,34 +97,25 @@ class ServiceHandler(BaseHTTPRequestHandler):
     # TCP_NODELAY: Nagle would hold back the body, written after the headers, until the client acknowledges them.
     disable_nagle_algorithm = True
 
-    def __init__(
-        self, name: str, router: Router, access: Access, log: Callable[[str], None] | None, *connection: Any
-    ) -> None:
-        self._name = name
+    def __init__(self, name: str, router: Router, access: Access, *connection: Any) -> None:
         self._router = router
         self._access = access
-        self._log = log
+        self._log = logging.getLogger(name)
         self.server_version = f"dcipher-{name}"
         super().__init__(*connection)  # serves the whole connection
 
     @classmethod
-    def serving(
-        cls, name: str, routes: list[Route], access: Access, log: Callable[[str], None] | None = None
-    ) -> Callable[..., "ServiceHandler"]:
+    def serving(cls, name: str, routes: list[Route], access: Access) -> Callable[..., "ServiceHandler"]:
         """What an HTTP server calls for each connection, to serve `routes` under `access`."""
         router = Router(routes)
 
         def serve(*connection: Any) -> ServiceHandler:
-            return cls(name, router, access, log, *connection)
+            return cls(name, router, access, *connection)
 
         return serve
 
     def log_message(self, *_: Any) -> None:
         """No line per request: only refusals are logged."""
-
-    def _note(self, message: str) -> None:
-        if self._log is not None:
-            self._log(f"{self._name}: {message}")
 
     def _handle(self) -> None:
         started = time.time()
@@ -151,11 +143,13 @@ class ServiceHandler(BaseHTTPRequestHandler):
         """Refuses what does not depend on the path: the client, the name it asks for, the method."""
         client = self.client_address[0]
         if not self._access.client_allowed(client):
-            self._note(f"client {client} refused")
+            self._log.warning("client %s refused", client)
             raise HttpError(HTTPStatus.FORBIDDEN, "client refused")
         host = self.headers.get("Host", "")
         if not self._access.host_allowed(host):
-            self._note(f"host {host[:LOGGED_HOST_LENGTH]!r} refused from {client}")  # sent by the client: quoted, cut
+            self._log.warning(
+                "host %r refused from %s", host[:LOGGED_HOST_LENGTH], client
+            )  # sent by the client: quoted, cut
             raise HttpError(HTTPStatus.FORBIDDEN, "host refused")
         self._router.check_method(self.command)
 
@@ -176,7 +170,7 @@ class ServiceHandler(BaseHTTPRequestHandler):
         route, request.params = self._router.find(request.method, request.path)
         granted = self._access.scopes(request.headers.get("Authorization", ""))
         if route.scope is not None and route.scope not in granted:
-            self._note(f"token refused from {request.client} on {request.method} {request.path}")
+            self._log.warning("token refused from %s on %s %s", request.client, request.method, request.path)
             raise HttpError(HTTPStatus.UNAUTHORIZED, "token refused")
         return route.handler(request)
 
@@ -188,7 +182,7 @@ class ServiceHandler(BaseHTTPRequestHandler):
 
 
 class HttpService(ThreadingHTTPServer):
-    """Serves `routes` under `access`, one thread per connection; `log` receives the refusals."""
+    """Serves `routes` under `access`, one thread per connection; `name` is the one of its log."""
 
     daemon_threads = True
 
@@ -198,6 +192,5 @@ class HttpService(ThreadingHTTPServer):
         address: tuple[str, int],
         routes: list[Route],
         access: Access,
-        log: Callable[[str], None] | None,
     ) -> None:
-        super().__init__(address, ServiceHandler.serving(name, routes, access, log))
+        super().__init__(address, ServiceHandler.serving(name, routes, access))

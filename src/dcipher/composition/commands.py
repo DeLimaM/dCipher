@@ -1,60 +1,25 @@
-"""The commands of the NAS: `dash`, `ingest`, `redecode`, `screenlog`."""
+"""The commands of the NAS: `dash`, `ingest`, `build`, `candump`, `screenlog`."""
 
 import argparse
+import logging
+import sys
 from pathlib import Path
 
-from .. import __version__
 from ..cli_error import CliError
 from ..default_paths import DEFAULT_DEFS, DEFAULT_OUT
 from ..domain.recording import TripEvent
 from ..domain.screen_journal import screen_journal
-from ..domain.signals.definitions import Definitions
 from ..infrastructure.board.settings import BoardConfigFile
+from ..infrastructure.candump import write_log
 from ..infrastructure.definitions import read_definitions
-from ..infrastructure.sessions.recording import FrameRecorder, SessionDb, read_raw_log, utc_iso
+from ..infrastructure.library import TripFolder
 from ..infrastructure.tripformat import TripFormatError, TripReader
 from ..web.http.messages import parse_networks
 from .dashboard_app import STATIC_DIR, dashboard_access, dashboard_server
-from .reception_app import ReceptionStorage, board_access, preparing_thread, reception_server
+from .reception_app import ReceptionStorage, board_access, reception_server
+from .recorded_trips import make_overview, trip_folder, trip_maker
 
-SUFFIX = ".redecode.sqlite"
-
-
-def redecode(defs: Definitions, raw: Path, out: Path | None = None, *, overwrite: bool = False) -> Path:
-    """Decodes a session again from its raw log, with the current definitions.
-
-    Writes the new session in `out`, next to the raw log by default; returns its path.
-    """
-    frames = list(read_raw_log(raw))
-    if not frames:
-        raise CliError(f"no readable frame in {raw}")
-    target = out or raw.with_suffix(SUFFIX)
-    if overwrite:
-        _remove_redecoded(target)
-    first, last = frames[0], frames[-1]
-    db = SessionDb(
-        target,
-        defs,
-        iface=first.iface,
-        mode="redecode",
-        raw_file=raw.name,
-        tool_version=__version__,
-        started_utc=utc_iso(first.ts),
-    )
-    recorder = FrameRecorder(defs, None, db, first.iface)
-    for frame in frames:
-        recorder.handle(frame)
-    db.close(ended_utc=utc_iso(last.ts))
-    recorder.print_counts()
-    return target
-
-
-def _remove_redecoded(target: Path) -> None:
-    if not target.name.endswith(SUFFIX):
-        raise CliError(f"--overwrite only replaces a .redecode.sqlite file, not {target.name}")
-    for suffix in ("", "-wal", "-shm"):
-        target.with_name(target.name + suffix).unlink(missing_ok=True)
-
+type Subparsers = argparse._SubParsersAction[argparse.ArgumentParser]
 
 MIN_TOKEN_LENGTH = 32
 
@@ -67,30 +32,36 @@ def read_token(path: Path) -> str:
     return token
 
 
+def _log_to_output() -> None:
+    logging.basicConfig(
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO, stream=sys.stdout, force=True
+    )
+
+
 def cmd_ingest(args: argparse.Namespace) -> int:
     """`dcipher ingest`: the NAS reception service."""
+    _log_to_output()
     board_token = read_token(args.token_file)
     access = board_access(board_token, parse_networks(args.allow_from))
     storage = ReceptionStorage(args.root, read_definitions(args.defs))
     settings = BoardConfigFile(args.board_config, board_token.encode())
     server = reception_server((args.host, args.port), access, storage, settings)
     print(f"trip reception on http://{args.host}:{server.server_address[1]}/ → {args.root}", flush=True)
-    preparing = preparing_thread(storage)
-    preparing.start()
+    storage.trips.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        preparing.stop()
         server.server_close()
+        storage.trips.stop()
     return 0
 
 
-def _add_reception(sub: argparse._SubParsersAction) -> None:
+def _add_reception(sub: Subparsers) -> None:
     """Adds `ingest` to the `dcipher` command."""
     g = sub.add_parser("ingest", help="receive the board's archive (no path to the bus)")
-    g.add_argument("--root", type=Path, required=True, help="folder holding archive/, bus/, sessions/, status/")
+    g.add_argument("--root", type=Path, required=True, help="folder holding archive/, cuts/, sessions/, status/")
     g.add_argument("--token-file", type=Path, required=True, help="the board's token")
     g.add_argument(
         "--allow-from",
@@ -109,10 +80,27 @@ def _add_reception(sub: argparse._SubParsersAction) -> None:
     g.set_defaults(func=cmd_ingest)
 
 
-def cmd_redecode(args: argparse.Namespace) -> int:
-    """`dcipher redecode`: a session decoded again from its raw log with the current definitions."""
-    out = redecode(read_definitions(args.defs), args.raw, args.out, overwrite=args.overwrite)
-    print(f"decoded: {out}")
+def cmd_build(args: argparse.Namespace) -> int:
+    """`dcipher build`: makes the files of the trips recorded by the laptop, or made by other definitions."""
+    definitions = read_definitions(args.defs)
+    library = trip_folder(args.out, definitions)
+    maker = trip_maker(library, definitions)
+    for trip_id in library.to_make():
+        trip = maker.make(trip_id, library.recording(trip_id))
+        print(f"{trip_id}: {trip.count} samples, {len(trip.events)} events")
+    make_overview(library)
+    return 0
+
+
+def cmd_candump(args: argparse.Namespace) -> int:
+    """`dcipher candump`: a recording of the board as text, which the CAN tools of Linux read."""
+    path: Path = args.recording
+    if not path.is_file():
+        raise CliError(f"no recording {path}")
+    try:
+        write_log(sys.stdout, TripFolder(path.parent, "").recording(path.stem).records, "can0")
+    except (TripFormatError, ValueError) as error:
+        raise CliError(f"{path}: {error}") from error
     return 0
 
 
@@ -129,6 +117,7 @@ def cmd_screenlog(args: argparse.Namespace) -> int:
 
 def cmd_dash(args: argparse.Namespace) -> int:
     """`dcipher dash`: the dashboard web server."""
+    _log_to_output()
     if not (STATIC_DIR / "index.html").is_file():
         raise CliError(f"interface files missing from {STATIC_DIR}")
     access = dashboard_access(args.host, tuple(args.allowed_host), parse_networks(args.allow_from))
@@ -145,8 +134,8 @@ def cmd_dash(args: argparse.Namespace) -> int:
     return 0
 
 
-def _add_viewing(sub: argparse._SubParsersAction) -> None:
-    """Adds `dash`, `redecode` and `screenlog` to the `dcipher` command."""
+def _add_viewing(sub: Subparsers) -> None:
+    """Adds `dash`, `build`, `candump` and `screenlog` to the `dcipher` command."""
     b = sub.add_parser("dash", help="local dashboard: recorded trips, replay, stats (read-only)")
     b.add_argument("--out", type=Path, default=DEFAULT_OUT, help="sessions folder")
     b.add_argument("--defs", type=Path, default=DEFAULT_DEFS)
@@ -162,19 +151,21 @@ def _add_viewing(sub: argparse._SubParsersAction) -> None:
     b.add_argument("--board-status", type=Path, help="NAS only: show the board state from this device.json")
     b.set_defaults(func=cmd_dash)
 
-    d = sub.add_parser("redecode", help="rebuild the decoded layer from a raw capture")
-    d.add_argument("raw", type=Path)
+    d = sub.add_parser("build", help="make the trip files that are missing or out of date")
+    d.add_argument("--out", type=Path, default=DEFAULT_OUT, help="sessions folder")
     d.add_argument("--defs", type=Path, default=DEFAULT_DEFS)
-    d.add_argument("--out", type=Path, default=None)
-    d.add_argument("--overwrite", action="store_true", help="replace an existing .redecode.sqlite")
-    d.set_defaults(func=cmd_redecode)
+    d.set_defaults(func=cmd_build)
+
+    c = sub.add_parser("candump", help="print a trip of the board (.bin) in the text format of candump")
+    c.add_argument("recording", type=Path)
+    c.set_defaults(func=cmd_candump)
 
     s = sub.add_parser("screenlog", help="what the head unit did during a recording of the board (.bin)")
     s.add_argument("recording", type=Path)
     s.set_defaults(func=cmd_screenlog)
 
 
-def add_commands(sub: argparse._SubParsersAction) -> None:
+def add_commands(sub: Subparsers) -> None:
     """Adds the commands of the NAS to the `dcipher` command."""
     _add_reception(sub)
     _add_viewing(sub)

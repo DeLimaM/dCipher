@@ -1,184 +1,37 @@
-"""Reception service: board records, decoding of a published trip, HTTP routes and token scopes."""
+"""Reception service: HTTP routes, token, what is kept of the board's statuses, the `ingest` command."""
 
 import dataclasses
+import hashlib
 import http.client
-import io
 import json
-import sqlite3
+import time
 
 import pytest
-from dashdata import SessionStore
 from tripdata import (
     BOARD_TOKEN,
+    CARD,
     NOW,
     OTHER_TOKEN,
-    REELLES,
-    TRAJET,
-    bus_store,
+    SECTOR_SIZE,
     call,
     capture,
-    event,
-    frame,
+    engine,
     ingest_server,
-    make_ingest_server,
-    publish,
-    trip_bytes,
-    trip_start,
-    varint,
+    sectors,
+    trip_store,
 )
 
 from dcipher import cli
+from dcipher.cli_error import CliError
 from dcipher.composition import commands
-from dcipher.composition.reception_app import board_access
-from dcipher.domain.recording import TripFrame
-from dcipher.infrastructure.background import PreparingThread
-from dcipher.infrastructure.definitions import read_definitions
-from dcipher.infrastructure.sessions import decoding
-from dcipher.infrastructure.tripformat import HEADER, MAGIC, TripFormatError, TripStream, TripWriter, parse_trip
+from dcipher.infrastructure.background import BackgroundTrips
 
-# ------------------------------------------------------------ board records ----
-
-
-def test_lecture_d_un_trajet():
-    trip = parse_trip(trip_bytes(TRAJET))
-    assert trip.mode == "poll" and trip.boot_id == 7 and trip.session == 3 and trip.firmware == "t1"
-    assert [f.can_id for f in trip.frames] == [0x186, 0x354, 0x186, 0x7E8, 0x5DE]
-    assert [f.ms for f in trip.frames] == [0, 0, 100, 200, 300]
-    assert trip.events[0].kind == "rx_overrun" and trip.events[0].ms == 250
-    assert trip.duration_s == 0.3 and not trip.truncated
-
-
-@pytest.mark.parametrize("coupe", range(1, 11))
-def test_coupure_d_alimentation_garde_ce_qui_precede(coupe):
-    trip = parse_trip(trip_bytes(frame(10, 0x354, b"\x01\x02") + frame(10, 0x354, bytes(8)))[:-coupe])
-    assert trip.truncated and len(trip.frames) == 1
-
-
-@pytest.mark.parametrize(
-    ("corps", "message"),
-    [
-        (b"court", "shorter"),
-        (HEADER.pack(b"XXXX", 1, 0, 0, 1, 1, 1, b""), "signature"),
-        (HEADER.pack(MAGIC, 9, 0, 0, 1, 1, 1, b""), "version"),
-        (trip_bytes((9 << 11 | 1).to_bytes(2, "little").rjust(3, b"\0")), "dlc"),
-        (trip_bytes(b"\xff" * 9), "unreadable delay"),
-    ],
-)
-def test_fichiers_illisibles(corps, message):
-    with pytest.raises(TripFormatError, match=message):
-        parse_trip(corps)
-
-
-def test_evenement_et_mode_inconnus_ne_bloquent_pas():
-    trip = parse_trip(trip_bytes(event(0, 99), mode=8))
-    assert trip.mode == "unknown" and trip.events[0].kind == "event_99"
-
-
-def test_heure_du_trajet_donnee_par_le_serveur():
-    trip = parse_trip(trip_bytes(TRAJET, boot=7, start=1000))
-    assert trip_start(trip, 7, 61000, NOW)[:2] == (NOW - 60, False)
-    assert trip_start(trip, 8, 61000, NOW)[:2] == (NOW - 0.3, True)  # restarted: only the duration stays reliable
-    assert trip_start(trip, 7, 500, NOW)[:2] == (NOW - 0.3, True)  # inconsistent clock
-
-
-def test_flux_coupe_n_importe_ou_donne_les_memes_enregistrements():
-    corps = trip_bytes(TRAJET)
-    entier = parse_trip(corps)
-    for taille in (1, 3, 7, 41):
-        flux, recus = TripStream(), []
-        for i in range(0, len(corps), taille):
-            recus += flux.feed(corps[i : i + taille])
-        assert flux.trip.boot_id == 7
-        assert [r for r in recus if isinstance(r, TripFrame)] == entier.frames
-        assert [r for r in recus if not isinstance(r, TripFrame)] == entier.events
-
-
-def test_flux_refuse_un_dlc_impossible():
-    with pytest.raises(TripFormatError):
-        TripStream().feed(trip_bytes(varint(0) + (9 << 11 | 0x100).to_bytes(2, "little") + bytes(9)))
-
-
-def test_encodage_relu_a_l_identique():
-    corps = trip_bytes(TRAJET + event(5, 42, b"\x09"))
-    trip, out = parse_trip(corps), io.BytesIO()
-    writer = TripWriter(out, trip)
-    for record in sorted([*trip.frames, *trip.events], key=lambda r: r.ms):
-        writer.add(record)
-    assert out.getvalue() == corps
-
-
-# ------------------------------------------------------------ a published trip, decoded ----
-
-
-def test_un_trajet_devient_une_session_lisible_par_le_tableau_de_bord(tmp_path):
-    store = bus_store(tmp_path)
-    (session_id,), _ = publish(store, capture(TRAJET, mode=1))
-    assert session_id == "20270115T075900Z"
-    base = store.sessions / session_id
-    assert parse_trip(base.with_suffix(".bin").read_bytes()).frames == parse_trip(trip_bytes(TRAJET)).frames
-    assert "esp32 354#0FA0" in base.with_suffix(".log").read_text()
-    with sqlite3.connect(base.with_suffix(".sqlite")) as db:
-        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"  # readable on a read-only mount
-        assert db.execute("SELECT tool_version FROM session").fetchone()[0].endswith("board auto-20-wican")
-    lecteur = SessionStore(store.sessions, read_definitions(REELLES))
-    info = lecteur.find(session_id)
-    assert info["mode"] == "poll" and info["ended"]
-    donnees = lecteur.session_data(info)["signals"]
-    assert donnees["speed_can"]["v"] == [40.0] and donnees["rpm_can"]["v"] == [1600.0]
-    assert "speed" not in donnees  # PID 0x0D answered, but no longer decoded: the bus carries the speed
-    assert lecteur.session_events(info)["counts"]["rx_overrun"] == 1
-    tableau = {r["id"]: r for r in lecteur.session_stats(info, info["t0"], info["t1"])["table"]}
-    assert tableau["speed"]["name"] == "speed_can"  # the broadcast frame takes precedence over the PID
-
-
-def test_session_en_ecoute_seule_sans_pid(tmp_path):
-    store = bus_store(tmp_path)
-    routes = frame(0, 0x186, bytes.fromhex("3200")) + frame(0, 0x354, bytes.fromhex("1770"))
-    routes += frame(15000, 0x186, bytes.fromhex("3200")) + frame(14900, 0x186, bytes.fromhex("3200"))
-    (session_id,), _ = publish(store, capture(routes + frame(100, 0x354, bytes.fromhex("1771"))))
-    lecteur = SessionStore(store.sessions, read_definitions(REELLES))
-    info = lecteur.find(session_id)
-    assert info["mode"] == "listen" and info["kind"] == "trip" and info["top_speed"] == pytest.approx(60.01)
-    stats = lecteur.session_stats(info, info["t0"], info["t1"])
-    assert {r["id"]: r for r in stats["table"]}["speed"]["name"] == "speed_can"
-    assert stats["kpis"]["distance_km"] == pytest.approx(0.5, abs=0.01)
-
-
-def test_redemarrage_signale_dans_les_evenements(tmp_path):
-    store = bus_store(tmp_path)
-    (session_id,), _ = publish(store, capture(TRAJET, boot=1), boot=2, uptime_ms=1000)
-    lecteur = SessionStore(store.sessions, read_definitions(REELLES))
-    assert lecteur.session_events(lecteur.find(session_id))["counts"]["time_approx"] == 1
-
-
-def test_echec_du_decodage_garde_l_original(tmp_path, monkeypatch, capsys):
-    store = bus_store(tmp_path)
-
-    def echec(*_):
-        raise sqlite3.OperationalError("disk full")
-
-    monkeypatch.setattr(decoding, "decode_trip", echec)
-    (session_id,), _ = publish(store, capture(TRAJET))
-    assert (store.sessions / f"{session_id}.bin").exists()
-    assert f"cannot decode {session_id}: disk full" in capsys.readouterr().out
-
-
-def test_lecture_seule_sur_dossier_non_inscriptible(tmp_path):
-    store = bus_store(tmp_path)
-    (session_id,), _ = publish(store, capture(TRAJET))
-    store.sessions.chmod(0o555)
-    try:
-        assert SessionStore(store.sessions, read_definitions(REELLES)).find(session_id)["samples"] > 0
-    finally:
-        store.sessions.chmod(0o755)
-
-
-# ------------------------------------------------------------ HTTP ----
+# ------------------------------------------------------------ requests of the board ----
 
 
 @pytest.fixture
-def serveur(tmp_path):
-    with ingest_server(bus_store(tmp_path)) as server:
+def service(tmp_path):
+    with ingest_server(trip_store(tmp_path)) as server:
         yield server
 
 
@@ -199,114 +52,116 @@ FILE_ROUTES = [
 
 
 @pytest.mark.parametrize(("method", "path"), BOARD_ROUTES)
-def test_un_autre_jeton_n_ouvre_pas_les_routes_de_la_carte(serveur, tmp_path, method, path):
-    assert call(serveur, method, path, b"{}", token=OTHER_TOKEN) == (401, {"error": "token refused"})
+def test_another_token_does_not_open_the_routes_of_the_board(service, tmp_path, method, path):
+    assert call(service, method, path, b"{}", token=OTHER_TOKEN) == (401, {"error": "token refused"})
     assert not (tmp_path / "data" / "status" / "device.json").exists()
 
 
 @pytest.mark.parametrize(("method", "path"), FILE_ROUTES)
-def test_aucune_route_ne_lit_ni_n_ecrit_les_fichiers_de_session(serveur, tmp_path, method, path):
-    assert call(serveur, method, path, b"x", token=BOARD_TOKEN)[0] == 404
+def test_no_route_reads_or_writes_the_files_of_the_trips(service, tmp_path, method, path):
+    assert call(service, method, path, b"x", token=BOARD_TOKEN)[0] == 404
     assert list((tmp_path / "data" / "sessions").iterdir()) == []
 
 
-def test_refus_de_jeton_journalise_sans_le_jeton(tmp_path):
-    lignes = []
-    with ingest_server(bus_store(tmp_path), log=lignes.append) as server:
+def test_a_refused_token_is_logged_without_it(tmp_path, caplog):
+    with ingest_server(trip_store(tmp_path)) as server:
         call(server, "GET", "/api/poll", token="secret-" + "x" * 40)
-    assert lignes == ["ingest: token refused from 127.0.0.1 on GET /api/poll"]
+    assert caplog.messages == ["token refused from 127.0.0.1 on GET /api/poll"]
 
 
-def test_longueur_absente_et_envoi_coupe(serveur):
-    conn = http.client.HTTPConnection("127.0.0.1", serveur.server_address[1], timeout=5)
+def test_missing_length_and_interrupted_upload(service):
+    conn = http.client.HTTPConnection("127.0.0.1", service.server_address[1], timeout=5)
     conn.putrequest("PUT", f"/api/archive?card=0a0b0c0d&first=1&count=1&sha256={'a' * 64}")
     conn.putheader("Authorization", f"Bearer {BOARD_TOKEN}")
     conn.endheaders()
     assert conn.getresponse().status == 411
     conn.close()
-    conn = http.client.HTTPConnection("127.0.0.1", serveur.server_address[1], timeout=5)
+    conn = http.client.HTTPConnection("127.0.0.1", service.server_address[1], timeout=5)
     conn.putrequest("POST", "/api/device")
     conn.putheader("Authorization", f"Bearer {BOARD_TOKEN}")
     conn.putheader("Content-Length", "100")
     conn.endheaders()
     conn.send(b"{")
     conn.close()  # the server sees the end of the connection: nothing is written, it carries on
-    assert call(serveur, "GET", "/api/health")[0] == 200
+    assert call(service, "GET", "/api/health")[0] == 200
 
 
-def test_etat_de_la_carte_enregistre(serveur, tmp_path):
-    assert call(serveur, "POST", "/api/device", json.dumps({"fw": "t1"}).encode()) == (200, {"ok": True})
+def test_the_status_of_the_board_is_kept(service, tmp_path):
+    assert call(service, "POST", "/api/device", json.dumps({"fw": "t1"}).encode()) == (200, {"ok": True})
     assert json.loads((tmp_path / "data" / "status" / "device.json").read_text())["fw"] == "t1"
-    assert call(serveur, "POST", "/api/device", b"[1]")[0] == 400
-    assert call(serveur, "POST", "/api/device", b"not json")[0] == 400
-    assert call(serveur, "POST", "/api/device", b"x" * 9000)[0] == 413
+    assert call(service, "POST", "/api/device", b"[1]")[0] == 400
+    assert call(service, "POST", "/api/device", b"not json")[0] == 400
+    assert call(service, "POST", "/api/device", b"x" * 9000)[0] == 413
 
 
-def test_chaque_demarrage_de_la_carte_garde_dans_l_historique(serveur, tmp_path):
+def test_each_boot_of_the_board_stays_in_the_history(service, tmp_path):
     """One line per boot: the reason for a restart on the road survives the following statuses."""
-    plante = {"boot": 1, "uptime_ms": 31000, "reset": "panic", "crash": {"reason": "LoadProhibited"}, "rssi": -40}
-    reveil = {"boot": 2, "reset": "sleep_bus", "sleep": {"reason": 2, "bus_armed": True, "naps": 40}}
-    for etat in (plante, {**plante, "uptime_ms": 61000}, reveil, {"fw": "sans boot"}):
-        assert call(serveur, "POST", "/api/device", json.dumps(etat).encode())[0] == 200
+    crashed = {"boot": 1, "uptime_ms": 31000, "reset": "panic", "crash": {"reason": "LoadProhibited"}, "rssi": -40}
+    woken = {"boot": 2, "reset": "sleep_bus", "sleep": {"reason": 2, "bus_armed": True, "naps": 40}}
+    for status in (crashed, {**crashed, "uptime_ms": 61000}, woken, {"fw": "without boot"}):
+        assert call(service, "POST", "/api/device", json.dumps(status).encode())[0] == 200
     boots = tmp_path / "data" / "status" / "boots.jsonl"
-    lignes = [json.loads(x) for x in boots.read_text().splitlines()]
-    assert [(x["boot"], x["reset"]) for x in lignes] == [(1, "panic"), (2, "sleep_bus")]
-    assert lignes[1]["sleep"] == reveil["sleep"] and "sleep" not in lignes[0]  # report of the sleep it woke from
-    assert lignes[0]["crash"] == {"reason": "LoadProhibited"} and lignes[0]["uptime_ms"] == 31000
-    assert "rssi" not in lignes[0] and lignes[0]["received"]
-    assert call(serveur, "POST", "/api/device", json.dumps({"boot": 2}).encode())[0] == 200  # after a status, no boot
+    lines = [json.loads(x) for x in boots.read_text().splitlines()]
+    assert [(x["boot"], x["reset"]) for x in lines] == [(1, "panic"), (2, "sleep_bus")]
+    assert lines[1]["sleep"] == woken["sleep"] and "sleep" not in lines[0]  # report of the sleep it woke from
+    assert lines[0]["crash"] == {"reason": "LoadProhibited"} and lines[0]["uptime_ms"] == 31000
+    assert "rssi" not in lines[0] and lines[0]["received"]
+    assert call(service, "POST", "/api/device", json.dumps({"boot": 2}).encode())[0] == 200  # after a status, no boot
     assert len(boots.read_text().splitlines()) == 3
 
 
-def fiche(seq, boot, slept="awake", **champs):
+def wake_record(seq, boot, slept="awake", **fields):
     """A wake-up record as the board sends it (tripwake.h)."""
-    return {"seq": seq, "boot": boot, "reset": "sleep_bus", "woke": "bus", "naps": 100, "slept": slept, **champs}
+    return {"seq": seq, "boot": boot, "reset": "sleep_bus", "woke": "bus", "naps": 100, "slept": slept, **fields}
 
 
-def test_fiches_de_reveil_gardees_une_fois_par_demarrage(serveur, tmp_path):
+def test_wake_records_are_kept_once_per_boot(service, tmp_path):
     """A boot's record comes while it is awake, then complete from the next boot: one line, the complete one."""
     wakes = tmp_path / "data" / "status" / "wakes.jsonl"
-    hors_reseau = fiche(4, 40, "bus_silent", net="no_network")
-    etat = {"boot": 41, "wakes": [hors_reseau, fiche(5, 41)], "wakes_dropped": 0}
-    assert call(serveur, "POST", "/api/device", json.dumps(etat).encode()) == (200, {"ok": True, "wakes_ack": 5})
+    off_network = wake_record(4, 40, "bus_silent", net="no_network")
+    status = {"boot": 41, "wakes": [off_network, wake_record(5, 41)], "wakes_dropped": 0}
+    assert call(service, "POST", "/api/device", json.dumps(status).encode()) == (200, {"ok": True, "wakes_ack": 5})
     device = json.loads((tmp_path / "data" / "status" / "device.json").read_text())
     assert "wakes" not in device and device["wakes_dropped"] == 0  # the records live in wakes.jsonl only
-    lignes = [json.loads(x) for x in wakes.read_text().splitlines()]
-    assert [(x["boot"], x["slept"]) for x in lignes] == [(40, "bus_silent"), (41, "awake")]
-    assert lignes[0]["first_received"] == lignes[0]["received"] and lignes[0]["net"] == "no_network"
-    avant = wakes.read_text()
-    assert call(serveur, "POST", "/api/device", json.dumps(etat).encode())[1]["wakes_ack"] == 5
-    assert wakes.read_text() == avant  # nothing new: not rewritten
+    lines = [json.loads(x) for x in wakes.read_text().splitlines()]
+    assert [(x["boot"], x["slept"]) for x in lines] == [(40, "bus_silent"), (41, "awake")]
+    assert lines[0]["first_received"] == lines[0]["received"] and lines[0]["net"] == "no_network"
+    before = wakes.read_text()
+    assert call(service, "POST", "/api/device", json.dumps(status).encode())[1]["wakes_ack"] == 5
+    assert wakes.read_text() == before  # nothing new: not rewritten
     # Next boot: record 41 complete; a late awake copy of 40 does not replace its complete one.
-    suite = {"boot": 42, "wakes": [fiche(4, 40), fiche(5, 41, "scheduled_done", awake_ms=12000), fiche(6, 42)]}
-    assert call(serveur, "POST", "/api/device", json.dumps(suite).encode())[1]["wakes_ack"] == 6
-    lignes = [json.loads(x) for x in wakes.read_text().splitlines()]
-    assert [(x["boot"], x["slept"]) for x in lignes] == [(40, "bus_silent"), (41, "scheduled_done"), (42, "awake")]
-    assert lignes[1]["first_received"] == lignes[0]["first_received"]
+    later = {
+        "boot": 42,
+        "wakes": [wake_record(4, 40), wake_record(5, 41, "scheduled_done", awake_ms=12000), wake_record(6, 42)],
+    }
+    assert call(service, "POST", "/api/device", json.dumps(later).encode())[1]["wakes_ack"] == 6
+    lines = [json.loads(x) for x in wakes.read_text().splitlines()]
+    assert [(x["boot"], x["slept"]) for x in lines] == [(40, "bus_silent"), (41, "scheduled_done"), (42, "awake")]
+    assert lines[1]["first_received"] == lines[0]["first_received"]
 
 
-def test_fiches_de_reveil_invalides_ignorees(serveur, tmp_path):
+def test_invalid_wake_records_are_ignored(service, tmp_path):
     wakes = tmp_path / "data" / "status" / "wakes.jsonl"
-    for etat in ({"boot": 1}, {"boot": 1, "wakes": "x"}, {"boot": 1, "wakes": [1, {"seq": True, "boot": 1}]}):
-        assert call(serveur, "POST", "/api/device", json.dumps(etat).encode()) == (200, {"ok": True})
+    for status in ({"boot": 1}, {"boot": 1, "wakes": "x"}, {"boot": 1, "wakes": [1, {"seq": True, "boot": 1}]}):
+        assert call(service, "POST", "/api/device", json.dumps(status).encode()) == (200, {"ok": True})
     assert not wakes.exists()
-    wakes.write_text('{abîmé\n{"boot": -1}\n' + json.dumps({"boot": 9, "seq": 1, "slept": "forced"}) + "\n")
-    etat = {"boot": 10, "wakes": [{"seq": 2, "boot": 10, "slept": "awake"}]}
-    assert call(serveur, "POST", "/api/device", json.dumps(etat).encode())[1]["wakes_ack"] == 2
+    wakes.write_text('{damaged\n{"boot": -1}\n' + json.dumps({"boot": 9, "seq": 1, "slept": "forced"}) + "\n")
+    status = {"boot": 10, "wakes": [{"seq": 2, "boot": 10, "slept": "awake"}]}
+    assert call(service, "POST", "/api/device", json.dumps(status).encode())[1]["wakes_ack"] == 2
     assert [json.loads(x)["boot"] for x in wakes.read_text().splitlines()] == [9, 10]  # unreadable lines dropped
 
 
-def test_chaque_releve_de_memoire_garde_dans_l_historique(serveur, tmp_path):
+def test_each_memory_reading_stays_in_the_history(service, tmp_path):
     """One line per status with `heap`: the low points of a connection survive the following statuses."""
     heap = {"internal_free": 40531, "internal_min": 404, "largest": 9000, "link_min": 404, "refused": 0}
-    envoi = {
+    upload = {
         "boot": 7,
         "uptime_ms": 60000,
         "state": "uploading",
         "upload_done": 64,
         "upload": {"raw_kb": 2048, "sent_kb": 650, "deflate_ms": 900, "put_ms": 9000, "plain": False},
         "rssi": -73,
-        "ssid": "Martin’s iPhone",
+        "ssid": "Driver’s iPhone",
         "relay": 8,
         "heap": heap,
         "cpu": {"capture": {"seconds": 300, "load_permille": [123, 31]}},
@@ -317,24 +172,24 @@ def test_chaque_releve_de_memoire_garde_dans_l_historique(serveur, tmp_path):
         "poll": {"requests": 40, "answers": 38, "timeouts": 2, "refused": 0},
         "mode": "poll",
     }
-    for etat in (envoi, {**envoi, "uptime_ms": 90000, "upload_done": 128}, {"boot": 7}, {"boot": 7, "heap": "x"}):
-        assert call(serveur, "POST", "/api/device", json.dumps(etat).encode())[0] == 200
-    lignes = [json.loads(x) for x in (tmp_path / "data" / "status" / "heap.jsonl").read_text().splitlines()]
-    assert [(x["uptime_ms"], x["upload_done"]) for x in lignes] == [(60000, 64), (90000, 128)]
-    assert lignes[0]["heap"] == heap and lignes[0]["relay"] == 8 and lignes[0]["state"] == "uploading"
-    assert lignes[0]["ssid"] == "Martin’s iPhone"
-    assert lignes[0]["cpu"] == envoi["cpu"] and lignes[0]["upload"] == envoi["upload"]
+    for status in (upload, {**upload, "uptime_ms": 90000, "upload_done": 128}, {"boot": 7}, {"boot": 7, "heap": "x"}):
+        assert call(service, "POST", "/api/device", json.dumps(status).encode())[0] == 200
+    lines = [json.loads(x) for x in (tmp_path / "data" / "status" / "heap.jsonl").read_text().splitlines()]
+    assert [(x["uptime_ms"], x["upload_done"]) for x in lines] == [(60000, 64), (90000, 128)]
+    assert lines[0]["heap"] == heap and lines[0]["relay"] == 8 and lines[0]["state"] == "uploading"
+    assert lines[0]["ssid"] == "Driver’s iPhone"
+    assert lines[0]["cpu"] == upload["cpu"] and lines[0]["upload"] == upload["upload"]
     # what the board did since its boot: a wake-up with no frame stays readable after the next status
-    assert (lignes[0]["frames"], lignes[0]["captures"], lignes[0]["phase"]) == (12, 1, "upload")
-    assert lignes[0]["reset"] == "sleep_scheduled" and lignes[0]["poll"] == envoi["poll"]
-    assert "mode" not in lignes[0] and lignes[0]["received"]
-    assert "unsent" not in lignes[0] and "last_error" not in lignes[0]
+    assert (lines[0]["frames"], lines[0]["captures"], lines[0]["phase"]) == (12, 1, "upload")
+    assert lines[0]["reset"] == "sleep_scheduled" and lines[0]["poll"] == upload["poll"]
+    assert "mode" not in lines[0] and lines[0]["received"]
+    assert "unsent" not in lines[0] and "last_error" not in lines[0]
 
 
-def test_l_historique_garde_l_echec_d_envoi_qu_un_deuxieme_essai_efface(serveur, tmp_path):
+def test_the_history_keeps_an_upload_failure_that_a_second_attempt_made_up_for(service, tmp_path):
     """The upload outcome of each status is kept: a failure recovered by a second attempt stays readable."""
     heap = {"internal_free": 90000, "internal_min": 80000}
-    echec = {
+    failed = {
         "boot": 9,
         "uptime_ms": 300000,
         "heap": heap,
@@ -345,43 +200,48 @@ def test_l_historique_garde_l_echec_d_envoi_qu_un_deuxieme_essai_efface(serveur,
         "archive": {"state": "ready", "unsent": 5120, "next_seq": 9000},
         "ota": {"pending": False, "offered": True, "rejected": "", "last": "offered"},
     }
-    repris = {
-        **echec,
+    recovered = {
+        **failed,
         "uptime_ms": 420000,
         "last_error": "",
         "archive_uploads_ok": 80,
         "archive": {"state": "ready", "unsent": 0},
     }
-    for etat in (echec, repris, {**repris, "archive": "x"}):
-        assert call(serveur, "POST", "/api/device", json.dumps(etat).encode())[0] == 200
-    lignes = [json.loads(x) for x in (tmp_path / "data" / "status" / "heap.jsonl").read_text().splitlines()]
-    assert [(x["last_error"], x["archive_uploads_failed"], x.get("unsent")) for x in lignes] == [
+    for status in (failed, recovered, {**recovered, "archive": "x"}):
+        assert call(service, "POST", "/api/device", json.dumps(status).encode())[0] == 200
+    lines = [json.loads(x) for x in (tmp_path / "data" / "status" / "heap.jsonl").read_text().splitlines()]
+    assert [(x["last_error"], x["archive_uploads_failed"], x.get("unsent")) for x in lines] == [
         ("archive: upload cut", 1, 5120),
         ("", 1, 0),
         ("", 1, None),
     ]
-    assert lignes[0]["archive_uploads_ok"] == 40 and lignes[0]["archive_lost"] == 0
-    assert lignes[0]["ota"] == echec["ota"]
-    assert "archive" not in lignes[0]
+    assert lines[0]["archive_uploads_ok"] == 40 and lines[0]["archive_lost"] == 0
+    assert lines[0]["ota"] == failed["ota"]
+    assert "archive" not in lines[0]
 
 
-def test_historique_des_demarrages_malgre_un_etat_illisible(serveur, tmp_path):
-    (tmp_path / "data" / "status" / "device.json").write_text("{abîmé")
-    assert call(serveur, "POST", "/api/device", json.dumps({"boot": 5}).encode())[0] == 200
+def test_boot_history_despite_an_unreadable_status(service, tmp_path):
+    (tmp_path / "data" / "status" / "device.json").write_text("{damaged")
+    assert call(service, "POST", "/api/device", json.dumps({"boot": 5}).encode())[0] == 200
     assert json.loads((tmp_path / "data" / "status" / "boots.jsonl").read_text())["boot"] == 5
 
 
-def test_chemins_inconnus_methodes_et_sante(serveur):
-    assert call(serveur, "GET", "/api/health")[0] == 200
-    assert call(serveur, "GET", "/autre") == (404, {"error": "not found"})
-    assert call(serveur, "PUT", "/autre", b"x")[0] == 404
-    assert call(serveur, "DELETE", "/api/archive")[0] == 405
-    for ancienne in ("/api/trip", "/api/trip/live", "/api/trip-status"):  # filtered captures: removed
-        assert call(serveur, "PUT", ancienne, b"x")[0] == 404
+def test_health_gives_the_time_the_only_clock_of_the_board(service):
+    code, response = call(service, "GET", "/api/health", token="whatever")
+    assert code == 200 and response["ok"] is True and abs(response["now_ms"] / 1000 - time.time()) < 5
+
+
+def test_unknown_paths_methods_and_health(service):
+    assert call(service, "GET", "/api/health")[0] == 200
+    assert call(service, "GET", "/other") == (404, {"error": "not found"})
+    assert call(service, "PUT", "/other", b"x")[0] == 404
+    assert call(service, "DELETE", "/api/archive")[0] == 405
+    for former in ("/api/trip", "/api/trip/live", "/api/trip-status"):  # filtered captures: removed
+        assert call(service, "PUT", former, b"x")[0] == 404
 
 
 @pytest.mark.parametrize(
-    "requete",
+    "query",
     [
         "/api/archive",
         "/api/archive?card=zz&first=1&count=1&sha256=" + "0" * 64,
@@ -390,190 +250,219 @@ def test_chemins_inconnus_methodes_et_sante(serveur):
         "/api/archive?card=0a0b0c0d&first=1&count=1&sha256=abc",
     ],
 )
-def test_parametres_invalides(serveur, requete):
-    assert call(serveur, "PUT", requete, b"x")[0] == 400
+def test_invalid_parameters(service, query):
+    assert call(service, "PUT", query, b"x")[0] == 400
 
 
-def test_serveur_referme_les_trajets_et_survit_a_une_erreur(tmp_path, monkeypatch, capsys):
-    store = bus_store(tmp_path)
-    server = make_ingest_server(store, board_access(BOARD_TOKEN))
-    appels = []
-    monkeypatch.setattr(store.cutting, "settle", appels.append)
-    server.service_actions()
-    server.service_actions()  # too early: once is enough
-    server.cutting.join()
-    assert len(appels) == 1 and isinstance(appels[0], float)
-    server._settled_at = -1e9
-    monkeypatch.setattr(store.cutting, "settle", lambda _: (_ for _ in ()).throw(ValueError("x")))
-    server.service_actions()
-    server.cutting.join()
-    assert "cannot cut the archive: ValueError('x')" in capsys.readouterr().out
-    server._settled_at = -1e9
-    monkeypatch.setattr(store.cutting, "settle", appels.append)
-    server.service_actions()
-    server.cutting.join()
-    assert len(appels) == 2  # the thread survived the error
-    server.server_close()
+# ------------------------------------------------------------ the archive, and when trips are made ----
+
+
+@pytest.fixture
+def told(service, monkeypatch):
+    """What the requests say to the thread that makes the trips."""
+    calls = []
+    monkeypatch.setattr(service.store.trips, "expect", calls.append)
+    monkeypatch.setattr(service.store.trips, "upload_over", lambda: calls.append("over"))
+    return calls
+
+
+def archive_query(raw, **others):
+    fields = {"card": CARD, "first": 1, "count": len(raw) // SECTOR_SIZE, "sha256": hashlib.sha256(raw).hexdigest()}
+    return "/api/archive?" + "&".join(f"{name}={value}" for name, value in {**fields, **others}.items())
+
+
+def test_a_chunk_is_acknowledged_before_its_trips_are_made(service, told):
+    """A long trip takes a minute: the board has its acknowledgement before."""
+    raw, following = sectors(capture(engine(0) + engine(100)), 1)
+    status, answer = call(service, "PUT", archive_query(raw), raw)
+    assert (status, answer["next"], answer["stored"]) == (200, following, following - 1)
+    assert told == [CARD] and service.store.recordings() == []
+
+
+def test_a_refused_chunk_leads_to_no_work(service, told):
+    raw, _ = sectors(capture(engine(0)), 1)
+    assert call(service, "PUT", archive_query(raw, first=2), raw)[0] == 422 and told == []
+
+
+@pytest.mark.parametrize(
+    ("status", "over"), [({"state": "uploading"}, False), ({"state": "idle"}, True), ({"boot": 3}, True)]
+)
+def test_a_status_without_upload_says_that_everything_is_sent(service, told, status, over):
+    assert call(service, "POST", "/api/device", json.dumps(status).encode())[0] == 200
+    assert told == ["over"] * over
+
+
+def test_the_board_may_give_its_own_time(service):
+    raw, _ = sectors(capture(engine(0) + engine(100)), 1)
+    assert call(service, "PUT", archive_query(raw, boot=7, uptime_ms=-1), raw)[0] == 400
+    assert call(service, "PUT", archive_query(raw, boot=7, uptime_ms=61000), raw)[0] == 200
+    (stored,) = service.store.archive.captures(CARD, "")
+    assert (stored.arrival.boot_id, stored.arrival.uptime_ms) == (7, 61000)
+
+
+def test_the_time_of_arrival_is_taken_before_the_body(service, monkeypatch):
+    """The body takes time to come over the hotspot: the uptime of the board is that of the start of the request."""
+    readings = [NOW]
+
+    class Clock:
+        @staticmethod
+        def time():
+            readings.append(readings[-1] + 7.0)
+            return readings[-1]
+
+    monkeypatch.setattr("dcipher.web.http.server.time", Clock)
+    raw, _ = sectors(capture(engine(0)), 1)
+    assert call(service, "PUT", archive_query(raw), raw)[0] == 200
+    (stored,) = service.store.archive.captures(CARD, "")
+    assert stored.arrival.now == NOW + 7.0
 
 
 # ------------------------------------------------------------ poll list and settings ----
 
 
-def lire(server, path, etag=None, token=BOARD_TOKEN):
+def read(server, path, etag=None, token=BOARD_TOKEN):
     conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
     headers = {"Authorization": f"Bearer {token}"}
     if etag is not None:
         headers["If-None-Match"] = etag
     conn.request("GET", path, headers=headers)
-    reponse = conn.getresponse()
-    corps = reponse.read().decode()
+    response = conn.getresponse()
+    body = response.read().decode()
     conn.close()
-    return reponse.status, reponse.getheader("ETag"), corps
+    return response.status, response.getheader("ETag"), body
 
 
-def test_liste_d_interrogation_servie_a_la_carte(serveur):
-    code, etag, corps = lire(serveur, "/api/poll")
-    liste = json.loads(corps)
-    assert code == 200 and etag == f'"{liste["etag"]}"'
-    assert liste["requests"][0] == {"name": "baro_kpa", "service": 1, "ident": 0x33, "period_ms": 10000}
-    assert lire(serveur, "/api/poll", etag) == (304, etag, "")
-    assert lire(serveur, "/api/poll", liste["etag"])[0] == 304
-    assert lire(serveur, "/api/poll", f'"autre", {etag}')[0] == 304
-    assert lire(serveur, "/api/poll", '"autre"')[0] == 200
+def test_the_polling_list_is_served_to_the_board(service):
+    code, etag, body = read(service, "/api/poll")
+    polling = json.loads(body)
+    assert code == 200 and etag == f'"{polling["etag"]}"'
+    assert polling["requests"][0] == {"name": "baro_kpa", "service": 1, "ident": 0x33, "period_ms": 10000}
+    assert read(service, "/api/poll", etag) == (304, etag, "")
+    assert read(service, "/api/poll", polling["etag"])[0] == 304
+    assert read(service, "/api/poll", f'"other", {etag}')[0] == 304
+    assert read(service, "/api/poll", '"other"')[0] == 200
 
 
-def test_liste_d_interrogation_au_format_de_la_carte(serveur):
-    _, etag_json, corps = lire(serveur, "/api/poll")
-    liste = json.loads(corps)
-    code, etag, texte = lire(serveur, "/api/poll?format=text")
+def test_the_polling_list_in_the_format_of_the_board(service):
+    _, etag_json, body = read(service, "/api/poll")
+    polling = json.loads(body)
+    code, etag, text = read(service, "/api/poll?format=text")
     assert code == 200 and etag == etag_json  # same content, same hash
-    assert texte.startswith("dcipher-poll 1\n") and f"etag {liste['etag']}\n" in texte
+    assert text.startswith("dcipher-poll 1\n") and f"etag {polling['etag']}\n" in text
     assert (
-        "\nreq 22 2401 56\n" in texte and "req 01 0B" not in texte and texte.endswith(f"end {len(liste['requests'])}\n")
+        "\nreq 22 2401 56\n" in text and "req 01 0B" not in text and text.endswith(f"end {len(polling['requests'])}\n")
     )
-    assert lire(serveur, "/api/poll?format=text", etag) == (304, etag, "")
-    code, _, corps = lire(serveur, "/api/poll?format=xml")
-    assert code == 400 and "format" in json.loads(corps)["error"]
+    assert read(service, "/api/poll?format=text", etag) == (304, etag, "")
+    code, _, body = read(service, "/api/poll?format=xml")
+    assert code == 400 and "format" in json.loads(body)["error"]
 
 
-def test_liste_d_interrogation_invalide_non_servie(tmp_path, capsys):
-    store = bus_store(tmp_path)
+def test_an_invalid_polling_list_is_not_served(tmp_path, caplog):
+    store = trip_store(tmp_path)
     store.defs = dataclasses.replace(store.defs, min_interval=0.01)
     with ingest_server(store) as server:
-        code, _, corps = lire(server, "/api/poll")
-    assert code == 503 and "min_interval" in json.loads(corps)["error"]
-    assert "the board keeps its own" in capsys.readouterr().out
+        code, _, body = read(server, "/api/poll")
+    assert code == 503 and "min_interval" in json.loads(body)["error"]
+    assert "the board keeps its own" in caplog.text
 
 
-def test_decoding_table_served_to_the_board(serveur):
-    code, etag, corps = lire(serveur, "/api/decode")
-    table = json.loads(corps)
+def test_decoding_table_served_to_the_board(service):
+    code, etag, body = read(service, "/api/decode")
+    table = json.loads(body)
     assert code == 200 and etag == f'"{table["etag"]}"'
     keys = [o["key"] for o in table["outputs"]]
     assert keys[:3] == ["fuel_l100", "boost_rel_bar", "boost_sp_rel_bar"]
     assert table["outputs"][keys.index("coolant_can")]["sources"][0]["skip"] == [215]
-    code, etag_text, texte = lire(serveur, "/api/decode?format=text")
+    code, etag_text, text = read(service, "/api/decode?format=text")
     assert code == 200 and etag_text == etag  # same content, same hash
-    assert texte.startswith(f"dcipher-decode 1\netag {table['etag']}\n") and texte.endswith(f"end {len(keys)}\n")
-    assert lire(serveur, "/api/decode?format=text", etag) == (304, etag, "")
-    code, _, corps = lire(serveur, "/api/decode?format=xml")
-    assert code == 400 and "format" in json.loads(corps)["error"]
+    assert text.startswith(f"dcipher-decode 1\netag {table['etag']}\n") and text.endswith(f"end {len(keys)}\n")
+    assert read(service, "/api/decode?format=text", etag) == (304, etag, "")
+    code, _, body = read(service, "/api/decode?format=xml")
+    assert code == 400 and "format" in json.loads(body)["error"]
 
 
-def test_decoding_table_refused_is_not_served(tmp_path, capsys):
-    store = bus_store(tmp_path)
+def test_decoding_table_refused_is_not_served(tmp_path, caplog):
+    store = trip_store(tmp_path)
     store.defs = dataclasses.replace(store.defs, derived=())  # fuel_l100, a source of the dashboard, is derived
     with ingest_server(store) as server:
-        code, _, corps = lire(server, "/api/decode?format=text")
-        assert lire(server, "/api/poll")[0] == 200
-    assert code == 503 and "unknown signal" in json.loads(corps)["error"]
-    assert "decoding table refused, the board keeps its own" in capsys.readouterr().out
+        code, _, body = read(server, "/api/decode?format=text")
+        assert read(server, "/api/poll")[0] == 200
+    assert code == 503 and "unknown signal" in json.loads(body)["error"]
+    assert "decoding table refused, the board keeps its own" in caplog.text
 
 
-def test_reglages_de_la_carte(tmp_path, capsys):
-    chemin = tmp_path / "config" / "board.env"
-    with ingest_server(bus_store(tmp_path), chemin) as server:
-        assert lire(server, "/api/config?format=text")[0] == 404  # no file: the board keeps what it has
-        chemin.parent.mkdir()
-        chemin.write_text("WIFI_SSID=Home\nWIFI_PASS=secret-password\nPOLL=0\n")
-        code, etag, texte = lire(server, "/api/config?format=text")
-        assert code == 200 and texte.startswith("dcipher-config 1\n") and etag == f'"{texte.splitlines()[1][5:]}"'
-        assert b"secret-password".hex() in texte and texte.endswith("poll 0\nend 1\n")
-        assert lire(server, "/api/config?format=text", etag) == (304, etag, "")
-        code, _, corps = lire(server, "/api/config?format=json")  # no JSON form: secrets only in the board's format
-        assert code == 400 and "text" in corps
-        assert lire(server, "/api/config")[0] == 400
-        chemin.write_text("WIFI_SSID=Home\nWIFI_PASS=short\n")
-        code, _, corps = lire(server, "/api/config?format=text")
-        assert code == 503 and "WIFI_PASS" in corps and "short" not in corps
-    sortie = capsys.readouterr().out
-    assert "secret" not in sortie and "short" not in sortie
+def test_the_settings_of_the_board(tmp_path, caplog):
+    path = tmp_path / "config" / "board.env"
+    with ingest_server(trip_store(tmp_path), path) as server:
+        assert read(server, "/api/config?format=text")[0] == 404  # no file: the board keeps what it has
+        path.parent.mkdir()
+        path.write_text("WIFI_SSID=Home\nWIFI_PASS=secret-password\nPOLL=0\n")
+        code, etag, text = read(server, "/api/config?format=text")
+        assert code == 200 and text.startswith("dcipher-config 1\n") and etag == f'"{text.splitlines()[1][5:]}"'
+        assert b"secret-password".hex() in text and text.endswith("poll 0\nend 1\n")
+        assert read(server, "/api/config?format=text", etag) == (304, etag, "")
+        code, _, body = read(server, "/api/config?format=json")  # no JSON form: secrets only in the board's format
+        assert code == 400 and "text" in body
+        assert read(server, "/api/config")[0] == 400
+        path.write_text("WIFI_SSID=Home\nWIFI_PASS=short\n")
+        code, _, body = read(server, "/api/config?format=text")
+        assert code == 503 and "WIFI_PASS" in body and "short" not in body
+    assert "WIFI_PASS" in caplog.text
+    assert "secret" not in caplog.text and "short" not in caplog.text
 
 
-def test_reglages_sans_fichier_configure(serveur):
-    assert lire(serveur, "/api/config?format=text")[0] == 404
+def test_settings_without_a_file(service):
+    assert read(service, "/api/config?format=text")[0] == 404
 
 
 # ------------------------------------------------------------ command ----
 
 
-class FauxServeur:
-    server_address = ("127.0.0.1", 8766)
-
-    def serve_forever(self):
-        raise KeyboardInterrupt
-
-    def server_close(self):
-        pass
-
-
 @pytest.fixture
-def jetons(tmp_path):
-    carte = tmp_path / "board-token"
-    carte.write_text(BOARD_TOKEN + "\n")
-    return ["--token-file", str(carte)]
+def token_files(tmp_path):
+    board = tmp_path / "board-token"
+    board.write_text(BOARD_TOKEN + "\n")
+    return ["--token-file", str(board)]
 
 
-def test_commande_ingest(monkeypatch, tmp_path, capsys, jetons):
-    vus = {}
+def test_ingest_command(monkeypatch, tmp_path, token_files):
+    """The service starts, answers with the settings of the command line, and stops with its work done."""
+    done, seen = [], {}
+    monkeypatch.setattr(BackgroundTrips, "start", lambda self: done.append("trips started"))
+    monkeypatch.setattr(BackgroundTrips, "stop", lambda self: done.append("trips stopped"))
 
-    def faux(address, access, storage, settings):
-        vus.update(access=access, config=settings, root=storage.root)
-        return FauxServeur()
+    class FakeServer:
+        server_address = ("127.0.0.1", 8766)
 
-    monkeypatch.setattr(commands, "reception_server", faux)
-    racine = tmp_path / "d"
-    args = ["ingest", "--root", str(racine), *jetons, "--allow-from", "192.168.1.0/24", "--allow-from", "100.64.0.0/10"]
-    assert cli.main([*args, "--board-config", str(tmp_path / "board.env")]) == 0
-    assert "trip reception" in capsys.readouterr().out
-    acces = vus["access"]
-    assert acces.client_allowed("192.168.1.20") and acces.client_allowed("100.64.0.10")
-    assert not acces.client_allowed("10.0.0.1")
-    assert acces.scopes(f"Bearer {BOARD_TOKEN}") == {"board"} and not acces.scopes(f"Bearer {OTHER_TOKEN}")
-    assert vus["config"].path == tmp_path / "board.env" and vus["root"] == racine
+        def serve_forever(self):
+            raise KeyboardInterrupt
 
+        def server_close(self):
+            done.append("closed")
 
-def test_preparation_du_cache_du_tableau_de_bord_continue_apres_une_erreur():
-    journal, tours = [], []
+    def fake(address, access, storage, settings):
+        seen.update(address=address, access=access, config=settings, root=storage.root)
+        return FakeServer()
 
-    def prepare():
-        tours.append(1)
-        if len(tours) == 1:
-            raise OSError("disk full")
-        preparation.stop()
-
-    preparation = PreparingThread(prepare, journal.append, every=0)
-    preparation.start()
-    preparation.join()
-    assert len(tours) == 2 and journal == ["ingest: cannot prepare the dashboard cache: disk full"]
+    monkeypatch.setattr(commands, "reception_server", fake)
+    root, networks = tmp_path / "d", ["--allow-from", "192.168.1.0/24", "--allow-from", "100.64.0.0/10"]
+    assert cli.main(["ingest", "--root", str(root), *token_files, *networks, "--board-config", "board.env"]) == 0
+    assert done == ["trips started", "closed", "trips stopped"]
+    access = seen["access"]
+    assert access.client_allowed("192.168.1.20") and access.client_allowed("100.64.0.10")
+    assert not access.client_allowed("10.0.0.1")
+    assert access.scopes(f"Bearer {BOARD_TOKEN}") == {"board"} and not access.scopes(f"Bearer {OTHER_TOKEN}")
+    assert str(seen["config"].path) == "board.env" and seen["root"] == root and seen["address"] == ("127.0.0.1", 8766)
 
 
-def test_commande_ingest_refuse_un_jeton_court(tmp_path, capsys):
-    (tmp_path / "b").write_text("court")
+@pytest.mark.parametrize(("length", "outcome"), [(31, "too short"), (32, "reached")])
+def test_ingest_wants_a_token_of_32_characters(tmp_path, monkeypatch, capsys, length, outcome):
+    monkeypatch.setattr(commands, "reception_server", lambda *_: (_ for _ in ()).throw(CliError("reached")))
+    (tmp_path / "b").write_text("x" * length + "\n")
     assert cli.main(["ingest", "--root", str(tmp_path / "d"), "--token-file", str(tmp_path / "b")]) == 2
-    assert "too short" in capsys.readouterr().err
+    assert outcome in capsys.readouterr().err
 
 
-def test_commande_ingest_sans_jeton_du_laptop(tmp_path, jetons):
+def test_ingest_has_no_token_for_the_laptop(tmp_path, token_files):
     with pytest.raises(SystemExit):
-        cli.main(["ingest", "--root", str(tmp_path / "d"), *jetons, "--laptop-token-file", str(tmp_path / "l")])
+        cli.main(["ingest", "--root", str(tmp_path / "d"), *token_files, "--laptop-token-file", str(tmp_path / "l")])

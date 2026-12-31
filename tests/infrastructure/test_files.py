@@ -23,12 +23,12 @@ def test_a_failed_write_leaves_the_old_content(tmp_path, monkeypatch):
 def test_json_lines(tmp_path):
     file = JsonLinesFile(tmp_path / "x.jsonl")
     assert file.read() == []
-    file.add({"ssid": "Martin’s iPhone"})
+    file.add({"ssid": "Driver’s iPhone"})
     file.add({"b": 2})
-    assert file.path.read_text(encoding="utf-8") == '{"ssid": "Martin’s iPhone"}\n{"b": 2}\n'
+    assert file.path.read_text(encoding="utf-8") == '{"ssid": "Driver’s iPhone"}\n{"b": 2}\n'
     with file.path.open("a") as text:
         text.write("{damaged\n[1]\n")
-    assert file.read() == [{"ssid": "Martin’s iPhone"}, {"b": 2}]
+    assert file.read() == [{"ssid": "Driver’s iPhone"}, {"b": 2}]
     assert file.read_end(10_000) == file.read()
     file.replace([{"c": 3}])
     assert file.read() == [{"c": 3}]

@@ -1,20 +1,29 @@
-"""What the dashboard tests share: the trips of a folder in the JSON form the pages receive, a server over them."""
+"""What the dashboard tests share: trips written from samples, what the pages receive about them, a server."""
 
 import gzip
+import http.client
 import json
+from array import array
 from types import SimpleNamespace
 
-from dcipher.application.answers import TripsOverview
+from tripdata import serving
+
 from dcipher.composition.dashboard_app import STATIC_DIR, dashboard_access, dashboard_server
-from dcipher.composition.recorded_trips import RecordedTrips
+from dcipher.composition.recorded_trips import make_overview, trip_folder, trip_maker
 from dcipher.domain.analysis import measure_catalog
 from dcipher.domain.analysis.driving import phase_runs
 from dcipher.domain.analysis.span import Span
 from dcipher.domain.analysis.statistics import ValueStats
 from dcipher.domain.analysis.totals import AllTrips
-from dcipher.domain.trips import Silence, TripDescription, TripList
+from dcipher.domain.dating import TripOrigin
+from dcipher.domain.decoding import DecodedTrip, recorded_signals
+from dcipher.domain.signals.decoder import Event
+from dcipher.domain.trips import TripDescription
+from dcipher.web.dashboard.answers import TripAnswers
 from dcipher.web.dashboard.presenters import present_all_trips, present_row
 from dcipher.web.http.cache import ResponseCache
+
+T0 = 1_794_000_000.0
 
 # The catalogue as the browser receives it.
 measures = SimpleNamespace(
@@ -25,6 +34,39 @@ measures = SimpleNamespace(
     COMPUTED_SIGNALS=measure_catalog.COMPUTED_SIGNALS,
     KW_TO_METRIC_HP=measure_catalog.KW_TO_METRIC_HP,
 )
+
+# One minute of driving: 10 s stopped, then 36 km/h.
+DRIVE = [
+    *[(float(t), "rpm_can", 800.0 + t * 10) for t in range(0, 61)],
+    *[(float(t), "speed_can", 0.0 if t < 10 else 36.0) for t in range(0, 61)],
+    *[(float(t), "load", 0.0 if 40 <= t < 50 else 30.0) for t in range(0, 61)],
+    *[(float(t), "boost_kpa", 5.0) for t in range(0, 61)],
+    *[(float(t), "boost_rel_bar", 0.5) for t in range(0, 61)],
+    *[(float(t), "boost_mbar", 1500.0) for t in range(0, 61)],
+    *[(float(t), "map_kpa", 150.0) for t in range(0, 61)],
+    *[(float(t), "coolant_can", 60.0 + t / 10) for t in range(0, 61)],
+    *[(float(t), "torque_can", 40.0) for t in range(0, 61)],
+    *[(float(t), "fuel_inj_lh", 3.6) for t in range(0, 61)],
+    (0.0, "eco_mode", 1.0),
+    (0.0, "pedal_pct", 0.0),
+    (20.0, "pedal_pct", 50.0),
+    (0.0, "trip_km", 100.0),
+    (60.0, "trip_km", 100.6),
+    (0.0, "trip_fuel_l", 5.0),
+    (60.0, "trip_fuel_l", 5.1),
+    *[(float(t), "fuel_counter", float(t * 2 % 256)) for t in range(0, 61)],
+]
+DRIVE_ID = "20261107T100000Z"
+
+
+def curves(rows, start=T0):
+    """The samples of (seconds, signal, value) rows, by signal."""
+    out = {}
+    for t, name, value in sorted(rows, key=lambda row: row[0]):
+        times, values = out.setdefault(name, ([], []))
+        times.append(start + t)
+        values.append(value)
+    return out
 
 
 def stats_of(*args):
@@ -43,86 +85,85 @@ def phases(span):
 
 def table(series, start, end):
     """The lines of the statistics table, by measure."""
-    return {row.measure.id: present_row(row, 0.0) for row in Span(series, start, end).table({})}
+    return {row.measure.id: present_row(row, 0.0) for row in Span(series, start, end).table()}
 
 
-def summary(trips, statuses):
+def summary(trips):
     """The All trips page over (description, totals) pairs."""
     total = AllTrips()
     for trip, totals in trips:
         total.add(trip, totals)
-    return present_all_trips(TripsOverview(total, statuses))
+    return present_all_trips(total)
 
 
-def described(session_id, t0, started):
-    """A finished trip of which only these are known."""
+def described(trip_id, t0, started):
+    """A trip of which only these are known."""
     return TripDescription(
-        **dict.fromkeys(("ended", "iface", "mode", "vin", "t1", "top_speed", "l100", "eco", "coolant_start")),
+        **dict.fromkeys(("ended", "t1", "top_speed", "l100", "eco", "coolant_start")),
         **dict.fromkeys(("samples", "events", "duration_s", "distance_km"), 0),
-        **{"id": session_id, "file": f"{session_id}.sqlite", "started": started, "t0": t0, "stamp": "1-1"},
-        **{"redecoded": False, "incomplete": False, "defs_version": "", "kind": "trip", "seen": [], "silenced": []},
+        **{"id": trip_id, "started": started, "t0": t0, "defs_version": "", "kind": "trip"},
+        **{"seen": [], "silenced": [], "revision": trip_id},
     )
 
 
-class SessionStore:
-    """The trips of a folder as the dashboard answers about them, in the JSON form the pages receive."""
+class DashboardTrips:
+    """The trips of a folder: made from samples, then as the dashboard answers about them."""
 
-    def __init__(self, root, defs=None):
+    def __init__(self, root, defs):
         self.root, self.defs = root, defs
-        self.recorded = RecordedTrips(root, defs)
-        self.cache = self.recorded.cache
-        self.answers = self.recorded.answers(ResponseCache(max_bytes=0))  # nothing kept in memory
+        self.library = trip_folder(root, defs)
+        self.maker = trip_maker(self.library, defs)
+        self.answers = TripAnswers(self.library, defs, ResponseCache(max_bytes=0))  # nothing kept in memory
 
-    @staticmethod
-    def described(info):
-        """The description whose JSON form is `info`."""
-        silenced = [Silence(s["kind"], s["request"], s["signal"], s["from"], s["to"]) for s in info["silenced"]]
-        return TripDescription(**{**info, "silenced": silenced})
+    def add(self, trip_id, rows, events=(), start=T0):
+        """Makes a trip of (seconds, signal, value) rows and (seconds, kind, detail) events."""
+        duration = max((row[0] for row in rows), default=0.0)
+        logged = [Event(start + t, kind, detail) for t, kind, detail in events]
+        origin, signals = TripOrigin(start), recorded_signals(self.defs)
+        samples = {name: (array("d", ts), array("d", vs)) for name, (ts, vs) in curves(rows, start).items()}
+        self.maker.keep(trip_id, DecodedTrip(origin, signals, samples, logged, duration))
+        return self.find(trip_id)
 
-    def list_sessions(self):
-        return [trip.to_json() for trip in self.recorded.trips.all()]
+    def find(self, trip_id):
+        return self.library.all().find(trip_id)
 
-    def find(self, session_id):
-        trip = self.recorded.trips.all().find(session_id)
-        return None if trip is None else trip.to_json()
+    def answer(self, trip_id, kind):
+        """What a page receives about a trip: `data`, `stats` or `events`."""
+        return self._read(self.answers.of_trip(self.find(trip_id), kind))
 
-    def finished_trips(self):
-        return tuple(trip.to_json() for trip in self.recorded.trips.all().finished())
+    def overall(self):
+        return self._read(self.answers.of_all(self.library.all().driven()))
 
-    def statuses(self):
-        return self.recorded.pages.statuses()
-
-    def load_series(self, info):
-        return self.recorded.trips.series(self.described(info))
-
-    def trip_totals(self, info):
-        return self.recorded.pages.totals(self.described(info))
-
-    def answer(self, info, kind):
-        """The HTTP response about a whole trip: prepared, or computed now."""
-        return self.answers.of_trip(self.described(info), kind)
-
-    def session_data(self, info):
-        return self._read(self.answer(info, "data"))
-
-    def session_events(self, info):
-        return self._read(self.answer(info, "events"))
-
-    def session_stats(self, info, start, end):
-        return self._read(self.answers.of_window(self.described(info), start, end))
-
-    def overall(self, infos):
-        return self._read(self.answers.of_all(TripList(self.described(info) for info in infos)))
-
-    def prepare(self):
-        return self.recorded.prepare()
+    def make_overview(self):
+        make_overview(self.library)
 
     @staticmethod
     def _read(response):
-        return json.loads(response.body or gzip.decompress(response.gz))
+        return json.loads(gzip.decompress(response.gz))
 
 
-def make_server(store, host="127.0.0.1", port=0, extra_hosts=(), board_status=None, allow_from=(), static=STATIC_DIR):
-    """The dashboard over the folder of `store`."""
+def make_server(root, defs, host="127.0.0.1", extra_hosts=(), board_status=None, allow_from=(), static=STATIC_DIR):
+    """The dashboard over a folder of trips, on a free port."""
     access = dashboard_access(host, extra_hosts, allow_from)
-    return dashboard_server((host, port), access, store.root, store.defs, board_status, static=static)
+    return dashboard_server((host, 0), access, root, defs, board_status, static=static)
+
+
+def serve_dashboard(root, defs, **options):
+    """The dashboard answers until the end of the block."""
+    return serving(make_server(root, defs, **options))
+
+
+def request(server, path, address="127.0.0.1", **headers):
+    """A page's request: (response, body)."""
+    conn = http.client.HTTPConnection(address, server.server_address[1], timeout=30)
+    conn.request("GET", path, headers={name.replace("_", "-"): value for name, value in headers.items()})
+    response = conn.getresponse()
+    body = response.read()
+    conn.close()
+    return response, body
+
+
+def get_json(server, path):
+    response, body = request(server, path)
+    assert response.status == 200, (path, response.status, body)
+    return json.loads(body)

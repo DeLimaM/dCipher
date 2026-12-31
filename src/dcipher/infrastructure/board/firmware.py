@@ -1,11 +1,14 @@
 """The firmware image offered to the board."""
 
 import hashlib
+import logging
 import struct
 from pathlib import Path
 
 from ...domain.board.served import FirmwareImage
 from ..files import WatchedFile
+
+log = logging.getLogger("ingest")
 
 
 class FirmwareError(ValueError):
@@ -45,4 +48,4 @@ class FirmwareFile(WatchedFile[FirmwareImage]):
 
 
 def _log_refusal(error: str) -> None:
-    print(f"ingest: firmware image refused: {error}", flush=True)
+    log.warning("firmware image refused: %s", error)

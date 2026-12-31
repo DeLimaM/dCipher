@@ -87,7 +87,7 @@ class SimulatedEcu:
         return list(bits.to_bytes(4, "big"))
 
     def respond(self, req: bytes, t: float) -> bytes | None:
-        """The simulated answer to `req` at time `t`, or None when the calculator would stay silent."""
+        """The simulated answer to `req` at time `t`, or None when the engine computer would stay silent."""
         if not req:
             return None
         sid = req[0]

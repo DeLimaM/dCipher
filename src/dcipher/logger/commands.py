@@ -12,12 +12,10 @@ from pathlib import Path
 
 import can
 
-from .. import __version__
 from ..cli_error import CliError
 from ..default_paths import DEFAULT_DEFS, DEFAULT_OUT
 from ..domain.signals.definitions import UDS_READ_DID, Definitions
 from ..infrastructure.definitions import read_definitions
-from ..infrastructure.sessions.recording import RawLog, SessionDb
 from ..stop_signal import stop_on_signals
 from .dids import DidScan, compare_report, compare_with_base, report, scan_dids
 from .poller import Poller, PollStats
@@ -28,10 +26,9 @@ from .transport import IsoTpClient, iface_kind, open_isotp_socket
 REAL_BUS_FLAG = "--transmit-on-real-bus"
 
 
-def _periodic_commit(stop: threading.Event, raw: RawLog, db: SessionDb) -> None:
+def _periodic_flush(stop: threading.Event, recorder: Recorder) -> None:
     while not stop.wait(1.0):
-        raw.flush()
-        db.commit()
+        recorder.flush()
 
 
 def check_emission_allowed(iface: str, kind: str, listen_only: bool, real_bus_ok: bool) -> None:
@@ -56,23 +53,19 @@ def _print_summary(defs: Definitions, recorder: Recorder, stats: PollStats | Non
 
 
 def cmd_record(args: argparse.Namespace) -> int:
-    """`dcipher record`: polls the calculator (or listens) and records a session."""
+    """`dcipher record`: polls (or listens) and records the bus; `dcipher build` makes the trip."""
     defs = read_definitions(args.defs)
     check_emission_allowed(args.iface, iface_kind(args.iface), args.listen_only, args.transmit_on_real_bus)
     args.out.mkdir(parents=True, exist_ok=True)
     name = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     mode = "listen" if args.listen_only else args.mode
-    raw = RawLog(args.out / f"{name}.log")
-    db = SessionDb(
-        args.out / f"{name}.sqlite", defs, iface=args.iface, mode=mode, raw_file=raw.path.name, tool_version=__version__
-    )
-    recorder = Recorder(defs, raw, db, args.iface)
+    recorder = Recorder(args.out / f"{name}.log", args.iface)
     bus = can.Bus(interface="socketcan", channel=args.iface)
     notifier = can.Notifier(bus, [recorder])
     stop = threading.Event()
     stop_on_signals(stop)
-    committer = threading.Thread(target=_periodic_commit, args=(stop, raw, db), daemon=True)
-    committer.start()
+    flusher = threading.Thread(target=_periodic_flush, args=(stop, recorder), daemon=True)
+    flusher.start()
     stats = None
     identity = None
     print(f"session {name} on {args.iface} ({mode}) → {args.out}")
@@ -82,7 +75,7 @@ def cmd_record(args: argparse.Namespace) -> int:
         else:
             client = IsoTpClient(open_isotp_socket(args.iface, defs.tx_id, defs.rx_id, defs.padding), defs.tx_id)
             try:
-                poller = Poller(defs, client, on_event=lambda e: recorder.add_events([e]))
+                poller = Poller(defs, client, on_event=recorder.add_event)
                 identity = poller.identify(uds=not args.no_uds)
                 if mode == "poll":
                     stats = poller.run(stop, args.duration)
@@ -93,18 +86,17 @@ def cmd_record(args: argparse.Namespace) -> int:
         time.sleep(0.2)  # last frames in flight
         notifier.stop()
         bus.shutdown()
-        committer.join()
-        raw.close()
-        db.close()
+        flusher.join()
+        recorder.close()
     _print_summary(defs, recorder, stats)
     if identity is not None:
         print(identity.report())
-    print(f"raw: {raw.path}\ndecoded: {db.path}")
+    print(f"recorded: {recorder.path}")
     return 0
 
 
 def cmd_sim(args: argparse.Namespace) -> int:
-    """`dcipher sim`: simulated calculator on a vcan interface."""
+    """`dcipher sim`: simulated engine computer on a vcan interface."""
     physical, functional = open_sim_sockets(args.iface)
     stop = threading.Event()
     stop_on_signals(stop)
@@ -121,7 +113,7 @@ def cmd_sim(args: argparse.Namespace) -> int:
 
 
 def cmd_dids(args: argparse.Namespace) -> int:
-    """`dcipher dids`: inventory of the calculator's identifiers, read-only."""
+    """`dcipher dids`: inventory of the engine computer's identifiers, read-only."""
     defs = read_definitions(args.defs)
     check_emission_allowed(args.iface, iface_kind(args.iface), False, args.transmit_on_real_bus)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -149,7 +141,7 @@ def cmd_dids_compare(args: argparse.Namespace) -> int:
     return 0
 
 
-def add_commands(sub: argparse._SubParsersAction) -> None:
+def add_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Adds the bus commands to the command line."""
     r = sub.add_parser("record", help="poll the ECU and record a session")
     r.add_argument("--iface", default="vcan0")

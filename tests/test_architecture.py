@@ -8,7 +8,6 @@ import pytest
 
 from dcipher import cli
 from dcipher.composition import recorded_trips
-from dcipher.infrastructure.tripcache import modules_among
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "dcipher"
 LAYERS = ("domain", "application", "infrastructure", "web", "composition")
@@ -86,67 +85,67 @@ def file_accesses(path):
                 yield node.lineno
 
 
-def test_tous_les_modules_sont_couverts_par_la_regle():
-    presents = {p.parent.name for p in SRC.glob("*/__init__.py")}
-    assert presents == set(ALLOWED)
+def test_the_rule_covers_every_package():
+    existing = {p.parent.name for p in SRC.glob("*/__init__.py")}
+    assert existing == set(ALLOWED)
 
 
 @pytest.mark.parametrize("package", sorted(ALLOWED))
-def test_un_module_n_importe_que_ce_qui_lui_est_permis(package):
-    fautes = []
+def test_a_package_imports_only_what_it_may(package):
+    faults = []
     for path in modules_of(package):
         for module, line in imports_of(path, package):
             if not permitted(module, package):
-                fautes.append(f"{path.relative_to(SRC)}:{line} → {module}")
-    assert not fautes, fautes
+                faults.append(f"{path.relative_to(SRC)}:{line} → {module}")
+    assert not faults, faults
 
 
 @pytest.mark.parametrize("package", sorted(ALLOWED))
-def test_bibliotheques_reservees(package):
-    fautes = []
+def test_reserved_libraries(package):
+    faults = []
     for path in modules_of(package):
         for module, line in imports_of(path, package):
-            racine = module.split(".")[0]
-            if racine in RESERVED and package not in RESERVED[racine]:
-                fautes.append(f"{path.relative_to(SRC)}:{line} → {module}")
-    assert not fautes, fautes
+            root = module.split(".")[0]
+            if root in RESERVED and package not in RESERVED[root]:
+                faults.append(f"{path.relative_to(SRC)}:{line} → {module}")
+    assert not faults, faults
 
 
 @pytest.mark.parametrize("package", sorted(set(ALLOWED) - {"logger"}))
-def test_aucune_socket_can_hors_du_logger(package):
+def test_no_can_socket_outside_the_logger(package):
     for path in modules_of(package):
         assert "AF_CAN" not in path.read_text(encoding="utf-8"), path
 
 
-def test_fichiers_bases_et_serveur_http_chacun_dans_sa_couche():
-    fautes = []
+def test_files_databases_and_http_server_each_in_its_layer():
+    faults = []
     for path, layer in layer_files():
         for module, line in imports_of(path, layer):
             if LAYER_RESERVED.get(module, layer) != layer:
-                fautes.append(f"{path.relative_to(SRC)}:{line} → {module}")
+                faults.append(f"{path.relative_to(SRC)}:{line} → {module}")
             if module == "http.server" and not str(path.relative_to(SRC)).startswith(HTTP_SERVER_FOLDER):
-                fautes.append(f"{path.relative_to(SRC)}:{line} → {module}")
+                faults.append(f"{path.relative_to(SRC)}:{line} → {module}")
         if layer not in ("infrastructure", "composition"):
-            fautes += [f"{path.relative_to(SRC)}:{line} → file access" for line in file_accesses(path)]
-    assert not fautes, fautes
+            faults += [f"{path.relative_to(SRC)}:{line} → file access" for line in file_accesses(path)]
+    assert not faults, faults
 
 
-def test_un_module_reste_court():
-    lignes = {str(path.relative_to(SRC)): path.read_text("utf-8").count("\n") for path, _ in layer_files()}
-    assert not {name: n for name, n in lignes.items() if n > LONGEST_MODULE and name not in TABLES}
+def test_a_module_stays_short():
+    lines = {str(path.relative_to(SRC)): path.read_text("utf-8").count("\n") for path, _ in layer_files()}
+    assert not {name: n for name, n in lines.items() if n > LONGEST_MODULE and name not in TABLES}
 
 
-def test_pas_de_dictionnaire_anonyme_dans_les_regles_ni_les_actions():
-    fautes = [
+def test_no_untyped_dictionary_in_the_inner_layers():
+    faults = [
         str(path.relative_to(SRC))
         for path, layer in layer_files()
         if layer in ("domain", "application") and "dict[str, Any]" in path.read_text(encoding="utf-8")
     ]
-    assert set(fautes) <= UNTYPED_ALLOWED, fautes
+    assert set(faults) <= UNTYPED_ALLOWED, faults
 
 
 @pytest.mark.parametrize(
-    ("package", "module", "permis"),
+    ("package", "module", "allowed_import"),
     [
         ("domain", "dcipher.application.board", False),
         ("application", "dcipher.infrastructure.files", False),
@@ -158,88 +157,85 @@ def test_pas_de_dictionnaire_anonyme_dans_les_regles_ni_les_actions():
         ("web", "dcipher.cli_error", False),
         ("composition", "dcipher.cli_error", True),
         ("composition", "dcipher.logger.recorder", False),
-        ("logger", "dcipher.infrastructure.sessions.recording", True),
+        ("logger", "dcipher.infrastructure.candump", True),
         ("logger", "dcipher.web.http.messages", False),
         ("board", "dcipher.cli_error", True),
         ("domain", "dcipher.old_package.module", False),
         ("domain", "json", True),
     ],
 )
-def test_la_regle_refuse_un_import_qui_remonte_les_couches(package, module, permis):
-    assert permitted(module, package) is permis
+def test_the_rule_refuses_an_import_that_goes_outwards(package, module, allowed_import):
+    assert permitted(module, package) is allowed_import
 
 
-def test_la_regle_detecte_un_acces_aux_fichiers(tmp_path):
-    fichier = tmp_path / "fautif.py"
-    fichier.write_text("from pathlib import Path\nPath('x').read_text()\nopen('x')\n'a'.strip()\n")
-    assert list(file_accesses(fichier)) == [2, 3]
+def test_the_rule_sees_a_file_access(tmp_path):
+    path = tmp_path / "fautif.py"
+    path.write_text("from pathlib import Path\nPath('x').read_text()\nopen('x')\n'a'.strip()\n")
+    assert list(file_accesses(path)) == [2, 3]
 
 
-def test_la_regle_detecte_un_import_relatif_interdit(tmp_path, monkeypatch):
+def test_the_rule_sees_a_forbidden_relative_import(tmp_path, monkeypatch):
     """The check itself: an architecture test that sees nothing protects against nothing."""
-    faux = tmp_path / "dcipher"
-    (faux / "domain" / "trip").mkdir(parents=True)
-    fichier = faux / "domain" / "trip" / "fautif.py"
-    fichier.write_text(
+    fake = tmp_path / "dcipher"
+    (fake / "domain" / "trip").mkdir(parents=True)
+    path = fake / "domain" / "trip" / "fautif.py"
+    path.write_text(
         "from ...web.http.route import Route\nfrom . import voisin\nfrom ..signals.decoder import Decoder\n"
     )
-    monkeypatch.setitem(globals(), "SRC", faux)
-    assert list(imports_of(fichier, "domain")) == [
+    monkeypatch.setitem(globals(), "SRC", fake)
+    assert list(imports_of(path, "domain")) == [
         ("dcipher.web.http.route", 1),
         ("dcipher.domain.trip.voisin", 2),
         ("dcipher.domain.signals.decoder", 3),
     ]
-    assert [permitted(module, "domain") for module, _ in imports_of(fichier, "domain")] == [False, True, True]
+    assert [permitted(module, "domain") for module, _ in imports_of(path, "domain")] == [False, True, True]
 
 
-def test_la_ligne_de_commande_ne_connait_que_l_assemblage():
+def test_the_command_line_only_knows_the_composition():
     """It names the command modules and loads them; of the rest, only the errors to explain."""
     modules = {module for module, _ in imports_of(SRC / "cli.py", "")}
-    internes = {module for module in modules if module.startswith("dcipher.")}
-    assert internes == {
+    internal = {module for module in modules if module.startswith("dcipher.")}
+    assert internal == {
         "dcipher.__version__",
         "dcipher.cli_error",
         "dcipher.infrastructure.definitions",
     }
 
 
-def test_l_empreinte_couvre_tout_le_code_qui_faconne_les_reponses():
-    """A calculation left out would keep serving old results after a correction: every module the answers reach is in
-    ANSWER_CODE, or among those that cannot change a stored answer."""
-    couverts = {path.resolve() for path in modules_among(SRC / code for code in recorded_trips.ANSWER_CODE)}
-    a_voir, vus = (
-        [SRC / "web/dashboard/answers.py", SRC / "infrastructure/sessions/trip_repository.py"],
-        set(),
-    )
-    while a_voir:
-        path = a_voir.pop()
-        if path in vus:
+def test_the_version_covers_all_the_code_that_shapes_a_trip_file():
+    """A calculation left out would leave old trip files in use after a correction: every module that the making of a
+    trip reaches is in TRIP_CODE, or among those that cannot change a trip file."""
+    covered = {path.resolve() for path in recorded_trips.modules_among(recorded_trips.TRIP_CODE)}
+    to_visit, visited = [SRC / "application/trips.py", SRC / "web/dashboard/answers.py"], set()
+    while to_visit:
+        path = to_visit.pop()
+        if path in visited:
             continue
-        vus.add(path)
+        visited.add(path)
         for module, _ in imports_of(path, ""):
-            cible = SRC.joinpath(*module.split(".")[1:]).with_suffix(".py")
-            if module.startswith("dcipher.") and cible.is_file():
-                a_voir.append(cible)
-    hors = {str(path.relative_to(SRC)) for path in vus if path.resolve() not in couverts}
-    # Definitions and statuses are in the key of each answer; HTTP classes carry an answer without shaping it.
-    assert {path for path in hors if not path.startswith(("domain/signals/", "web/http/"))} == set()
+            target = SRC.joinpath(*module.split(".")[1:]).with_suffix(".py")
+            if module.startswith("dcipher.") and target.is_file():
+                to_visit.append(target)
+    outside = {str(path.relative_to(SRC)) for path in visited if path.resolve() not in covered}
+    # The cutting chooses the records of a trip; the HTTP classes carry an answer without shaping it.
+    assert outside <= {"domain/cutting.py", "web/http/cache.py", "web/http/messages.py"}
 
 
-def sans_module(monkeypatch, absent, *a_recharger):
+def without_module(monkeypatch, absent, *to_reload):
     monkeypatch.setitem(sys.modules, absent, None)
-    for nom in a_recharger:
-        monkeypatch.delitem(sys.modules, nom, raising=False)
+    for name in to_reload:
+        monkeypatch.delitem(sys.modules, name, raising=False)
 
 
-def test_sans_python_can_les_commandes_du_bus_sont_absentes(monkeypatch):
+def test_without_python_can_the_commands_of_the_bus_are_absent(monkeypatch):
     """The NAS image does not need python-can: dashboard and reception must start without it."""
-    sans_module(monkeypatch, "can", "dcipher.logger.commands", "dcipher.logger.recorder")
-    choix = cli.build_parser()._subparsers._group_actions[0].choices
-    assert {"dash", "ingest", "board", "redecode"} <= set(choix)
-    assert not {"record", "identify", "sim", "dids"} & set(choix)
+    without_module(monkeypatch, "can", "dcipher.logger.commands", "dcipher.logger.recorder")
+    chosen = cli.build_parser()._subparsers._group_actions[0].choices
+    assert {"dash", "ingest", "board", "build"} <= set(chosen)
+    assert not {"record", "identify", "sim", "dids"} & set(chosen)
 
 
-def test_une_autre_dependance_manquante_reste_une_erreur(monkeypatch):
-    sans_module(monkeypatch, "dcipher.board.commands")
+def test_another_missing_dependency_stays_an_error(monkeypatch):
+    without_module(monkeypatch, "dcipher.board.commands")
     with pytest.raises(ModuleNotFoundError):
         cli.build_parser()

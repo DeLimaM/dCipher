@@ -71,7 +71,7 @@ def test_left_to_send_at_the_sleep_limit_sent_after_the_bus_wakes_the_board(sim_
     assert second["warm"] == "1" and int(second["world_ms"]) == int(WAKE_S * 1000)
     assert result.device["reset"] == "sleep_bus" and result.device["sleep"]["reason"] == 2  # REASON_BUS
     assert_every_frame_but_the_wake_one_at_the_nas(result, frames)
-    assert {t.boot_id for t in result.trips} == {int(first["boot_id"]), int(second["boot_id"])}
+    assert {t.header.boot_id for t in result.trips} == {int(first["boot_id"]), int(second["boot_id"])}
 
 
 def test_update_installed_after_the_upload_then_confirmed(sim_trip, tmp_path):

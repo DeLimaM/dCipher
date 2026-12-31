@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import re
 import time
 import zlib
@@ -11,19 +12,12 @@ from typing import Protocol
 
 from .. import build_id
 from ..application.board import BoardConfigRepository, FirmwareRepository
-from ..application.reception import (
-    CARD_ID,
-    SECTOR_SIZE,
-    ArchiveFormatError,
-    ArchiveRepository,
-    ClockRepository,
-    CuttingQueue,
-)
+from ..application.reception import CARD_ID, SECTOR_SIZE, ArchiveFormatError, ArchiveRepository, TripWorkshop
+from ..application.trips import ClockRepository
 from ..domain.board.served import FirmwareImage
 from ..domain.board.status import StatusBlock
 from ..domain.dating import Arrival
-from .http.messages import BINARY_TYPE, Access, HttpError, Request, Response, Route
-from .http.server import HttpService
+from .http.messages import BINARY_TYPE, HttpError, Request, Response
 
 MAX_SECTORS = 256  # 1 MiB of sectors per request; the board sends 128 at a time
 ARCHIVE_MAX_BYTES = MAX_SECTORS * SECTOR_SIZE
@@ -32,12 +26,13 @@ SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 NOT_KEPT = {"Cache-Control": "no-store"}
 
 
-def put_archive(
-    archive: ArchiveRepository, cutting: CuttingQueue, log: Callable[[str], None], request: Request
-) -> Response:
+log = logging.getLogger("ingest")
+
+
+def put_archive(archive: ArchiveRepository, workshop: TripWorkshop, request: Request) -> Response:
     """`PUT /api/archive`: keeps sectors of the board's whole-bus archive and acknowledges them.
 
-    They are cut into trips afterwards: the board does not wait for it.
+    The trips are made afterwards: the board does not wait for them.
     """
     card, sha = request.arg("card"), request.arg("sha256")
     if not SHA256_HEX.match(sha):
@@ -55,11 +50,11 @@ def put_archive(
         raise HttpError(HTTPStatus.BAD_REQUEST, "card refused")
     body = _sectors(request, count, sha, compressed=encoding == DEFLATE)
     try:
-        result = archive.receive(card, first, body)
+        result = archive.receive(card, first, body, arrival)
     except ArchiveFormatError as exc:
         raise HttpError(HTTPStatus.UNPROCESSABLE_ENTITY, str(exc)) from None
-    cutting.cut(card, result.written, arrival)
-    log(f"ingest: archive {card} {first}+{count} stored={result.stored} gaps={result.gaps}")
+    workshop.expect(card)
+    log.info("archive %s %d+%d stored=%d gaps=%d", card, first, count, result.stored, result.gaps)
     # The board only marks its sectors as sent when it sees this hash and `next`.
     acknowledgement = {"sha256": sha, "next": result.next_seq, "stored": result.stored}
     return Response.json({**acknowledgement, "duplicate": result.duplicate, "gaps": result.gaps})
@@ -141,8 +136,11 @@ def get_table(table: BoardTable | None, error: str, request: Request) -> Respons
 STATUS_MAX_BYTES = 8192
 
 
-def post_status(save: Callable[[StatusBlock, float], int | None], request: Request) -> Response:
-    """`POST /api/device`: has the status of the board kept, and acknowledges the wake-up records it carries."""
+def post_status(save: Callable[[StatusBlock, float], int | None], workshop: TripWorkshop, request: Request) -> Response:
+    """`POST /api/device`: has the status of the board kept, and acknowledges the wake-up records it carries.
+
+    While it sends its archive, the board says so in each status: one that does not means that everything is sent.
+    """
     try:
         message = json.loads(request.body(STATUS_MAX_BYTES))
     except ValueError:
@@ -150,6 +148,8 @@ def post_status(save: Callable[[StatusBlock, float], int | None], request: Reque
     if not isinstance(message, dict):
         raise HttpError(HTTPStatus.BAD_REQUEST, "JSON object expected")
     acknowledged = save(StatusBlock(message), time.time())
+    if message.get("state") != "uploading":
+        workshop.upload_over()
     if acknowledged is None:
         return Response.json({"ok": True})
     return Response.json({"ok": True, "wakes_ack": acknowledged})
@@ -186,35 +186,3 @@ def get_health(clock: ClockRepository, _: Request) -> Response:
     return Response.json(
         {"ok": True, "build": build_id(), "now_ms": now_ms, "archive_deflate": True, "clock_offset_s": offset}
     )
-
-
-SETTLE_TICK_SECONDS = 15.0
-
-
-class IngestServer(HttpService):
-    """Closes the trips that no longer receive anything: the board may have lost power without warning."""
-
-    def __init__(
-        self,
-        address: tuple[str, int],
-        routes: list[Route],
-        access: Access,
-        cutting: CuttingQueue,
-        log: Callable[[str], None] | None,
-    ) -> None:
-        super().__init__("ingest", address, routes, access, log)
-        self.cutting = cutting
-        self._settled_at = 0.0
-
-    def service_actions(self) -> None:
-        """Between requests: asks the cutting thread to close the trips that no longer receive anything."""
-        now = time.monotonic()
-        if now - self._settled_at < SETTLE_TICK_SECONDS:
-            return
-        self._settled_at = now
-        self.cutting.settle(time.time())
-
-    def server_close(self) -> None:
-        """Also ends the cutting thread, once what it holds is cut."""
-        super().server_close()
-        self.cutting.stop()

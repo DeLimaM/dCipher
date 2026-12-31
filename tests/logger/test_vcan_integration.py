@@ -1,16 +1,17 @@
 """Real integration: kernel (vcan + can-isotp), simulator and logger.
 
-Skipped if vcan0 does not exist (creation: see firmware/../logger/README).
+Skipped if vcan0 does not exist (creation: see docs/recording.md).
 """
 
 import socket
-import sqlite3
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 import pytest
+
+from dcipher.infrastructure.tripfile import TripFile
 
 VCAN = "vcan0"
 
@@ -25,7 +26,7 @@ def _vcan_up() -> bool:
         return False
 
 
-pytestmark = pytest.mark.skipif(not _vcan_up(), reason="vcan0 absent ou module can-isotp indisponible")
+pytestmark = pytest.mark.skipif(not _vcan_up(), reason="no vcan0, or no can-isotp module")
 
 
 def test_sim_and_record_on_vcan(tmp_path):
@@ -44,13 +45,7 @@ def test_sim_and_record_on_vcan(tmp_path):
         sim.terminate()
         sim.wait(5)
     assert "missed 0/" in res.stdout
-    db = next(tmp_path.glob("*.sqlite"))
-    con = sqlite3.connect(db)
-    assert con.execute("SELECT vin FROM session").fetchone() == ("SIMULATEUR0000001",)
-    assert con.execute("SELECT COUNT(*) FROM sample WHERE signal='boost_kpa'").fetchone()[0] > 0
-    raw = next(tmp_path.glob("*.log"))
-    # the raw capture gives back the same decoded layer
-    subprocess.run([exe, "redecode", raw], check=True, capture_output=True)
-    con2 = sqlite3.connect(raw.with_suffix(".redecode.sqlite"))
-    q = "SELECT signal, COUNT(*) FROM sample GROUP BY signal ORDER BY signal"
-    assert con.execute(q).fetchall() == con2.execute(q).fetchall()
+    subprocess.run([exe, "build", "--out", tmp_path], check=True, capture_output=True)
+    trip = TripFile(next(tmp_path.glob("*.trip"))).content()
+    assert ("vin", "SIMULATEUR0000001") in {(event.kind, event.detail) for event in trip.events}
+    assert len(trip.samples["boost_kpa"][0]) > 0

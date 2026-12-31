@@ -40,7 +40,7 @@ def test_scheduled_wake_reaches_the_nas_then_sleeps_at_once(sim_trip, tmp_path):
         assert int(boot["requests"]) > 0 and float(boot["asleep_s"]) < QUICK_S
     assert result.device["reset"] == "sleep_scheduled" and result.device["sleep"]["reason"] == 3  # REASON_SCHEDULED
     assert result.device["phase"] == "scheduled" and result.device["frames"] == 0
-    assert {t.boot_id for t in result.trips} == {int(first["boot_id"])}  # no empty trip from the wake-ups
+    assert {t.header.boot_id for t in result.trips} == {int(first["boot_id"])}  # no empty trip from the wake-ups
     assert result.counters["unsent"] == "0"
 
 
@@ -79,7 +79,7 @@ def test_update_published_while_asleep_installed_on_the_scheduled_wake(sim_trip,
     # the restart on the new image is not a scheduled wake-up: the usual delay of silent bus, once per update
     assert 300 <= float(updated["asleep_s"]) < 300 + QUICK_S
     assert_silent_wake(woken)
-    assert {t.boot_id for t in result.trips} == {int(first["boot_id"])}
+    assert {t.header.boot_id for t in result.trips} == {int(first["boot_id"])}
 
 
 def test_bus_talking_during_a_scheduled_wake_makes_it_an_ordinary_one(sim_trip, tmp_path):
@@ -94,7 +94,7 @@ def test_bus_talking_during_a_scheduled_wake_makes_it_an_ordinary_one(sim_trip, 
     first, woken = result.boots
     assert woken["woken_by"] == "scheduled" and int(woken["captures"]) > 0 and woken["end"] == "asleep"
     assert float(woken["asleep_s"]) >= 3 + 20 + 300  # the trip (20 s), then 5 min of silent bus
-    assert {t.boot_id for t in result.trips} == {int(first["boot_id"]), int(woken["boot_id"])}
+    assert {t.header.boot_id for t in result.trips} == {int(first["boot_id"]), int(woken["boot_id"])}
     assert result.device["phase"] == "idle" and result.counters["unsent"] == "0"
 
 
@@ -139,7 +139,7 @@ def run_nas_back_after_first_session(sim_trip, tmp_path, per_boot=None):
     assert woken["woken_by"] == "scheduled" and int(woken["world_ms"]) == int(wake_s * 1000)
     assert int(woken["tunnels"]) == 2 and woken["last_error"] != "" and int(woken["uploads_ok"]) > 0  # 2nd session
     assert_silent_wake(woken)
-    assert {t.boot_id for t in result.trips} == {int(first["boot_id"])}
+    assert {t.header.boot_id for t in result.trips} == {int(first["boot_id"])}
     return result
 
 
