@@ -55,6 +55,17 @@ def test_boots_without_network_reach_the_nas_with_the_next_contact(sim_trip, tmp
     assert result.device is not None and result.device["wakes_dropped"] == 0
 
 
+def test_a_trip_that_starts_and_ends_at_home(sim_trip, tmp_path):
+    """The bus wakes the board, which records, sends and sleeps; its record is complete at the scheduled wake-up."""
+    second = AWAY_FROM_S + 3600
+    with local_nas(tmp_path / "nas") as nas:
+        end = second + SILENCE_MAX_S + SCHEDULED_S + 1800
+        run_net(sim_trip, tmp_path / "board", [*FRAMES, *later_trip(second)], nas, options=run_end(end))
+        trip = wakes(nas)[1]
+    assert (trip["reset"], trip["woke"], trip["net"], trip["slept"]) == ("sleep_bus", "bus", "ok", "bus_silent")
+    assert trip["captures"] == 1
+
+
 def test_nas_without_the_log_loses_nothing(sim_trip, tmp_path, monkeypatch):
     """A NAS that does not answer `wakes_ack` (older code): the board keeps its records and sends them again."""
     received: list[list[dict]] = []
