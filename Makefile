@@ -34,6 +34,7 @@ test-reference:
 test-firmware:
 	$(MAKE) -s -j$(shell nproc) -C firmware/test/host
 	$(MAKE) -s --no-print-directory -C firmware/test/sim test
+	$(MAKE) -s --no-print-directory -j3 -C firmware/test/fuzz
 
 test-js:
 	if [ -d tests/js ]; then node --test tests/js/; fi

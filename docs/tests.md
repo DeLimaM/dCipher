@@ -4,7 +4,7 @@
 flowchart LR
     subgraph CHECK["make check"]
         direction LR
-        LINT["ruff, vulture,<br/>mypy"] --> PY["Python<br/>98 % at least"] --> LIKE["Likeness:<br/>the steps<br/>of the car"] --> REF["Real trips<br/>if copied here"] --> FW["Firmware:<br/>plain C"] --> JS["JavaScript<br/>in Node"]
+        LINT["ruff, vulture,<br/>mypy"] --> PY["Python<br/>98 % at least"] --> LIKE["Likeness:<br/>the steps<br/>of the car"] --> REF["Real trips<br/>if copied here"] --> FW["Firmware:<br/>plain C,<br/>damaged inputs"] --> JS["JavaScript<br/>in Node"]
     end
     CHECK --> DEPLOY["make deploy"]
 ```
@@ -30,6 +30,7 @@ its reason. `firmware/tools/likeness.py learn` adds the steps of new recordings.
 | `tests/reception/test_board_contract.py` | The routes the flashed firmware uses do not move |
 | `tests/reception/test_nas_use_cases.py` | Board and browser against both services: late or cut uploads, new card, full disk |
 | `tests/reception/test_reference_trips.py` | The same with real trips, copied by `tools/fetch_reference.sh` |
+| `firmware/test/fuzz/` | Millions of damaged inputs, drawn by clang, never make the readers of the board leave their memory |
 | `tests/firmware/` | [Simulated firmware](../firmware/test/sim/README.md), up to the NAS; the [MediaNav key](../firmware/components/key/README.md) |
 | `tests/test_contract.py` | The [contract](../contract/README.md) with the program of the head unit: its list, its examples, its limits |
 | `tests/js/` | Pure functions of the dashboard |

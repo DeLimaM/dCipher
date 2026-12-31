@@ -34,8 +34,7 @@ flowchart LR
 ## Installation
 
 ```sh
-python3 -m venv .venv
-.venv/bin/pip install -e '.[dev,bench,logger]'
+uv sync --all-extras        # Python and tools, in the versions of uv.lock
 make check
 ```
 
