@@ -248,3 +248,13 @@ def test_broadcast_frames_come_before_the_pid_and_continuous_measures_are_smooth
     for measure in measures.MEASURES:
         if measure.get("smooth"):
             assert not measure.get("state") and not any("valid" in s or "skip" in s for s in measure["sources"])
+
+
+def test_only_what_adds_up_is_shown_by_its_change_over_the_trip():
+    assert {measure.id for measure in MEASURE_BY_ID.values() if measure.counter} == {
+        "fuel_tank",
+        "odometer",
+        "oil_drain",
+        "trip_fuel",
+        "trip_km",
+    }

@@ -1,5 +1,7 @@
 """What the statistics page computes over a part of a trip."""
 
+from array import array
+
 import pytest
 from dashdata import DRIVE, T0, curves, kpis, phases, table
 
@@ -36,6 +38,13 @@ def test_indicators_without_data():
     k = kpis(Span(TripSeries({}), T0, T0 + 10))
     assert k["avg_speed_moving"] is None and k["l100_calc"] is None and k["eco_share"] is None
     assert k["counter_counts"] is None and k["trip_km_delta"] is None and k["fuel_calc_l"] is None
+
+
+def test_a_change_needs_two_values_no_more():
+    trip_km = {"trip_km": ([T0, T0 + 1], [10.0, 10.5])}
+    series = TripSeries({name: (array("d", ts), array("d", vs)) for name, (ts, vs) in trip_km.items()})
+    assert kpis(Span(series, T0, T0 + 1))["trip_km_delta"] is None  # a single second
+    assert kpis(Span(series, T0, T0 + 2))["trip_km_delta"] == 0.5
 
 
 def test_the_phases_of_a_trip():
