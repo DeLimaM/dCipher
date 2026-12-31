@@ -31,7 +31,9 @@ sequenceDiagram
     end
 ```
 
-`definitions.yaml` travels with the code. The dashboard then prepares its answers again.
+`definitions.yaml` travels with the code. When either changes a trip, `ingest` then
+[makes the trip files again](../../docs/nas/open-a-trip.md#after-a-change-of-code-or-definitions), newest first; the pages
+work meanwhile.
 
 | Page | For |
 |---|---|
