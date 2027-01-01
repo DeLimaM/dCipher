@@ -13,7 +13,7 @@ sequenceDiagram
     C->>A: of_all(trips)
     A->>F: overview(trips)
     F-->>A: RenderedAnswer, or None
-    opt a trip changed since it was kept
+    opt a trip changed since it was kept, by the same code
         A->>T: overview_of(trips, library)
         loop each trip
             T->>F: totals(trip)

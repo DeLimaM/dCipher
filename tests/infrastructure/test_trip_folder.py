@@ -157,6 +157,33 @@ def test_the_version_follows_the_definitions_and_the_code(defs, tmp_path, monkey
     assert recorded_trips.version_of(defs) != version
 
 
+def test_only_what_the_code_does_counts_in_its_version(tmp_path):
+    def code(text):
+        (tmp_path / "module.py").write_text(text, encoding="utf-8")
+        return recorded_trips.code_of(tmp_path / "module.py")
+
+    plain = code("class A:\n    def f(self):\n        return 1\n")
+    commented = (
+        '"""Module."""\n# why\nclass A:\n    """Class."""\n\n'
+        '    def f(self):\n        """Method."""\n        return 1  # one\n'
+    )
+    assert code(commented) == plain
+    assert code(commented.replace("return 1", "return 2")) != plain
+
+
+def test_the_previous_overview_shows_until_the_trips_are_made_again(trips, monkeypatch):
+    trips.make_overview()
+    before = trips.overall()
+    later = DashboardTrips(trips.root, replace(trips.defs, sha256="other"))
+    monkeypatch.setattr(later.library, "totals", None)  # no trip is read
+    assert later.overall() == before
+    monkeypatch.undo()
+    later.make_overview()
+    assert later.library.overview_of_another_version() is None
+    later.add("20261108T100000Z", DRIVE, start=T0 + 86400)
+    assert later.overall()["totals"]["trips"] == 2
+
+
 def test_the_description_is_plain_json(trips):
     with sqlite3.connect(trips.root / f"{DRIVE_ID}.trip") as db:
         ((description,),) = db.execute("SELECT description FROM trip")

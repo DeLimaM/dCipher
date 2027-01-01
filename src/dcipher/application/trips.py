@@ -82,6 +82,9 @@ class TripLibrary(Protocol):
     def overview(self, trips: TripList) -> RenderedAnswer | None:
         """The All trips page, None if it was not kept for exactly these trips."""
 
+    def overview_of_another_version(self) -> RenderedAnswer | None:
+        """The All trips page that other code or definitions made, None once the present ones have made theirs."""
+
     def save_overview(self, trips: TripList, answer: RenderedAnswer) -> None:
         """Keeps the All trips page of these trips."""
 

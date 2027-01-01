@@ -26,8 +26,8 @@ What it goes through: [`nas/open-a-trip.md`](nas/open-a-trip.md).
 |---|---|---|
 | Memory (`ResponseCache`) | Compressed responses, 128 MB at most | Revision of the trip |
 | Memory (`TripAnswers`) | Samples of the last 2 trips whose part was asked | Revision of the trip |
-| `<id>.trip` | Samples, description, totals, the three answers | Code (`TRIP_CODE`), definitions |
-| `all-trips.gz` | The All trips page | A trip added, removed or changed; code, definitions |
+| `<id>.trip` | Samples, description, totals, the three answers | Code (`TRIP_CODE`, comments left out), definitions |
+| `all-trips.gz` | The All trips page | A trip added, removed or changed; code, definitions: the previous page shows until all trips are made again |
 
 When something goes stale, the dashboard computes on demand until the reception has made it again, newest trips first.
 On the laptop, `dcipher build` does it.

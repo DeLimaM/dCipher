@@ -71,10 +71,15 @@ class TripAnswers:
         return self._remembered(("window", trip.revision, start, end), answer)
 
     def of_all(self, trips: TripList) -> Response:
-        """The summary of `trips`."""
+        """The summary of `trips`.
+
+        While the trips are made again after a change of code or definitions, the previous page: computing it from the
+        samples of every trip takes minutes.
+        """
 
         def answer() -> RenderedAnswer:
-            return self._library.overview(trips) or render_overview(trips, self._library)
+            kept = self._library.overview(trips) or self._library.overview_of_another_version()
+            return kept or render_overview(trips, self._library)
 
         return self._remembered(("overall", *(trip.revision for trip in trips)), answer)
 

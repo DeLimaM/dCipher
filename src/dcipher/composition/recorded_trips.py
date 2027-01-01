@@ -1,5 +1,6 @@
 """The recorded trips of a folder, read by the dashboard, made by the reception service and the `build` command."""
 
+import ast
 import hashlib
 from functools import partial
 from pathlib import Path
@@ -35,11 +36,20 @@ def modules_among(code: tuple[str, ...]) -> list[Path]:
     return [file for path in paths for file in (sorted(path.glob("*.py")) if path.is_dir() else [path])]
 
 
+def code_of(module: Path) -> bytes:
+    """What a module does: its code without comments, docstrings nor layout."""
+    tree = ast.parse(module.read_bytes())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef) and ast.get_docstring(node) is not None:
+            del node.body[0]
+    return ast.dump(tree).encode()
+
+
 def version_of(defs: Definitions) -> str:
-    """Changes with any edit of the definitions or of the code that shapes the file of a trip."""
+    """Changes with the definitions, and with what the code that shapes the file of a trip does."""
     digest = hashlib.sha256(defs.sha256.encode())
     for path in modules_among(TRIP_CODE):
-        digest.update(path.name.encode() + b"\0" + path.read_bytes())
+        digest.update(path.name.encode() + b"\0" + code_of(path))
     return digest.hexdigest()[:16]
 
 

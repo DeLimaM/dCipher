@@ -115,17 +115,27 @@ class TripFolder:
 
     def overview(self, trips: TripList) -> RenderedAnswer | None:
         """The All trips page, None if it was not kept for exactly these trips."""
-        try:
-            head, _, compressed = (self.root / OVERVIEW).read_bytes().partition(b"\n")
-        except FileNotFoundError:
-            return None
-        kept = json.loads(head)
-        return RenderedAnswer(kept["etag"], compressed) if kept["key"] == self._overview_key(trips) else None
+        kept, answer = self._kept_overview()
+        return answer if kept.get("key") == self._overview_key(trips) else None
+
+    def overview_of_another_version(self) -> RenderedAnswer | None:
+        """The All trips page that other code or definitions made, None once the present ones have made theirs."""
+        kept, answer = self._kept_overview()
+        return None if kept.get("version") == self.version else answer
 
     def save_overview(self, trips: TripList, answer: RenderedAnswer) -> None:
         """Keeps the All trips page of these trips."""
-        head = json.dumps({"key": self._overview_key(trips), "etag": answer.etag})
+        head = json.dumps({"version": self.version, "key": self._overview_key(trips), "etag": answer.etag})
         write_atomically(self.root / OVERVIEW, head.encode() + b"\n" + answer.compressed)
+
+    def _kept_overview(self) -> tuple[dict[str, str], RenderedAnswer | None]:
+        """What the All trips page was made from, and the page; nothing without one."""
+        try:
+            head, _, compressed = (self.root / OVERVIEW).read_bytes().partition(b"\n")
+        except FileNotFoundError:
+            return {}, None
+        kept = json.loads(head)
+        return kept, RenderedAnswer(kept["etag"], compressed)
 
     def _overview_key(self, trips: TripList) -> str:
         return hashlib.sha256("".join([self.version, *(trip.revision for trip in trips)]).encode()).hexdigest()

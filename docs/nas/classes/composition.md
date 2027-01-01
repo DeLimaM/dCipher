@@ -43,6 +43,7 @@ classDiagram
     class composition_recorded_trips["composition::recorded_trips"] {
         <<module>>
         +modules_among(code) list[Path]
+        +code_of(module: Path) bytes
         +version_of(defs: Definitions) str
         +trip_folder(sessions, defs) TripFolder
         +trip_maker(library, defs) TripMaker

@@ -128,6 +128,7 @@ classDiagram
         +content(trip_id: str) DecodedTrip
         +answer(trip, kind) RenderedAnswer | None
         +overview(trips) RenderedAnswer | None
+        +overview_of_another_version() RenderedAnswer | None
         +save_overview(trips, answer)
     }
     class TripFolder["infrastructure::library::TripFolder"]
