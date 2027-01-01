@@ -142,7 +142,8 @@ function paintFrame(force) {
     for (const canvas of S.nodes.canvases) DRAW[canvas.dataset.k](canvas);
   }
   if (!$("transport").hidden) drawOverview($("overview"));
-  if (force || now - S.lastTransport > 200) { S.lastTransport = now; paintTransport(); writeHash(true); }
+  // While playing, the clock can wait for its turn; paused, no other frame would set it right.
+  if (force || !S.playing || now - S.lastTransport > 200) { S.lastTransport = now; paintTransport(); writeHash(true); }
   S.dirty = false;
 }
 export function tick(now) {

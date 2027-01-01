@@ -65,7 +65,10 @@ export function openTripPicker() {
   const draw = () => {
     const found = matching();
     const kind = (name, label, count) => el("button", { type: "button", "aria-pressed": state.kind === name ? "true" : "false", text: `${label} (${count})`, onclick: () => { state.kind = name; state.shown = TRIPS_PAGE; draw(); } });
+    const chosen = kinds.contains(document.activeElement);
     kinds.replaceChildren(kind("trips", "Trips", all.filter(isTrip).length), kind("all", "All", all.length));
+    // The button just pressed is replaced: without the focus, the arrow keys would no longer reach the dialog.
+    if (chosen) kinds.querySelector('[aria-pressed="true"]').focus();
     const nodes = [];
     let day = "";
     const shown = found.slice(0, state.shown);
