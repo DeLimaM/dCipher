@@ -1,10 +1,28 @@
 /* Sandero dashboard: recorded trip, all trips. Read-only.
    One quantity = one measure (S.meta.measures): its source is resolved according to what the session contains. */
-"use strict";
+
+import { S } from "./state.js";
+import { $, all, dialogOf, el, setText } from "./dom.js";
+import { icon, setIcon } from "./icons.js";
+import { isTrip } from "./formats.js";
+import { hideHoverTip, setupTooltips } from "./tooltip.js";
+import { readColors, REM, watchSize } from "./plot.js";
+import { definePages, paintTransport, readHash, render, tick, writeHash } from "./view.js";
+import { neighbours, openSession, openTripPicker, refreshSessions } from "./trips.js";
+import { clearSelection, resetZoom, seek, togglePlay } from "./playback.js";
+import { FOLLOWED, loadPicked, renderDash } from "./dash.js";
+import { renderMeas } from "./measures.js";
+import { renderTripStats } from "./stats.js";
+import { renderAll } from "./alltrips.js";
+import { renderQuality } from "./diagnostics.js";
+import { onPointerCancel, onPointerDown, onPointerLeave, onPointerMove, onPointerUp, onViewClick } from "./pointer.js";
+import { startBoard } from "./board.js";
+
+const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
 
 /* ---------- theme ---------- */
 function paintThemeButton() {
-  const dark = effectiveTheme() === "dark";
+  const dark = Theme.effective() === "dark";
   setIcon($("theme"), dark ? "sun" : "moon");
   setText($("themename"), dark ? "Light" : "Dark");
 }
@@ -15,14 +33,14 @@ function themeChanged() {
   render();
 }
 function toggleTheme() {
-  const next = effectiveTheme() === "dark" ? "light" : "dark";
+  const next = Theme.effective() === "dark" ? "light" : "dark";
   // Going back to the system theme clears the choice: the page follows it again.
   const system = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   try {
-    if (next === system) localStorage.removeItem(THEME_KEY);
-    else localStorage.setItem(THEME_KEY, next);
-  } catch (error) { /* choice kept for this page only */ }
-  applyTheme(next === system ? null : next);
+    if (next === system) localStorage.removeItem(Theme.KEY);
+    else localStorage.setItem(Theme.KEY, next);
+  } catch { /* choice kept for this page only */ }
+  Theme.apply(next === system ? null : next);
   themeChanged();
 }
 
@@ -51,17 +69,16 @@ function setupFooter() {
     writeHash();
   });
   $("play").addEventListener("click", togglePlay);
-  for (const id of ["lampdialog", "boarddialog"]) $(id).addEventListener("click", (event) => { if (event.target === $(id)) $(id).close(); });
+  for (const id of ["lampdialog", "boarddialog"]) $(id).addEventListener("click", (event) => { if (event.target === $(id)) dialogOf(id).close(); });
   $("selchip").addEventListener("click", clearSelection);
   const overview = $("overview");
   watchSize(overview);
   overview.addEventListener("dblclick", resetZoom);
 }
-
 function setupEvents() {
-  for (const button of document.querySelectorAll(".rail [data-page]")) button.addEventListener("click", () => goPage(button.dataset.page));
+  for (const button of all(".rail [data-page]")) button.addEventListener("click", () => goPage(button.dataset.page));
   $("theme").addEventListener("click", toggleTheme);
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (!storedTheme()) themeChanged(); });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (!Theme.stored()) themeChanged(); });
   $("picker").addEventListener("click", () => openTripPicker());
   $("older").addEventListener("click", () => { const { older } = neighbours(); if (older) openSession(older.id).catch(() => {}); });
   $("newer").addEventListener("click", () => { const { newer } = neighbours(); if (newer) openSession(newer.id).catch(() => {}); });
@@ -75,8 +92,9 @@ function setupEvents() {
   $("view").addEventListener("click", onViewClick);
   addEventListener("keydown", (event) => {
     if (document.querySelector("dialog[open]") || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (["SELECT", "INPUT", "TEXTAREA"].includes(event.target.tagName)) return;
-    if (event.key === " " && !event.target.closest("button")) { event.preventDefault(); togglePlay(); }
+    const target = /** @type {HTMLElement} */ (event.target);
+    if (["SELECT", "INPUT", "TEXTAREA"].includes(target.tagName)) return;
+    if (event.key === " " && !target.closest("button")) { event.preventDefault(); togglePlay(); }
     else if (event.key === "/") { event.preventDefault(); openTripPicker(); }
     else if (event.key === "ArrowRight") { event.preventDefault(); seek(S.t + (event.shiftKey ? 30 : 5)); }
     else if (event.key === "ArrowLeft") { event.preventDefault(); seek(S.t - (event.shiftKey ? 30 : 5)); }
@@ -90,8 +108,14 @@ function setupEvents() {
     resizeTimer = setTimeout(() => { const before = REM; readColors(); if (REM !== before) S.dirty = true; }, 120);
   });
 }
-
 async function start() {
+  definePages({
+    dash: { draw: renderDash, transport: true },
+    meas: { draw: renderMeas, transport: true },
+    stats: { load: renderTripStats, transport: true },
+    diag: { load: renderQuality, transport: false },
+    all: { load: renderAll, transport: false },
+  });
   readColors();
   paintThemeButton();
   for (const [page, name] of [["dash", "drive"], ["meas", "grid"], ["stats", "stat"], ["all", "trips"], ["diag", "link"]]) setIcon(document.querySelector(`.rail [data-page="${page}"]`), name);
@@ -102,11 +126,13 @@ async function start() {
   $("selchip").append(icon("x"));
   setupFooter();
   setupEvents();
+  setupTooltips();
+  startBoard();
   loadPicked();
   const hash = readHash();
   if (hash.page) S.page = hash.page;
-  if (FOLLOWED.some(([seconds]) => seconds === hash.follow)) S.follow = hash.follow;
-  if (SPEEDS.includes(hash.v)) S.speed = hash.v;
+  if (hash.follow !== undefined && FOLLOWED.some(([seconds]) => seconds === hash.follow)) S.follow = hash.follow;
+  if (hash.v !== undefined && SPEEDS.includes(hash.v)) S.speed = hash.v;
   await refreshSessions();
   const known = hash.s && S.sessions.find((s) => s.id === hash.s);
   const target = known || S.sessions.find(isTrip) || S.sessions.find((s) => s.samples) || null;

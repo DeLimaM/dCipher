@@ -1,17 +1,21 @@
 /* All trips: the same frame as Stats, with the records, the days and hours of driving, and each trip's consumption. */
-"use strict";
+
+import { S } from "./state.js";
+import { el } from "./dom.js";
+import { clamp, duration, isTrip, LONG_DAY_FORMAT, niceTicks, num, percent, startOf, tripName } from "./formats.js";
+import { afterRender } from "./view.js";
+import { openMoment } from "./playback.js";
+import { distributionCard, emptyCard, kpi, kpiCard, mapCard, overallStats, percentOf, rangesCard } from "./stats.js";
 
 const RECORD_MIN_KM = 3;
 const WARM_START_C = 50; // coolant at the start from which the engine is taken as warm
 const WEEK_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
 function hoursMinutes(seconds) {
   const s = Math.max(0, Math.round(seconds || 0));
   return `${Math.floor(s / 3600)} h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}`;
 }
 function tripCount(n) { return `${n} trip${n === 1 ? "" : "s"}`; }
 const isKnown = (value) => value !== null && value !== undefined;
-
 /* The trips that stand out, one click away. */
 function recordsCard(trips, table) {
   const best = (list, key, sign) => (list.length ? list.reduce((a, b) => (sign * b[key] > sign * a[key] ? b : a)) : null);
@@ -30,7 +34,6 @@ function recordsCard(trips, table) {
     record("Highest consumption", best(long, "l100", 1), (t) => num(t.l100, 1), "L/100"),
     record("Coldest start", best(trips.filter((t) => isKnown(t.coolant_start)), "coolant_start", -1), (t) => num(t.coolant_start, 0), "°C")));
 }
-
 /* Trips per weekday, then per starting hour, in the browser's time zone. */
 function habitsCard(trips) {
   const days = Array(7).fill(0), hours = Array(24).fill(0);
@@ -49,7 +52,6 @@ function habitsCard(trips) {
     chart(days, "", (i) => WEEK_DAYS[i], (i) => WEEK_DAYS[i]),
     chart(hours.slice(first, last + 1), "h", (i) => ((first + i) % 4 ? "" : `${first + i}h`), (i) => `${first + i}:00 to ${first + i + 1}:00`)));
 }
-
 /* Each trip: distance across (each decade as wide as the next, short trips spread out), consumption up; blue for a
    cold start, orange for a warm one. Beyond the scale: held at its edge. */
 function consumptionCard(trips, average) {
@@ -71,7 +73,6 @@ function consumptionCard(trips, average) {
   return el("section", { class: "card" }, el("div", { class: "head" }, el("h2", { text: "L/100 by distance" }),
     el("div", { class: "leg", "data-tip": `Cold: coolant under ${WARM_START_C} °C at the start` }, el("span", { "data-c": "speed", text: "Cold start" }), el("span", { "data-c": "fuel", text: "Warm start" }), el("span", { class: "mean", text: `Average ${num(average, 1)}` }))), plot);
 }
-
 /* What the total leaves aside, for the tooltip of the number of trips. */
 function leftOut() {
   const stationary = S.sessions.filter((s) => !isTrip(s)).length;
@@ -82,7 +83,7 @@ function injectionNote(sources) {
   const n = (sources || {}).injection || 0;
   return n ? `. ${tripCount(n)} by injected quantity` : "";
 }
-async function renderAll(view) {
+export async function renderAll(view) {
   const data = await overallStats();
   if (S.scope !== "all") return;
   const k = data.totals;

@@ -1,5 +1,11 @@
 /* Diagnostics: the link with the car, and all raw signals with their original units, sortable and filtered. */
-"use strict";
+
+import { S } from "./state.js";
+import { api, el } from "./dom.js";
+import { elapsed, num } from "./formats.js";
+import { STATUS_LABEL, statusOf } from "./values.js";
+import { afterRender } from "./view.js";
+import { kpi, kpiCard } from "./stats.js";
 
 /* Signals table: sorted by a clicked column, filtered by the search field; both kept from one trip to the next. */
 const SIGNAL_COLUMNS = [
@@ -7,7 +13,6 @@ const SIGNAL_COLUMNS = [
   { key: "samples", head: "Samples" }, { key: "rate", head: "Rate" }, { key: "misses", head: "Missed" },
 ];
 const signalView = { query: "", key: "", dir: 1 };
-
 function statusTag(signal) {
   const status = statusOf(signal.name);
   return status ? el("span", { class: "tag", text: STATUS_LABEL[status] || status }) : null;
@@ -29,7 +34,7 @@ function sortSignals(signals, key, dir) {
   const missing = (v) => v === null || v === undefined || v === "";
   return [...signals].sort((a, b) => {
     const x = a[key], y = b[key];
-    if (missing(x) || missing(y)) return missing(x) - missing(y);
+    if (missing(x) || missing(y)) return Number(missing(x)) - Number(missing(y));
     return dir * (column.text ? String(x).localeCompare(String(y), "en", { numeric: true, sensitivity: "base" }) : x - y);
   });
 }
@@ -80,18 +85,18 @@ function tableCard(title, heads, rows, leftCols) {
       el("thead", {}, el("tr", {}, ...heads.map((label, i) => el("th", { text: label, scope: "col", class: leftCols.includes(i) ? "left" : "" })))),
       el("tbody", {}, ...rows))));
 }
-async function renderQuality(view) {
-  const id = S.info.id;
+export async function renderQuality(view) {
+  const { id } = /** @type {import("./state.js").Trip} */ (S.info);
   const data = await api(`/api/session/${encodeURIComponent(id)}/events`);
   if (S.page !== "diag" || S.scope === "all" || !S.info || S.info.id !== id) return;
   const info = S.info;
-  const c = data.counts;
+  const c = data.counts, current = S.meta?.defs_version;
   const page = el("div", { class: "diag" }, kpiCard(
     kpi("Samples", num(info.samples, 0)), kpi("Signals", num(data.signals.length, 0)),
     kpi("Missed", num(c.miss || 0, 0), "", { tip: "Requests with no answer from the ECU" }),
     kpi("Refused", num((c.refused || 0) + (c.negative_response || 0), 0), "", { tip: "Negative responses" }),
     kpi("Error frames", num(c.error_frame || 0, 0), "", { tip: "Error frames on the bus" }),
-    kpi("Definitions", info.defs_version, "", { against: info.defs_version === S.meta.defs_version ? "Up to date" : `Current: ${S.meta.defs_version}` })));
+    kpi("Definitions", info.defs_version, "", { against: info.defs_version === current ? "Up to date" : `Current: ${current}` })));
   if (info.silenced && info.silenced.length) {
     const what = { paused: "paused by the board", dropped: "removed by the board", unsent: "not sent by the board" };
     page.append(tableCard("Polling that worked, then went silent", ["Signal", "Request", "What", "Silent from", "Until"],

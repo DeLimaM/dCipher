@@ -1,21 +1,28 @@
 /* Statistics of the open trip, or of its selection; the cards shared with All trips (alltrips.js): key figures,
    distribution of the chosen measure, range of each measure, engine map. */
-"use strict";
+
+import { S } from "./state.js";
+import { api, el, setPressed } from "./dom.js";
+import { icon } from "./icons.js";
+import { clamp, duration, elapsed, niceTicks, num, percent, tickDigits, tripName } from "./formats.js";
+import { nameOf, typeOf, unitOf } from "./values.js";
+import { setForces, slicesOf } from "./plot.js";
+import { afterRender } from "./view.js";
+import { clearSelection, openMoment } from "./playback.js";
 
 const RANGE_ROWS = ["speed", "rpm", "power", "torque", "pedal", "load", "brake", "boost", "fuel_lh", "fuel_l100", "coolant", "battery", "lat_g", "long_g"];
 const STOP_SHOWN_S = 3; // shorter ones: a mark too thin to see or to click
 const SPEED_COLUMNS = 78;
-
 /* A key figure: its name, its value, and under it how it compares. */
-function kpi(name, text, unitText = "", { tip = "", against = "" } = {}) {
+export function kpi(name, text, unitText = "", { tip = "", against = "" } = {}) {
   return el("div", { "data-tip": tip || null }, el("span", { class: "n", text: name }),
     el("b", {}, text, unitText ? el("small", { text: unitText }) : null), against ? el("span", { class: "vs", text: against }) : null);
 }
-function kpiCard(...figures) { return el("section", { class: "card kpis" }, ...figures); }
-function percentOf(part, total) { return total && part !== null && part !== undefined ? num((100 * part) / total, 0) : "–"; }
+export function kpiCard(...figures) { return el("section", { class: "card kpis" }, ...figures); }
+export function percentOf(part, total) { return total && part !== null && part !== undefined ? num((100 * part) / total, 0) : "–"; }
 /* A share under 1 % is said, not rounded to nothing. */
 function shareText(part, total) { return part / total < 0.01 ? "less than 1 %" : `${percentOf(part, total)} %`; }
-function emptyCard(title, cls = "") { return el("section", { class: `card ${cls}` }, el("h2", { text: title }), el("div", { class: "empty", text: "No data" })); }
+export function emptyCard(title, cls = "") { return el("section", { class: `card ${cls}` }, el("h2", { text: title }), el("div", { class: "empty", text: "No data" })); }
 /* Ticks along an axis; the first and the last stay inside. */
 function axisOf(ticks, place, text) {
   return el("div", { class: "ax" }, ...ticks.map((tick) => {
@@ -27,7 +34,7 @@ function axisOf(ticks, place, text) {
 /* ---------- the trip in time ---------- */
 /* Mean speed in columns, then the stops and the injection cuts. A click goes to that moment on the Dashboard. */
 function timelineCard(phases, from, to) {
-  const span = Math.max(to - from, 1), id = S.info.id;
+  const span = Math.max(to - from, 1), { id } = /** @type {import("./state.js").Trip} */ (S.info);
   const total = (kind) => phases.reduce((sum, [, length, phase]) => sum + (phase === kind ? length : 0), 0);
   const speeds = slicesOf("speed", from, to, SPEED_COLUMNS).mean, top = Math.max(...speeds.filter((v) => !Number.isNaN(v)), 1);
   const columns = [...speeds].map((speed, i) => {
@@ -52,10 +59,10 @@ function niceTimeStep(span) { return [10, 30, 60, 120, 300, 600, 900, 1800, 3600
 /* The server's slices, cut at the top of the scale for a measure whose peaks mean nothing (`clip`). */
 function slicesShown(row) {
   const measure = S.measures[row.id], count = row.shape.length, width = (row.max - row.min) / count;
-  const kept = measure.clip && width > 0 ? clamp(Math.ceil((measure.range[1] - row.min) / width), 1, count) : count;
+  const kept = measure.clip && measure.range && width > 0 ? clamp(Math.ceil((measure.range[1] - row.min) / width), 1, count) : count;
   return { slices: row.shape.slice(0, kept), low: row.min, width, high: row.min + kept * width };
 }
-function distributionCard(table, others) {
+export function distributionCard(table, others) {
   const row = table.find((r) => r.id === S.chosen) || table.find((r) => RANGE_ROWS.includes(r.id));
   if (!row) return emptyCard("Distribution", "det left");
   const { slices, low, width, high } = slicesShown(row);
@@ -100,7 +107,7 @@ function rangeRow(row, overall, trips, choose) {
     extremeButton(row, "min", overall), el("span", { class: "m", text: num(row.mean, row.digits) }), extremeButton(row, "max", overall));
 }
 /* The rows choose the measure of the distribution card, kept from one page to the other. */
-function rangesCard(table, { overall = false, trips = 1, onChoose }) {
+export function rangesCard(table, { overall = false, trips = 1, onChoose }) {
   const rows = new Map(table.map((r) => [r.id, r]));
   const choose = (id) => { S.chosen = id; mark(); onChoose(); };
   const lines = RANGE_ROWS.filter((id) => rows.has(id)).map((id) => rangeRow(rows.get(id), overall, trips, choose));
@@ -115,7 +122,7 @@ function rangesCard(table, { overall = false, trips = 1, onChoose }) {
 }
 
 /* ---------- engine map ---------- */
-function mapCard(heat) {
+export function mapCard(heat) {
   if (!heat) return emptyCard("Engine map");
   const [, quantity, unitText] = /^(.*) \((.*)\)$/.exec(heat.y_label) || [null, heat.y_label, ""];
   const rows = heat.cells.length, used = heat.cells.flatMap((line) => line.map((seconds, x) => (seconds ? x + 1 : 0)));
@@ -139,7 +146,7 @@ function forcesCard(gg, table) {
   if (!gg || !side || !ahead) return emptyCard("Forces");
   const canvas = el("canvas", { "data-k": "forces", role: "img", "aria-label": "Forces on the car",
     "data-tip": `Time spent, by where the weight went: braking at the top, left turns on the right. 95 % of it inside ${num(gg.p95, 2)} g, the dark circle` });
-  canvas._gg = gg;
+  setForces(canvas, gg);
   const most = (name, g) => el("div", {}, el("span", { text: name }), el("b", { text: `${num(Math.max(g, 0), 2)} g` }));
   return el("section", { class: "card" }, el("h2", { text: "Forces" }), canvas,
     el("div", { class: "four" }, most("Forward", ahead.max), most("Left", side.max), most("Braking", -ahead.min), most("Right", -side.min)));
@@ -168,7 +175,7 @@ function tripFuelTip(k) {
   return `Fuel used ÷ distance${via}${litres}${computer}`;
 }
 /* The totals of all trips, to compare with: asked once per list of trips. */
-async function overallStats() {
+export async function overallStats() {
   const key = S.sessionsKey;
   if (!S.overall || S.overall.key !== key) S.overall = { key, data: await api("/api/overall") };
   return S.overall.data;
@@ -188,31 +195,31 @@ function tripKpis(k, all) {
     kpi("Eco mode", eco(k.eco_share), "%", { tip: "Share of the time", against: on(eco(a.eco_share)) }),
   ];
 }
-function selectionKpi() {
+/** @param {import("./state.js").Span} selection */
+function selectionKpi([from, to]) {
   return el("button", { type: "button", class: "selected", "data-tip": "These figures cover the selection only. Click to clear it", onclick: clearSelection },
-    el("span", { class: "n", text: "Selection" }), el("b", {}, `${elapsed(S.sel[0])} to ${elapsed(S.sel[1])}`, icon("x")));
+    el("span", { class: "n", text: "Selection" }), el("b", {}, `${elapsed(from)} to ${elapsed(to)}`, icon("x")));
 }
-async function renderTripStats(view) {
-  const id = S.info.id, sel = S.sel;
+export async function renderTripStats(view) {
+  const { id } = /** @type {import("./state.js").Trip} */ (S.info), { sel } = S;
   const scope = sel ? `?from=${sel[0]}&to=${sel[1]}` : "";
   const data = await api(`/api/session/${encodeURIComponent(id)}/stats${scope}`);
   const stale = () => S.page !== "stats" || S.scope === "all" || !S.info || S.info.id !== id || S.sel !== sel;
   if (stale()) return;
   const k = data.kpis;
   let all = S.overall && S.overall.key === S.sessionsKey ? S.overall.data : null;
-  const kpis = () => kpiCard(sel ? selectionKpi() : null, ...tripKpis(k, all && all.totals));
+  const kpis = () => kpiCard(sel ? selectionKpi(sel) : null, ...tripKpis(k, all && all.totals));
   const distribution = () => distributionCard(data.table, all && all.table);
-  let top = kpis(), detail = distribution();
+  const figures = kpis();
+  let detail = distribution();
   const showDetail = () => { const next = distribution(); detail.replaceWith(next); detail = next; };
-  view.replaceChildren(el("div", { class: "stats" }, top, timelineCard(data.phases || [], data.from, data.to), detail,
+  view.replaceChildren(el("div", { class: "stats" }, figures, timelineCard(data.phases || [], data.from, data.to), detail,
     el("div", { class: "trio left" }, mapCard(data.heatmap), forcesCard(data.gg, data.table), drivingCard(k)),
     rangesCard(data.table, { onChoose: showDetail })));
   afterRender();
   if (all) return;
   all = await overallStats().catch(() => ({ totals: {}, table: [] })); // the page stands without the comparison
   if (stale()) return;
-  const next = kpis();
-  top.replaceWith(next);
-  top = next;
+  figures.replaceWith(kpis());
   showDetail();
 }

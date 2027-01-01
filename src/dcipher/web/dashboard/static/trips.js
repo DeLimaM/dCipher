@@ -1,8 +1,15 @@
 /* The trip picker, loading and preloading trips. */
-"use strict";
 
-/* ------------ trips ---------- */
-function isTrip(info) { return info.kind === "trip"; }
+import { S } from "./state.js";
+import { $, api, dialogOf, el, setHidden, setText } from "./dom.js";
+import { dialogHead } from "./icons.js";
+import {
+  clamp, duration, isTrip, LONG_DAY_FORMAT, num, percent, silencedText, startOf, tripDay, tripHour, tripName,
+} from "./formats.js";
+import { paintTop, render } from "./view.js";
+
+const ECO_LABEL = { eco: "Eco", normal: "Normal", mixed: "Mixed" };
+const TRIPS_PAGE = 100;
 function plain(text) { return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase(); }
 /* What the header and the list say of a session, one text per figure. */
 function tripFacts(info) {
@@ -38,8 +45,8 @@ function dayHead(day, trips) {
   return el("div", { class: "day" }, el("span", { text: day }), el("small", { text: trips.some(isTrip) ? `${num(distance, 1)} km` : "" }));
 }
 /* Holds up with thousands of trips: grouped by day, searchable, and shown in pages. */
-function openTripPicker() {
-  const dialog = $("tripdialog");
+export function openTripPicker() {
+  const dialog = dialogOf("tripdialog");
   const all = S.sessions, selected = S.info && S.info.id;
   const state = { query: "", kind: "trips", shown: TRIPS_PAGE };
   const list = el("div", { class: "triplist" });
@@ -60,7 +67,7 @@ function openTripPicker() {
     const kind = (name, label, count) => el("button", { type: "button", "aria-pressed": state.kind === name ? "true" : "false", text: `${label} (${count})`, onclick: () => { state.kind = name; state.shown = TRIPS_PAGE; draw(); } });
     kinds.replaceChildren(kind("trips", "Trips", all.filter(isTrip).length), kind("all", "All", all.length));
     const nodes = [];
-    let day = null;
+    let day = "";
     const shown = found.slice(0, state.shown);
     const heads = new Map();
     for (const info of found) {
@@ -102,7 +109,7 @@ function openTripPicker() {
   const current = list.querySelector('[aria-current="true"]');
   if (current) current.scrollIntoView({ block: "center" });
 }
-function neighbours() {
+export function neighbours() {
   const trips = S.sessions.filter(isTrip);
   if (!S.info) return { older: null, newer: null };
   const started = S.info.started;
@@ -118,14 +125,14 @@ function paintTrip() {
   const info = S.info;
   paintTitle(info);
   const { older, newer } = neighbours();
-  $("older").disabled = !older;
-  $("newer").disabled = !newer;
+  $("older").toggleAttribute("disabled", !older);
+  $("newer").toggleAttribute("disabled", !newer);
   const lost = silencedText(info);
   setHidden($("silenced"), !lost);
   $("silenced").dataset.tip = lost;
   paintTop();
 }
-async function refreshSessions() {
+export async function refreshSessions() {
   const meta = await api("/api/sessions");
   S.meta = meta;
   S.measures = Object.fromEntries(meta.measures.map((m) => [m.id, m]));
@@ -142,7 +149,8 @@ async function refreshSessions() {
 function remember(id, data) {
   S.cache.delete(id);
   S.cache.set(id, data); // last: the least recently opened go first
-  if (S.cache.size > 6) S.cache.delete(S.cache.keys().next().value);
+  const [oldest] = S.cache.keys();
+  if (S.cache.size > 6) S.cache.delete(oldest);
 }
 function sessionUrl(id) { return `/api/session/${encodeURIComponent(id)}/data`; }
 /* Numbers sent as the step from the one before, in whole units of 1/scale. */
@@ -177,7 +185,7 @@ async function loadSession(id) {
   remember(id, data);
   return data;
 }
-async function openSession(id, opts = {}) {
+export async function openSession(id, opts = {}) {
   S.playing = false;
   S.sel = null;
   const mine = ++S.openCount; // a more recent click wins, whatever order the answers arrive in

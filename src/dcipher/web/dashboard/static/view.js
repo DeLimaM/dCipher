@@ -1,15 +1,23 @@
 /* Overall rendering, painting of each frame, shareable link. Pointer and selection: pointer.js. */
-"use strict";
+
+import { S } from "./state.js";
+import { $, all, el, setHidden, setPressed, setText } from "./dom.js";
+import { setIcon } from "./icons.js";
+import { elapsed, isTrip, startOf, wall } from "./formats.js";
+import { fmt, measureAt, rangeStats, stateText } from "./values.js";
+import { hideHoverTip } from "./tooltip.js";
+import { cursorT, DRAW, drawOverview, playSpan, statsRange, watchSize } from "./plot.js";
+import { DERIVED, paintBall, paintBar, paintGoal } from "./gauges.js";
+import { paintLamps } from "./lamps.js";
+
+const HASH_DELAY = 250;
 
 /* ---------- overall rendering ---------- */
-/* The trip pages, in link order: built at once (draw) or after a request (load); transport: playback bar shown. */
-const PAGE_VIEWS = {
-  dash: { draw: renderDash, transport: true },
-  meas: { draw: renderMeas, transport: true },
-  stats: { load: renderTripStats, transport: true },
-  diag: { load: renderQuality, transport: false },
-};
-function render() {
+/* The pages by name: built at once (draw) or after a request (load); transport: playback bar shown. Given by app.js, as
+   the modules of the pages use this one. */
+let pages = {};
+export function definePages(known) { pages = known; }
+export function render() {
   hideHoverTip();
   const view = $("view");
   view.replaceChildren();
@@ -21,7 +29,7 @@ function render() {
   if (S.scope === "all") {
     setHidden($("transport"), true);
     view.append(el("div", { class: "loading", role: "status", "aria-label": "Loading" }));
-    renderAll(view).catch(fail);
+    pages.all.load(view).catch(fail);
     writeHash();
     return;
   }
@@ -30,7 +38,7 @@ function render() {
     view.append(el("div", { class: "empty big", text: "No trips yet" }));
     return;
   }
-  const page = PAGE_VIEWS[S.page];
+  const page = pages[S.page];
   setHidden($("transport"), !page.transport);
   if (page.draw) page.draw(view);
   else {
@@ -41,18 +49,18 @@ function render() {
   writeHash();
 }
 /* Which time the tracks show; a zoom is none of the buttons. */
-function paintFollow() {
-  for (const button of document.querySelectorAll("[data-follow]")) setPressed(button, !S.zoom && Number(button.dataset.follow) === S.follow);
+export function paintFollow() {
+  for (const button of all("[data-follow]")) setPressed(button, !S.zoom && Number(button.dataset.follow) === S.follow);
 }
 /* Once the page is built: collect the nodes to paint on each frame, follow the canvas sizes. */
-function afterRender() {
+export function afterRender() {
   const view = $("view");
-  const pairs = (attr) => [...view.querySelectorAll(`[${attr}]`)].map((node) => [node, node.getAttribute(attr)]);
-  const canvases = [...view.querySelectorAll("canvas[data-k]")];
+  const pairs = (attr) => all(`[${attr}]`, view).map((node) => [node, node.getAttribute(attr)]);
+  const canvases = all("canvas[data-k]", view);
   canvases.forEach(watchSize);
   S.nodes = {
     vals: pairs("data-val"), derived: pairs("data-derived"), bars: pairs("data-bar"), goals: pairs("data-goal"), sts: pairs("data-st"),
-    states: pairs("data-state"), alerts: pairs("data-alert"), balls: [...view.querySelectorAll("[data-ball]")], canvases,
+    states: pairs("data-state"), alerts: pairs("data-alert"), balls: all("[data-ball]", view), canvases,
   };
   S.dirty = true;
   paintFollow();
@@ -60,17 +68,17 @@ function afterRender() {
 }
 
 /* ---------- navigation and header ---------- */
-function paintTop() {
-  const all = S.scope === "all";
-  for (const button of document.querySelectorAll(".rail [data-page]")) {
-    const here = button.dataset.page === (all ? "all" : S.page);
+export function paintTop() {
+  const every = S.scope === "all";
+  for (const button of all(".rail [data-page]")) {
+    const here = button.dataset.page === (every ? "all" : S.page);
     if (here) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
-  setHidden($("tripnav"), all);
-  setHidden($("allnav"), !all);
-  setHidden($("lamps"), all || S.page !== "dash" || !S.info);
-  if (all) paintAllTitle();
+  setHidden($("tripnav"), every);
+  setHidden($("allnav"), !every);
+  setHidden($("lamps"), every || S.page !== "dash" || !S.info);
+  if (every) paintAllTitle();
 }
 function paintAllTitle() {
   const trips = S.sessions.filter(isTrip);
@@ -79,16 +87,15 @@ function paintAllTitle() {
 }
 
 /* ------------ each frame ---------- */
-function paintNodes() {
+function paintNodes(nodes) {
   const t = cursorT();
-  const nodes = S.nodes;
-  for (const [node, id] of nodes.vals) setText(node, fmt(id, valueOf(id, t)));
+  for (const [node, id] of nodes.vals) setText(node, fmt(id, measureAt(id, t)));
   for (const [node, name] of nodes.derived) setText(node, DERIVED[name](t));
   for (const [node, id] of nodes.bars) paintBar(node, id, t);
   for (const [node, id] of nodes.goals) paintGoal(node, id, t);
   for (const node of nodes.balls) paintBall(node, t);
   for (const [node, id] of nodes.states) {
-    const value = valueOf(id, t);
+    const value = measureAt(id, t);
     setText(node, stateText(id, value));
     const on = value !== null && ((S.measures[id] || {}).on || []).includes(value);
     node.parentNode.classList.toggle("lit", on);
@@ -96,7 +103,7 @@ function paintNodes() {
   if (S.page === "dash") paintLamps(t);
   for (const [node, id] of nodes.alerts) {
     const m = S.measures[id];
-    const value = valueOf(id, t);
+    const value = measureAt(id, t);
     const crit = value !== null && ((m.crit !== undefined && value >= m.crit) || (m.low !== undefined && value <= m.low));
     const warn = value !== null && m.warn !== undefined && value >= m.warn;
     setHidden(node, !(crit || warn));
@@ -114,7 +121,7 @@ function paintNodes() {
     }
   }
 }
-function paintTransport() {
+export function paintTransport() {
   setIcon($("play"), S.playing ? "pause" : "play");
   $("play").dataset.tip = S.playing ? "Pause (space)" : "Play (space)";
   $("play").setAttribute("aria-label", S.playing ? "Pause" : "Play");
@@ -131,14 +138,14 @@ function paintFrame(force) {
     return;
   }
   if (S.nodes) {
-    paintNodes();
+    paintNodes(S.nodes);
     for (const canvas of S.nodes.canvases) DRAW[canvas.dataset.k](canvas);
   }
   if (!$("transport").hidden) drawOverview($("overview"));
   if (force || now - S.lastTransport > 200) { S.lastTransport = now; paintTransport(); writeHash(true); }
   S.dirty = false;
 }
-function tick(now) {
+export function tick(now) {
   const step = now - S.lastFrame;
   S.lastFrame = now;
   if (S.info && S.scope !== "all") {
@@ -153,7 +160,7 @@ function tick(now) {
 }
 
 /* ------------ shareable link ---------- */
-function writeHash(onlyTime) {
+export function writeHash(onlyTime) {
   clearTimeout(S.hashTimer);
   if (onlyTime) {
     // One write once the movement stops: the browser limits replaceState calls and slows down beyond.
@@ -166,9 +173,9 @@ function writeHash(onlyTime) {
     params.set("s", S.info.id);
     params.set("page", S.page);
     params.set("t", S.t.toFixed(1));
-    if (S.speed !== 1) params.set("v", S.speed);
+    if (S.speed !== 1) params.set("v", String(S.speed));
     if (S.sel) params.set("sel", `${S.sel[0].toFixed(1)},${S.sel[1].toFixed(1)}`);
-    if (S.follow) params.set("follow", S.follow);
+    if (S.follow) params.set("follow", String(S.follow));
     if (S.zoom) params.set("zoom", `${S.zoom[0].toFixed(1)},${S.zoom[1].toFixed(1)}`);
   }
   const hash = `#${params}`;
@@ -176,7 +183,7 @@ function writeHash(onlyTime) {
 }
 // Old links: tabs from before the redesign.
 const OLD_TABS = { dashboard: "dash", charts: "meas", stats: "stats", diagnostics: "diag" };
-function readHash() {
+export function readHash() {
   const params = new URLSearchParams(location.hash.slice(1));
   const pair = (name) => {
     const v = (params.get(name) || "").split(",").map(Number);
@@ -187,7 +194,7 @@ function readHash() {
   return {
     s: params.get("s"),
     all: params.get("scope") === "all" || tab === "overall",
-    page: Object.hasOwn(PAGE_VIEWS, page) ? page : undefined,
+    page: page !== "all" && Object.hasOwn(pages, page) ? page : undefined,
     t: params.has("t") ? Number(params.get("t")) : undefined,
     v: params.has("v") ? Number(params.get("v")) : undefined,
     sel: pair("sel"),

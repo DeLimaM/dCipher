@@ -7,6 +7,9 @@ __pycache__/
 .coverage
 htmlcov/
 
+# Checks of the dashboard's scripts
+node_modules
+
 # Firmware (ESP-IDF): built outside the repository by idf.sh, generated settings
 build/
 sdkconfig

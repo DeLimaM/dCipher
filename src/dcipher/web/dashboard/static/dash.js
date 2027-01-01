@@ -1,39 +1,38 @@
 /* The dashboard: speed and accelerations, gauges, trip computer, chosen tracks. Here, things are only built: values
    are set on each frame by paintFrame (view.js), from the data-* attributes. */
-"use strict";
 
-// What a click on a gauge puts on the tracks: one measure, or two of the same unit (solid line, then dots).
-const PICK = {
-  speed: ["speed"], rpm: ["rpm"], power: ["power"], torque: ["torque", "requested_torque"], boost: ["boost", "boost_sp"], coolant: ["coolant"],
-  g: ["lat_g", "long_g"], clutch: ["clutch"], brake: ["brake"], pedal: ["pedal", "load"], load: ["load"], fuel_l100: ["fuel_l100"], battery: ["battery"],
-};
+import { S } from "./state.js";
+import { $, all, el } from "./dom.js";
+import { nameOf, resolve, titleOf, typeOf, unitOf } from "./values.js";
+import { ball, bar, BAR_SCALE, figure, gauge, PICK, pickAttrs, statCell, unit, value } from "./gauges.js";
+import { render } from "./view.js";
+import { setFollow } from "./playback.js";
 
-function loadPicked() {
+export const FOLLOWED = [[0, "Whole trip"], [300, "5 min"], [60, "1 min"]]; // s shown by the tracks around the playback
+const PICKED_KEY = "dcipher-picked";
+const MAX_PICKED = 4;
+export function loadPicked() {
   try {
     const saved = JSON.parse(localStorage.getItem(PICKED_KEY) || "null");
     if (Array.isArray(saved)) {
       const valid = saved.filter((key) => Object.hasOwn(PICK, key)).slice(-MAX_PICKED);
       if (valid.length) S.picked = valid;
     }
-  } catch (error) {
+  } catch {
     // choice kept for this page only
   }
 }
-function togglePick(key) {
+export function togglePick(key) {
   const at = S.picked.indexOf(key);
   if (at >= 0) { if (S.picked.length > 1) S.picked.splice(at, 1); }
   else { S.picked.push(key); if (S.picked.length > MAX_PICKED) S.picked.shift(); }
-  try { localStorage.setItem(PICKED_KEY, JSON.stringify(S.picked)); } catch (error) { /* same */ }
+  try { localStorage.setItem(PICKED_KEY, JSON.stringify(S.picked)); } catch { /* same */ }
   const scrolled = $("view").scrollTop;
   render();
   $("view").scrollTop = scrolled;
-  const again = $("view").querySelector(`[data-pick="${key}"]`);
+  const [again] = all(`[data-pick="${key}"]`, $("view"));
   if (again) again.focus({ preventScroll: true });
 }
-
-/* The car's own trip computer since its last reset; the range is computed, the car keeps its own to itself. */
-function range(litres, l100) { return litres === null || !l100 ? null : (litres / l100) * 100; }
-const DERIVED = { range: (t) => num(range(valueOf("fuel_tank", t), valueOf("trip_l100", t)), 0) };
 function row(label, node, unitText, tip) {
   return el("div", { "data-tip": tip }, el("dt", { text: label }), el("dd", {}, node, el("small", { text: unitText })));
 }
@@ -55,11 +54,6 @@ function computerCard() {
 
 /* ---------------- tracks ---------- */
 const LANE_STATS = [["min", "Lowest"], ["med", "Median"], ["mean", "Average"], ["max", "Highest"]];
-function statCell(kind, id) {
-  const spec = `${kind}:${id}`;
-  if (kind === "med" || kind === "mean") return el("span", { class: kind, "data-st": spec, text: "–" });
-  return el("button", { type: "button", class: "jump", "data-st": spec, "data-tip": "Go to that moment", text: "–" });
-}
 function lane(key, first) {
   const [a, b] = PICK[key];
   const second = b && resolve(b) ? b : null;
@@ -81,8 +75,7 @@ function tracksCard() {
     el("div", { class: "lanes" }, ...S.picked.map((key, i) => lane(key, !i))),
     el("div", { class: "tr" }, el("span"), el("canvas", { class: "axis", "data-k": "axis", "aria-hidden": "true" }), el("span", { class: "st" })));
 }
-
-function renderDash(view) {
+export function renderDash(view) {
   const speed = el("button", pickAttrs("speed", "g speed"),
     el("span", { class: "n", text: nameOf("speed") }), el("span", {}, el("b", { class: "big" }, value("speed")), unit("speed")));
   view.append(el("div", { class: "dash" },

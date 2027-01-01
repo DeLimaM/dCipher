@@ -1,15 +1,21 @@
 /* Canvas drawing: colours, sizes, and every curve (tracks, cards, last minute, states in time, overview).
    A curve keeps its background in an off-screen canvas, redrawn only when the view moves by a pixel, or the data or
    the size change: on each frame, only the cursor and the selection are redrawn on top. */
-"use strict";
+
+import { S } from "./state.js";
+import { clamp, elapsed, niceTicks, num, tickDigits } from "./formats.js";
+import {
+  extentOf, fmt, HOLD_CAP, indexAt, isOnChange, measureAt, resolve, runsWhere, scaledOf, typeOf, unitOf,
+  WHILE_MOVING,
+} from "./values.js";
 
 const TYPES = ["speed", "rpm", "power", "pedal", "pressure", "fuel", "temperature", "neutral"];
 const C = {};
 let themeStamp = 0;
-let REM = 16;
+export let REM = 16;
 /* The colours of the current theme, read through an element: a token holds one colour per theme, only a real property
    gives the one in use. */
-function readColors() {
+export function readColors() {
   const probe = document.body.appendChild(document.createElement("span"));
   for (const name of ["ink", "sub", "card", "track", "line", "well", "main", "on-main", ...TYPES.map((t) => `c-${t}`)]) {
     probe.style.color = `var(--${name})`;
@@ -21,8 +27,6 @@ function readColors() {
 }
 function colorOf(id) { return C[`c-${typeOf(id)}`]; }
 const font = (px, weight = 500) => `${weight} ${px}px Figtree, system-ui, sans-serif`;
-const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-
 /* Display size of the canvases, followed by an observer: reading it on each frame would force a layout. */
 const sizes = new WeakMap();
 const sizeWatch = new ResizeObserver((entries) => {
@@ -32,7 +36,7 @@ const sizeWatch = new ResizeObserver((entries) => {
   }
   S.dirty = true;
 });
-function watchSize(canvas) { sizeWatch.observe(canvas); }
+export function watchSize(canvas) { sizeWatch.observe(canvas); }
 function prep(canvas, target = canvas) {
   const size = sizes.get(canvas);
   if (!size || size.w < 2 || size.h < 2) return null;
@@ -47,27 +51,32 @@ function prep(canvas, target = canvas) {
 
 /* ---------- what is shown ---------- */
 /* The whole trip or the zoom; the tracks can also follow the playback, S.follow seconds around it. */
-function wholeView() { return S.zoom || [0, Math.max(S.duration, 1)]; }
+/** @returns {import("./state.js").Span} */
+function wholeTrip() { return [0, Math.max(S.duration, 1)]; }
+function wholeView() { return S.zoom || wholeTrip(); }
+/** @returns {import("./state.js").Span} */
 function trackView() {
   if (!S.follow || S.follow >= S.duration) return wholeView();
   const start = clamp(S.t - S.follow / 2, 0, S.duration - S.follow);
   return [start, start + S.follow];
 }
 /* The instant whose values are shown: on Measures, the one under the pointer. */
-function cursorT() { return S.hoverT !== null && S.page === "meas" ? S.hoverT : S.t; }
-function statsRange() { return S.sel || wholeView(); }
+export function cursorT() { return S.hoverT !== null && S.page === "meas" ? S.hoverT : S.t; }
+export function statsRange() { return S.sel || wholeView(); }
 
 /* ---------- a curve, slice by slice ---------- */
 /* Lowest, highest and mean value of n equal slices of [v0, v1], NaN where nothing is known. Between two samples, a
    frame seen on change holds its value; a polled one goes straight to the next, if it comes within HOLD_CAP. */
-function slicesOf(id, v0, v1, n) {
+export function slicesOf(id, v0, v1, n) {
   const low = new Float64Array(n).fill(NaN), high = new Float64Array(n).fill(NaN), mean = new Float64Array(n).fill(NaN);
   const line = resolve(id);
   if (!line) return { low, high, mean };
   const { t, v } = S.data[line.s];
   const held = isOnChange(line.s), width = (v1 - v0) / n;
   const sliceAt = (x) => Math.floor((x - v0) / width);
-  let value = null, at = 0, count = 0;
+  /** @type {any} null while nothing is known */
+  let value = null;
+  let at = 0, count = 0;
   /* The slices between the last sample and `end`, where the value is `next` (null: held until then). */
   const bridge = (end, next) => {
     const straight = !held && next !== null && end - at <= HOLD_CAP;
@@ -132,27 +141,36 @@ function curveScale(ids) {
   if (!extents.length) return { low: 0, high: 1 };
   let low = Math.min(...extents.map((e) => e[0])), high = Math.max(...extents.map((e) => e[1]));
   const measure = S.measures[ids[0]] || {};
-  if (measure.clip) high = Math.min(high, measure.range[1]);
+  if (measure.clip && measure.range) high = Math.min(high, measure.range[1]);
   if (low > 0.4 * high) low -= 0.1 * (high - low);
   else low = Math.min(low, 0);
   const least = 10 ** -(measure.digits ?? 1);
   return high - low < least ? { low: low - least, high: high + least } : { low, high };
 }
+/* What is known of each canvas: its background (`base`, drawn for `key`), the times it shows (`view`), where a value goes
+   (`toY`), and the time per cell of acceleration (`forces`). */
+const drawn = new WeakMap();
+function drawnOn(canvas) {
+  if (!drawn.has(canvas)) drawn.set(canvas, {});
+  return drawn.get(canvas);
+}
+export function setForces(canvas, forces) { drawnOn(canvas).forces = forces; }
 
 /* The background of a canvas, drawn by `draw` in a canvas of its own when `key` changes, then copied. */
 function drawLayer(canvas, key, draw) {
   const size = sizes.get(canvas);
   if (!size || size.w < 2) return null;
   const full = [size.w, size.h, devicePixelRatio, REM, themeStamp, S.version, S.info && S.info.id, key].join("|");
-  if (canvas._key !== full) {
-    if (!canvas._base) canvas._base = document.createElement("canvas");
-    const box = prep(canvas, canvas._base);
+  const layer = drawnOn(canvas);
+  if (layer.key !== full) {
+    layer.base ||= document.createElement("canvas");
+    const box = prep(canvas, layer.base);
     if (!box) return null;
     draw(box);
-    canvas._key = full;
+    layer.key = full;
   }
   const box = prep(canvas);
-  if (box) box.ctx.drawImage(canvas._base, 0, 0, box.w, box.h);
+  if (box) box.ctx.drawImage(layer.base, 0, 0, box.w, box.h);
   return box;
 }
 function viewKey(canvas, [v0, v1]) {
@@ -182,7 +200,7 @@ function drawLaneBase({ ctx, w, h }, canvas, ids, [v0, v1]) {
   const { low, high } = curveScale(ids);
   const edge = 0.5 * REM; // room for the dot at the lowest and the highest value
   const Y = (value) => edge + (h - 2 * edge) * (1 - (clamp(value, low, high) - low) / (high - low));
-  canvas._Y = Y;
+  drawnOn(canvas).toY = Y;
   const color = colorOf(ids[0]), n = Math.round(w);
   const ticks = niceTicks(low, high, 2);
   ctx.fillStyle = C.line;
@@ -214,11 +232,11 @@ function drawLaneBase({ ctx, w, h }, canvas, ids, [v0, v1]) {
   traceLine(ctx, curve.mean, Y);
   ctx.lineWidth = 2.2;
   ctx.stroke();
-  drawTicks(ctx, ticks, Y, h);
+  drawTicks(ctx, ticks, Y);
 }
 /* The figures of the scale, over the curve on its left and clear of the cursor at the start of the trip, each on a veil of
    the card's colour; none over another. */
-function drawTicks(ctx, ticks, Y, h) {
+function drawTicks(ctx, ticks, Y) {
   const size = 0.82 * REM, left = 0.75 * REM, digits = tickDigits(ticks);
   ctx.font = font(size);
   ctx.textAlign = "left";
@@ -242,28 +260,28 @@ function drawLane(canvas) {
   const box = drawLayer(canvas, viewKey(canvas, view), (base) => drawLaneBase(base, canvas, ids, view));
   if (!box) return;
   drawOver(box, view);
-  canvas._view = view;
+  drawnOn(canvas).view = view;
   const { ctx, w } = box;
-  const value = valueOf(ids[0], S.t);
+  const value = measureAt(ids[0], S.t);
   if (value !== null) {
-    const x = ((S.t - view[0]) / (view[1] - view[0])) * w, r = 0.42 * REM;
+    const x = ((S.t - view[0]) / (view[1] - view[0])) * w, r = 0.42 * REM, { toY } = drawnOn(canvas);
     ctx.beginPath();
-    ctx.arc(x, canvas._Y(value), r + 0.1 * REM, 0, 7);
+    ctx.arc(x, toY(value), r + 0.1 * REM, 0, 7);
     ctx.fillStyle = C.card;
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(x, canvas._Y(value), r - 0.05 * REM, 0, 7);
+    ctx.arc(x, toY(value), r - 0.05 * REM, 0, 7);
     ctx.fillStyle = colorOf(ids[0]);
     ctx.fill();
   }
-  if (S.hoverT !== null) drawReading(box, ids, view, canvas.dataset.first === "1");
+  if (S.hoverT !== null) drawReading(box, ids, view, S.hoverT, canvas.dataset.first === "1");
 }
 /* Under the pointer: the values of every track at that instant, the instant itself on the first one. */
-function drawReading({ ctx, w, h }, ids, [v0, v1], withTime) {
-  const x = ((S.hoverT - v0) / (v1 - v0)) * w;
+function drawReading({ ctx, w, h }, ids, [v0, v1], t, withTime) {
+  const x = ((t - v0) / (v1 - v0)) * w;
   if (x < 0 || x > w) return;
-  const values = ids.filter(resolve).map((id) => fmt(id, valueOf(id, S.hoverT)));
-  const text = [values.length ? `${values.join(" / ")} ${unitOf(ids[0])}` : "", withTime ? elapsed(S.hoverT) : ""].filter(Boolean).join(", ");
+  const values = ids.filter(resolve).map((id) => fmt(id, measureAt(id, t)));
+  const text = [values.length ? `${values.join(" / ")} ${unitOf(ids[0])}` : "", withTime ? elapsed(t) : ""].filter(Boolean).join(", ");
   ctx.fillStyle = C.sub;
   ctx.fillRect(x, 0, 1, h);
   if (!text) return;
@@ -285,8 +303,8 @@ function timeStep(span, width) {
   return [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200].find((s) => s >= wanted) || 14400;
 }
 function drawAxis(canvas) {
-  const [v0, v1] = trackView();
-  drawLayer(canvas, viewKey(canvas, [v0, v1]), ({ ctx, w, h }) => {
+  const view = trackView(), [v0, v1] = view;
+  drawLayer(canvas, viewKey(canvas, view), ({ ctx, w, h }) => {
     const step = timeStep(v1 - v0, w);
     ctx.fillStyle = C.sub;
     ctx.font = font(0.85 * REM);
@@ -319,7 +337,7 @@ function drawCard(canvas) {
     ctx.fill();
   });
   if (box) drawOver(box, view);
-  canvas._view = view;
+  drawnOn(canvas).view = view;
 }
 /* A state in time: filled while it stands out. */
 function drawWhen(canvas) {
@@ -331,7 +349,7 @@ function drawWhen(canvas) {
     for (const [a, b] of runsWhere(id, ...view, (value) => on.includes(value))) ctx.fillRect(X(a), 0, Math.max(X(b) - X(a), 2), h);
   });
   if (box) drawOver(box, view);
-  canvas._view = view;
+  drawnOn(canvas).view = view;
 }
 
 /* ---------- the last minute, beside a figure ---------- */
@@ -346,7 +364,7 @@ function drawRecent(canvas) {
     if (!known.length) return;
     const measure = S.measures[id];
     let low = Math.min(...known), high = Math.max(...known);
-    if (measure.clip) [low, high] = measure.range;
+    if (measure.clip && measure.range) [low, high] = measure.range;
     const missing = (RECENT_SPAN[id] || 0) - (high - low);
     if (missing > 0) { low -= missing / 2; high += missing / 2; }
     ctx.beginPath();
@@ -359,8 +377,8 @@ function drawRecent(canvas) {
 }
 
 /* ---------- trip overview (bottom bar) ---------- */
-function drawOverview(canvas) {
-  const view = [0, Math.max(S.duration, 1)];
+export function drawOverview(canvas) {
+  const view = wholeTrip();
   const id = resolve("speed") ? "speed" : "rpm";
   const box = drawLayer(canvas, id, ({ ctx, w, h }) => {
     const top = Math.max(curveScale([id]).high, 1), n = Math.round(w);
@@ -369,10 +387,10 @@ function drawOverview(canvas) {
     fillBetween(ctx, heights, new Float64Array(n).fill(h), 1);
   });
   if (!box) return;
-  canvas._view = view;
+  drawnOn(canvas).view = view;
   const { ctx, w, h } = box;
   const X = (t) => (t / view[1]) * w;
-  const shown = drag.zoom || (S.follow && S.page === "dash" ? trackView() : S.zoom); // while dragging, the upcoming zoom
+  const shown = S.dragZoom || (S.follow && S.page === "dash" ? trackView() : S.zoom); // while dragging, the upcoming zoom
   if (shown) shade(ctx, X(shown[0]), X(shown[1]), h, 0.14);
   drawOver(box, view, 0.3 * REM);
 }
@@ -380,9 +398,9 @@ function drawOverview(canvas) {
 /* ---------- forces: time spent per cell of acceleration, drawn where the weight went, as the ball ---------- */
 const FORCES_REACH = 1; // g at the edge of the disc, as the ball
 function drawForces(canvas) {
-  const gg = canvas._gg;
-  const full = drawLayer(canvas, "forces", ({ ctx, w, h }) => {
-    const R = Math.min(w, h) / 2 - 2, scale = R / FORCES_REACH, cell = Math.max(gg.step * scale, 1.5);
+  const { forces } = drawnOn(canvas);
+  return drawLayer(canvas, "forces", ({ ctx, w, h }) => {
+    const R = Math.min(w, h) / 2 - 2, scale = R / FORCES_REACH, cell = Math.max(forces.step * scale, 1.5);
     const circle = (r) => { ctx.beginPath(); ctx.arc(w / 2, h / 2, r, 0, 2 * Math.PI); };
     circle(R);
     ctx.fillStyle = C.well;
@@ -390,27 +408,27 @@ function drawForces(canvas) {
     circle(R / 2);
     ctx.strokeStyle = C.track;
     ctx.stroke();
-    const most = Math.max(...gg.cells.map((c) => c[2]));
+    const most = Math.max(...forces.cells.map((c) => c[2]));
     ctx.fillStyle = C["c-neutral"];
-    for (const [left, forward, seconds] of gg.cells) {
-      if (Math.hypot(left, forward) * gg.step > FORCES_REACH) continue;
+    for (const [left, forward, seconds] of forces.cells) {
+      if (Math.hypot(left, forward) * forces.step > FORCES_REACH) continue;
       ctx.globalAlpha = 0.25 + 0.75 * Math.sqrt(seconds / most);
-      ctx.fillRect(w / 2 + left * gg.step * scale - cell / 2, h / 2 + forward * gg.step * scale - cell / 2, cell, cell);
+      ctx.fillRect(w / 2 + left * forces.step * scale - cell / 2, h / 2 + forward * forces.step * scale - cell / 2, cell, cell);
     }
     ctx.globalAlpha = 1;
-    circle(Math.min(gg.p95 * scale, R));
+    circle(Math.min(forces.p95 * scale, R));
     ctx.strokeStyle = C.ink;
     ctx.lineWidth = 1.5;
     ctx.stroke();
   });
-  return full;
 }
-
 /* Instant under the pointer, from the view last drawn. */
-function timeAtPointer(canvas, event) {
-  if (!canvas._view) return null;
-  const box = canvas.getBoundingClientRect(), [v0, v1] = canvas._view;
+export function timeAtPointer(canvas, event) {
+  const { view } = drawnOn(canvas);
+  if (!view) return null;
+  const box = canvas.getBoundingClientRect(), [v0, v1] = view;
   return v0 + clamp((event.clientX - box.left) / box.width, 0, 1) * (v1 - v0);
 }
-
-const DRAW = { lane: drawLane, axis: drawAxis, card: drawCard, when: drawWhen, recent: drawRecent, mini: drawOverview, forces: drawForces };
+export const DRAW = { lane: drawLane, axis: drawAxis, card: drawCard, when: drawWhen, recent: drawRecent, mini: drawOverview, forces: drawForces };
+/* What the playback runs over: the selection, the zoom, or the whole trip. */
+export function playSpan() { return S.sel || S.zoom || [0, S.duration]; }

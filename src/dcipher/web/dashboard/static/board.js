@@ -1,15 +1,19 @@
 /* Recording board status. Present on the NAS only: elsewhere, /api/board answers 404 and the button stays hidden.
    The summary comes from the server (board_page.py): nothing is decided here. */
-"use strict";
+
+import { $, api, dialogOf, el } from "./dom.js";
+import { dialogHead } from "./icons.js";
+import { factText } from "./formats.js";
 
 const BOARD_POLL_MS = 10000;
-let boardSummary = null;
-
+/** @type {{ state: string, label: string, age?: string, facts: any[] }} */
+let boardSummary;
+/** @type {ReturnType<typeof setInterval>} */
+let boardTimer;
 const BOARD_FIRST = ["Last contact", "Next wake-up", "Version"]; // in large at the top
-
 /* "in 6 h (at 07:10)": the value in large, what is in brackets under it. */
 function boardHead(fact) {
-  const [, main, detail] = /^(.*?)(?: \((.*)\))?$/.exec(factText(fact));
+  const [, main, detail] = /^(.*?)(?: \((.*)\))?$/.exec(factText(fact)) || [];
   return el("div", { "data-tip": fact.tip || null }, el("small", { text: fact.label }), el("b", { class: fact.alert ? "alert" : "", text: main }), detail ? el("small", { text: detail }) : null);
 }
 /* One section per group of facts, in the order the server gives them: name, then value, then the tip under them
@@ -28,18 +32,17 @@ function boardSections(facts) {
 function renderBoardDialog() {
   const { facts, label, state } = boardSummary;
   const first = BOARD_FIRST.map((name) => facts.find((fact) => fact.label === name)).filter(Boolean);
-  const head = dialogHead(label, $("boarddialog"));
+  const head = dialogHead(label, dialogOf("boarddialog"));
   head.prepend(el("span", { class: `board-dot ${state}` }));
   $("boardbody").replaceChildren(head, ...(facts.length
     ? [el("div", { class: "board-first" }, ...first.map(boardHead)), boardSections(facts.filter((fact) => !first.includes(fact)))]
     : [el("p", { class: "sub", text: "The board has not sent anything yet" })]));
 }
-
 async function refreshBoard() {
   try {
     boardSummary = await api("/api/board");
   } catch (error) {
-    if (String(error.message).endsWith(": 404")) clearInterval(boardTimer);
+    if (String(error).endsWith(": 404")) clearInterval(boardTimer);
     return;
   }
   $("boarddot").className = `board-dot ${boardSummary.state}`;
@@ -47,12 +50,13 @@ async function refreshBoard() {
   button.dataset.tip = `${boardSummary.label}${boardSummary.age ? `, ${boardSummary.age}` : ""}`;
   button.setAttribute("aria-label", button.dataset.tip);
   button.hidden = false;
-  if ($("boarddialog").open) renderBoardDialog();
+  if (dialogOf("boarddialog").open) renderBoardDialog();
 }
-
-$("board").addEventListener("click", () => {
-  renderBoardDialog();
-  $("boarddialog").showModal();
-});
-const boardTimer = setInterval(refreshBoard, BOARD_POLL_MS);
-refreshBoard();
+export function startBoard() {
+  $("board").addEventListener("click", () => {
+    renderBoardDialog();
+    dialogOf("boarddialog").showModal();
+  });
+  boardTimer = setInterval(refreshBoard, BOARD_POLL_MS);
+  refreshBoard();
+}

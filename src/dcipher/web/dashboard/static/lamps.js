@@ -1,10 +1,14 @@
 /* Telltales with the car's own symbols, silent when all is well: only the lit ones show, in the header, and a dialog
    lists them all. Stop is red, Check orange, the rest neutral; each one carries its name, so that nothing rests on the
    colour alone. */
-"use strict";
+
+import { S } from "./state.js";
+import { $, dialogOf, el } from "./dom.js";
+import { dialogHead, icon } from "./icons.js";
+import { isLit, measureAt, resolve } from "./values.js";
 
 const lit = (id) => (t) => isLit(id, t);
-const valueIn = (id, values) => (t) => values.includes(valueOf(id, t));
+const valueIn = (id, values) => (t) => values.includes(measureAt(id, t));
 const DOORS = ["driver_door", "passenger_door", "rear_left_door", "rear_right_door", "tailgate", "hood"];
 const LAMP_GROUPS = [["stop", "Stop"], ["check", "Check"], ["info", "Lights and indicators"]];
 const LAMPS = [
@@ -35,16 +39,15 @@ const LAMPS = [
 /* The vehicle warning is the car's framed trace: red for STOP, orange for SERVICE. */
 function lampFace(lamp, t) {
   if (lamp.k !== "multi") return { level: lamp.at, name: lamp.nm };
-  return (valueOf("vehicle_warning", t) ?? 0) >= 2 ? { level: "stop", name: "Stop" } : { level: "check", name: "Service" };
+  return (measureAt("vehicle_warning", t) ?? 0) >= 2 ? { level: "stop", name: "Stop" } : { level: "check", name: "Service" };
 }
 /* The lit lamps at t. The cluster's own lamp check at key-on lights them all, as in the car: told as such. */
 function litLamps(t) {
   if (isLit("lamp_check", t)) return [{ k: "grid", level: "info", name: "Lamp check" }];
   return LAMPS.filter((lamp) => lamp.on(t)).map((lamp) => ({ k: lamp.k, ...lampFace(lamp, t) }));
 }
-
 /* Right-aligned in the header, what flashes first: the others do not move. */
-function paintLamps(t) {
+export function paintLamps(t) {
   const row = $("lamps"), on = litLamps(t);
   const key = on.map((lamp) => lamp.k + lamp.name).join();
   if (row.dataset.key === key) return;
@@ -54,7 +57,7 @@ function paintLamps(t) {
   row.replaceChildren(
     ...on.sort((a, b) => rank(a) - rank(b)).map((lamp) => el("span", { class: `lamp ${lamp.level}`, "data-tip": lamp.name }, icon(lamp.k), el("span", { text: lamp.name }))),
     el("button", { type: "button", class: "lamp", text: calm ? "No warning" : "All lights", "data-tip": "Every warning light", onclick: openLamps }));
-  if ($("lampdialog").open) renderLampDialog(t);
+  if (dialogOf("lampdialog").open) renderLampDialog(t);
 }
 function renderLampDialog(t) {
   const row = (lamp) => {
@@ -62,10 +65,10 @@ function renderLampDialog(t) {
     return el("div", { class: on ? "lit" : "" }, icon(lamp.k), on ? lampFace(lamp, t).name : lamp.nm, el("em", { text: on ? "On" : known ? "Off" : "No signal" }));
   };
   $("lampbody").replaceChildren(
-    dialogHead("Warning lights", $("lampdialog")),
+    dialogHead("Warning lights", dialogOf("lampdialog")),
     el("div", { class: "lampg" }, ...LAMP_GROUPS.map(([at, title]) => el("section", {}, el("h3", { text: title }), ...LAMPS.filter((lamp) => lamp.at === at).map(row)))));
 }
 function openLamps() {
   renderLampDialog(S.t);
-  $("lampdialog").showModal();
+  dialogOf("lampdialog").showModal();
 }

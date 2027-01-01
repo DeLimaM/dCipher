@@ -1,9 +1,14 @@
 /* All the measures of the trip, one section per group of the catalogue: what moves as cards, what barely changes as
    small tiles, the states last. A measure the trip did not record is simply absent. */
-"use strict";
+
+import { S } from "./state.js";
+import { el, setPressed } from "./dom.js";
+import { icon, MEASURE_ICON } from "./icons.js";
+import { num } from "./formats.js";
+import { extentOf, measureStatus, resolve, scaledOf, segmentsOf, STATUS_LABEL, titleOf, typeOf } from "./values.js";
+import { statCell, unit, value } from "./gauges.js";
 
 const WHEELS = [["wheel_fl", "Front left"], ["wheel_fr", "Front right"], ["wheel_rl", "Rear left"], ["wheel_rr", "Rear right"]];
-
 /* A title without its remark in brackets, which stays in the tooltip. */
 function plainTitle(id) { return S.measures[id].title.replace(/ \([^)]*\)$/, ""); }
 /* A counter, or values that stay within two steps of their last digit. */
@@ -46,7 +51,6 @@ function stateRow(id, inTime) {
   return el("div", { class: "stt" }, icon(MEASURE_ICON[id]), el("span", { class: "n", text: S.measures[id].title, "data-tip": titleOf(id) }),
     el("b", { "data-state": id, text: "–" }), inTime && (S.measures[id].on || []).length ? el("canvas", { class: "when", "data-k": "when", "data-m": id }) : null);
 }
-
 function groupsOfTrip() {
   const targets = new Set(Object.values(S.measures).map((m) => m.ref).filter(Boolean));
   const wheels = WHEELS.map(([id]) => id);
@@ -73,7 +77,7 @@ function stateSection(ids) {
     same.length ? el("div", { class: "card" }, el("h3", { text: "The same from start to finish" }), el("div", { class: "sts same" }, ...same.map((id) => stateRow(id, false)))) : null,
   ];
 }
-function renderMeas(view) {
+export function renderMeas(view) {
   const sections = [...groupsOfTrip()].map(([name, ids]) => el("section", { class: "sec" }, el("h2", { text: name }),
     ...(ids.every((id) => S.measures[id].state) ? stateSection(ids) : measureSection(ids))));
   const buttons = sections.map((section, i) => el("button", { type: "button", "aria-pressed": i ? "false" : "true", text: section.firstChild.textContent, onclick: () => section.scrollIntoView({ block: "start" }) }));

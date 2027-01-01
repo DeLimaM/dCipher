@@ -1,0 +1,14 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Checks of the dashboard's scripts: nothing here is served, nor needed to run the dashboard.",
+  "scripts": {
+    "lint": "eslint && tsc"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "globals": "17.15.1",
+    "typescript": "7.1.2"
+  }
+}
