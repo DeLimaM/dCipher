@@ -91,7 +91,7 @@ def test_a_recording_of_the_laptop_is_dated_by_its_first_frame(trips):
 
 
 @pytest.mark.parametrize("damage", ["not a database", "empty", "cut", "no line", "older layout"])
-def test_a_damaged_file_is_left_out_said_once_and_made_again(trips, caplog, damage):
+def test_a_damaged_file_is_left_out_logged_once_and_made_again(trips, caplog, damage):
     path = trips.root / f"{DRIVE_ID}.trip"
     (trips.root / f"{DRIVE_ID}.bin").write_bytes(recording(SHORT_DRIVE))
     if damage in ("no line", "older layout"):

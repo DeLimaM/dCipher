@@ -1,6 +1,6 @@
 # Package `domain/describing`
 
-What the list and the Diagnostics page say of a trip, drawn from its samples and events.
+The description of a trip for the list and the Diagnostics page, drawn from its samples and events.
 
 ```mermaid
 %% uml packages TB: domain/describing

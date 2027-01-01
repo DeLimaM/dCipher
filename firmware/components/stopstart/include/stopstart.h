@@ -38,7 +38,7 @@
 
 typedef struct {
     bool enabled;
-    bool armed; /* the ignition came on under the board's eyes and nobody has pressed since */
+    bool armed; /* the board saw the ignition come on, and no press since */
     uint8_t vehicle_state; /* 0x350, 0xFF before the first */
     uint64_t running_since_ms;
     tc_frame_t button; /* last 0x4AC; dlc 0 before the first */
@@ -67,7 +67,7 @@ void ss_frame(ss_t *s, const tc_frame_t *f, uint64_t now_ms);
 /* True once per ignition cycle at most: the press to transmit now, in *out. ss_sent must follow. */
 bool ss_press_due(ss_t *s, uint64_t now_ms, tc_frame_t *out);
 ss_note_t ss_sent(ss_t *s, bool sent, uint64_t now_ms);
-/* The answer to the press, once: SS_NOTE_OFF, SS_NOTE_NO_EFFECT, or SS_NOTE_NONE while there is nothing to say. */
+/* The answer to the press, once: SS_NOTE_OFF, SS_NOTE_NO_EFFECT, or SS_NOTE_NONE while there is no answer. */
 ss_note_t ss_answer(ss_t *s, uint64_t now_ms);
 
 /* The guard of this one transmission (board_can.c), next to the read-only one (slcan_tx_allowed): `f` must be the

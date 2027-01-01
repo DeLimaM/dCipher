@@ -1,1 +1,1 @@
-"""What the board says about itself, and what follows from it."""
+"""The state that the board sends, and what is worked out from it."""

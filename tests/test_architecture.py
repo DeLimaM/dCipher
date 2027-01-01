@@ -25,7 +25,7 @@ ALLOWED = {
 # Modules next to `cli.py`, shared by the commands only.
 COMMAND_SUPPORT = {"cli_error", "default_paths", "stop_signal"}
 COMMANDS = {"composition", "logger", "board"}
-IDENTITY = {"dcipher.__version__", "dcipher.build_id"}  # which code is running: everyone may say it
+IDENTITY = {"dcipher.__version__", "dcipher.build_id"}  # which code is running: any package may give it
 # Libraries reserved for one module: this is where the rule "only logger reaches the bus" becomes checkable.
 RESERVED = {"can": {"logger"}, "serial": {"board"}}
 # Among the layers: files and databases belong to `infrastructure`, the HTTP server to `web`.

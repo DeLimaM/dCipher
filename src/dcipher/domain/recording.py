@@ -1,4 +1,4 @@
-"""A recording of the board: its header, its frames, its events, what they say about the time."""
+"""A recording of the board: its header, its frames, its events, and the dates that they give."""
 
 from dataclasses import dataclass
 from typing import NamedTuple
@@ -69,7 +69,7 @@ class TripEvent:
 
 @dataclass(frozen=True)
 class RecordingHeader:
-    """What a recording of the board says before its records."""
+    """The header of a recording of the board."""
 
     mode: str
     boot_id: int

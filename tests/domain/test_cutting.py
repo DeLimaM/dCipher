@@ -187,7 +187,7 @@ def test_the_time_anchor_wins_over_every_other_date():
     assert span.when == (start, False, ANCHOR)
 
 
-def test_a_trip_cut_by_a_power_loss_says_so_only_if_the_cut_is_in_it():
+def test_a_trip_is_marked_as_cut_by_a_power_loss_only_if_the_cut_is_in_it():
     engine_until_the_end = Capture("1", driving(60), truncated=True)
     (span,) = spans([engine_until_the_end])
     assert len(times(span)) == 61 and span.origin.truncated
@@ -230,7 +230,7 @@ def test_no_start_in_the_middle_of_a_trip():
 
 
 def test_the_first_capture_keeps_the_date_that_chaining_gave_it():
-    """Started again from B, nothing says any more that it follows A."""
+    """Started again from B, nothing shows any more that it follows A."""
     b = Capture("2", [minute_counter(), *driving(60)], Arrival(9, 5_000, NOW), boot=8)
     chained = ResumePoint("2", spans([b])[0].when._replace(start=NOW - 6, source=CHAINED))
     (span,) = cut([b], chained).spans

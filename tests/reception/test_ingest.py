@@ -258,8 +258,8 @@ def test_invalid_parameters(service, query):
 
 
 @pytest.fixture
-def told(service, monkeypatch):
-    """What the requests say to the thread that makes the trips."""
+def events(service, monkeypatch):
+    """The events that the requests send to the thread that makes the trips."""
     calls = []
     monkeypatch.setattr(service.store.trips, "expect", calls.append)
     monkeypatch.setattr(service.store.trips, "upload_over", lambda: calls.append("over"))
@@ -271,25 +271,25 @@ def archive_query(raw, **others):
     return "/api/archive?" + "&".join(f"{name}={value}" for name, value in {**fields, **others}.items())
 
 
-def test_a_chunk_is_acknowledged_before_its_trips_are_made(service, told):
+def test_a_chunk_is_acknowledged_before_its_trips_are_made(service, events):
     """A long trip takes a minute: the board has its acknowledgement before."""
     raw, following = sectors(capture(engine(0) + engine(100)), 1)
     status, answer = call(service, "PUT", archive_query(raw), raw)
     assert (status, answer["next"], answer["stored"]) == (200, following, following - 1)
-    assert told == [CARD] and service.store.recordings() == []
+    assert events == [CARD] and service.store.recordings() == []
 
 
-def test_a_refused_chunk_leads_to_no_work(service, told):
+def test_a_refused_chunk_leads_to_no_work(service, events):
     raw, _ = sectors(capture(engine(0)), 1)
-    assert call(service, "PUT", archive_query(raw, first=2), raw)[0] == 422 and told == []
+    assert call(service, "PUT", archive_query(raw, first=2), raw)[0] == 422 and events == []
 
 
 @pytest.mark.parametrize(
     ("status", "over"), [({"state": "uploading"}, False), ({"state": "idle"}, True), ({"boot": 3}, True)]
 )
-def test_a_status_without_upload_says_that_everything_is_sent(service, told, status, over):
+def test_a_status_without_upload_means_that_everything_is_sent(service, events, status, over):
     assert call(service, "POST", "/api/device", json.dumps(status).encode())[0] == 200
-    assert told == ["over"] * over
+    assert events == ["over"] * over
 
 
 def test_the_board_may_give_its_own_time(service):

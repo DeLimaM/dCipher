@@ -241,7 +241,7 @@ def render_format_cases() -> str:
     return "\n".join(lines)
 
 
-# What the board says of itself (keylive.c), after the values of the table: key, meaning, unit.
+# The board's own state (keylive.c), after the values of the table: key, meaning, unit.
 BOARD_VALUES = (
     ("link_fps", "Frames received from the bus", "/s"),
     ("link_age_ms", "Age of the oldest frame just decoded", "ms"),

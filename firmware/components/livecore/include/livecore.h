@@ -102,7 +102,7 @@ typedef struct {
     live_source_t src[LIVE_MAX_SOURCES];
 } live_output_t;
 
-/* The parsed table; the state of the decoding lives beside it (live_state_t). */
+/* The parsed table; the state of the decoding is beside it (live_state_t). */
 typedef struct {
     char etag[LIVE_ETAG_SIZE];
     char version[LIVE_VERSION_SIZE];
@@ -154,7 +154,7 @@ typedef struct {
  * only meaningful when it passes. */
 bool live_table_parse(const char *text, size_t len, live_table_t *out, unsigned *bad_line);
 
-/* Forgets every value, for a new table or a new trip. */
+/* Clears every value, for a new table or a new trip. */
 void live_reset(live_state_t *s, const live_table_t *t);
 
 /* One frame from the bus at time `ts` (seconds). Returns the number of signals decoded (also in s->updated). */

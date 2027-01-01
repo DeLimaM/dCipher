@@ -45,7 +45,7 @@ becomes a `.log` with `dcipher candump <trip>.bin > <trip>.log`.
 
 Needs the [bridge](../firmware/bridge.md), CAN channel closed. Trips do not go over USB.
 
-| Command | Says |
+| Command | Shows |
 |---|---|
 | `board status` | Firmware, polling list, storage, sectors waiting; exit code 1 if nothing is kept |
 | `board sd` | State of the microSD |

@@ -25,7 +25,7 @@ _.on_message_received
 _.orphans
 # Signals defined but shown only in diagnostics: checked against definitions.yaml by the tests.
 measure_catalog.DIAGNOSTIC_ONLY
-# The board's live decoding in Python: the tests check the C core against it.
+# The board's live decoding in Python: the tests check the C core against this code.
 live_reference.LiveReference
 _.frame
 _.shown

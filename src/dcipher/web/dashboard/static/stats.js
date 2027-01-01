@@ -20,7 +20,7 @@ export function kpi(name, text, unitText = "", { tip = "", against = "" } = {}) 
 }
 export function kpiCard(...figures) { return el("section", { class: "card kpis" }, ...figures); }
 export function percentOf(part, total) { return total && part !== null && part !== undefined ? num((100 * part) / total, 0) : "–"; }
-/* A share under 1 % is said, not rounded to nothing. */
+/* A share under 1 % is shown as such, not rounded to 0. */
 function shareText(part, total) { return part / total < 0.01 ? "less than 1 %" : `${percentOf(part, total)} %`; }
 export function emptyCard(title, cls = "") { return el("section", { class: `card ${cls}` }, el("h2", { text: title }), el("div", { class: "empty", text: "No data" })); }
 /* Ticks along an axis; the first and the last stay inside. */

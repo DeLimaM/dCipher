@@ -19,7 +19,7 @@ Each change is an [event](../docs/protocols/trip-format.md) of the capture, so t
 
 | Rule | Value |
 |---|---|
-| Engine running | A bus frame says so: `186`, 300 rpm, given with the list |
+| Engine running | A bus frame shows it: `186`, 300 rpm, given with the list |
 | Pace | One request at a time, 50 ms apart at least |
 | Refused by the CAN driver | Not a silence: nothing asked for 500 ms |
 | Bus-off, error state, service refused | Polling stops until the next engine start |

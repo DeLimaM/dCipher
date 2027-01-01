@@ -43,7 +43,7 @@
 #define ARCHIVE_HTTP_TIMEOUT_MS 20000
 #define ARCHIVE_RETRY_MS 600000u /* archive refused by the NAS: no connection for it alone before this delay */
 
-/* Poll list in use, as the NAS knows it: network task only, after boot. */
+/* Poll list in use, as the NAS names it: network task only, after boot. */
 static char s_plan_etag[TC_POLL_ETAG_SIZE];
 static char s_plan_version[TC_POLL_VERSION_SIZE];
 static bool s_plan_from_nas; /* list received from the NAS or confirmed by it (304) */
@@ -585,13 +585,13 @@ static void net_task(void *arg)
             vTaskSuspend(NULL);
         }
         if (atomic_load(&am_settings_restart) || atomic_load(&am_update_restart)) {
-            continue; /* the recorder restarts the board; the hold left by the last session lasts until then */
+            continue; /* the recorder restarts the board; the hold left by the last session stays until then */
         }
         uint64_t t = am_now_ms();
         if (atomic_exchange(&am_capture_closed, false)) {
             wake_log_awake(am_stats.captures, t); /* even if no status follows: the trip may end away from home */
             tn_scan_request(&net);
-            s_reached = false; /* a new stop: networks found before it say nothing about this one */
+            s_reached = false; /* a new stop: networks found before it prove nothing about this one */
         }
         machine_fault(!archive_accepting());
         uint32_t unsent = archive_waiting(t);
@@ -621,7 +621,7 @@ static void net_task(void *arg)
             if (best < 0) {
                 wake_log_net(best == SCAN_NONE ? TW_NET_NO_NETWORK : TW_NET_SCAN_FAILED);
             }
-            /* A failed scan says nothing about the networks in reach: the next one comes after TN_SCAN_INTERVAL_MS
+            /* A failed scan shows nothing about the networks in reach: the next one comes after TN_SCAN_INTERVAL_MS
              * (the status is still due), and the bus-silence rule bounds the wake-up if none succeeds. */
             pass_done(best == SCAN_NONE);
             continue;

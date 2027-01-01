@@ -646,7 +646,7 @@ static void test_sleep_chip(void)
     }
     CHECK(ts_chip_step(&c, false) == TS_CHIP_GIVE_UP && c.given_up); /* six attempts in a row with no effect: reset */
     CHECK(ts_chip_step(&c, false) == TS_CHIP_KEEP);                  /* returned only once */
-    CHECK(ts_chip_step(&c, true) == TS_CHIP_KEEP && c.given_up);     /* in reset, the pin no longer tells anything */
+    CHECK(ts_chip_step(&c, true) == TS_CHIP_KEEP && c.given_up);     /* in reset, the level of the pin means nothing */
 }
 
 static void test_usb(void)
@@ -716,7 +716,7 @@ static tn_rgb_t led(const tst_view_t *v, uint32_t now_ms)
 static void test_led_rgb(void)
 {
     const unsigned L = 200;
-    /* Bridge: solid blue, whatever the rest says. */
+    /* Bridge: solid blue, whatever the other states. */
     tst_view_t bridge = {.bridge = true, .fault = true, .net = TN_LED_SENDING};
     CHECK(rgb_is(led(&bridge, 0), 0, 0, L) && rgb_is(led(&bridge, 150), 0, 0, L));
     CHECK(rgb_is(led(&bridge, 1000), 0, 0, L));

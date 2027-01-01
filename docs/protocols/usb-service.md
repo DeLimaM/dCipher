@@ -20,5 +20,5 @@ sequenceDiagram
 | `XV`, `XS`, `XO` | [Sleep](../../firmware/sleep-commands.md) |
 | Other | `XE unknown` |
 
-`XT erase` stamps 80 blocks of a 32 GB card with their address and reads them back: a card that lies about its size
-shows blocks written over each other.
+`XT erase` stamps 80 blocks of a 32 GB card with their address and reads them back: a card whose real size is smaller
+than announced shows blocks written over each other.

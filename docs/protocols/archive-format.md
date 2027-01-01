@@ -1,7 +1,7 @@
 # Archive of the board
 
 A ring of 4 KB sectors, no file system. Board: `components/tripcore/tcarchive.c`; NAS: `infrastructure/archive.py`.
-Life of a sector: [`firmware/microsd.md`](../../firmware/microsd.md#life-of-a-sector).
+States of a sector: [`firmware/microsd.md`](../../firmware/microsd.md#states-of-a-sector).
 
 ```mermaid
 flowchart LR

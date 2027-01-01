@@ -1,7 +1,7 @@
 # MediaNav key
 
-The board plays the head unit's USB key: a small disk whose sectors are built when they are read. It carries a program it
-knows nothing about and the values of the moment: the [contract](../../../contract/README.md) says how.
+The board plays the head unit's USB key: a small disk whose sectors are built when they are read. It carries a program
+it knows nothing about and the values of the moment: the [contract](../../../contract/README.md) describes how.
 
 ```mermaid
 flowchart LR

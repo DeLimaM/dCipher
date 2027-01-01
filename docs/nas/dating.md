@@ -1,6 +1,6 @@
 # Dating a trip
 
-The board has no set clock. Each source is tried in order; the first that can tell wins.
+The board has no set clock. Each source is tried in order; the first one available wins.
 
 ```mermaid
 %%{init: {"sequence": {"actorMargin": 15, "width": 100}}}%%
@@ -22,7 +22,7 @@ sequenceDiagram
     end
 ```
 
-| Order | Source | When it can tell | Time given |
+| Order | Source | Available when | Time given |
 |---|---|---|---|
 | 1 | `anchor` | time written by the board, after 2020, at most 1 h ahead | exact |
 | 2 | `same_boot` | same boot of the board as at reception | NAS time - uptime |

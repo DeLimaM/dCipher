@@ -73,7 +73,7 @@ class TripFolder:
             self._path(trip_id, suffix).unlink(missing_ok=True)
 
     def recording(self, trip_id: str) -> Recording:
-        """The recording of a trip, dated as in its file; to the second, as its name says, without one."""
+        """The recording of a trip, dated as in its file; without a date in the file, to the second, from its name."""
         path, text = self._path(trip_id, BOARD), self._path(trip_id, LAPTOP)
         if not path.exists():
             reader = LogReader(text)

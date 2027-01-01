@@ -42,7 +42,7 @@ def test_boots_without_network_reach_the_nas_with_the_next_contact(sim_trip, tmp
     # The scheduled wake-up away from home: no network, back to sleep at once; known only from the next contact.
     assert scheduled["reset"] == "sleep_scheduled" and scheduled["woke"] == "scheduled"
     assert scheduled["net"] == "no_network" and scheduled["slept"] == "scheduled_done" and scheduled["captures"] == 0
-    assert scheduled["naps"] == SCHEDULED_S // 2  # 6 h of 2 s naps: what tells a missed wake-up from a failed one
+    assert scheduled["naps"] == SCHEDULED_S // 2  # 6 h of 2 s naps: separates a missed wake-up from a failed one
     assert scheduled["enter_mv"] > 0 and scheduled["min_mv"] <= scheduled["wake_mv"] and not scheduled["held"]
     assert scheduled["first_received"] == back["first_received"]  # reached the NAS with the trip back
     # The trip away: a capture, no network, asleep on the silent bus.
@@ -81,7 +81,8 @@ def test_nas_without_the_log_loses_nothing(sim_trip, tmp_path, monkeypatch):
 
 
 def test_scheduled_wake_held_back_by_the_battery_is_reported(sim_trip, tmp_path):
-    """Below 12.2 V at the 6 h mark, the wake-up waits for the voltage: its record says so, with the lowest voltage."""
+    """Below 12.2 V at the 6 h mark, the wake-up waits for the voltage: its record has the reason, with the lowest
+    voltage."""
     low_from = END_S + SILENCE_MAX_S
     back_up = low_from + SCHEDULED_S + 1800
     battery = ["--battery", f"{low_from:g}:12100", "--battery", f"{back_up:g}:12600"]

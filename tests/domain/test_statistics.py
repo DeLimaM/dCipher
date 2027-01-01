@@ -11,7 +11,7 @@ from dcipher.domain.trips import RecordedSignal
 
 
 def test_statistics_are_weighted_by_time():
-    # 10 s at 0 then 30 s at 100: the plain mean would say 50.
+    # 10 s at 0 then 30 s at 100: the plain mean would give 50.
     stats = stats_of([0.0, 10.0], [0.0, 100.0], 0.0, 40.0)
     assert stats["mean"] == pytest.approx(75.0)
     assert (stats["min"], stats["max"], stats["median"], stats["count"]) == (0.0, 100.0, 100.0, 2)

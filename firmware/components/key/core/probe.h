@@ -1,5 +1,5 @@
 /*
- * Probe: what the board sees of the unit while it serves the key since its power on, so that a drive can be judged
+ * Probe: what the board sees of the unit while it serves the key since its power on, so that a drive can be checked
  * at home without anyone watching the screen.
  *
  * - Reads of the record (one per read of values.txt's first sector): intervals between them, records skipped.

@@ -104,7 +104,7 @@ typedef struct {
 } tc_poll_entry_t;
 
 #define TC_POLL_MAX 48u
-#define TC_POLL_MIN_INTERVAL_MS 50u /* the board's floor, whatever the list says */
+#define TC_POLL_MIN_INTERVAL_MS 50u /* the board's floor, whatever the list asks */
 #define TC_POLL_MAX_MISSES 5u
 #define TC_POLL_PAUSE_MS 10000u /* a paused request is asked again this often, or at its own period if longer */
 #define TC_POLL_UNSENT_HOLD_MS 500u /* nothing is asked for this long after the CAN driver refused a request */
@@ -191,7 +191,7 @@ void tc_poll_init(tc_poll_t *p, const tc_poll_plan_t *plan);
 /* Another list: the counters go on, the state of each request starts over (tc_poll_reset must follow). */
 void tc_poll_set_plan(tc_poll_t *p, const tc_poll_plan_t *plan);
 void tc_poll_reset(tc_poll_t *p, uint64_t now_ms);
-/* Request to transmit now, if there is one; the caller says what became of it with tc_poll_sent. `note` can be NULL. */
+/* Request to transmit now, if there is one; the caller reports the outcome with tc_poll_sent. `note` can be NULL. */
 bool tc_poll_next(tc_poll_t *p, uint64_t now_ms, tc_frame_t *out, tc_poll_note_t *note);
 /* After tc_poll_next returned a request: whether the CAN driver took it. */
 void tc_poll_sent(tc_poll_t *p, bool sent, uint64_t now_ms, tc_poll_note_t *note);

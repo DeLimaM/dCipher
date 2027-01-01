@@ -1,4 +1,4 @@
-"""What the trip list and Diagnostics say of a decoded trip."""
+"""The description of a decoded trip, for the trip list and Diagnostics."""
 
 from collections import Counter
 from collections.abc import Iterable, Sequence

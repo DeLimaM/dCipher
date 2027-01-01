@@ -163,7 +163,7 @@ class AllTrips:
         return self.sums["distance_km"] / (moving / 3600) if moving else None
 
     def fuel_l(self) -> float | None:
-        """Fuel used by the trips that know it."""
+        """Fuel used by the trips that recorded it."""
         return self._fuel_l if self.fuel_sources else None
 
     def l100(self) -> float | None:

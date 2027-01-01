@@ -119,7 +119,7 @@ def given_functions(name):
 
 
 def sequence_faults(diagram):
-    """What a sequence says that the code does not."""
+    """What a sequence diagram shows and the code does not do."""
     objects, faults = {}, []
     for line in filter(None, (line.strip() for line in diagram.partition("sequenceDiagram\n")[2].splitlines())):
         if match := PARTICIPANT.match(line):
@@ -165,7 +165,7 @@ def test_every_class_module_and_package_has_its_diagram():
     assert set(CODE.imports) <= packets, set(CODE.imports) - packets
 
 
-def test_the_sequence_diagrams_tell_the_truth():
+def test_the_sequence_diagrams_match_the_code():
     sequences = class_sequences()
     assert sequences
     faults = {

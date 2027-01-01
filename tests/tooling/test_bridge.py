@@ -88,7 +88,7 @@ def test_an_unreachable_wican_does_not_start_slcand(rig):
     assert not any(a.startswith("slcand") for a in calls)
 
 
-def test_wican_without_socat_says_how_to_install_it(rig):
+def test_wican_without_socat_explains_how_to_install_it(rig):
     run, bin_dir, _, _ = rig
     result, calls = run("up", "--wican", path=str(bin_dir))
     assert result.returncode == 1

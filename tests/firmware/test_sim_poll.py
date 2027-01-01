@@ -182,8 +182,8 @@ def test_a_request_that_loses_the_arbitration_goes_again_until_it_passes(sim_tri
 
 
 def test_nothing_is_asked_while_the_controller_sees_errors_and_all_is_still_recorded(sim_trip, tmp_path):
-    """Error passive for a while: silent, then asking again. Off the bus: silent until the next start, and it says so.
-    The car's frames are kept all along."""
+    """Error passive for a while: silent, then asking again. Off the bus: silent until the next start, which the status
+    reports. The car's frames are kept all along."""
     frames = running_engine(60)
     for name, errors, asks_again in ("passive", "20:30", True), ("off", "20:0", False):
         tx = tmp_path / f"{name}.txt"

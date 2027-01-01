@@ -96,7 +96,7 @@ typedef struct {
 /*
  * Block device on top of a NOR flash: each checkpoint copy has its own flash sector (the first two), the archive
  * sectors follow. A write first erases the flash sector it fills: only those of ta_checkpoint (one block, 0 or 1) and
- * of ta_write (a whole aligned sector) are accepted. `flash` must live as long as `dev`.
+ * of ta_write (a whole aligned sector) are accepted. `flash` must stay valid as long as `dev`.
  */
 void ta_flash_dev(ta_dev_t *dev, ta_flash_t *flash);
 

@@ -103,7 +103,7 @@ def test_a_capture_without_the_engine_makes_no_trip(store):
         (capture(SHORT_DRIVE)[:-3], 7, "truncated_trip"),
     ],
 )
-def test_the_trip_says_what_is_uncertain(store, body, boot, remark):
+def test_the_trip_carries_what_is_uncertain(store, body, boot, remark):
     store.clock.save(ClockCalibration(NOW - 600 - 5_000_000 * 60, 5_000_000))
     (trip_id,), _ = make_trip(store, body, boot=boot, uptime_ms=1000)
     assert dashboard(store).answer(trip_id, "events")["counts"][remark] == 1

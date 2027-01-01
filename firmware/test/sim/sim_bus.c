@@ -59,7 +59,7 @@ static size_t g_nerrors, g_errors_pos;
 #define SS_READ_MS 5u /* before 0x41A */
 static struct {
     bool on, deaf;
-    bool off, shown;        /* the state, and what the last 0x41A said of it */
+    bool off, shown;        /* the state, and its value in the last 0x41A */
     bool held, held_before; /* the button in the last 0x4AC received, and in the one before */
     uint32_t held_ms;       /* when the last one came */
     bool pressed;           /* the button at the last reading */
@@ -106,7 +106,7 @@ static void ss_button(const uint8_t *data, uint32_t t_ms)
     g_ss.held_ms = t_ms;
 }
 
-/* The engine computer's cycle, at its 0x41A: what it says was decided at the previous one. */
+/* The engine computer's cycle, at its 0x41A: its content was decided at the previous one. */
 static void ss_cycle(uint32_t t_ms)
 {
     g_ss.shown = g_ss.off;
@@ -288,7 +288,7 @@ void sim_bus_load(const char *path)
     fclose(fp);
     g_stats.frames = g_count;
     while (g_pos < g_count && sim_now_us() > 0 && (uint64_t)g_frames[g_pos].t_ms * 1000u <= sim_now_us()) {
-        g_pos++; /* on the bus before this boot, or the one that woke the board: earlier boots saw them, or nobody */
+        g_pos++; /* on the bus before this boot, or the one that woke the board: received by earlier boots, or by none */
     }
     sim_kernel_add_irq(&(sim_irq_t){.next_us = bus_next_us, .fire = bus_fire});
 }

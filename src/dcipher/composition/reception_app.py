@@ -35,7 +35,7 @@ class ReceptionStorage:
     """Everything the reception service receives, and the trips it makes.
 
     The archive (`archive/<card>/`) is the reference: the trips (`sessions/`) are drawn from it, and `cuts/` holds where
-    the cutting stands. What the board says of itself goes to `status/`.
+    the cutting stands. The statuses of the board go to `status/`.
     """
 
     def __init__(self, root: Path, defs: Definitions) -> None:

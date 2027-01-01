@@ -32,7 +32,7 @@
 #define KEYLIVE_BOARD_VALUES 8u
 #define KEYLIVE_MAX_VALUES (LIVE_MAX_OUTPUTS + KEYLIVE_BOARD_VALUES)
 
-/* What the board says of itself. */
+/* The board's own state. */
 typedef struct {
     bool cpu_known[KEYLIVE_CORES];
     uint8_t cpu_percent[KEYLIVE_CORES];

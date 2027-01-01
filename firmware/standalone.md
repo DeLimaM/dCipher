@@ -1,6 +1,6 @@
 # Recorder
 
-What the board does by default: keep the whole bus, send it to the NAS. It knows nothing of trips or signals: the
+What the board does by default: keep the whole bus, send it to the NAS. It has no notion of trips or signals: the
 [NAS](../docs/reception.md) derives them, so changing them does not require flashing.
 
 ```mermaid

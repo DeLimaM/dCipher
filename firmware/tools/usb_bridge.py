@@ -68,7 +68,7 @@ USBDEVFS_CONTROL = (3 << 30) | (ctypes.sizeof(usbdevfs_ctrltransfer) << 16) | (o
 
 
 class BridgeError(Exception):
-    """The bridge could not be had; the message says why."""
+    """The bridge did not open; the message gives the reason."""
 
 
 def _hex_attr(path: Path) -> int | None:

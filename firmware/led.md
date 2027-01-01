@@ -1,6 +1,6 @@
 # Status LED
 
-The colour says where the data stands, the rhythm what the board does. The NAS receives the same state as `phase`.
+The colour shows where the data stands, the rhythm what the board does. The NAS receives the same state as `phase`.
 
 ```mermaid
 stateDiagram-v2

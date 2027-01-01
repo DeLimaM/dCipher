@@ -18,10 +18,11 @@ The Python tests run side by side, a process per processor (`PARALLEL` in the Ma
 one after the other). A test therefore keeps to its own folder and its own ports, and shares only the simulated firmware,
 built once.
 
-A simulated board proves nothing of what it never lives. `make likeness` reads what each simulated run leaves in steps (how
-a wake-up began and ended, a phase after another, an event of a recording after another), and fails when one of those that the board has
-made in the car, kept in `tests/firmware/car.json`, comes in none of the runs. A step that cannot be played is there with
-its reason. `firmware/tools/likeness.py learn` adds the steps of new recordings.
+A simulated board proves nothing about a state that it never goes through. `make fidelity` reads what each simulated run
+leaves in steps (how a wake-up began and ended, a phase after another, an event of a recording after another), and fails
+when one of those that the board has made in the car, kept in `tests/firmware/car.json`, comes in none of the runs. A
+step that cannot be played is there with its reason. `firmware/tools/fidelity.py learn` adds the steps of new
+recordings.
 
 | Tests | Prove |
 |---|---|

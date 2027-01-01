@@ -2,7 +2,7 @@
  * transceiver put in standby by STB (GPIO38), OBD chip on the same bus held in reset (GPIO41), USB-C routed by a
  * PI3USB102E (GPIO11), RGB LED behind an AW2023 on I2C.
  *
- * The rest of the firmware only knows the hardware through this header, grouped by domain below; the pins are private
+ * The rest of the firmware only uses the hardware through this header, grouped by domain below; the pins are private
  * to its implementation (board_pins.h, board*.c).
  */
 #pragma once
@@ -142,7 +142,7 @@ QueueHandle_t board_can_rx_queue(void);
 bool board_can_error_active(void);
 bool board_can_bus_off(void);
 uint32_t board_can_rx_dropped(void);
-/* Frames received since boot (wraps around): compared between two readings, it tells whether the bus talks. */
+/* Frames received since boot (wraps around): compared between two readings, it shows whether the bus is active. */
 uint32_t board_can_rx_count(void);
 /* slcan F flags: latched since the last call (then cleared), plus the current error state. */
 uint8_t board_can_status_flags(void);
@@ -150,7 +150,7 @@ uint8_t board_can_status_flags(void);
 void board_can_latch_flag(uint8_t flag);
 
 /* ------------------------------------------------------------------------------------------- archive storage ---- */
-/* The two places the whole-bus archive can live (archive.c), as devices of tcarchive.h. */
+/* The two places of the whole-bus archive (archive.c), as devices of tcarchive.h. */
 
 /* The microSD reader, once per boot: *detect, the card-detect pin's level; false if no card answers (*dev untouched). */
 bool board_sd_open(ta_dev_t *dev, int *detect);
@@ -161,7 +161,7 @@ bool board_flash_open(ta_dev_t *dev);
 
 /* --------------------------------------------------------------------------------------------------- network ---- */
 /* Wi-Fi station (board_net.c), the tunnel to the NAS through the tailnet (board_tunnel.c, the only part of the
- * firmware that knows MicroLink), and HTTP requests to the NAS over it (board_net.c). */
+ * firmware that uses MicroLink), and HTTP requests to the NAS over it (board_net.c). */
 
 void board_wifi_start(void);
 void board_wifi_stop(void);

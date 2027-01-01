@@ -217,7 +217,8 @@ POLL_FAULTS = {
 
 
 def bus_facts(status: BoardStatus) -> list[Fact]:
-    """What the board did on the car's bus since it started: frames heard, faults, requests to the engine computer."""
+    """What the board did on the car's bus since it started: frames received, faults, requests to the engine
+    computer."""
     phase = status.phase
     return [
         Fact(BUS, "Mode", str(status.content.get("mode", "–"))),

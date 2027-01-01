@@ -11,7 +11,7 @@ import { paintTop, render } from "./view.js";
 const ECO_LABEL = { eco: "Eco", normal: "Normal", mixed: "Mixed" };
 const TRIPS_PAGE = 100;
 function plain(text) { return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase(); }
-/* What the header and the list say of a session, one text per figure. */
+/* The summary of a session, for the header and the list, one text per figure. */
 function tripFacts(info) {
   if (!info.samples) return ["no data"];
   return [isTrip(info) ? `${num(info.distance_km, 1)} km` : "stationary", duration(info.duration_s)];

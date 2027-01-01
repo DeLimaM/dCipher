@@ -75,7 +75,7 @@ next upload.
 
 ## Next scheduled wake-up
 
-The board sleeps 6 h at a time and never says when it falls asleep: the NAS works it out (`NextWakeUp`).
+The board sleeps 6 h at a time and never reports when it falls asleep: the NAS works it out (`NextWakeUp`).
 
 | Last status | Wake-up expected |
 |---|---|

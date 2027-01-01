@@ -1,5 +1,5 @@
 /* The tunnel to the NAS through the tailnet (board.h): the board's only way to the NAS, the only part of the firmware
- * that knows MicroLink. */
+ * that uses MicroLink. */
 #include <stdio.h>
 #include <string.h>
 
@@ -48,7 +48,7 @@ static bool parse_url(const char *url, uint32_t *ip, uint16_t *port)
     return *ip != 0;
 }
 
-/* The NAS as MicroLink knows it: false if it has not (yet) received this peer from the Tailscale server. */
+/* The NAS as MicroLink has it: false if it has not (yet) received this peer from the Tailscale server. */
 static bool find_nas(uint32_t ip, microlink_peer_info_t *info)
 {
     int count = microlink_get_peer_count(s_ml);
@@ -85,7 +85,7 @@ bool board_tunnel_wake(const char *url)
     return true;
 }
 
-/* One start on s_relay. *nas_relay: the NAS's relay as MicroLink knows it at the end, 0 if unknown (read again after
+/* One start on s_relay. *nas_relay: the NAS's relay as MicroLink has it at the end, 0 if unknown (read again after
  * the tunnel attempt: the peer list loaded from NVS at start can be one session old). */
 static bool start_once(const char *auth_key, const char *url, uint32_t ip, uint32_t timeout_ms, uint16_t *nas_relay)
 {

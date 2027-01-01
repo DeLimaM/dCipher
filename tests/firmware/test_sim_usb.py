@@ -116,7 +116,7 @@ def test_the_head_unit_reads_the_nas_values_and_holds_off_upload_and_sleep(sim_t
         candidates = [shown for _, shown in states[max(first - 1, 0) : bisect.bisect_right(times, at)]]
         assert values in candidates or (first == 0 and values == {})
     assert reads[-1][2] == states[-1][1]
-    # what the board says of itself: the simulator's readings once two were made, the image's version, the table's
+    # the board's own state: the simulator's readings once two were made, the image's version, the table's
     assert "link_cpu0" not in reads[0][3] and int(reads[0][3]["link_uptime_min"]) == 0
     board = reads[-1][3]
     assert (board["link_cpu0"], board["link_cpu1"]) == ("40", "60") and int(board["link_ram_kb"]) > 0
@@ -139,8 +139,8 @@ def test_a_record_holds_frames_a_few_hundredths_of_a_second_old(sim_trip, tmp_pa
         options = ["--head-unit", "0.5:30", "--reads", str(reads_file)]
         c = run_net(sim_trip, tmp_path / "board", frames, nas, options=options).counters
     assert c["key_frames"] == str(len(frames)) and c["key_lost_packets"] == "0" and c["rx_dropped"] == "0"
-    said = [int(board["link_age_ms"]) for at, _, _, board in head_unit_reads(reads_file) if 5_000 < at < 15_000]
-    assert len(said) == 199 and max(said) <= 50 and sum(said) / len(said) < 45
+    ages = [int(board["link_age_ms"]) for at, _, _, board in head_unit_reads(reads_file) if 5_000 < at < 15_000]
+    assert len(ages) == 199 and max(ages) <= 50 and sum(ages) / len(ages) < 45
 
 
 def screen_run(sim_trip: Path, tmp_path: Path, log: bytes, *head_unit: str) -> list:
@@ -257,12 +257,12 @@ def service_session(sim_trip: Path, work: Path) -> list[str]:
 
 def test_the_board_answers_what_the_laptop_asks_of_it_on_the_bridge(sim_trip, tmp_path):
     """docs/protocols/usb-service.md."""
-    said = service_session(sim_trip, tmp_path)
-    firmware, plan, store, waiting, *_ = said[0].removeprefix("XI ").split()
+    answers = service_session(sim_trip, tmp_path)
+    firmware, plan, store, waiting, *_ = answers[0].removeprefix("XI ").split()
     assert (firmware, plan, store) == ("sim", read_definitions(ROOT / "definitions.yaml").version, "sd")
     assert int(waiting) > 0
-    assert said[1].startswith("XD ready 0 64 ") and re.match(r"XV \d+ \w+ last", said[2])
-    assert [line.split()[0] for line in said[3:]] == ["XO", "XE", "XE"]
+    assert answers[1].startswith("XD ready 0 64 ") and re.match(r"XV \d+ \w+ last", answers[2])
+    assert [line.split()[0] for line in answers[3:]] == ["XO", "XE", "XE"]
 
 
 def test_a_wrong_request_is_stalled_and_the_board_goes_on_recording(sim_trip, tmp_path):

@@ -97,7 +97,7 @@ def _description(stored: dict[str, Any]) -> TripDescription:
 
 
 class TripHead(NamedTuple):
-    """What a trip file says without its samples: what made it, how the trip is dated, its line in the list."""
+    """The content of a trip file without its samples: what made it, how the trip is dated, its line in the list."""
 
     version: str
     origin: TripOrigin
@@ -111,7 +111,7 @@ class TripFile:
         self._path = path
 
     def head(self) -> TripHead:
-        """What the file says without its samples."""
+        """The content of the file without its samples."""
         version, origin, description = self._row("SELECT version, origin, description FROM trip")
         return TripHead(version, TripOrigin(*json.loads(origin)), _description(json.loads(description)))
 

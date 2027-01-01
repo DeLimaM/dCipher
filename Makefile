@@ -5,9 +5,9 @@ RUFF := .venv/bin/ruff
 PARALLEL := -n auto --dist worksteal
 SIM_STEPS = $(shell $(MAKE) -s --no-print-directory -C firmware/test/sim build-dir)/steps
 
-.PHONY: check check-fast lint test likeness test-reference test-firmware test-js deploy deploy-rollback flash
+.PHONY: check check-fast lint test fidelity test-reference test-firmware test-js deploy deploy-rollback flash
 
-check: lint test likeness test-reference test-firmware test-js
+check: lint test fidelity test-reference test-firmware test-js
 
 # Short loop while coding: no coverage, no real trip, stops at the first failure.
 check-fast: lint
@@ -26,8 +26,8 @@ test:
 	$(PY) -m pytest -q $(PARALLEL) -m "not reference"
 
 # The steps of the board in the car against those of the runs that the tests have just made: none is left out.
-likeness: test
-	$(PY) firmware/tools/likeness.py hold tests/firmware/car.json $(SIM_STEPS)
+fidelity: test
+	$(PY) firmware/tools/fidelity.py hold tests/firmware/car.json $(SIM_STEPS)
 
 # Real trips through the NAS code: without coverage, which makes them four times longer.
 test-reference:

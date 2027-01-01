@@ -1,4 +1,4 @@
-"""What the trip list and Diagnostics say of a trip."""
+"""The description of a trip, for the trip list and Diagnostics."""
 
 from array import array
 
@@ -105,7 +105,7 @@ def test_requests_that_answered_then_went_silent(described):
     assert described(boost).silenced == []
 
 
-def test_a_request_that_answered_once_is_told(described):
+def test_a_request_that_answered_once_is_reported(described):
     (silence,) = described([(1.0, "boost_mbar", 1500.0)], [(31.0, "signal_dropped", "222401")]).silenced
     assert (silence.signal, silence.start) == ("boost_mbar", 30.0)
 
@@ -117,7 +117,7 @@ def test_the_poller_of_the_laptop_names_the_signal(described):
 
 
 def test_a_pause_without_a_known_signal(described):
-    """A request too short to name a signal: the pause is told, without a signal."""
+    """A request too short to name a signal: the pause is reported, without a signal."""
     (silence,) = described([(0.0, "maf", 8.0)], [(1.0, "poll_paused", "22")]).silenced
     assert (silence.request, silence.signal) == ("22", None)
 

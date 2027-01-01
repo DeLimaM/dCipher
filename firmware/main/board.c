@@ -45,7 +45,7 @@ void board_can_tx_recessive(void)
 /* "POWER DOWN" in the schematic, OBD_SLEEP_PIN in wican-fw: 1 when running, 0 before its sleep. Exact role unknown:
  * kept at wican-fw's running level, and set to 0 on sleep like it does (board_obd_chip_sleep). */
 #define OBD_SLEEP_GPIO GPIO_NUM_9
-/* OBD chip state (OBD_READY_PIN in wican-fw): **0 = running, 1 = asleep**. The comment in its hw_config.h says the
+/* OBD chip state (OBD_READY_PIN in wican-fw): **0 = running, 1 = asleep**. The comment in its hw_config.h states the
  * opposite ("High = Active"), its code does not: elm327.h sets ELM327_READY = 0 and ELM327_SLEEP = 1, and its sleep
  * puts the chip back to sleep when it reads 0 (sleep.md). Asleep, the chip no longer answers (UART_WAKE is disabled)
  * and transmits nothing. Also 0 while NRST holds it. */

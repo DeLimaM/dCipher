@@ -63,4 +63,4 @@ erDiagram
 | `data/cuts/` | Where the [cutting](../nas/cutting.md) of each card stands, and the names given to its trips |
 | `data/sessions/` | The trips |
 | `data/firmware/` | [Image offered to the board](../nas/firmware-update.md), and the one before |
-| `data/status/` | [What the board says of itself](../board-status.md#files-in-datastatus) |
+| `data/status/` | [The statuses of the board](../board-status.md#files-in-datastatus) |

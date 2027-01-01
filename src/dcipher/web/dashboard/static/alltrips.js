@@ -78,7 +78,7 @@ function leftOut() {
   const stationary = S.sessions.filter((s) => !isTrip(s)).length;
   return stationary ? `Finished trips. Not counted: ${stationary} stationary or empty` : "Finished trips";
 }
-/* How many trips fell back on the injected quantity, none said when all come from the counter. */
+/* How many trips fell back on the injected quantity, nothing shown when all come from the counter. */
 export function injectionNote(sources) {
   const n = (sources || {}).injection || 0;
   return n ? `. ${tripCount(n)} by injected quantity` : "";

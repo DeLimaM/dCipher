@@ -117,7 +117,7 @@ def _read_arrival(capture: Path) -> Arrival:
 
 
 class ChunkWriter:
-    """Adds the sectors of one chunk, which came as `arrival` says, to the captures of a card's folder."""
+    """Adds the sectors of one chunk, described by `arrival`, to the captures of a card's folder."""
 
     def __init__(self, folder: Path, state: ArchiveState, arrival: Arrival) -> None:
         self._folder = folder
@@ -141,7 +141,7 @@ class ChunkWriter:
         return ArchiveResult(self._state.next, self._stored, self._duplicate, self._gaps)
 
     def _continue_capture(self) -> None:
-        """Opens the capture left open by the previous chunk, at the size the state knows."""
+        """Opens the capture left open by the previous chunk, at the size kept in the state."""
         if self._state.open is None:
             return
         path = self._folder / self._state.open

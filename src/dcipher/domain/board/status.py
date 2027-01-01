@@ -78,7 +78,7 @@ class BoardAlert(Enum):
 
 
 class BoardState(StrEnum):
-    """What the dashboard's board button tells at a glance; the values name its colours in the style sheet."""
+    """The states of the dashboard's board button; the values name its colours in the style sheet."""
 
     NEVER = "never"
     UPLOADING = "uploading"
@@ -87,7 +87,7 @@ class BoardState(StrEnum):
     OK = "ok"
 
 
-UPLOAD_STALE_SECONDS = 120.0  # cut during an upload: the board could not say it was finished
+UPLOAD_STALE_SECONDS = 120.0  # cut during an upload: the board could not report the end
 
 
 class BoardStatus:
@@ -98,8 +98,8 @@ class BoardStatus:
     - `archive`: the whole bus kept by the board (microSD, or internal memory without a card). `unsent` is what the NAS
       does not have yet, in sectors.
     - `state`: "uploading" while the board sends its archive, with `upload_done` and `upload_total` in sectors.
-    - `phase`: what the board is doing. It drops the Wi-Fi before it sleeps, so it never announces its next wake-up.
-    - `boot`: number drawn at each boot; `reset` says why the board booted, `crash` the cause and call stack of a crash.
+    - `phase`: what the board is doing. It drops the Wi-Fi before it sleeps, so its next wake-up is never announced.
+    - `boot`: number drawn at each boot; `reset`: cause of the boot; `crash`: cause and call stack of a crash.
     - `plan`: where the poll list comes from.
     - `config`: the NAS settings `applied` at this boot and those `stored` for the next one (hashes, never the values).
     - `heap`: internal RAM in bytes, free now (`internal_free`) and at its lowest since boot (`internal_min`), and the
@@ -133,7 +133,7 @@ class BoardStatus:
 
     @property
     def phase(self) -> str:
-        """What the board was doing, empty if it did not say."""
+        """What the board was doing, empty if the status does not give it."""
         phase = self.content.get("phase")
         return phase if isinstance(phase, str) else ""
 
@@ -144,7 +144,7 @@ class BoardStatus:
 
     @property
     def reports_memory(self) -> bool:
-        """True if the status tells the state of the internal RAM."""
+        """True if the status has the state of the internal RAM."""
         return isinstance(self.content.get("heap"), dict)
 
     @property

@@ -20,7 +20,7 @@ from dcipher.domain.recording import MIN_ANCHOR_MS, TIME_ANCHOR, ClockReading, R
 
 NOW = 1_800_000_000.0
 MINUTES = 5_000_000
-CALIBRATION = ClockCalibration(NOW - 600 - MINUTES * 60, MINUTES)  # the counter said MINUTES ten minutes ago
+CALIBRATION = ClockCalibration(NOW - 600 - MINUTES * 60, MINUTES)  # the counter was at MINUTES ten minutes ago
 
 
 def facts(**known):
@@ -81,7 +81,7 @@ def test_the_first_time_anchor_that_can_be_right_gives_the_start():
     assert date(found, Arrival(7, 61_000, NOW)) == (NOW - 100, False, ANCHOR)
 
 
-def test_a_capture_without_anchor_tells_its_counter_and_its_length():
+def test_a_capture_without_anchor_gives_its_counter_and_its_length():
     reading = b"\x00" + MINUTES.to_bytes(3, "big")
     records = [TripFrame(100, 0x350, reading), TripFrame(200, 0x350, bytes(4)), TripFrame(30_000, 0x123, b"")]
     found = CaptureFacts.of(HEADER, records, Arrival(0, 0, NOW))

@@ -173,7 +173,7 @@ void app_main(void)
 {
     reset_info_start();
     ota_start();
-    /* Decided before any USB driver, from the mark alone: the head unit sends SOFs too, they no longer tell a computer. */
+    /* Decided before any USB driver, from the mark alone: the head unit sends SOFs too, as a computer does. */
     bool bridge = tu_boot_mode(auto_bridge_mark_take()) == TU_BRIDGE;
     board_early_init();
 

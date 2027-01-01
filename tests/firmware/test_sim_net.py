@@ -41,7 +41,7 @@ def assert_everything_at_the_nas(result, frames=FRAMES):
     c = result.counters
     assert (c["unsent"], c["archive_lost"], c["rx_dropped"]) == ("0", "0", "0")
     assert archived(result.trips) == kept(frames)
-    assert result.device is not None and result.device["archive"]["unsent"] == 0  # the last status says so
+    assert result.device is not None and result.device["archive"]["unsent"] == 0  # the last status has it
     assert result.device["archive_uploads_ok"] == int(c["uploads_ok"])
 
 
@@ -166,7 +166,7 @@ def test_raw_chunks_to_a_nas_that_does_not_offer_compression(sim_trip, tmp_path)
 
 
 def test_upload_reported_in_the_status(sim_trip, tmp_path):
-    """The status says what the uploads read from the archive and put on the link, and the time they took."""
+    """The status gives what the uploads read from the archive and put on the link, and the time they took."""
     result = run(sim_trip, tmp_path, LONG)
     upload, c = result.device["upload"], result.counters
     assert upload["plain"] is False

@@ -28,7 +28,7 @@ The button is a toggle: a press too many would turn the function back on. Hence:
 
 | Rule | Why |
 |---|---|
-| Only if `41A` says "on" and `41D` "available", both under 500 ms old | Never a press that turns it on |
+| Only if `41A` is "on" and `41D` "available", both under 500 ms old | Never a press that turns it on |
 | Only if the board saw the ignition come on | Woken up on the road, it does not know what the driver chose |
 | Never after a press of the driver's; an automatic stop or a stall is the same cycle | The driver decides |
 | One press per cycle, even without effect | No insisting on the bus |
@@ -37,8 +37,8 @@ The button is a toggle: a press too many would turn the function back on. Hence:
 
 ## The right moment
 
-The engine computer reads the last `4AC` once per 100 ms, at most 5 ms before its own `41A`, and answers in the next one.
-The next `4AC` of the body computer says "released" again and overwrites the press.
+The engine computer reads the last `4AC` once per 100 ms, at most 5 ms before its own `41A`, and answers in the next
+one. The next `4AC` of the body computer is "released" again and overwrites the press.
 
 ```mermaid
 sequenceDiagram

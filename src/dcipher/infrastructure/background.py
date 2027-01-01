@@ -9,7 +9,7 @@ from ..application.trips import ArchiveToTrips, TripLibrary, TripMaker
 
 log = logging.getLogger("ingest")
 
-SILENCE_S = 150.0  # nothing received for this long: the board has left, or lost its power, without saying so
+SILENCE_S = 150.0  # nothing received for this long: the board has left, or lost its power, without a last status
 RETRY_S = 300.0  # before a work that failed is tried again
 
 

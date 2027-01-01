@@ -192,7 +192,7 @@ bool ta_write(ta_t *a, uint32_t session, uint8_t flags, const void *payload, uin
     if (len > TA_SECTOR_PAYLOAD) {
         len = TA_SECTOR_PAYLOAD;
     }
-    /* The sector about to be overwritten has been sent, but the last checkpoint still believes it is pending: mounting
+    /* The sector about to be overwritten has been sent, but it is still pending in the last checkpoint: mounting
      * would count it as lost. ta_mark_sent does not write a checkpoint on every upload. */
     if (a->next_seq - a->sent_saved >= a->sectors && a->sent_saved != a->sent_seq) {
         ta_checkpoint(a);

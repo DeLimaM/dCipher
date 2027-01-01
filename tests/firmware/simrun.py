@@ -171,7 +171,7 @@ def stored_captures(out: Path, nas: Path) -> tuple[list[Capture], list[bytes]]:
         result = store.receive(card, int(first), chunks[-1], Arrival(0, 0, NAS_AT_BOOT))
         assert result.gaps == 0 and result.duplicate == 0
     trips = [Capture.read(path) for path in sorted(nas.glob("*/*.bin"))]
-    keep_steps({step for trip in trips for step in firmware_tool("likeness").told_by_events(trip.events)})
+    keep_steps({step for trip in trips for step in firmware_tool("fidelity").event_steps(trip.events)})
     return trips, chunks
 
 
@@ -277,11 +277,11 @@ def local_nas(
         store = TripStore(root / "data", read_definitions(definitions))
         with ingest_server(store, settings) as server:
             yield LocalNas(store, server, clock)
-    keep_steps(firmware_tool("likeness").steps(root / "data"))
+    keep_steps(firmware_tool("fidelity").steps(root / "data"))
 
 
 def keep_steps(steps: set[str]) -> None:
-    """Leaves what the board went through where `likeness.py hold` looks for it."""
+    """Leaves what the board went through where `fidelity.py hold` looks for it."""
     STEPS.mkdir(parents=True, exist_ok=True)
     (STEPS / f"{uuid.uuid4().hex}.json").write_text(json.dumps(sorted(steps)))
 

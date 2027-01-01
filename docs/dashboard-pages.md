@@ -38,7 +38,7 @@ beside the tracks stay those of the whole trip.
 - A trip opens at 0:00. Until the first frames, the gauges show the first value of each signal, if it comes within a
   second (`FIRST_WAIT`); a dash otherwise.
 - SERVICE or STOP is the vehicle warning, orange or red (`vehicle_warning`). The door lamp covers doors, tailgate and
-  bonnet. During the car's lamp check (`lamp_check`), one pill says so.
+  bonnet. During the car's lamp check (`lamp_check`), one pill names it.
 - **Clutch**: the car only has two switches. The bar reads the floor switch (`clutch_full`): 0 or 100 %;
   `clutch_touch` is a state.
 - Pointer over a track: the values of every track at that instant; the gauges stay at the playback.

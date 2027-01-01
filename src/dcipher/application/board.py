@@ -40,7 +40,7 @@ class FirmwareRepository(Protocol):
 
 
 class UploadHistory(Protocol):
-    """Remembers how the uploads of the board went."""
+    """Keeps the outcome of the board's uploads."""
 
     def last_upload(self) -> UploadRun | None:
         """The last upload, finished or not; None if none is remembered."""
@@ -65,7 +65,7 @@ def save_board_status(
     memory: BoardJournal,
     last_status: BoardStatusRepository,
 ) -> int | None:
-    """Keeps a status that arrives at `now`, without losing what the previous ones said.
+    """Keeps a status that arrives at `now`, without losing the fields that only the previous ones had.
 
     Returns the wake-up records to acknowledge to the board.
     """

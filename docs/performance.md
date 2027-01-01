@@ -1,6 +1,6 @@
 # Dashboard performance
 
-Life of an answer, from the slowest place to the fastest:
+Path of an answer, from the slowest place to the fastest:
 
 ```mermaid
 stateDiagram-v2

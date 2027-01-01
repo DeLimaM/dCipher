@@ -89,7 +89,7 @@ class HeapJournal:
         self._file.add(line.values)
 
     def last_upload(self) -> UploadRun | None:
-        """The last upload, finished or not; None if the end of the file tells none."""
+        """The last upload, finished or not; None if the end of the file holds none."""
         return UploadRun.latest([_status_of_line(line) for line in self._file.read_end(END_BYTES)])
 
 
@@ -100,13 +100,13 @@ def _status_of_line(line: dict[str, Any]) -> BoardStatus:
 
 
 class WakeJournal:
-    """One line per boot of the board (`wakes.jsonl`), in the order the NAS first heard of them."""
+    """One line per boot of the board (`wakes.jsonl`), in the order of their first record at the NAS."""
 
     def __init__(self, path: Path) -> None:
         self._file = JsonLinesFile(path)
 
     def save(self, records: list[WakeRecord], received: str) -> int | None:
-        """Keeps the records that say something new; returns the highest sequence number received, None without any."""
+        """Keeps the records that add something; returns the highest sequence number received, None without any."""
         if not records:
             return None
         journal = self._read()

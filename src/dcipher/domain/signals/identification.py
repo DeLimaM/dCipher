@@ -64,7 +64,7 @@ PADDING = b"\x00\x20\xff"
 
 @dataclass
 class Identification:
-    """What the engine computer says about itself: VIN, calibration, name, supported PIDs."""
+    """The identity of the engine computer: VIN, calibration, name, supported PIDs."""
 
     vin: str | None = None
     calid: str | None = None

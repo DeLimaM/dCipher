@@ -17,8 +17,8 @@ stateDiagram-v2
     Asleep --> Running: woken by a voltage change
 ```
 
-**Status pin (GPIO7): 0 = running, 1 = asleep.** The comment in wican-fw's `hw_config.h` says the opposite, its code
-does not (`ELM327_READY = 0`, `ELM327_SLEEP = 1`): dCipher follows the code.
+**Status pin (GPIO7): 0 = running, 1 = asleep.** The comment in wican-fw's `hw_config.h` states the opposite, its code
+ does not (`ELM327_READY = 0`, `ELM327_SLEEP = 1`): dCipher follows the code.
 
 ## Checked at every nap
 

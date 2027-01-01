@@ -74,7 +74,7 @@ def test_processor_load():
         assert not any(k.startswith("CPU") for k in facts(present(status(cpu=without), NOW)))
 
 
-def test_a_board_never_heard_of():
+def test_a_board_without_any_status():
     assert present(None, NOW) == {
         "state": "never",
         "label": "Board: no contact yet",
@@ -127,7 +127,7 @@ def test_lines_are_grouped_by_section_in_display_order():
     assert groups == sorted(groups, key=["Link", "Archive", "Bus", "Board", "Firmware"].index)
 
 
-def test_the_fallback_polling_list_is_said():
+def test_the_fallback_polling_list_is_shown():
     summary = present(status(defs="2026-11-11.1", plan={"source": "firmware"}), NOW)
     assert facts(summary)["Poll list"] == {
         "group": "Firmware",

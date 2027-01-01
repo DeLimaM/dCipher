@@ -38,7 +38,7 @@ def test_limits_are_those_of_the_firmware():
     assert f"{size} MiB at most" in PAGE
 
 
-def test_keys_are_unique_and_every_value_says_what_it_is():
+def test_keys_are_unique_and_every_value_is_described():
     values = values_file.CONTRACT["values"]
     assert len(set(values_file.KEYS)) == len(values)
     assert all(re.fullmatch(r"[a-z0-9_]{1,19}", value["key"]) and value["meaning"] for value in values)

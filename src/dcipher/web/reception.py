@@ -139,7 +139,8 @@ STATUS_MAX_BYTES = 8192
 def post_status(save: Callable[[StatusBlock, float], int | None], workshop: TripWorkshop, request: Request) -> Response:
     """`POST /api/device`: has the status of the board kept, and acknowledges the wake-up records it carries.
 
-    While it sends its archive, the board says so in each status: one that does not means that everything is sent.
+    While it sends its archive, each status has the progress of the upload: one without it means that
+    everything is sent.
     """
     try:
         message = json.loads(request.body(STATUS_MAX_BYTES))
@@ -179,8 +180,8 @@ def _published_image(firmware: FirmwareRepository) -> FirmwareImage:
 
 def get_health(clock: ClockRepository, _: Request) -> Response:
     """`GET /api/health`: alive, build, time (the board's only clock), offset between the vehicle's minute counter and
-    real time, and whether archive chunks may come compressed (`enc=deflate`): the board only compresses for a NAS that
-    says so."""
+    real time, and whether archive chunks may come compressed (`enc=deflate`): the board only
+    compresses for a NAS that announces it."""
     now_ms = int(time.time() * 1000)
     offset = clock.read().offset_s
     return Response.json(

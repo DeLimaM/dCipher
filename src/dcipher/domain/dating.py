@@ -46,7 +46,8 @@ CHAIN_TOLERANCE_S = 90.0
 
 @dataclass(frozen=True)
 class Arrival:
-    """The NAS time `now`, and the board's: boot `boot_id`, `uptime_ms` after it (0 and 0 if it did not say)."""
+    """The NAS time `now`, and the board's: boot `boot_id`, `uptime_ms` after it (0 and 0 if the board did not send
+    them)."""
 
     boot_id: int
     uptime_ms: int
@@ -59,7 +60,7 @@ class Arrival:
 
 @dataclass(frozen=True)
 class CaptureFacts:
-    """What a capture says of its own date."""
+    """The sources of date found in a capture."""
 
     boot_id: int
     start_uptime_ms: int
@@ -107,7 +108,7 @@ class ClockCalibration:
 
 
 def date_capture(capture: CaptureFacts, arrival: Arrival, calibration: ClockCalibration) -> TripTime:
-    """Start of a capture, on the most reliable source that can tell."""
+    """Start of a capture, from the most reliable source available."""
     if capture.anchored_start is not None:
         return TripTime(capture.anchored_start, False, ANCHOR)
     return (

@@ -4,7 +4,7 @@ import { S } from "./state.js";
 import { num } from "./formats.js";
 
 export const HOLD_CAP = 30; // s: a value is not extended beyond this, except for on-change frames (can:)
-const FIRST_WAIT = 1; // s: a signal first heard within this delay counts from the start of the trip
+const FIRST_WAIT = 1; // s: a signal first received within this delay counts from the start of the trip
 const SMOOTH_GAP = 1; // s: two samples further apart are not interpolated, the first one is held
 export const STATUS_LABEL = {
   unseen: "not seen yet", unverified: "unverified", reduced_scale: "reduced scale", refuted: "refuted",
@@ -27,7 +27,7 @@ export function statusOf(name) {
   const status = (S.catalog[name] || {}).status || "";
   return status === "unseen" && S.sessions.some((trip) => trip.seen.includes(name)) ? "" : status;
 }
-/* The status a measure shows outside Diagnostics: `unseen` is told on Diagnostics only. */
+/* The status a measure shows outside Diagnostics: `unseen` shows on Diagnostics only. */
 export function measureStatus(name) {
   const status = statusOf(name);
   return status === "unseen" ? "" : status;

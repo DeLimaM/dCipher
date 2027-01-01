@@ -182,7 +182,7 @@ def check_transmitted(day: Day, sent: list[tuple[int, str]]) -> None:
     assert not presses, f"pressed with the car off: {presses}"
 
 
-def heard(frames: list[tuple[int, int, bytes]]) -> list[tuple[int, int, bytes]]:
+def without_answers(frames: list[tuple[int, int, bytes]]) -> list[tuple[int, int, bytes]]:
     """Without what the car answers to the board itself: the replies of the engine computer, and the state of the Stop &
     Start, which follows the board's press."""
     return [(ms, can_id, b"" if can_id in LAMPS else data) for ms, can_id, data in frames if can_id not in DIAGNOSTIC]
@@ -197,8 +197,8 @@ def check_kept(day: Day, work: Path, result: NetRun) -> None:
     last = result.counters
     assert last["end"] == "asleep" and last["rx_dropped"] == "0", last
     captures = [Capture.read(path) for path in sorted((work / "nas/data/archive").glob("*/*.bin"))]
-    got = heard(archived(captures, result.boots))
-    expected = heard(kept(delivered(day.frames, result.boots)))
+    got = without_answers(archived(captures, result.boots))
+    expected = without_answers(kept(delivered(day.frames, result.boots)))
     if last["unsent"] != "0":  # the network was not there long enough after the last silence
         assert float(last["asleep_s"]) >= day.end_s + HOLD_S, last
         assert last["archive_lost"] == "0" and got == expected[: len(got)], last
@@ -207,7 +207,7 @@ def check_kept(day: Day, work: Path, result: NetRun) -> None:
         start = common_start(got, expected)
         assert got[start:] == expected[len(expected) - (len(got) - start) :]
         if day.power_cut and len(result.boots) > 1 and got != expected:
-            assert len(got) - start >= len(heard(kept(delivered(day.frames, result.boots[1:]))))
+            assert len(got) - start >= len(without_answers(kept(delivered(day.frames, result.boots[1:]))))
     else:
         assert last["archive_lost"] == "0" and got == expected, last
 

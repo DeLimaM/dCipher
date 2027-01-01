@@ -114,7 +114,8 @@ def test_a_cut_off_seen_from_the_quantity_if_there_is_one():
 
 
 def test_a_cut_off_seen_from_the_counter_before_the_quantity():
-    """The fuel counter's rate first: still counter, cut-off, whatever the polled quantity of an older trip says."""
+    """The fuel counter's rate first: still counter, cut-off, whatever the value of the quantity polled in an older
+    trip."""
     rows = [(float(t), "rpm_can", 1500.0) for t in range(10)] + [(float(t), "fuel_qty_mg", 8.0) for t in range(10)]
     rows += [(float(t), "fuel_rate_cps", 0.0 if t < 3 else 5.0) for t in range(10)]
     assert kpis(Span(TripSeries(curves(rows)), T0, T0 + 10))["cut_s"] == 3

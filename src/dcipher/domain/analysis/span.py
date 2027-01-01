@@ -27,7 +27,7 @@ from .statistics import ValueStats
 
 @dataclass(frozen=True)
 class TripIndicators:
-    """Durations in seconds, distances in km, fuel in litres; None when the trip does not say."""
+    """Durations in seconds, distances in km, fuel in litres; None when the trip does not have them."""
 
     duration_s: int
     moving_s: int

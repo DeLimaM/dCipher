@@ -54,7 +54,7 @@ def test_events_are_kept_but_the_time_anchor(defs):
         (TripOrigin(START, source=VEHICLE_CLOCK), (0.0, "time_vehicle_clock")),
     ],
 )
-def test_the_events_say_what_is_uncertain_in_the_date_and_the_end(defs, origin, remark):
+def test_the_events_give_what_is_uncertain_in_the_date_and_the_end(defs, origin, remark):
     trip = decode(defs, [(1.0, TripEvent(0, "bus_off", "")), (2.0, speed(1))], origin)
     assert sorted((event.ts - START, event.kind) for event in trip.events) == sorted([remark, (1.0, "bus_off")])
     assert trip.events == sorted(trip.events, key=lambda event: event.ts)
@@ -66,7 +66,7 @@ def test_the_first_reading_of_the_vehicle_counter_is_kept(defs):
     assert trip.clock_reading == ClockReading(1000, 1007)
 
 
-def test_the_source_of_a_signal_says_where_the_car_gives_it(defs):
+def test_the_source_of_a_signal_is_where_the_car_gives_it(defs):
     sources = {signal.name: signal.source for signal in decode(defs, []).signals}
     assert sources["maf"] == "01:10" and sources["boost_mbar"] == "22:2401"
     assert sources["boost_kpa"].startswith("derived:") and sources["eco_mode"].startswith("can:5DE:")

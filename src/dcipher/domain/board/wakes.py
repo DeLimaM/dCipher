@@ -28,12 +28,12 @@ class WakeRecord:
 
     @property
     def is_readable(self) -> bool:
-        """True if the record says which boot it describes and can be acknowledged."""
+        """True if the record names its boot and can be acknowledged."""
         return self.has_boot and self.content.has_count("seq")
 
     @property
     def has_boot(self) -> bool:
-        """True if the record says which boot it describes."""
+        """True if the record names its boot."""
         return self.content.has_count("boot")
 
     @property
@@ -52,13 +52,13 @@ class WakeRecord:
         return bool(self.content.get("slept") != AWAKE)
 
     def replaces(self, kept: WakeRecord) -> bool:
-        """True if this record says more than the one `kept` for the same boot."""
+        """True if this record is more complete than `kept`, of the same boot."""
         if kept.is_complete and not self.is_complete:
             return False  # an older version arriving late
         return self.content != kept.content.without("first_received", "received")
 
     def dated(self, received: str, kept: WakeRecord | None) -> WakeRecord:
-        """The record as it is kept: when the NAS first heard of this boot, and when this version arrived."""
+        """The record as it is stored, with the date of the first record of this boot and that of this version."""
         first = received if kept is None else kept.content.get("first_received", received)
         return WakeRecord(self.content.with_fields(first_received=first, received=received))
 
@@ -88,7 +88,7 @@ class NextWakeUp:
 
     @classmethod
     def after(cls, status: BoardStatus, now: float) -> NextWakeUp | None:
-        """The wake-up to expect at `now`; None if the status does not allow to tell."""
+        """The wake-up to expect at `now`; None if the status is not enough to work it out."""
         received = status.reception_time
         if received is None or not status.phase or status.phase in NO_SLEEP_AHEAD:
             return None

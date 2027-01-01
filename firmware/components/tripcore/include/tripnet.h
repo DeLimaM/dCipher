@@ -70,7 +70,7 @@ void tn_scan_request(tn_t *n);
 bool tn_ap_visible(const char *ssid, const tn_ap_t *aps, size_t ap_count);
 
 bool tn_parse_now_ms(const char *json, uint64_t *out);
-/* The NAS's health reply says it takes compressed archive chunks (`"archive_deflate": true`). */
+/* The NAS's health reply shows that it takes compressed archive chunks (`"archive_deflate": true`). */
 bool tn_parse_deflate(const char *json);
 
 /* Tailscale relay (DERP region) of the board. MicroLink holds a single relay and sends everything through it: it must

@@ -46,7 +46,7 @@ void usb_service_line(void *ctx, const char *line, size_t len)
             break;
         }
     } else if (len == 8 && memcmp(line, "XT erase", 8) == 0) {
-        /* microSD capacity check, erases the archive. Named in full: nobody types it by accident. */
+        /* microSD capacity check, erases the archive. Named in full: never typed by accident. */
         n = archive_probe(out, sizeof(out));
     }
     if (n == 0) {

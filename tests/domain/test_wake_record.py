@@ -17,7 +17,7 @@ def test_first_version_of_a_boot_is_dated_once():
     assert complete.content.get("first_received") == "monday" and complete.content.get("received") == "tuesday"
 
 
-def test_only_a_record_that_says_more_replaces_the_kept_one():
+def test_only_a_more_complete_record_replaces_the_kept_one():
     awake = record().dated("monday", None)
     complete = record(slept="bus_silent").dated("monday", None)
     assert not record().replaces(awake)  # the same one, sent again

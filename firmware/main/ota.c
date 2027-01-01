@@ -84,7 +84,7 @@ static bool fetch_manifest(ota_client_fn client_for, tota_manifest_t *m)
 }
 
 /* Downloads the image into the update slot; true if complete, with the manifest's size and hash, and accepted by
- * board_ota_end. `*stopped`: false returned because `go_on` said so, not because of the image or the link. */
+ * board_ota_end. `*stopped`: false returned because `go_on` stopped it, not because of the image or the link. */
 static bool download(ota_client_fn client_for, ota_continue_fn go_on, const tota_manifest_t *m, bool *stopped)
 {
     /* Asked again after the manifest, before the slot is erased (seconds of flash work), and after it. */

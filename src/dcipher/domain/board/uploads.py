@@ -23,7 +23,7 @@ class UploadRun:
 
     @classmethod
     def latest(cls, statuses: Sequence[BoardStatus]) -> UploadRun | None:
-        """The last upload told by `statuses`, oldest first; None if they tell none."""
+        """The last upload found in `statuses`, oldest first; None without any."""
         last = next((i for i in reversed(range(len(statuses))) if _is_uploading(statuses[i])), None)
         if last is None:
             return None
@@ -38,7 +38,7 @@ class UploadRun:
 
     @classmethod
     def _end(cls, last: BoardStatus, after: BoardStatus | None) -> BoardStatus:
-        """The status that tells how the upload ended: the one `after` it, unless it has nothing to say about it."""
+        """The status at the end of the upload: `after`, the next one, unless it holds nothing about that upload."""
         if after is None or not after.archive.has_count("unsent") or not _follows(last, after):
             return last
         recording_again = after.unsent_sectors > last.unsent_sectors

@@ -170,8 +170,9 @@ class ClockRepository(Protocol):
 class ArchiveToTrips:
     """Cuts what the archive holds of a card into trips, and makes those that are new or longer than before.
 
-    A capture dated better than before may turn out to go on with the previous trip: the one it had made is removed.
-    Run again on the same archive, it changes nothing: it can be interrupted anywhere, then started again.
+    A capture dated better than before may turn out to continue the previous trip: the trip that this capture
+    had made is removed. Run again on the same archive, it changes nothing: it can be interrupted anywhere, then started
+    again.
     """
 
     def __init__(

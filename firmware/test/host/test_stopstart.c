@@ -20,13 +20,13 @@ static int checks;
 
 enum { OFF = 3, ACCESSORY = 4, IGNITION = 5, STARTING = 6, RUNNING = 7, AUTO_RESTART = 8, AUTO_STOP = 9, UNKNOWN = 15 };
 
-/* The car: what the four frames say, sent every 100 ms, and the time. */
+/* The car: the content of the four frames, sent every 100 ms, and the time. */
 typedef struct {
     ss_t ss;
     uint64_t now;
     uint8_t vehicle;
     bool off, available, pressed;
-    bool no_switch; /* the body computer does not know the button's position */
+    bool no_switch; /* the body computer gives no position of the button */
     bool mute_state, mute_available, mute_button; /* a frame that stops coming */
     uint32_t state_after; /* the engine computer's frames, this long after the body computer's */
     uint32_t presses; /* of the board */
@@ -186,7 +186,7 @@ static void test_board_woken_up_on_the_way(void)
     road.vehicle = RUNNING;
     drive(&road, 60000);
     CHECK(road.presses == 0);
-    road.vehicle = UNKNOWN; /* the body computer has nothing to say: not an ignition off */
+    road.vehicle = UNKNOWN; /* the body computer gives no value: not an ignition off */
     drive(&road, 1000);
     road.vehicle = RUNNING;
     drive(&road, 60000);
@@ -200,7 +200,7 @@ static void test_board_woken_up_on_the_way(void)
     CHECK(late.presses == 1);
 }
 
-static void test_only_on_what_the_car_says(void)
+static void test_only_from_the_state_of_the_car(void)
 {
     car_t c = car(true);
     c.available = false; /* the engine computer refuses the function */
@@ -285,7 +285,7 @@ static void test_guard(void)
     CHECK(!ss_press_allowed(&longer, &other));
     CHECK(!ss_press_allowed(&press, &press)); /* made from a press of the driver's */
 
-    /* The read-only guard, the only one the bridge knows, still refuses it. */
+    /* The read-only guard, the only one that the bridge uses, still refuses it. */
     slcan_frame_t bridge = {.id = SS_BUTTON_ID, .dlc = 5, .data = {0x83, 0x8C, 0x48, 0x10, 0xA0}};
     CHECK(!slcan_tx_allowed(&bridge));
 }
@@ -296,7 +296,7 @@ int main(void)
     test_the_engine_computer_reads_it();
     test_never_against_the_driver();
     test_board_woken_up_on_the_way();
-    test_only_on_what_the_car_says();
+    test_only_from_the_state_of_the_car();
     test_answer();
     test_guard();
     printf("stopstart: %d checks, %d failures\n", checks, failures);

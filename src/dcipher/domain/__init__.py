@@ -1,1 +1,1 @@
-"""Rules and calculations: knows neither files, nor SQL, nor HTTP."""
+"""Rules and calculations: uses neither files, nor SQL, nor HTTP."""

@@ -33,7 +33,7 @@ _Static_assert(SLCAN_BITRATE == 80000000u / (8u * (1u + 16u + 3u)), "CAN_TIMING 
  * (SLCAN_TX_MAX_ATTEMPTS): -1 would repeat forever. */
 #define CAN_TX_SINGLE_SHOT 0
 /* A frame goes again for that long, enough for every attempt. Whoever retries may stop for a while (errors on the bus,
- * engine stopped): what the frame said then is no longer true, a press of a button least of all. */
+ * engine stopped): the content of the frame is then out of date, above all a press of a button. */
 #define TX_RETRY_MS 100u
 
 #define TX_POOL_SIZE 8
@@ -194,7 +194,7 @@ static bool node_open(slcan_mode_t mode, uint32_t bitrate)
 
 static void node_close(void)
 {
-    board_transceiver(false); /* bus released before the TWAI lets go of its TX pin */
+    board_transceiver(false); /* bus released before the TWAI releases its TX pin */
     if (s_node != NULL) {
         twai_node_disable(s_node);
         twai_node_delete(s_node);

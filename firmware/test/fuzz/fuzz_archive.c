@@ -59,7 +59,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     const ta_dev_t device = {.blocks = sizeof card / TA_BLOCK, .read = read_card, .write = write_card};
     input = data;
     left = size;
-    memset(card, 0, STATE_BLOCKS * TA_BLOCK); /* what lies before the sectors is never used beyond that */
+    memset(card, 0, STATE_BLOCKS * TA_BLOCK); /* what precedes the sectors is never used beyond that */
     memset(card + TA_DATA_LBA * TA_BLOCK, 0, SECTORS * TA_SECTOR_SIZE);
     if (!ta_mount(&archive, &device, io, 0x1234u)) {
         return 0;

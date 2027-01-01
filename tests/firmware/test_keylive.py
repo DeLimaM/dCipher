@@ -35,7 +35,7 @@ def livetable_tests():
 
 
 values_file = load("values_file", ROOT / "contract" / "values_file.py")
-# What host/keylive_replay.c says of the board, and the version of the decoding table.
+# The board's own state as host/keylive_replay.c sets it, and the version of the decoding table.
 BOARD = {"link_cpu0": "41", "link_cpu1": "63", "link_ram_kb": "88", "link_firmware": "replay"}
 
 

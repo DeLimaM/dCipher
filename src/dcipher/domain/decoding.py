@@ -74,7 +74,7 @@ def decode_trip(records: Iterable[DatedRecord], origin: TripOrigin, defs: Defini
 
 
 def _remarks(origin: TripOrigin, duration_s: float) -> list[Event]:
-    """What the reader of the trip must know about its end and its date."""
+    """The events that warn about an uncertain end or date."""
     remarks = []
     if origin.truncated:
         remarks.append(Event(origin.start + duration_s, "truncated_trip", "last record cut"))
@@ -86,7 +86,7 @@ def _remarks(origin: TripOrigin, duration_s: float) -> list[Event]:
 
 
 def recorded_signals(defs: Definitions) -> list[RecordedSignal]:
-    """Every signal of the definitions; its source tells where the car gives it: a request, a formula, a frame."""
+    """Every signal of the definitions; its source is where the car gives it: a request, a formula, a frame."""
     return [
         *(RecordedSignal(s.name, s.label, s.unit, request_source(s.service, s.ident)) for s in defs.signals),
         *(RecordedSignal(d.name, d.label, d.unit, f"derived:{d.formula.text}") for d in defs.derived),

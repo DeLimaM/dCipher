@@ -1,6 +1,6 @@
 # Package `web/http`
 
-The only package that knows the HTTP server. It imports no other package.
+The only package that uses the HTTP server. It imports no other package.
 
 ## Serving a request
 

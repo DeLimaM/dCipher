@@ -222,7 +222,7 @@ def pressed_s(series: TripSeries, switch: str, start: float, seconds: int) -> in
 
 
 def _known_states(series: TripSeries, switch: str) -> list[tuple[float, float]]:
-    """When the switch said released or pressed, unavailable and invalid values aside."""
+    """When the switch was released or pressed, unavailable and invalid values aside."""
     return [(t, v) for t, v in zip(*series.samples[switch], strict=True) if v in (SWITCH_OFF, SWITCH_ON)]
 
 

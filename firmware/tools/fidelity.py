@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Holds what the simulated board goes through in the tests against what the real one went through in the car.
+"""Compares the states that the simulated board goes through in the tests with those of the real one in the car.
 
-    likeness.py learn CAR.json DATA...    the steps found in a copy of the NAS's `status/` and `archive/`
-    likeness.py hold CAR.json FOLDER      the steps that the tests left there: fails with one that none of them made
+    fidelity.py learn CAR.json DATA...    the steps found in a copy of the NAS's `status/` and `archive/`
+    fidelity.py hold CAR.json FOLDER      the steps that the tests left there: fails with one that none of them made
 
-A step is what the board tells of itself: how a wake-up began and ended, a phase after another, an event of a recording
-after another of the same kind. The tests prove nothing about a step that they never make.
+A step is a change of state that the board reports: how a wake-up began and ended, a phase after another, an
+event of a recording after another of the same kind. The tests prove nothing about a step that they never make.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ def read_lines(path: Path) -> Iterator[dict[str, Any]]:
             continue
 
 
-def told_by_status(folder: Path) -> Iterator[str]:
+def status_steps(folder: Path) -> Iterator[str]:
     for wake in read_lines(folder / "wakes.jsonl"):
         captures = "captures" if wake["captures"] else "nothing"
         yield f"wake: {wake['reset']}, {wake['woke']}, network {wake['net']}, {captures}, {wake['slept']}"
@@ -45,7 +45,7 @@ def told_by_status(folder: Path) -> Iterator[str]:
             before = status
 
 
-def told_by_events(events: Iterable[TripEvent]) -> Iterator[str]:
+def event_steps(events: Iterable[TripEvent]) -> Iterator[str]:
     states: dict[str, str] = {}
     for event in events:
         if event.kind in SEQUENCES:
@@ -57,10 +57,10 @@ def told_by_events(events: Iterable[TripEvent]) -> Iterator[str]:
 
 def steps(data: Path) -> set[str]:
     """Those of a folder of the NAS: `status/` and `archive/`."""
-    found = set(told_by_status(data / "status"))
+    found = set(status_steps(data / "status"))
     for path in data.glob("archive/**/*.bin"):
         with contextlib.suppress(TripFormatError):
-            found.update(told_by_events(record for record in TripReader(path) if isinstance(record, TripEvent)))
+            found.update(event_steps(record for record in TripReader(path) if isinstance(record, TripEvent)))
     return found
 
 

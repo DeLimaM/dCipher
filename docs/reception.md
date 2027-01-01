@@ -32,7 +32,7 @@ sequenceDiagram
     C-)T: upload_over()
 ```
 
-The board never waits for the trips. They are made once it says that it is done, or after 150 s of silence. Code:
+The board never waits for the trips. They are made once the board reports the end, or after 150 s of silence. Code:
 [`web/reception`](nas/classes/web-reception.md), [`infrastructure/archive`](nas/classes/infrastructure-archive.md),
 [`infrastructure/background`](nas/classes/infrastructure-background.md).
 

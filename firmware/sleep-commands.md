@@ -1,6 +1,6 @@
 # Sleep: commands and report
 
-What the board says about its [sleep](sleep.md), on the USB and to the NAS.
+What the board reports about its [sleep](sleep.md), on the USB and to the NAS.
 
 ```mermaid
 sequenceDiagram

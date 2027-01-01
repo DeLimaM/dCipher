@@ -20,7 +20,7 @@ stateDiagram-v2
 
 Back to the card at the next boot only. Volume: about 45 MB per hour of driving, a third of it once compressed.
 
-## Life of a sector
+## States of a sector
 
 ```mermaid
 stateDiagram-v2
@@ -43,8 +43,9 @@ No file system: a ring of 4 KB sectors, each with its CRC. A power cut damages t
 ## Putting a card in
 
 1. Insert it **before** plugging in the WiCAN: it is only looked for at boot.
-2. WiCAN on the OBD port, ignition off, USB-C to the laptop: `dcipher board sd` says `ready`.
-3. `dcipher board sd-check --erase`: writes and reads back 80 blocks. `FAILED`: the card lies about its size, return it.
+2. WiCAN on the OBD port, ignition off, USB-C to the laptop: `dcipher board sd` shows `ready`.
+3. `dcipher board sd-check --erase`: writes and reads back 80 blocks. `FAILED`: the card is smaller than it announces,
+   return it.
 4. Drive, then look at the board button of the dashboard: records lost must stay at 0.
 
 | Pin | GPIO |

@@ -1,6 +1,6 @@
 """Where trips start and end: the project's only rule, applied on the NAS, in absolute time.
 
-The board knows nothing about it: it sends captures. A trip starts at the first engine speed seen and ends when
+The board has no notion of a trip: it sends captures. A trip starts at the first engine speed seen and ends when
 the engine has stayed off long enough, whether the stop is visible in the frames or the data is missing.
 A power cut is therefore not the end of a trip: the next capture continues it if it arrives in time.
 """
@@ -47,7 +47,7 @@ class TripCutter:
     def goes_on(self, when: TripTime) -> bool:
         """Whether the open trip can go on in a capture dated `when`.
 
-        An uncertain date cannot tell; a capture that starts before the last frame is badly dated against the trip.
+        An uncertain date gives no answer; a capture that starts before the last frame is badly dated against the trip.
         """
         return not when.approximate and self.last_ts - BACKWARDS_S <= when.start < self.last_engine + CUT_AFTER_S
 
@@ -76,7 +76,7 @@ class ArchivedCapture(Protocol):
 
     @property
     def header(self) -> RecordingHeader:
-        """What it says before its records."""
+        """Its header: what precedes its records."""
 
     @property
     def arrival(self) -> Arrival:

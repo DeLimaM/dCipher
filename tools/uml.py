@@ -1,7 +1,7 @@
 """UML diagrams of the documentation, drawn from the code of the NAS.
 
 Usage: python tools/uml.py          rewrites the diagrams of docs/
-A Mermaid block of a page starts with the line that says what it shows; the script writes the rest:
+A Mermaid block of a page starts with the line that names its subject; the script writes the rest:
 
     %% uml classes TB: domain/dating | TripTime     in detail (a package: all that it holds) | name only
     %% uml layers                                   the layers and their imports
