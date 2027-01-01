@@ -79,8 +79,9 @@ A signal added to the definitions appears in the trips already recorded too: the
 
 - Weighted by time: a value counts as long as it stays the last known one (`TripSeries`); a frame until the next
   change, others 30 s at most.
-- Lowest, median, average and highest of a track are computed in the browser with the same weights (`rangeStats`,
-  `base.js`), from the samples as recorded, those of the accelerations too.
+- Lowest, median, average and highest of a track are computed in the browser with the same rules (`rangeStats`,
+  `values.js`), from the samples as recorded, those of the accelerations too. Both sides are tested on the same examples:
+  `tests/shared/measures.json`.
 
 ## Status badges
 

@@ -42,7 +42,7 @@ function lampFace(lamp, t) {
   return (measureAt("vehicle_warning", t) ?? 0) >= 2 ? { level: "stop", name: "Stop" } : { level: "check", name: "Service" };
 }
 /* The lit lamps at t. The cluster's own lamp check at key-on lights them all, as in the car: told as such. */
-function litLamps(t) {
+export function litLamps(t) {
   if (isLit("lamp_check", t)) return [{ k: "grid", level: "info", name: "Lamp check" }];
   return LAMPS.filter((lamp) => lamp.on(t)).map((lamp) => ({ k: lamp.k, ...lampFace(lamp, t) }));
 }

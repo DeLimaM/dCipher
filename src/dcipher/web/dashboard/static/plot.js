@@ -55,7 +55,7 @@ function prep(canvas, target = canvas) {
 function wholeTrip() { return [0, Math.max(S.duration, 1)]; }
 function wholeView() { return S.zoom || wholeTrip(); }
 /** @returns {import("./state.js").Span} */
-function trackView() {
+export function trackView() {
   if (!S.follow || S.follow >= S.duration) return wholeView();
   const start = clamp(S.t - S.follow / 2, 0, S.duration - S.follow);
   return [start, start + S.follow];
@@ -136,7 +136,7 @@ function fillBetween(ctx, tops, bottoms, alpha) {
   ctx.globalAlpha = 1;
 }
 /* Scale of a curve over the whole trip: from 0, unless the values stay far above it. `clip`: the catalogue's top. */
-function curveScale(ids) {
+export function curveScale(ids) {
   const extents = ids.map((id) => resolve(id)).filter(Boolean).map(extentOf).filter(Boolean);
   if (!extents.length) return { low: 0, high: 1 };
   let low = Math.min(...extents.map((e) => e[0])), high = Math.max(...extents.map((e) => e[1]));

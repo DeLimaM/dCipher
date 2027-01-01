@@ -12,13 +12,13 @@ const SIGNAL_COLUMNS = [
   { key: "label", head: "Signal", text: true }, { key: "unit", head: "Unit", text: true }, { key: "source", head: "Source", text: true },
   { key: "samples", head: "Samples" }, { key: "rate", head: "Rate" }, { key: "misses", head: "Missed" },
 ];
-const signalView = { query: "", key: "", dir: 1 };
+export const signalView = { query: "", key: "", dir: 1 };
 function statusTag(signal) {
   const status = statusOf(signal.name);
   return status ? el("span", { class: "tag", text: STATUS_LABEL[status] || status }) : null;
 }
 /* Every word of the query must appear in the label, name, unit, source or status. */
-function filterSignals(signals, query) {
+export function filterSignals(signals, query) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return signals;
   return signals.filter((s) => {
@@ -28,7 +28,7 @@ function filterSignals(signals, query) {
   });
 }
 /* Missing values (no unit, no rate) go last in both directions; ties keep the order received. */
-function sortSignals(signals, key, dir) {
+export function sortSignals(signals, key, dir) {
   const column = SIGNAL_COLUMNS.find((c) => c.key === key);
   if (!column) return signals;
   const missing = (v) => v === null || v === undefined || v === "";
@@ -42,7 +42,7 @@ function signalRow(s) {
   return el("tr", {}, el("td", {}, s.label, statusTag(s)), el("td", { class: "left sub", text: s.unit || "" }), el("td", { class: "left sub", text: s.source || "" }),
     el("td", { text: num(s.samples, 0) }), el("td", { text: s.rate === null ? "–" : `${num(s.rate, 2)} /s` }), el("td", { text: num(s.misses, 0) }));
 }
-function signalsCard(signals) {
+export function signalsCard(signals) {
   const body = el("tbody");
   const count = el("span", { class: "sub" });
   const search = el("input", { type: "search", placeholder: "Filter", "aria-label": "Filter signals", value: signalView.query,

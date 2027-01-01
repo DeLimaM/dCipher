@@ -29,7 +29,7 @@ class TripSeries:
         self.samples = samples
         self.on_change = on_change
         self._filtered: dict[MeasureSource, Curve] = {}
-        self._steady: dict[MeasureSource, Curve] = {}
+        self._counted: dict[MeasureSource, Curve] = {}
 
     def __len__(self) -> int:
         return sum(len(ts) for ts, _ in self.samples.values())
@@ -50,13 +50,16 @@ class TripSeries:
 
     def counted(self, measure: Measure, source: MeasureSource) -> Curve:
         """What the statistics of a measure are made of: the samples of its source, without what shakes the car for a
-        `steady` one."""
+        `steady` one, and none above its `cap`, which would otherwise weigh in the mean."""
         curve = self.of_source(source)
-        if not measure.steady:
+        if not measure.steady and measure.cap is None:
             return curve
-        found = self._steady.get(source)
+        found = self._counted.get(source)
         if found is None:
-            found = self._steady[source] = _steady(curve)
+            found = _steady(curve) if measure.steady else curve
+            if measure.cap is not None:
+                found = _capped(found, (measure.cap - source.offset) / source.factor)
+            self._counted[source] = found
         return found
 
     def source_of(self, measure: Measure) -> MeasureSource | None:
@@ -128,6 +131,11 @@ def _steady(curve: Curve) -> Curve:
         values = [total / STEADY_REACH for total in map(sub, sums[STEADY_REACH:], sums)]
     # Rounded: far fewer values than samples, which the statistics group.
     return array("d", (ts[0] + k * STEADY_STEP for k in range(count))), array("d", (round(v, 3) for v in values))
+
+
+def _capped(curve: Curve, ceiling: float) -> Curve:
+    ts, vs = curve
+    return ts, array("d", (min(value, ceiling) for value in vs))
 
 
 def _cleaned(curve: Curve, source: MeasureSource) -> Curve:

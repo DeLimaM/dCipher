@@ -4,7 +4,7 @@
 flowchart LR
     subgraph CHECK["make check"]
         direction LR
-        LINT["ruff, vulture,<br/>mypy"] --> PY["Python<br/>98 % at least"] --> LIKE["Likeness:<br/>the steps<br/>of the car"] --> REF["Real trips<br/>if copied here"] --> FW["Firmware:<br/>plain C,<br/>damaged inputs"] --> JS["JavaScript<br/>in Node"]
+        LINT["ruff, vulture,<br/>mypy, ESLint, tsc"] --> PY["Python<br/>98 % at least"] --> LIKE["Likeness:<br/>the steps<br/>of the car"] --> REF["Real trips<br/>if copied here"] --> FW["Firmware:<br/>plain C,<br/>damaged inputs"] --> JS["JavaScript<br/>in Node"]
     end
     CHECK --> DEPLOY["make deploy"]
 ```
@@ -33,7 +33,8 @@ its reason. `firmware/tools/likeness.py learn` adds the steps of new recordings.
 | `firmware/test/fuzz/` | Millions of damaged inputs, drawn by clang, never make the readers of the board leave their memory |
 | `tests/firmware/` | [Simulated firmware](../firmware/test/sim/README.md), up to the NAS; the [MediaNav key](../firmware/components/key/README.md) |
 | `tests/test_contract.py` | The [contract](../contract/README.md) with the program of the head unit: its list, its examples, its limits |
-| `tests/js/` | Pure functions of the dashboard |
+| `tests/js/` | Functions of the dashboard page, over a minimal document (`page.mjs`) |
+| `tests/shared/measures.json` | Examples of measures, read by the tests of the server and by those of the page: both give the same values |
 
 | Tool | For |
 |---|---|

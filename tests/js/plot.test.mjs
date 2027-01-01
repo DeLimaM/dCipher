@@ -1,15 +1,9 @@
-// The curves cut into slices and their scale (plot.js), run in Node over base.js.
+// The curves cut into slices, their scale, and the disc of the forces (plot.js).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import vm from "node:vm";
+import { Element, load, resize, S } from "./page.mjs";
 
-const web = new URL("../../src/dcipher/web/dashboard/static/", import.meta.url);
-const listeners = { addEventListener() {} };
-const context = vm.createContext({ document: { ...listeners, getElementById: () => null }, ...listeners, Intl, Date, ResizeObserver: class { observe() {} } });
-for (const name of ["base.js", "plot.js"]) vm.runInContext(readFileSync(new URL(name, web), "utf8"), context, { filename: name });
-const run = (expression) => vm.runInContext(expression, context);
-const S = run("S"), slicesOf = run("slicesOf");
+const { curveScale, DRAW, setForces, slicesOf, statsRange, trackView } = await load("plot");
 const list = (values) => Array.from(values, (v) => (Number.isNaN(v) ? null : +v.toFixed(3)));
 
 function trip(series, sources = {}, measures = {}) {
@@ -47,38 +41,42 @@ test("slices: no instant consumption while the car is almost stopped", () => {
 });
 
 test("scale of a curve: from zero, unless the values stay far above it; cut at the top of a clipped measure", () => {
-  const curveScale = run("curveScale");
   trip({ a: { t: [0, 1], v: [3, 100] }, b: { t: [0, 1], v: [80, 90] }, c: { t: [0, 1], v: [-20, 90] }, d: { t: [0, 1], v: [0, 60] }, e: { t: [0], v: [0] } },
     {}, { d: { clip: true, range: [0, 20] } });
-  assert.deepEqual({ ...curveScale(["a"]) }, { low: 0, high: 100 });
-  assert.deepEqual({ ...curveScale(["b"]) }, { low: 79, high: 90 });
-  assert.deepEqual({ ...curveScale(["c"]) }, { low: -20, high: 90 });
-  assert.deepEqual({ ...curveScale(["a", "c"]) }, { low: -20, high: 100 }); // two measures on one track
-  assert.deepEqual({ ...curveScale(["d"]) }, { low: 0, high: 20 });
-  assert.deepEqual({ ...curveScale(["e"]) }, { low: -1, high: 1 });
+  assert.deepEqual(curveScale(["a"]), { low: 0, high: 100 });
+  assert.deepEqual(curveScale(["b"]), { low: 79, high: 90 });
+  assert.deepEqual(curveScale(["c"]), { low: -20, high: 90 });
+  assert.deepEqual(curveScale(["a", "c"]), { low: -20, high: 100 }); // two measures on one track
+  assert.deepEqual(curveScale(["d"]), { low: 0, high: 20 });
+  assert.deepEqual(curveScale(["e"]), { low: -1, high: 1 });
 });
 
 test("tracks follow the playback inside the trip, the figures cover the zoom or the selection", () => {
   trip({ rpm: { t: [0, 100], v: [0, 1] } });
-  const trackView = run("trackView"), statsRange = run("statsRange");
   Object.assign(S, { t: 50, follow: 0, zoom: null, sel: null });
-  assert.deepEqual([...trackView()], [0, 100]);
+  assert.deepEqual(trackView(), [0, 100]);
   S.follow = 60;
-  assert.deepEqual([...trackView()], [20, 80]);
+  assert.deepEqual(trackView(), [20, 80]);
   S.t = 95;
-  assert.deepEqual([...trackView()], [40, 100]);
-  assert.deepEqual([...statsRange()], [0, 100]);
+  assert.deepEqual(trackView(), [40, 100]);
+  assert.deepEqual(statsRange(), [0, 100]);
   Object.assign(S, { follow: 0, zoom: [10, 30] });
-  assert.deepEqual([...trackView()], [10, 30]);
-  assert.deepEqual([...statsRange()], [10, 30]);
+  assert.deepEqual(trackView(), [10, 30]);
+  assert.deepEqual(statsRange(), [10, 30]);
   S.sel = [12, 14];
-  assert.deepEqual([...statsRange()], [12, 14]);
+  assert.deepEqual(statsRange(), [12, 14]);
 });
 
 test("forces: drawn where the weight went, braking at the top and left turns on the right, up to 1 g", () => {
   const cells = [], none = () => {};
-  const ctx = { beginPath: none, arc: none, fill: none, stroke: none, fillRect: (x, y, w, h) => cells.push([x + w / 2, y + h / 2].map(Math.round)) };
-  context.drawLayer = (canvas, key, draw) => draw({ ctx, w: 204, h: 204 });
-  run("drawForces")({ _gg: { step: 0.02, p95: 0.3, cells: [[25, 0, 9], [0, -25, 4], [0, 60, 1]] } }); // left, forward, seconds
+  const ctx = {
+    setTransform: none, clearRect: none, drawImage: none, beginPath: none, arc: none, fill: none, stroke: none,
+    fillRect: (x, y, w, h) => cells.push([x + w / 2, y + h / 2].map(Math.round)),
+  };
+  Element.prototype.getContext = () => ctx;
+  const canvas = new Element("canvas");
+  resize(canvas, 204, 204);
+  setForces(canvas, { step: 0.02, p95: 0.3, cells: [[25, 0, 9], [0, -25, 4], [0, 60, 1]] }); // left, forward, seconds
+  DRAW.forces(canvas);
   assert.deepEqual(cells, [[152, 102], [102, 52]]);
 });

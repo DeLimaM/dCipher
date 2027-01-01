@@ -18,6 +18,8 @@ lint:
 	$(RUFF) format --check src tests bench contract firmware/tools
 	.venv/bin/vulture
 	$(PY) -m mypy
+	node_modules/.bin/eslint
+	node_modules/.bin/tsc
 
 test:
 	rm -f $(SIM_STEPS)/*.json

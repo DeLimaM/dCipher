@@ -29,8 +29,7 @@ function boardSections(facts) {
   return el("div", { class: "board-sections" },
     ...[...sections].map(([group, rows]) => el("section", {}, el("h3", { text: group }), el("dl", { class: "rows" }, ...rows))));
 }
-function renderBoardDialog() {
-  const { facts, label, state } = boardSummary;
+export function renderBoardDialog({ facts, label, state }) {
   const first = BOARD_FIRST.map((name) => facts.find((fact) => fact.label === name)).filter(Boolean);
   const head = dialogHead(label, dialogOf("boarddialog"));
   head.prepend(el("span", { class: `board-dot ${state}` }));
@@ -50,11 +49,11 @@ async function refreshBoard() {
   button.dataset.tip = `${boardSummary.label}${boardSummary.age ? `, ${boardSummary.age}` : ""}`;
   button.setAttribute("aria-label", button.dataset.tip);
   button.hidden = false;
-  if (dialogOf("boarddialog").open) renderBoardDialog();
+  if (dialogOf("boarddialog").open) renderBoardDialog(boardSummary);
 }
 export function startBoard() {
   $("board").addEventListener("click", () => {
-    renderBoardDialog();
+    renderBoardDialog(boardSummary);
     dialogOf("boarddialog").showModal();
   });
   boardTimer = setInterval(refreshBoard, BOARD_POLL_MS);

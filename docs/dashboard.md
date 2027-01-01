@@ -57,6 +57,8 @@ Shareable link: `#s=<trip>&page=<page>&t=<s>&v=<speed>&sel=a,b&zoom=a,b&follow=<
 
 | Tool | Checks |
 |---|---|
-| `tests/js/` | Formats, curves, gauges, cards, trip list, in Node |
+| ESLint, `tsc` | The modules and the types written in their comments; nothing is compiled |
+| `tests/js/` | Formats, values, curves, gauges, cards, trip list, in Node |
+| `tests/shared/` | Examples of measures that the page and the server must read alike |
 | `tests/dashboard/` | Scripts served, pages, measurements, telltales, colours, no scrolling |
 | `tools/screenshots.sh` | Every page, to compare before and after |

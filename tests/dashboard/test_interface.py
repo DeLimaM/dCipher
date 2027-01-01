@@ -9,19 +9,21 @@ from dcipher.composition.dashboard_app import STATIC_DIR
 from dcipher.web.dashboard.routes import SCRIPTS, STATIC_FILES
 
 
+def script(name):
+    return (STATIC_DIR / f"{name}.js").read_text(encoding="utf-8")
+
+
 def test_every_page_is_known_and_drawn():
     page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     view = (STATIC_DIR / "view.js").read_text(encoding="utf-8")
     scripts = "".join((STATIC_DIR / f"{name}.js").read_text(encoding="utf-8") for name in SCRIPTS)
     buttons = re.findall(r'data-page="([a-z]+)"', page)
-    registry = re.search(r"const PAGE_VIEWS = \{\n(.*?)\n\};", view, re.S).group(1)
-    pages = re.findall(r"^  (\w+): \{ (draw|load): (\w+),", registry, re.M)
+    registry = re.search(r"definePages\(\{\n(.*?)\n  \}\);", script("app"), re.S).group(1)
+    pages = re.findall(r"^    (\w+): \{ (draw|load): (\w+),", registry, re.M)
     assert buttons == ["dash", "meas", "stats", "all", "diag"]
-    assert [p[0] for p in pages] == [
-        name for name in buttons if name != "all"
-    ]  # all: every trip, not a page of the open one
+    assert sorted(name for name, _, _ in pages) == sorted(buttons)
     for _, _, function in pages:
-        assert re.search(rf"^(async )?function {function}\(view\)", scripts, re.M), function
+        assert re.search(rf"^export (async )?function {function}\(view\)", scripts, re.M), function
     # Old shared links: their tabs lead to the page that replaces them.
     assert 'OLD_TABS = { dashboard: "dash", charts: "meas", stats: "stats", diagnostics: "diag" }' in view
     assert 'tab === "overall"' in view
@@ -42,26 +44,24 @@ def test_every_type_of_measure_has_its_colour():
 
 
 def test_the_pages_name_existing_measures():
-    dash = (STATIC_DIR / "dash.js").read_text(encoding="utf-8")
-    base = (STATIC_DIR / "base.js").read_text(encoding="utf-8")
+    gauges = script("gauges")
+    icons = script("icons")
     known = set(measures.MEASURE_BY_ID)
-    chosen = re.search(r"const PICK = \{(.*?)\};", dash, re.S).group(1)
+    chosen = re.search(r"const PICK = \{(.*?)\};", gauges, re.S).group(1)
     for ident in re.findall(r'"([a-z_0-9]+)"', chosen):
         assert ident in known, ident
-    bars = re.search(
-        r"const BAR_SCALE = \{(.*?)\};", (STATIC_DIR / "gauges.js").read_text(encoding="utf-8"), re.S
-    ).group(1)
+    bars = re.search(r"const BAR_SCALE = \{(.*?)\};", gauges, re.S).group(1)
     assert set(re.findall(r"\b([a-z_0-9]+): \[", bars)) <= known
     lines = re.search(r"const RANGE_ROWS = \[(.*?)\];", (STATIC_DIR / "stats.js").read_text(encoding="utf-8")).group(1)
     assert set(re.findall(r'"([a-z_0-9]+)"', lines)) <= known
-    icons = re.search(r"const MEASURE_ICON = \{(.*?)\};", base, re.S).group(1)
-    assert set(re.findall(r"\b([a-z_0-9]+): ", icons)) <= known
+    drawn = re.search(r"const MEASURE_ICON = \{(.*?)\};", icons, re.S).group(1)
+    assert set(re.findall(r"\b([a-z_0-9]+): ", drawn)) <= known
 
 
 def test_every_state_has_an_icon():
-    base = (STATIC_DIR / "base.js").read_text(encoding="utf-8")
-    drawn = set(re.findall(r"^  (\w+): '<", re.search(r"const ICONS = \{(.*?)\n\};", base, re.S).group(1), re.M))
-    table = re.search(r"const MEASURE_ICON = \{(.*?)\};", base, re.S).group(1)
+    source = script("icons")
+    drawn = set(re.findall(r"^  (\w+): '<", re.search(r"const ICONS = \{(.*?)\n\};", source, re.S).group(1), re.M))
+    table = re.search(r"const MEASURE_ICON = \{(.*?)\};", source, re.S).group(1)
     icons = dict(re.findall(r"\b([a-z_0-9]+): \"(\w+)\"", table))
     statuses = {m["id"] for m in measures.MEASURES if m.get("state")}
     assert statuses <= set(icons), statuses - set(icons)
@@ -72,19 +72,27 @@ def test_the_interface_needs_nothing_from_outside():
     """No network in the car: everything must be served locally."""
     page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     scripts = [p.read_text(encoding="utf-8") for p in STATIC_DIR.glob("*.js")]
-    assert len(scripts) == len(SCRIPTS) == 15
+    assert len(scripts) == len(SCRIPTS) == 21
     for text in (page, *scripts):
         assert "http://" not in text and "https://" not in text
 
 
 def test_every_script_of_the_page_is_served():
     page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-    paths = re.findall(r'<script src="([^"]+)"', page)
-    for path in paths:
-        assert path in STATIC_FILES
-        assert (STATIC_DIR / STATIC_FILES[path][0]).is_file()
+    classic, module = re.findall(r'<script (?:type="module" )?src="([^"]+)"', page)
+    assert classic == "/theme.js" and module == "/app.js"
+    ahead = re.findall(r'<link rel="modulepreload" href="([^"]+)"', page)  # asked at once, not one layer after another
+    paths = [classic, *ahead, module]
     assert paths == [f"/{name}.js" for name in SCRIPTS]
-    assert page.index('"/base.js"') < page.index('"/plot.js"') < page.index('"/view.js"') < page.index('"/app.js"')
+    for path in paths:
+        assert (STATIC_DIR / STATIC_FILES[path][0]).is_file()
+
+
+def test_the_modules_are_layered():
+    """A module only uses those before it in SCRIPTS: no two of them need each other."""
+    for rank, name in enumerate(SCRIPTS):
+        for used in re.findall(r'from "\./(\w+)\.js"', script(name)):
+            assert used in SCRIPTS[:rank], f"{name} uses {used}"
 
 
 def test_the_title_of_the_page():
@@ -94,7 +102,7 @@ def test_the_title_of_the_page():
 def test_tracks_are_drawn_in_layers_without_a_library():
     """Track background (grid, curves) kept off-screen: each frame only redraws cursor and selection."""
     drawing = (STATIC_DIR / "plot.js").read_text(encoding="utf-8")
-    assert "canvas._base" in drawing and "if (canvas._key !== full) {" in drawing
+    assert "drawImage(layer.base" in drawing and "if (layer.key !== full) {" in drawing
     assert "new ResizeObserver(" in drawing  # sizes observed, never read on each frame
     view = (STATIC_DIR / "view.js").read_text(encoding="utf-8")
     assert "uPlot" not in drawing + view and 'addEventListener("dblclick", resetZoom)' in (
@@ -123,8 +131,8 @@ def test_touch_screens():
     assert ":hover" not in outside_hover and "button.trip:not([aria-current]):hover" in hover
     for rule in (".plot {", ".when {"):
         assert "touch-action: pan-y;" in sheet[sheet.index(rule) :].split("}", 1)[0], rule
-    base = (STATIC_DIR / "base.js").read_text(encoding="utf-8")
-    assert '"mouseover"' not in base and 'if (event.pointerType === "touch") return;' in base
+    tooltip = script("tooltip")
+    assert '"mouseover"' not in tooltip and 'if (event.pointerType === "touch") return;' in tooltip
     app = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert '"pointercancel", onPointerCancel' in app  # a swipe taken over by scrolling does not jump in time
 
@@ -173,7 +181,7 @@ def test_help_is_in_tooltips_rather_than_in_sentences():
         assert '"data-tip"' in scripts[name], name
     assert ".tip {" in (STATIC_DIR / "style.css").read_text(encoding="utf-8")
     # A modal dialog goes above #tip: the bubble goes inside it while it is shown.
-    assert 'closest("dialog[open]")' in scripts["base.js"]
+    assert 'closest("dialog[open]")' in scripts["tooltip.js"]
 
 
 def test_each_statistics_page_has_its_cards():
@@ -196,8 +204,8 @@ def test_the_telltales_are_drawn_and_tied_to_the_catalogue():
     block = re.search(r"const LAMPS = \[\n(.*?)\n\];", source, re.S).group(1)
     lamps = re.findall(r'^  \{ k: "(\w+)", at: "(\w+)", ids: (\[[^\]]*\]|DOORS), on: .*, nm: "[^"]+" \},$', block, re.M)
     assert len(lamps) == len(block.splitlines()) == 23
-    base = (STATIC_DIR / "base.js").read_text(encoding="utf-8")
-    drawn = set(re.findall(r"^  (\w+): '<", re.search(r"const ICONS = \{(.*?)\n\};", base, re.S).group(1), re.M))
+    icons = script("icons")
+    drawn = set(re.findall(r"^  (\w+): '<", re.search(r"const ICONS = \{(.*?)\n\};", icons, re.S).group(1), re.M))
     doors = re.findall(r'"(\w+)"', re.search(r"const DOORS = \[(.*?)\];", source).group(1))
     groups = re.findall(r'\["(\w+)", "[^"]+"\]', re.search(r"const LAMP_GROUPS = \[(.*?)\];", source).group(1))
     assert groups == ["stop", "check", "info"]
@@ -207,7 +215,7 @@ def test_the_telltales_are_drawn_and_tied_to_the_catalogue():
         for ident in doors if ids == "DOORS" else re.findall(r'"(\w+)"', ids):
             assert ident in measures.MEASURE_BY_ID, ident
     assert "lamp_check" in measures.MEASURE_BY_ID
-    assert "ECO</text>" in base  # the ECO telltale is the word, as on the cluster
+    assert "ECO</text>" in icons  # the ECO telltale is the word, as on the cluster
 
 
 def test_the_measures_page_follows_the_sections_of_the_catalogue():

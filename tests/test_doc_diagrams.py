@@ -193,11 +193,11 @@ def test_the_links_between_pages_lead_somewhere():
 
 
 def files_of_the_repository():
-    """Every file, as `/path/from/the/root`, hidden folders left out."""
+    """Every file, as `/path/from/the/root`, hidden folders and installed packages left out."""
     return {
         f"/{path.relative_to(ROOT)}"
         for part in ROOT.iterdir()
-        if not part.name.startswith(".")
+        if not part.name.startswith(".") and part.name != "node_modules"
         for path in ([part] if part.is_file() else part.rglob("*"))
     }
 

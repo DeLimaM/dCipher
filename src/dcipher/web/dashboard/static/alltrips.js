@@ -17,7 +17,7 @@ function hoursMinutes(seconds) {
 function tripCount(n) { return `${n} trip${n === 1 ? "" : "s"}`; }
 const isKnown = (value) => value !== null && value !== undefined;
 /* The trips that stand out, one click away. */
-function recordsCard(trips, table) {
+export function recordsCard(trips, table) {
   const best = (list, key, sign) => (list.length ? list.reduce((a, b) => (sign * b[key] > sign * a[key] ? b : a)) : null);
   const long = trips.filter((t) => isKnown(t.l100) && t.distance_km >= RECORD_MIN_KM);
   const speed = table.find((r) => r.id === "speed");
@@ -35,7 +35,7 @@ function recordsCard(trips, table) {
     record("Coldest start", best(trips.filter((t) => isKnown(t.coolant_start)), "coolant_start", -1), (t) => num(t.coolant_start, 0), "°C")));
 }
 /* Trips per weekday, then per starting hour, in the browser's time zone. */
-function habitsCard(trips) {
+export function habitsCard(trips) {
   const days = Array(7).fill(0), hours = Array(24).fill(0);
   for (const trip of trips) {
     const start = startOf(trip);
@@ -54,7 +54,7 @@ function habitsCard(trips) {
 }
 /* Each trip: distance across (each decade as wide as the next, short trips spread out), consumption up; blue for a
    cold start, orange for a warm one. Beyond the scale: held at its edge. */
-function consumptionCard(trips, average) {
+export function consumptionCard(trips, average) {
   const points = trips.filter((t) => isKnown(t.l100) && t.distance_km >= 0.3);
   if (!points.length) return emptyCard("L/100 by distance");
   const all = points.map((t) => t.l100);
@@ -79,7 +79,7 @@ function leftOut() {
   return stationary ? `Finished trips. Not counted: ${stationary} stationary or empty` : "Finished trips";
 }
 /* How many trips fell back on the injected quantity, none said when all come from the counter. */
-function injectionNote(sources) {
+export function injectionNote(sources) {
   const n = (sources || {}).injection || 0;
   return n ? `. ${tripCount(n)} by injected quantity` : "";
 }

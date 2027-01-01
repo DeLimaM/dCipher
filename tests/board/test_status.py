@@ -474,7 +474,7 @@ def test_the_route_exists_only_if_configured(run, tmp_path):
 
 def test_the_page_loads_the_board_script(run):
     server = run(None)
-    assert '<script src="/board.js"></script>' in request(server, "/")[1].decode()
+    assert 'href="/board.js"' in request(server, "/")[1].decode()
     answer, body = request(server, "/board.js")
     assert answer.status == 200 and body == (STATIC_DIR / "board.js").read_bytes()
     assert b"innerHTML" not in body  # the content comes from the network

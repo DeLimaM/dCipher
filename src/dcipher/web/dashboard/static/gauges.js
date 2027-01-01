@@ -88,7 +88,7 @@ function steadyAt(id, t) {
   }
   return sum / total;
 }
-function ballAt(t) {
+export function ballAt(t) {
   const lat = steadyAt("lat_g", t), long = steadyAt("long_g", t);
   if (lat === null || long === null) return null;
   const x = (lat / BALL_G) * 50, y = (long / BALL_G) * 50, far = Math.hypot(x, y);
@@ -110,7 +110,7 @@ export function paintBall(node, t) {
   node.querySelector(".trail").setAttribute("d", trail);
 }
 /* The car's own trip computer since its last reset; the range is computed, the car keeps its own to itself. */
-function range(litres, l100) { return litres === null || !l100 ? null : (litres / l100) * 100; }
+export function range(litres, l100) { return litres === null || !l100 ? null : (litres / l100) * 100; }
 export const DERIVED = { range: (t) => num(range(measureAt("fuel_tank", t), measureAt("trip_l100", t)), 0) };
 export function statCell(kind, id) {
   const spec = `${kind}:${id}`;

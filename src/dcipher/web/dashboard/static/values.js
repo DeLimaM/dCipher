@@ -33,7 +33,7 @@ export function measureStatus(name) {
   return status === "unseen" ? "" : status;
 }
 /* The last value received at t. A trip starts before its first frames: the first value of a signal covers that wait. */
-function valueAt(name, t) {
+export function valueAt(name, t) {
   const series = S.data[name];
   if (!series || !series.t.length) return null;
   const found = indexAt(series.t, t);
@@ -43,7 +43,7 @@ function valueAt(name, t) {
 }
 /* Like valueAt, but linear between the sample before t and the next one when they are at most SMOOTH_GAP apart: a
    gauge then moves at the display rate instead of jumping at the sample rate. Held before the first and after the last. */
-function smoothAt(name, t) {
+export function smoothAt(name, t) {
   const held = valueAt(name, t);
   if (held === null) return null;
   const series = S.data[name], found = indexAt(series.t, t), t0 = series.t[found], t1 = series.t[found + 1];
@@ -111,7 +111,7 @@ export function runsWhere(id, v0, v1, test) {
   return unionRuns([segmentsOf(id, v0, v1).filter((seg) => test(seg[2])).map(([a, b]) => [a, b])]);
 }
 /* Union of several lists of spans, sorted and merged. */
-function unionRuns(lists) {
+export function unionRuns(lists) {
   const all = lists.flat().sort((a, b) => a[0] - b[0]);
   const out = [];
   for (const [a, b] of all) {
@@ -180,7 +180,9 @@ export function rangeStats(id, a, b) {
     held.set(value, (held.get(value) || 0) + time);
     total += time;
   };
-  for (let i = Math.max(indexAt(t, a), 0); i < t.length && t[i] <= b; i++) {
+  let first = Math.max(indexAt(t, a), 0);
+  while (first > 0 && scaledOf(line, v[first]) === null) first -= 1; // the value in force at the start of the span
+  for (let i = first; i < t.length && t[i] <= b; i++) {
     const next = scaledOf(line, v[i]);
     if (next === null) continue; // as if not received
     holdUntil(t[i]);

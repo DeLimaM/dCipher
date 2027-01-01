@@ -33,7 +33,7 @@ function axisOf(ticks, place, text) {
 
 /* ---------- the trip in time ---------- */
 /* Mean speed in columns, then the stops and the injection cuts. A click goes to that moment on the Dashboard. */
-function timelineCard(phases, from, to) {
+export function timelineCard(phases, from, to) {
   const span = Math.max(to - from, 1), { id } = /** @type {import("./state.js").Trip} */ (S.info);
   const total = (kind) => phases.reduce((sum, [, length, phase]) => sum + (phase === kind ? length : 0), 0);
   const speeds = slicesOf("speed", from, to, SPEED_COLUMNS).mean, top = Math.max(...speeds.filter((v) => !Number.isNaN(v)), 1);
@@ -152,7 +152,7 @@ function forcesCard(gg, table) {
     el("div", { class: "four" }, most("Forward", ahead.max), most("Left", side.max), most("Braking", -ahead.min), most("Right", -side.min)));
 }
 /* What the driver did: stops, clutch presses on the floor switch, reverse gear. */
-function drivingCard(k) {
+export function drivingCard(k) {
   const known = (count) => (count === null || count === undefined ? "–" : String(count));
   const km = k.distance_km >= 1 ? k.distance_km : null;
   const perKm = (count) => (!count || !km ? "" : `. ${num(count / km, 1)} per km`);
@@ -168,7 +168,7 @@ function drivingCard(k) {
 
 /* ---------- the open trip ---------- */
 /* Where a trip's fuel comes from: the 66A counter, or the injected quantity for trips without it. */
-function tripFuelTip(k) {
+export function tripFuelTip(k) {
   const via = { counter: ", from the 66A counter", injection: ", from the injected quantity" }[k.fuel_source] || "";
   const litres = k.fuel_calc_l !== null && k.fuel_calc_l !== undefined ? `. ${num(k.fuel_calc_l, 2)} L` : "";
   const computer = k.trip_fuel_delta !== null && k.trip_fuel_delta !== undefined ? `. Trip computer: ${num(k.trip_fuel_delta, 1)} L` : "";

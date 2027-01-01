@@ -169,11 +169,11 @@ def test_states_stay_out_of_the_statistics():
 
 
 def test_the_brake_is_capped_in_the_statistics():
-    # 5 s at 30 %, then 15 s above the ceiling: median and mean capped too.
+    # 5 s at 30 %, then 15 s above the ceiling, which count as 100 %.
     series = {"brake_pressure": ([T0, T0 + 5], [60.0, 250.0])}
     lines = table(TripSeries(series), T0, T0 + 20)
     assert lines["brake"]["min"] == 30.0 and lines["brake"]["max"] == 100
-    assert lines["brake"]["median"] == 100 and lines["brake"]["mean"] == 100
+    assert lines["brake"]["median"] == 100 and lines["brake"]["mean"] == 82.5
 
 
 def test_the_brake_is_zero_with_the_foot_off():

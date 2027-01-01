@@ -17,7 +17,8 @@ After a change in the first two, run `firmware/tools/gen_tables.py`: a test fail
 | An allowed service | `whitelist.py` (`domain/signals/`) | New firmware. [Read-only](architecture/read-only.md) comes first |
 | A measurement of the dashboard | `MEASURES`, `measure_catalog.py` (`domain/analysis/`) | Its type needs a colour: `style.css`, `TYPES` in `plot.js` |
 | Figures of Stats, All trips | `domain/analysis/` | Their JSON: `web/dashboard/presenters.py` |
-| A page of the dashboard | `PAGE_VIEWS`, `view.js` | Button in `index.html`; a new script goes in `SCRIPTS` (`routes.py`) |
+| A page of the dashboard | `definePages`, `app.js` | Button in `index.html`; a new module goes in `SCRIPTS` (`routes.py`) and, ahead of its use, in `index.html` |
+| How a value is held, scaled, averaged | `values.js` and `domain/analysis/` (`series.py`, `statistics.py`) | An example in `tests/shared/measures.json`, which holds both |
 | A drawing | `plot.js` (curves), `gauges.js` (bars, ball) | |
 | A route | `web/dashboard/` or `web/reception.py`, then `composition/` | Routes of the board: `test_board_contract.py` |
 | Cutting, dating | `domain/cutting.py`, `domain/dating.py` | [Cutting](nas/cutting.md), [dating](nas/dating.md) |

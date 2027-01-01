@@ -158,7 +158,7 @@ function fromSteps(steps, scale) {
   let at = 0;
   return steps.map((step) => (at += step) / scale);
 }
-async function fetchTrip(id) {
+export async function fetchTrip(id) {
   const data = await api(sessionUrl(id));
   for (const series of Object.values(data.signals)) {
     series.t = fromSteps(series.t, 1000);

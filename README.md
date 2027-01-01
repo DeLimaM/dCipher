@@ -35,6 +35,7 @@ flowchart LR
 
 ```sh
 uv sync --all-extras        # Python and tools, in the versions of uv.lock
+npm ci                      # Checks of the scripts of the page, in the versions of package-lock.json
 make check
 ```
 
